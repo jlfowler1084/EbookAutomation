@@ -375,3 +375,22 @@ def test_score_uses_the_thresholds_frozen_with_the_design(world, capsys):
     assert go(world, "score", "--design-digest", digest_of(world), "--report-dir", str(world.root / "tracked")) == 0
     out = capsys.readouterr().out
     assert "decision=show " in out  # the default bars (70% / 55%) would say "do not show" for these cards
+
+
+def test_end_to_end_on_the_fake_tree_every_count_reconciles(world, capsys):
+    """draw, pre-screen, freeze, key, run, repeat-check, replay and score, in order."""
+    digest = sealed(world)
+    manifest = json.loads((world.work / cli.MANIFEST_FILE).read_text(encoding="utf-8"))
+    assert sum(sum(c.values()) for c in manifest["counts"].values()) == manifest["listing_total"]
+    assert go(world, *run_args(world), client=ModelClient()) == 0
+    assert go(world, "repeat-check", "--design-digest", digest, client=ModelClient()) == 0
+    assert go(world, *run_args(world, "--replay")) == 0
+    capsys.readouterr()
+    assert go(world, "score", "--design-digest", digest, "--report-dir", str(world.root / "tracked")) == 0
+    (folder,) = run_dirs(world)
+    report = json.loads((folder / "report.json").read_text(encoding="utf-8"))["result"]
+    run_rows = [r for r in manifest["rows"] if r["role"] in (pf.ROLE_PILOT, pf.ROLE_KEY, pf.ROLE_SHELVED)]
+    assert report["sampled"] == len(run_rows) == len(pr.all_states(folder))
+    assert sum(b["sampled"] for b in report["sources"].values()) == report["sampled"]
+    for block in report["sources"].values():
+        assert sum(block["verdicts"].values()) == block["sampled"]
