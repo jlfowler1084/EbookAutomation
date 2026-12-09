@@ -17,6 +17,8 @@ Exit codes follow the repo's 0/1/2/3 convention: 0 ok, 1 warning, 2 a guardrail 
 from __future__ import annotations
 
 import argparse
+import csv
+import io
 import json
 import logging
 import os
@@ -33,6 +35,7 @@ from book_filer import metadata  # noqa: E402
 from book_filer import pilot_frame as pf  # noqa: E402
 from book_filer import pilot_key as pk  # noqa: E402
 from book_filer import pilot_run as pr  # noqa: E402
+from book_filer import pilot_score as ps  # noqa: E402
 from book_filer.cardstore import CardStore, RootRefused  # noqa: E402
 from book_filer.config import IntakeConfig, load_intake_config, load_library_config  # noqa: E402
 from book_filer.local_model import Identity, LocalModelClient  # noqa: E402
@@ -671,6 +674,129 @@ def cmd_repeat_check(ctx: Context) -> int:
     return ExitCode.WARN if result.differing else ExitCode.OK
 
 
+# =========================================================================== score
+def _card_of(store: CardStore, state: dict) -> dict | None:
+    if not state.get("key"):
+        return None
+    record = pr._record_by_id(store, state["key"])  # noqa: SLF001 - same package
+    return record["card"] if record else None
+
+
+def _shelved_truth(m: dict) -> dict:
+    shelf = " | ".join(m["shelf"]) if m.get("shelf") else ""
+    return {"kind": "book", "title": "", "authors": [], "acceptable_years": [], "acceptable_shelves": [shelf] if shelf else [],
+            "best_shelf": shelf, "name_quality": "well_formed" if m["name_class"] == pf.NAME_NAMED else "opaque"}
+
+
+def _score_input(manifest: dict, decisions: dict, key_rows: dict, state_dir: Path, store: CardStore) -> list[dict]:
+    """One dict per run row: where it came from, what the run did, what the card says, what the key says."""
+    states = pr.all_states(state_dir)
+    by_id = {r["row_id"]: r for r in manifest["rows"]}
+    out = []
+    for rr in pr.rows_for_run(manifest, decisions):
+        m = by_id[rr.row_id]
+        state = states.get(rr.row_id, {"state": pr.ST_NOT_ASSESSED, "attempts": 0})
+        shelved = m["role"] == pf.ROLE_SHELVED
+        truth = _shelved_truth(m) if shelved else key_rows.get(rr.row_id)
+        if truth is None:
+            continue
+        out.append({
+            "row_id": rr.row_id, "source": m["source"], "format": m["format"], "content_hash": m["content_hash"],
+            "state": state["state"], "attempts": state.get("attempts", 0), "card": _card_of(store, state),
+            "truth": truth, "shelved": shelved,
+        })
+    return out
+
+
+def _write_text(path: Path, text: str) -> None:
+    _atomic_write(path, text)
+
+
+def cmd_score(ctx: Context) -> int:
+    failed = _preflight_or_report(ctx)
+    if failed is not None:
+        return failed
+    if ctx.args.trial:
+        return _score_trial(ctx)
+    manifest, doc, design = _load_manifest(ctx), _load_prescreen(ctx), pk.load_design(ctx.root)
+    sealed = pk.load_sealed(ctx.root)
+    if manifest is None or doc is None or design is None or sealed is None:
+        _out("score: FAIL needs the manifest, the pre-screen, the frozen design and a sealed key")
+        return ExitCode.FAIL
+    if ctx.args.design_digest != design["digest"]:
+        _out("score: FAIL the design digest given is not the frozen design")
+        return ExitCode.FAIL
+    state_dir = _find_run_folder(ctx, design["digest"])
+    if state_dir is None:
+        _out("score: FAIL needs exactly one run folder for this design")
+        return ExitCode.FAIL
+    rules = design["design"]["rules"]  # thresholds come from the freeze, never from code defaults
+    store = CardStore(ctx.root, ignore_check=ctx.ignore_check, forbidden_roots=ctx.forbidden_roots())
+    pending = sum(1 for r in pf.key_rows(manifest) if doc["rows"].get(r["row_id"], {}).get("pending"))
+    passed = bool(sealed["blind"]["key_check_passed"])
+    seed = manifest["seed"]
+    result = ps.score_rows(_score_input(manifest, doc["rows"], sealed["rows"], state_dir, store), rules, seed=seed,
+                           key_check_passed=passed, pending_private=pending)
+    amended = None
+    if pk.amendments(ctx.root):
+        amended = ps.score_rows(_score_input(manifest, doc["rows"], pk.effective_key(ctx.root, amended=True), state_dir, store),
+                                rules, seed=seed, key_check_passed=passed, pending_private=pending)
+    blind = {"n": len(sealed["blind"]["picked"]), "agree": sealed["blind"]["agree"], "overridden": sealed["blind"]["overridden"]}
+    repeat = pk.read_json(state_dir / "repeat_check.json")
+
+    names = {r["row_id"]: Path(r["path"]).name for r in manifest["rows"]}
+    full = ps.render_full(result, names, amended=amended)
+    summary = ps.render_summary(result, rules=rules, design_digest=design["digest"], key_digest=sealed["digest"], blind=blind,
+                                amended=amended)
+    _write_text(state_dir / "report.md", full)
+    pk.write_json(state_dir / "report.json", {"result": result, "amended_upper_bound": amended, "repeat_check": repeat})
+    sheet = [s for b in result["sources"].values() for s in b["shelved"]["adjudication_sheet"]]
+    keymap = {k: v for b in result["sources"].values() for k, v in b["shelved"]["adjudication_key"].items()}
+    buf = io.StringIO(newline="")
+    writer = csv.writer(buf, lineterminator=chr(10))
+    writer.writerow(["item", "shelf_a", "shelf_b", "joe_choice"])
+    writer.writerows([s["item"], s["shelf_a"], s["shelf_b"], ""] for s in sheet)
+    _write_text(state_dir / "adjudication_sheet.csv", buf.getvalue())
+    pk.write_json(state_dir / "adjudication_key.json", keymap)
+    out_dir = Path(ctx.args.report_dir) if ctx.args.report_dir else ctx.report_dir
+    _write_text(out_dir / "summary.md", summary)
+
+    _out(f"score: sampled={result['sampled']} provisional={'yes' if result['provisional'] else 'no'} "
+         f"key_check={'passed' if passed else 'FAILED'}")
+    for source, block in result["sources"].items():
+        v = block["verdicts"]
+        _out(f"score: {source} " + " ".join(f"{k}={n}" for k, n in v.items() if n))
+        _out(f"score: {source} right_as_shown={ps.fmt(block['right_as_shown'])} name_fields_not_checked={block['name_fields_not_checked']}")
+        d = result["decisions"].get(source)
+        if d:
+            _out(f"score: {source} decision={d['show']} further_draw={'yes' if d['further_draw_allowed'] else 'no'} skim={d['skim']}")
+    return ExitCode.WARN if (result["provisional"] or not passed) else ExitCode.OK
+
+
+def _score_trial(ctx: Context) -> int:
+    trial_root = ctx.root / pk.TRIAL_DIR
+    truth = pk.load_trial_truth(ctx.root)
+    ledger = pk.read_json(trial_root / pk.TRIAL_INPUTS_FILE, {})
+    state_root = trial_root / "state"
+    dirs = sorted(state_root.glob("*")) if state_root.exists() else []
+    if len(dirs) != 1 or not truth:
+        _out("score: FAIL the trial needs one state folder and at least one truth record")
+        return ExitCode.FAIL
+    states = pr.all_states(dirs[0])
+    store = CardStore(trial_root, ignore_check=ctx.ignore_check, forbidden_roots=ctx.forbidden_roots())
+    rows = []
+    for rid, record in sorted(truth.items()):
+        state = states.get(rid, {"state": pr.ST_NOT_ASSESSED, "attempts": 0})
+        rows.append({"row_id": rid, "source": "trial", "format": "", "content_hash": ledger.get(rid, {}).get("content_hash", rid),
+                     "state": state["state"], "attempts": state.get("attempts", 0), "card": _card_of(store, state),
+                     "truth": record, "shelved": False})
+    result = ps.score_rows(rows, None, seed=ctx.args.seed if hasattr(ctx.args, "seed") else DEFAULT_SEED, sources=("trial",))
+    _write_text(trial_root / "trial_report.md", ps.render_full(result, {}, amended=None))
+    block = result["sources"]["trial"]
+    _out(f"score: trial sampled={result['sampled']} " + " ".join(f"{k}={n}" for k, n in block["verdicts"].items() if n))
+    return ExitCode.WARN if result["provisional"] else ExitCode.OK
+
+
 # =========================================================================== entry point
 COMMANDS: dict[str, Callable[[Context], int]] = {
     "preflight": cmd_preflight,
@@ -683,6 +809,7 @@ COMMANDS: dict[str, Callable[[Context], int]] = {
     "trial-truth": cmd_trial_truth,
     "run": cmd_run,
     "repeat-check": cmd_repeat_check,
+    "score": cmd_score,
 }
 
 
@@ -742,6 +869,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--replay", action="store_true", help="rebuild from the stored answers and compare; no model call")
     rep = sub.add_parser("repeat-check", help="ask again, uncached, for 20 key rows and compare with the cards of record")
     rep.add_argument("--design-digest", required=True)
+    score = sub.add_parser("score", help="score the cards against the sealed key and render the reports")
+    score.add_argument("--design-digest", default="", help="the design-freeze digest (not needed with --trial)")
+    score.add_argument("--trial", action="store_true", help="score the trial space (control files with truth)")
+    score.add_argument("--report-dir", help="where the tracked summary is written (default: the tracked report folder)")
     return parser
 
 
