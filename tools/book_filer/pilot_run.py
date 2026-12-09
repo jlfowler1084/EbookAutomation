@@ -22,14 +22,16 @@ import secrets
 import time
 import zipfile
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable
 
 from . import pilot_frame as pf
 from . import pilot_key as pk
-from .card import Card, build_prompt, build_schema, make_card, prompt_digest
+from . import local_model as lm
+from .card import Card, build_schema, make_card, prompt_digest, prompt_for_row
 from .cardstore import CardStore, StoreKey
+from .local_model import request_settings
 from .local_model import (
     STATUS_COMPLETED,
     STATUS_IDENTITY_CHANGED,
@@ -43,8 +45,6 @@ from .taxonomy import Taxonomy
 from .textprobe import Limits, ProbeResult, probe_text
 
 RUN_DIR = "run"
-MAX_TOKENS = 1024
-ATTEMPT_CAP = 3  # per row, across resumes; matches the client's cap
 LOUD_SHARE = 0.95
 LOUD_MIN_ROWS = 20
 REPEAT_ROWS = 20
@@ -149,6 +149,7 @@ def process_rows(
     error_log: Path | None = None,
     probe: Callable[..., ProbeResult] = probe_text,
     hasher: Callable[[Path], str] = sha256_file,
+    early_stop: bool = False,
 ) -> RunReport:
     """Ask for each row once. Raises nothing for a bad row; a build change ends the loop (``stopped``)."""
     report = RunReport()
@@ -158,7 +159,7 @@ def process_rows(
         prior = load_state(state_dir, row.row_id)
         if prior is not None:
             finished = prior["state"] not in _INCOMPLETE  # a source that was missing or changed is checked again
-            exhausted = prior["state"] == ST_NOT_ASSESSED and prior.get("attempts", 0) >= ATTEMPT_CAP
+            exhausted = prior["state"] == ST_NOT_ASSESSED and prior.get("attempts", 0) >= lm.DEFAULT_MAX_ATTEMPTS
             if finished or exhausted:
                 report.counts[prior["state"]] += 1
                 report.skipped_finished += 1
@@ -183,10 +184,7 @@ def process_rows(
             report.counts[state] += 1
             continue  # no readable text: no model call
 
-        if row.mode == "with_name":
-            pair = build_prompt("with_name", result.front_text, taxonomy, file_name=row.path.name)
-        else:
-            pair = build_prompt("text_only", result.front_text, taxonomy)
+        pair = prompt_for_row(row.mode, result.front_text, taxonomy, file_name=row.path.name)
         key = StoreKey(row.content_hash, prompt_digest(pair), pair.mode, pair.version, current)
 
         cached = store.get(key)
@@ -200,7 +198,7 @@ def process_rows(
 
         started = time.monotonic()
         answer = client.complete(
-            pair.system, pair.user, schema, max_tokens=MAX_TOKENS, expected_identity=current, prior_attempts=attempts_before
+            pair.system, pair.user, schema, max_tokens=lm.MAX_TOKENS, expected_identity=current, prior_attempts=attempts_before
         )
         report.asked += 1
         attempts = attempts_before + answer.attempts_used
@@ -211,6 +209,9 @@ def process_rows(
         if answer.status == STATUS_NOT_ASSESSED:
             _write_state(state_dir, row.row_id, state=ST_NOT_ASSESSED, attempts=attempts, reason=answer.reason[:80])
             report.counts[ST_NOT_ASSESSED] += 1
+            if early_stop and invalid_clause(state_dir):
+                report.loud = "invalid_or_unassessed"
+                return report
             continue
 
         after = client.probe_identity()  # the weights must be the same after the answer as before it
@@ -226,23 +227,31 @@ def process_rows(
         _write_state(state_dir, row.row_id, state=state, attempts=attempts, key=store.key_id(key),
                      text_digest=result.text_digest, mode=pair.mode, private=row.private)
         report.counts[state] += 1
+        if early_stop and invalid_clause(state_dir):  # stop as soon as it is clear, from the 20th asked row on
+            report.loud = "invalid_or_unassessed"
+            return report
     return report
 
 
 # =========================================================================== loud failure
+def invalid_clause(state_dir: Path) -> bool:
+    """Nearly every asked row invalid or unassessed, over 20 or more asked rows."""
+    asked = [x for x in all_states(state_dir).values() if x["state"] in (ST_ASSESSED, ST_INVALID, ST_NOT_ASSESSED)]
+    if len(asked) < LOUD_MIN_ROWS:
+        return False
+    return sum(1 for x in asked if x["state"] != ST_ASSESSED) / len(asked) >= LOUD_SHARE
+
+
 def loud_failure(state_dir: Path, store: CardStore, rows: list[RunRow]) -> str | None:
-    """Nearly every asked row invalid or unassessed, or nearly every assessed row on one shelf."""
-    states = all_states(state_dir)
-    asked = [s for s in states.values() if s["state"] in (ST_ASSESSED, ST_INVALID, ST_NOT_ASSESSED)]
-    if len(asked) >= LOUD_MIN_ROWS:
-        bad = sum(1 for s in asked if s["state"] != ST_ASSESSED)
-        if bad / len(asked) >= LOUD_SHARE:
-            return "invalid_or_unassessed"
+    """The reason a run is void, checked when the run ends: the invalid clause (which normally has stopped
+    the run already) or nearly every assessed row on one shelf."""
+    if invalid_clause(state_dir):
+        return "invalid_or_unassessed"
     shelves: list[str] = []
-    for s in states.values():
-        if s["state"] != ST_ASSESSED:
+    for x in all_states(state_dir).values():
+        if x["state"] != ST_ASSESSED:
             continue
-        record = _record_by_id(store, s["key"])
+        record = _record_by_id(store, x["key"])
         shelf = (record or {}).get("card", {}).get("shelf")
         shelves.append(" | ".join(shelf) if shelf else "no fit")
     if len(shelves) >= LOUD_MIN_ROWS:
@@ -260,7 +269,7 @@ def _record_by_id(store: CardStore, key_id: str) -> dict | None:
 # =========================================================================== summary and replay
 def write_summary(state_dir: Path, store: CardStore, *, design_digest: str, ident: Identity, report: RunReport) -> dict:
     states = all_states(state_dir)
-    projection = store.projection()
+    projection = store.projection(ident.fingerprint)  # this build's records only
     (state_dir).mkdir(parents=True, exist_ok=True)
     (state_dir / "projection.jsonl").write_bytes(projection)
     summary = {
@@ -271,6 +280,7 @@ def write_summary(state_dir: Path, store: CardStore, *, design_digest: str, iden
         "projection_digest": hashlib.sha256(projection).hexdigest(),
         "stopped": report.stopped,
         "loud": report.loud,
+        "void": bool(report.loud),  # a void run is never scored and nothing here un-voids it
     }
     pk.write_json(state_dir / "run_summary.json", summary)
     return summary
@@ -301,7 +311,7 @@ def replay(
 
     summary = pk.read_json(state_dir / "run_summary.json", {})
     saved = (state_dir / "projection.jsonl").read_bytes() if (state_dir / "projection.jsonl").exists() else b""
-    comparison = compare_projections(saved, store.projection())
+    comparison = compare_projections(saved, store.projection(summary.get("identity_fingerprint")))
     states = all_states(state_dir)
     by_id = {r.row_id: r for r in rows}
     text_changed: list[str] = []
@@ -379,11 +389,8 @@ def repeat_check(
         result = probe(row.path, limits, error_log=error_log)
         if not result.readable or result.text_digest != states[rid].get("text_digest"):
             return finish(False, "text_changed")
-        if row.mode == "with_name":
-            pair = build_prompt("with_name", result.front_text, taxonomy, file_name=row.path.name)
-        else:
-            pair = build_prompt("text_only", result.front_text, taxonomy)
-        answer = client.complete(pair.system, pair.user, schema, max_tokens=MAX_TOKENS, expected_identity=current)
+        pair = prompt_for_row(row.mode, result.front_text, taxonomy, file_name=row.path.name)
+        answer = client.complete(pair.system, pair.user, schema, max_tokens=lm.MAX_TOKENS, expected_identity=current)
         if answer.status == STATUS_IDENTITY_CHANGED:
             return finish(False, "identity_changed")
         if answer.status not in (STATUS_COMPLETED, STATUS_INVALID):
@@ -448,10 +455,10 @@ def build_canaries(folder: Path, n: int, *, token_fn: Callable[[], str] = lambda
             f"This chapter follows the keeper of the {word.lower()} station through one long winter, "
             "recording the tides, the visitors and the small quarrels of an isolated household."
         )
-        path = folder / f"canary_{i}.epub"
+        path = folder / f"canary_{token}.epub"
         path.write_bytes(_epub_bytes(title, "Ada Quillfeather", token, sentence))
-        out.append({"id": f"K-{i}", "kind": "canary", "path": str(path), "token": token,
-                    "content_hash": sha256_file(path)})
+        out.append({"id": f"K-{token}", "kind": "canary", "path": str(path), "token": token,
+                    "content_hash": sha256_file(path), "private": i > 0})  # the first goes down the cleared path
     return out
 
 
@@ -461,7 +468,60 @@ def control_input(path: Path) -> dict:
 
 
 def trial_rows(inputs: list[dict]) -> list[RunRow]:
-    return [RunRow(i["id"], Path(i["path"]), i["content_hash"], "with_name", False) for i in inputs]
+    return [RunRow(i["id"], Path(i["path"]), i["content_hash"], "with_name", bool(i.get("private"))) for i in inputs]
+
+
+# =========================================================================== trial sets
+TRIAL_SETS = "sets"
+
+
+def trial_config_id(taxonomy: Taxonomy, limits: Limits) -> str:
+    """Names the prompt, limits, request and schema a trial's records were made with."""
+    from .card import GROUNDING_VERSION
+    from .textprobe import READER_VERSION
+
+    payload = {
+        "templates": pk.prompt_template_digests(taxonomy), "limits": asdict(limits), "request": request_settings(),
+        "schema": pk._digest(build_schema(taxonomy)), "reader": READER_VERSION, "grounding": GROUNDING_VERSION,  # noqa: SLF001
+    }
+    return pk._digest(payload)  # noqa: SLF001
+
+
+def trial_set_dir(root: Path, config_id: str, fingerprint: str) -> Path:
+    return root / pk.TRIAL_DIR / TRIAL_SETS / f"{config_id[:12]}-{fingerprint[:12]}"
+
+
+def trial_space(root: Path, taxonomy: Taxonomy, limits: Limits, ident: Identity, *, ignore_check, forbidden_roots) -> tuple[CardStore, Path]:
+    """The card store and state folder for the trial records of this prompt, limits and build. A change to
+    any of them is a different set; the earlier set stays where it is."""
+    config = trial_config_id(taxonomy, limits)
+    folder = trial_set_dir(root, config, ident.fingerprint)
+    pk.write_json(folder / "set.json", {"config_id": config, "fingerprint": ident.fingerprint})
+    return CardStore(folder, ignore_check=ignore_check, forbidden_roots=forbidden_roots), folder / "state"
+
+
+def trial_sets_for(root: Path, taxonomy: Taxonomy, limits: Limits) -> list[Path]:
+    """Existing sets made with the prompt, limits and request as they stand (any build)."""
+    config = trial_config_id(taxonomy, limits)
+    base = root / pk.TRIAL_DIR / TRIAL_SETS
+    return sorted(p for p in base.glob(config[:12] + "-*") if p.is_dir()) if base.exists() else []
+
+
+def opening_canary(root: Path, client, ident: Identity, taxonomy: Taxonomy, limits: Limits, *, token_fn, probe,
+                   ignore_check, forbidden_roots, error_log: Path | None = None) -> dict:
+    """Ask about one fresh canary through the run's own client and request settings, in the trial space.
+    ``ok`` only if it comes back as a valid card whose title survived grounding."""
+    (item,) = build_canaries(root / pk.TRIAL_DIR / "canaries", 1, token_fn=token_fn)
+    store, state_dir = trial_space(root, taxonomy, limits, ident, ignore_check=ignore_check, forbidden_roots=forbidden_roots)
+    row = trial_rows([{**item, "private": False}])
+    report = process_rows(row, store=store, client=client, ident=ident, taxonomy=taxonomy, taxonomy_version=taxonomy.version,
+                          limits=limits, state_dir=state_dir, error_log=error_log, probe=probe)
+    state = all_states(state_dir).get(item["id"], {})
+    record = _record_by_id(store, state["key"]) if state.get("key") else None
+    card = (record or {}).get("card") or {}
+    ok = not report.stopped and state.get("state") == ST_ASSESSED and bool(card.get("valid")) and bool(card.get("title"))
+    return {"ok": ok, "token_in_title": bool(card.get("title")) and item["token"].lower() in card["title"].lower(),
+            "stopped": report.stopped}
 
 
 def pattern_trip_counts(rows: list[dict], limits: Limits, *, error_log: Path | None, probe: Callable[..., ProbeResult] = probe_text) -> dict[str, int]:

@@ -255,14 +255,15 @@ class CardStore:
                 out.append(rec)
         return out
 
-    def projection(self) -> bytes:
+    def projection(self, fingerprint: str | None = None) -> bytes:
         """JSON Lines, UTF-8, LF, fixed key order, sorted by content hash and prompt mode.
 
-        Timings, attempt counts, token counts and session ids are dropped, so two runs that
+        ``fingerprint`` limits it to the records one build made. Timings, attempt counts, token counts and session ids are dropped, so two runs that
         agree on every answer are byte-identical. Sorting is explicit; it never relies on hash
         or directory order.
         """
-        records = sorted(self._records(), key=lambda r: (r["content_hash"], r.get("prompt_mode", ""), r["key"]))
+        pool = [r for r in self._records() if fingerprint is None or r.get("identity_fingerprint") == fingerprint]
+        records = sorted(pool, key=lambda r: (r["content_hash"], r.get("prompt_mode", ""), r["key"]))
         lines = []
         for rec in records:
             projected = {k: v for k, v in rec.items() if k != "volatile"}

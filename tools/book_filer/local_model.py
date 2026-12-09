@@ -38,6 +38,18 @@ from .config import IntakeConfig, validate_loopback_url
 logger = logging.getLogger(__name__)
 
 SEED = 366
+TEMPERATURE = 0
+THINKING = False
+MAX_TOKENS = 1024  # the answer is a small JSON object
+DEFAULT_MAX_ATTEMPTS = 3  # per row, across resumes
+
+
+def request_settings() -> dict:
+    """What every request is sent with. The design freeze records exactly this, so it cannot describe
+    a request the client does not make."""
+    return {"max_tokens": MAX_TOKENS, "temperature": TEMPERATURE, "seed": SEED, "thinking": THINKING,
+            "attempt_cap": DEFAULT_MAX_ATTEMPTS}
+
 REQUIRED_TIER = "flash"
 CONNECT_TIMEOUT_S = 5
 READ_TIMEOUT_S = 100  # below the gateway's own 120 s backend limit
@@ -136,9 +148,9 @@ class LocalModelClient:
         *,
         transport: BaseAdapter | None = None,
         sleep=time.sleep,
-        max_attempts: int = 3,
+        max_attempts: int = DEFAULT_MAX_ATTEMPTS,
         max_503_wait_s: int = 300,
-        seed: int = SEED,
+        seed: int | None = None,
     ) -> None:
         self._config = config
         self._base = _connect_url(validate_loopback_url(config.model_base_url, "model_base_url")).rstrip("/")
@@ -147,7 +159,7 @@ class LocalModelClient:
         self._sleep = sleep
         self._max_attempts = max_attempts
         self._max_503_wait_s = max_503_wait_s
-        self._seed = seed
+        self._seed = SEED if seed is None else seed
 
         session = requests.Session()
         session.trust_env = False  # no proxy, certificate-bundle or credential settings from the process
@@ -219,10 +231,10 @@ class LocalModelClient:
         return {
             "model": self._alias,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "temperature": 0,
+            "temperature": TEMPERATURE,
             "seed": self._seed,
             "max_tokens": max_tokens,
-            "chat_template_kwargs": {"enable_thinking": False},
+            "chat_template_kwargs": {"enable_thinking": THINKING},
             "response_format": {
                 "type": "json_schema",
                 "json_schema": {"name": "intake_card", "strict": True, "schema": schema},

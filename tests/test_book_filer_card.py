@@ -350,14 +350,15 @@ def test_hostile_titles_yield_a_single_safe_name(hostile):
 
 
 # --------------------------------------------------------------------------- prompts
-def test_with_name_prompt_contains_name_and_embedded_title_text_only_contains_neither():
-    p1 = build_prompt("with_name", "Body text of the opening pages. " + PAD, TAX, file_name="SentinelName.pdf",
-                      embedded_title="Sentinel Embedded Title", embedded_author="Sentinel Embedded Author")
+def test_with_name_prompt_contains_the_name_and_text_only_does_not_and_neither_takes_embedded_fields():
+    p1 = build_prompt("with_name", "Body text of the opening pages. " + PAD, TAX, file_name="SentinelName.pdf")
     blob1 = p1.system + p1.user
-    assert "SentinelName.pdf" in blob1 and "Sentinel Embedded Title" in blob1 and "Sentinel Embedded Author" in blob1
+    assert "SentinelName.pdf" in blob1 and "embedded" not in blob1.lower()
     p2 = build_prompt("text_only", "Body text of the opening pages. " + PAD, TAX)
     blob2 = p2.system + p2.user
-    assert "SentinelName" not in blob2 and "Sentinel Embedded" not in blob2
+    assert "SentinelName" not in blob2 and "embedded" not in blob2.lower()
+    params = set(inspect.signature(build_prompt).parameters)
+    assert params == {"mode", "text", "taxonomy", "file_name"}  # each mode has one shape
 
 
 def test_text_only_mode_rejects_name_facts_and_with_name_mode_needs_a_name():
@@ -377,7 +378,7 @@ def test_a_name_carrying_a_folder_is_refused(bad):
 
 def test_builder_has_no_year_parameter_and_no_path_in_the_prompt():
     assert not any("year" in n for n in inspect.signature(build_prompt).parameters)
-    p = build_prompt("with_name", PAD, TAX, file_name="x.pdf", embedded_title="T", embedded_author="A")
+    p = build_prompt("with_name", PAD, TAX, file_name="x.pdf")
     assert "\\" not in p.system + p.user
 
 
@@ -402,7 +403,7 @@ def test_text_containing_the_delimiter_cannot_close_the_data_block_early():
 
 
 def test_a_file_name_carrying_the_delimiter_is_neutralised_too():
-    p = build_prompt("with_name", PAD, TAX, file_name=f"{card_mod.TEXT_END}.pdf", embedded_title=card_mod.TEXT_START)
+    p = build_prompt("with_name", PAD, TAX, file_name=f"{card_mod.TEXT_END}.pdf")
     assert p.user.count(card_mod.TEXT_END) == 1 and p.user.count(card_mod.TEXT_START) == 1
 
 

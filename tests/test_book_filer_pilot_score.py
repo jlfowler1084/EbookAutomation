@@ -208,12 +208,20 @@ def test_a_failed_blind_check_makes_the_decision_inconclusive():
     assert d["show"].startswith("inconclusive")
 
 
-def test_with_a_private_row_pending_the_report_is_provisional_and_withholds_the_non_library_rates():
+def test_with_a_row_unassessed_the_report_is_provisional_and_withholds_the_non_library_rates():
     nl = mk_truth(kind="non_library_document", acceptable_shelves=[], best_shelf="", title="")
-    result = decided(shown_rows(22, 30) + [mk_row(300, truth=nl)], pending_private=1)
+    rows = shown_rows(22, 30) + [mk_row(300, truth=nl), mk_row(301, state="not_assessed", no_card=True)]
+    result = decided(rows)
     block = result["sources"]["review"]
     assert result["provisional"] and result["decisions"]["review"]["show"] == "provisional"
     assert block["nonlibrary_shown_rate"] is None and block["book_or_not"]["non_library_shown_as_library"] is None
+
+
+def test_the_pre_screen_pending_mark_plays_no_part_in_scoring():
+    import inspect
+
+    assert "pending_private" not in inspect.signature(ps.score_rows).parameters
+    assert not decided(shown_rows(22, 30))["provisional"]
 
 
 def test_an_unassessed_row_also_makes_the_report_provisional():

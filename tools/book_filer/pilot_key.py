@@ -37,10 +37,12 @@ from .card import (
     _TITLE_SPLIT_RE,
     _clean_line,
     _compact,
-    build_prompt,
+    build_schema,
+    prompt_for_row,
     prompt_digest,
     shelf_values,
 )
+from .local_model import request_settings
 from .taxonomy import _DEFAULT_TAXONOMY, Taxonomy
 from .textprobe import READER_VERSION, Limits, ProbeResult, probe_text
 
@@ -61,6 +63,7 @@ TRIAL_INPUTS_FILE = "inputs.json"
 READER_LOG = "reader_errors.log"
 PACKETS_MARKER = "packets_run.json"
 PREREG_FILE = "preregistration.md"
+TEMPLATE_NAME = "TEMPLATE"  # the placeholder file name in the with-name template digest
 
 LIBRARY_TRUTH_KINDS = ("book", "paper_or_article", "periodical")
 TRUTH_KINDS = LIBRARY_TRUTH_KINDS + ("non_library_document",)
@@ -163,8 +166,8 @@ def taxonomy_file_digest(path: Path | None = None) -> str:
 
 def prompt_template_digests(taxonomy: Taxonomy) -> dict[str, str]:
     """Digest of each prompt's fixed text (the data blocks are empty). Any wording change changes it."""
-    with_name = build_prompt("with_name", "", taxonomy, file_name="TEMPLATE", embedded_title="TEMPLATE", embedded_author="TEMPLATE")
-    text_only = build_prompt("text_only", "", taxonomy)
+    with_name = prompt_for_row("with_name", "", taxonomy, file_name=TEMPLATE_NAME)
+    text_only = prompt_for_row("text_only", "", taxonomy)
     return {"with_name": prompt_digest(with_name), "text_only": prompt_digest(text_only)}
 
 
@@ -175,6 +178,8 @@ def build_design(manifest: dict, taxonomy: Taxonomy, *, taxonomy_path: Path | No
         "prompt_version": PROMPT_VERSION,
         "prompt_template_digests": prompt_template_digests(taxonomy),
         "limits": asdict(limits),
+        "request": request_settings(),
+        "schema_digest": _digest(build_schema(taxonomy)),
         "reader_version": READER_VERSION,
         "grounding_version": GROUNDING_VERSION,
         "scoring_version": SCORING_VERSION,
@@ -186,6 +191,14 @@ def build_design(manifest: dict, taxonomy: Taxonomy, *, taxonomy_path: Path | No
 
 def design_digest(design: dict) -> str:
     return _digest(design)
+
+
+def design_differences(frozen: dict, manifest: dict, taxonomy: Taxonomy, *, taxonomy_path: Path | None) -> list[str]:
+    """Rebuild the design from the code, the taxonomy file and the manifest as they stand now, with the
+    limits and rules read back from the freeze, and name the parts that differ from the frozen design."""
+    rebuilt = build_design(manifest, taxonomy, taxonomy_path=taxonomy_path, limits=limits_from_design(frozen),
+                           rules=rules_from_design(frozen))
+    return sorted(k for k in set(rebuilt) | set(frozen) if rebuilt.get(k) != frozen.get(k))
 
 
 def limits_from_design(design: dict) -> Limits:

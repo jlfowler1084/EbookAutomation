@@ -858,3 +858,81 @@ def test_the_pre_screen_kind_column_accepts_the_four_truth_kinds_only(world, cap
     victim.update(kind="non_library_document")
     write_sheet(world, rows)
     assert run(world, "prescreen") in (0, 1)
+
+
+# --------------------------------------------------------------------------- the request is part of the design
+def _design(w):
+    return json.loads((w.work / pk.DESIGN_FILE).read_text(encoding="utf-8"))["design"]
+
+
+def test_the_freeze_records_the_request_settings_and_the_schema_digest_from_the_clients_own_definitions(world):
+    from book_filer import local_model as lm
+
+    prepare(world)
+    assert run(world, *freeze_args(world)) == 0
+    d = _design(world)
+    assert d["request"] == lm.request_settings()
+    assert set(d["request"]) == {"max_tokens", "temperature", "seed", "thinking", "attempt_cap"}
+    assert d["request"]["thinking"] is False and d["request"]["temperature"] == 0
+    assert len(d["schema_digest"]) == 64
+
+
+def test_the_digest_changes_when_a_request_setting_or_the_answer_schema_changes(world, monkeypatch):
+    from book_filer import local_model as lm
+
+    prepare(world)
+    assert run(world, *freeze_args(world)) == 0
+    base = design_digest_of(world)
+    for name, value in (("MAX_TOKENS", 2048), ("TEMPERATURE", 0.5), ("SEED", 7), ("DEFAULT_MAX_ATTEMPTS", 5)):
+        with monkeypatch.context() as m:
+            m.setattr(lm, name, value)
+            assert run(world, *freeze_args(world)) == 0
+            assert design_digest_of(world) != base, name
+    with monkeypatch.context() as m:
+        real = pk.build_schema
+        m.setattr(pk, "build_schema", lambda tax: {**real(tax), "title": "changed"})
+        assert run(world, *freeze_args(world)) == 0
+        assert design_digest_of(world) != base
+    assert run(world, *freeze_args(world)) == 0
+    assert design_digest_of(world) == base
+
+
+def test_the_client_sends_from_the_same_definitions_the_freeze_records(monkeypatch):
+    from book_filer import local_model as lm
+    from book_filer.config import IntakeConfig
+
+    cfg = IntakeConfig(model_base_url="http://127.0.0.1:8000/v1", model_alias="sb-chat",
+                       props_url="http://127.0.0.1:8082/props", download_source="x", working_root=Path("w"))
+    monkeypatch.setattr(lm, "TEMPERATURE", 0.25)
+    client = lm.LocalModelClient(cfg)
+    body = client._body("s", "u", {"type": "object"}, lm.MAX_TOKENS)
+    assert body["temperature"] == 0.25 and body["max_tokens"] == lm.MAX_TOKENS and body["seed"] == lm.SEED
+    assert body["chat_template_kwargs"] == {"enable_thinking": lm.THINKING}
+
+
+def test_the_frozen_with_name_template_digest_equals_the_digest_of_the_prompt_the_run_builds(world):
+    from book_filer.card import prompt_digest, prompt_for_row
+
+    prepare(world)
+    assert run(world, *freeze_args(world)) == 0
+    frozen = _design(world)["prompt_template_digests"]
+    assert frozen["with_name"] == prompt_digest(prompt_for_row("with_name", "", _tax(), file_name=pk.TEMPLATE_NAME))
+    assert frozen["text_only"] == prompt_digest(prompt_for_row("text_only", "", _tax()))
+
+
+def test_the_design_can_be_rebuilt_and_a_changed_part_is_named(world, monkeypatch):
+    from book_filer import card as card_mod
+
+    prepare(world)
+    assert run(world, *freeze_args(world)) == 0
+    doc = pk.load_design(world.work)
+    m = manifest(world)
+    assert pk.design_differences(doc["design"], m, _tax(), taxonomy_path=None) == []
+    with monkeypatch.context() as mp:
+        mp.setattr(card_mod, "_SYSTEM_TEMPLATE", card_mod._SYSTEM_TEMPLATE + " changed")
+        assert pk.design_differences(doc["design"], m, _tax(), taxonomy_path=None) == ["prompt_template_digests"]
+    with monkeypatch.context() as mp:
+        mp.setattr(pk, "SCORING_VERSION", "other")
+        assert pk.design_differences(doc["design"], m, _tax(), taxonomy_path=None) == ["scoring_version"]
+    changed = {**m, "rows": m["rows"][:-1]}
+    assert "manifest_digest" in pk.design_differences(doc["design"], changed, _tax(), taxonomy_path=None)

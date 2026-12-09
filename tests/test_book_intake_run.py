@@ -44,7 +44,8 @@ class TextProbe:
         if any(u in name for u in self.unreadable):
             return ProbeResult(status=STATUS_UNREADABLE, category="no_text", reason="x", page_count=5)
         tag = hashlib.sha256(name.encode()).hexdigest()[:8]
-        text = f"Opening page {tag}{self.salt}. The Lighthouse Keeper by Jane Q. Author. " + "The sea was calm that morning. " * 10
+        mark = "CANARYMARK " if name.startswith("canary_") else ""
+        text = f"{mark}Opening page {tag}{self.salt}. The Lighthouse Keeper by Jane Q. Author. " + "The sea was calm that morning. " * 10
         return ProbeResult(status=STATUS_READABLE, page_count=9, pages_read=9, chars_read=len(text), front_text=text,
                            evidence_text=text, text_digest=hashlib.sha256(text.encode()).hexdigest())
 
@@ -52,14 +53,24 @@ class TextProbe:
 class ModelClient(FakeClient):
     """A fake model. ``mode`` controls answers; ``swap_at`` changes the weights during that request."""
 
-    def __init__(self, ident=None, *, mode="ok", swap_at=None, fail_at=None, title="The Lighthouse Keeper") -> None:
+    def __init__(self, ident=None, *, mode="ok", swap_at=None, fail_at=None, title="The Lighthouse Keeper",
+                 canary_mode="ok", canary_title="The Lighthouse Keeper") -> None:
         super().__init__(ident)
         self.mode, self.swap_at, self.fail_at, self.title = mode, swap_at, fail_at, title
+        self.canary_mode, self.canary_title = canary_mode, canary_title
+        self.canary_calls: list[tuple[str, str]] = []  # the opening and trial canaries; ``calls`` counts rows only
         self.calls: list[tuple[str, str]] = []
         self.priors: list[int] = []
         self.max_attempts = 3
 
     def complete(self, system, user, schema, *, max_tokens, expected_identity, prior_attempts=0):
+        if "CANARYMARK" in user:
+            self.canary_calls.append((system, user))
+            if self.canary_mode == "invalid":
+                return ModelAnswer(STATUS_INVALID, text="", reason="empty", attempts_used=1)
+            body = {"kind": "book", "title": self.canary_title, "authors": ["Jane Q. Author"], "year": "", "series": "",
+                    "shelf": SHELVES[0], "suggested_category": "", "quote": ""}
+            return ModelAnswer(STATUS_COMPLETED, text=json.dumps(body), attempts_used=1)
         self.calls.append((system, user))
         self.priors.append(prior_attempts)
         n = len(self.calls)
@@ -140,7 +151,7 @@ def test_trial_takes_canaries_controls_and_cleared_dev_rows_with_no_freeze_or_se
     assert go(world, "trial", "--canaries", "2", "--control", str(control), "--all-dev") == 0
     out = capsys.readouterr().out
     assert "inputs=7" in out and "canaries=2 controls=1 dev=4" in out
-    assert (world.work / pk.TRIAL_DIR / "answers").exists()
+    assert list((world.work / pk.TRIAL_DIR / "sets").glob("*/answers"))
     assert not (world.work / "answers").exists()  # the pilot's card space is untouched
     assert not (world.work / pr.RUN_DIR).exists()
     assert "Control Book" not in out and SENTINEL not in out
@@ -153,7 +164,7 @@ def test_trial_refuses_a_development_row_that_is_not_cleared(world, capsys):
     capsys.readouterr()
     assert go(world, "trial", "--canaries", "0", "--dev-row", dev) == cli.ExitCode.FAIL
     assert "not a cleared development row" in capsys.readouterr().out
-    assert not (world.work / pk.TRIAL_DIR / "answers").exists()
+    assert not (world.work / pk.TRIAL_DIR / "sets").exists()
 
 
 def test_after_a_trial_the_freeze_packets_truth_and_seal_all_still_succeed(world):
@@ -456,3 +467,201 @@ def test_replay_reproduces_the_projection_and_names_what_differs(world, capsys):
     record.write_text(json.dumps(doc), encoding="utf-8")
     assert go(world, *run_args(world, "--replay")) == cli.ExitCode.FAIL
     assert "identical=no" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------- review fixes (units 7-8)
+def tokens():
+    n = {"i": 0}
+
+    def make():
+        n["i"] += 1
+        return f"tok{n['i']:05d}"
+
+    return make
+
+
+def trial_sets(w):
+    base = w.work / pk.TRIAL_DIR / "sets"
+    return sorted(base.glob("*")) if base.exists() else []
+
+
+def test_the_run_refuses_when_the_code_no_longer_matches_the_freeze_and_names_the_part(world, capsys, monkeypatch):
+    from book_filer import card as card_mod
+
+    sealed(world)
+    assert go(world, *run_args(world), client=ModelClient()) == 0
+    capsys.readouterr()
+    with monkeypatch.context() as m:
+        m.setattr(card_mod, "_SYSTEM_TEMPLATE", card_mod._SYSTEM_TEMPLATE + " reworded")
+        for argv in (run_args(world), ("repeat-check", "--design-digest", digest_of(world)), run_args(world, "--replay"),
+                     ("score", "--design-digest", digest_of(world), "--report-dir", str(world.root / "tr"))):
+            client = ModelClient()
+            assert go(world, *argv, client=client) == cli.ExitCode.FAIL, argv
+            out = capsys.readouterr().out
+            assert "prompt_template_digests" in out and "reworded" not in out
+            assert client.calls == [] and client.canary_calls == []
+    with monkeypatch.context() as m:
+        from book_filer import local_model as lm
+
+        m.setattr(lm, "MAX_TOKENS", 4096)
+        assert go(world, *run_args(world), client=ModelClient()) == cli.ExitCode.FAIL
+        assert "request" in capsys.readouterr().out
+    with monkeypatch.context() as m:
+        m.setattr(pk, "SCORING_VERSION", "other")
+        assert go(world, "score", "--design-digest", digest_of(world), "--report-dir", str(world.root / "tr")) == cli.ExitCode.FAIL
+        assert "scoring_version" in capsys.readouterr().out
+    assert go(world, *run_args(world), client=ModelClient()) == 0  # unchanged code: fine
+
+
+def test_a_second_trial_asks_the_model_about_its_new_canaries_and_reports_the_new_tokens(world, capsys):
+    assert go(world, "draw", "--pilot-size", "10", "--dev-size", "3") == 0
+    make = tokens()
+    first, second = ModelClient(), ModelClient()
+    capsys.readouterr()
+    assert go(world, "trial", "--canaries", "2", client=first, token_fn=make) == 0
+    out1 = capsys.readouterr().out
+    assert go(world, "trial", "--canaries", "2", client=second, token_fn=make) == 0
+    out2 = capsys.readouterr().out
+    assert len(first.canary_calls) == 2 and len(second.canary_calls) == 2
+    assert "canary_tokens=tok00001,tok00002" in out1 and "canary_tokens=tok00003,tok00004" in out2
+    assert "canary_token_in_title=0 of 2" in out2 and "asked=2" in out2
+
+
+def test_a_changed_prompt_or_limit_starts_a_fresh_trial_set_and_keeps_the_old_one(world, capsys, monkeypatch):
+    from book_filer import card as card_mod
+
+    assert go(world, "draw", "--pilot-size", "10", "--dev-size", "4") == 0
+    rows = sheet(world)
+    for r in rows:
+        r["decision"] = "cleared"
+    write_sheet(world, rows)
+    assert go(world, "prescreen") == 0
+    one = ModelClient()
+    assert go(world, "trial", "--canaries", "0", "--all-dev", client=one) == 0
+    assert len(one.calls) == 4 and len(trial_sets(world)) == 1
+    again = ModelClient()
+    assert go(world, "trial", "--canaries", "0", "--all-dev", client=again) == 0
+    assert again.calls == [] and len(trial_sets(world)) == 1  # the same prompt, limits and build: the records are reused
+    with monkeypatch.context() as m:
+        m.setattr(card_mod, "_SYSTEM_TEMPLATE", card_mod._SYSTEM_TEMPLATE + " reworded")
+        reworded = ModelClient()
+        assert go(world, "trial", "--canaries", "0", "--all-dev", client=reworded) == 0
+    assert len(reworded.calls) == 4 and len(trial_sets(world)) == 2
+    limited = ModelClient()
+    assert go(world, "trial", "--canaries", "0", "--all-dev", "--limit", "front_pages=3", client=limited) == 0
+    assert len(limited.calls) == 4 and len(trial_sets(world)) == 3
+    assert go(world, "trial", "--canaries", "0", "--limit", "nonsense=1") == cli.ExitCode.FAIL
+
+
+def test_trial_writes_a_packet_for_the_first_canary_only_and_asks_the_others_as_private_rows(world):
+    assert go(world, "draw", "--pilot-size", "10", "--dev-size", "3") == 0
+    make = tokens()
+    assert go(world, "trial", "--canaries", "3", client=ModelClient(), token_fn=make) == 0
+    packets = sorted((world.work / pk.TRIAL_DIR / "packets").glob("*.txt"))
+    assert len(packets) == 1 and packets[0].name == "K-tok00001.txt"
+    text = packets[0].read_text(encoding="utf-8")
+    assert text.startswith("=== EB-366 ANSWER-KEY PACKET (K-tok00001)") and "BEGIN DATA" in text
+    (sdir,) = trial_sets(world)
+    flags = {}
+    for path in (sdir / "answers").glob("*/*.json"):
+        rec = json.loads(path.read_text(encoding="utf-8"))
+        flags[rec["private"]] = flags.get(rec["private"], 0) + 1
+    assert flags == {False: 1, True: 2}
+
+
+def test_the_run_opens_with_a_canary_and_does_not_ask_in_a_replay(world, capsys):
+    sealed(world)
+    capsys.readouterr()
+    good = ModelClient()
+    assert go(world, *run_args(world), client=good, token_fn=tokens()) == 0
+    out = capsys.readouterr().out
+    assert len(good.canary_calls) == 1 and "opening canary: ok" in out and "token_in_title=no" in out
+    assert trial_sets(world) and len(good.calls) == len(states(world))
+    replay = ModelClient()
+    assert go(world, *run_args(world, "--replay"), client=replay) == 0
+    assert replay.canary_calls == [] and replay.calls == []
+
+
+@pytest.mark.parametrize("kwargs", [{"canary_mode": "invalid"}, {"canary_title": "Unrelated Zebra Anthology"}])
+def test_a_failed_opening_canary_stops_the_run_before_any_row(tmp_path, capsys, kwargs):
+    w = make_world(tmp_path)
+    populate_review(w, pdf_named=10, pdf_opaque=6, epub_named=2)
+    sealed(w)
+    capsys.readouterr()
+    client = ModelClient(**kwargs)
+    assert go(w, *run_args(w), client=client) == cli.ExitCode.FAIL
+    assert "opening canary" in capsys.readouterr().out
+    assert client.calls == [] and not (w.work / "answers").exists() and not run_dirs(w)
+
+
+def test_every_answer_invalid_stops_the_run_at_the_20th_asked_row_and_voids_it(world, capsys):
+    sealed(world)
+    capsys.readouterr()
+    client = ModelClient(mode="invalid")
+    assert go(world, *run_args(world), client=client) == cli.ExitCode.FAIL
+    assert len(client.calls) == 20 and len(states(world)) == 20  # later rows have no state
+    (folder,) = run_dirs(world)
+    summary = json.loads((folder / "run_summary.json").read_text(encoding="utf-8"))
+    assert summary["void"] is True and summary["loud"] == "invalid_or_unassessed"
+    assert go(world, "score", "--design-digest", digest_of(world), "--report-dir", str(world.root / "tr")) == cli.ExitCode.FAIL
+    assert "void" in capsys.readouterr().out
+    again = ModelClient()
+    assert go(world, *run_args(world), client=again) == cli.ExitCode.FAIL  # no command un-voids it
+    assert again.calls == []
+
+
+def test_identical_shelves_void_the_run_when_it_ends(world, capsys):
+    sealed(world)
+    assert go(world, *run_args(world), client=ModelClient(mode="same_shelf")) == cli.ExitCode.FAIL
+    (folder,) = run_dirs(world)
+    summary = json.loads((folder / "run_summary.json").read_text(encoding="utf-8"))
+    assert summary["void"] is True and summary["loud"] == "identical_shelves" and len(states(world)) > 20
+    assert go(world, "score", "--design-digest", digest_of(world), "--report-dir", str(world.root / "tr")) == cli.ExitCode.FAIL
+
+
+def test_with_two_builds_score_and_replay_name_the_build_and_the_refusal_lists_the_fingerprints(world, capsys):
+    digest = sealed(world)
+    assert go(world, *run_args(world), client=ModelClient()) == 0
+    assert go(world, *run_args(world), client=ModelClient(identity("Weights-B.gguf"))) == 0
+    fa, fb = identity().fingerprint[:12], identity("Weights-B.gguf").fingerprint[:12]
+    capsys.readouterr()
+    tr = str(world.root / "tr")
+    assert go(world, "score", "--design-digest", digest, "--report-dir", tr) == cli.ExitCode.FAIL
+    out = capsys.readouterr().out
+    assert fa in out and fb in out
+    assert go(world, "score", "--design-digest", digest, "--report-dir", tr, "--fingerprint", fb) == 0
+    assert go(world, *run_args(world, "--replay")) == cli.ExitCode.FAIL
+    assert fa in capsys.readouterr().out
+    assert go(world, *run_args(world, "--replay", "--fingerprint", fa)) == 0
+    assert go(world, "score", "--design-digest", digest, "--report-dir", tr, "--fingerprint", "ffffffffffff") == cli.ExitCode.FAIL
+
+
+def test_a_row_left_blank_at_the_pre_screen_and_labelled_through_the_key_tool_does_not_make_the_report_provisional(world, capsys):
+    from test_book_filer_pilot_key import freeze_args, label_blind
+
+    assert go(world, "draw", "--pilot-size", "20", "--dev-size", "3") == 0
+    key = {r["row_id"] for r in pf.key_rows(manifest(world))}
+    victim = sorted(key)[0]
+    rows = sheet(world)
+    for r in rows:
+        r["decision"] = "" if r["row_id"] == victim else ("cleared" if r["row_id"] in key else r["decision"])
+    write_sheet(world, rows)
+    assert go(world, "prescreen") == cli.ExitCode.WARN  # the blank row is private and pending
+    assert go(world, *freeze_args(world)) == 0
+    assert go(world, "key", "packets") in (0, 1)
+    fill_all_truth(world)  # Joe labels the blank row through the key tool
+    label_blind(world)
+    assert go(world, "key", "seal", "--report-dir", str(report_dir(world))) == 0
+    assert go(world, *run_args(world), client=ModelClient()) == 0
+    capsys.readouterr()
+    assert go(world, "score", "--design-digest", digest_of(world), "--report-dir", str(world.root / "tr")) == 0
+    out = capsys.readouterr().out
+    assert "provisional=no" in out and "decision=provisional" not in out
+
+
+def test_the_real_reader_reads_a_canary_the_trial_built_and_its_text_carries_the_token(tmp_path):
+    from book_filer.textprobe import probe_text
+
+    (item,) = pr.build_canaries(tmp_path / "c", 1, token_fn=lambda: "abcd1234")
+    result = probe_text(Path(item["path"]))
+    assert result.readable and "abcd1234" in result.front_text

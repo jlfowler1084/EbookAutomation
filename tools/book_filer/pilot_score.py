@@ -372,13 +372,12 @@ def score_rows(
     *,
     seed: int,
     key_check_passed: bool = True,
-    pending_private: int = 0,
     sources: tuple[str, ...] = SOURCES,
 ) -> dict:
     """Score every source. ``rules`` is None for a trial (no decisions)."""
     rows = dedup(rows)
     unassessed = sum(1 for r in rows if not r["dup"] and r["state"] in _UNASSESSED)
-    provisional = bool(pending_private or unassessed)
+    provisional = bool(unassessed)
     by_source = {s: [r for r in rows if r["source"] == s] for s in sources}
     blocks = {s: score_source(s, by_source[s], rules, seed=seed, withhold_nonlibrary=provisional) for s in sources if by_source[s]}
     shelved_rows = [r for r in rows if r.get("shelved")]
@@ -388,7 +387,7 @@ def score_rows(
         decisions = {s: decide(b, rules, shelved_all, provisional=provisional, key_check_passed=key_check_passed)
                      for s, b in blocks.items() if s != "shelf"}
     return {
-        "provisional": provisional, "pending_private": pending_private, "unassessed": unassessed,
+        "provisional": provisional, "unassessed": unassessed,
         "key_check_passed": key_check_passed, "sampled": len(rows), "sources": blocks, "decisions": decisions,
         "shelved_miss_rate": shelved_all,
     }
@@ -408,7 +407,7 @@ def render_summary(result: dict, *, rules: dict, design_digest: str, key_digest:
         "",
     ]
     if result["provisional"]:
-        lines += [f"**PROVISIONAL.** {result['pending_private']} private rows pending, {result['unassessed']} rows unassessed. "
+        lines += [f"**PROVISIONAL.** {result['unassessed']} rows unassessed. "
                   "Non-library error rates are withheld.", ""]
     lines += [f"Blind labels: {blind['agree']} of {blind['n']} agree; overridden {blind['overridden']}; "
               f"key check {'passed' if result['key_check_passed'] else 'FAILED'}.", ""]

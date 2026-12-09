@@ -486,11 +486,25 @@ def _stop_message(prefix: str, report: pr.RunReport) -> None:
     _out(f"{prefix}: STOPPED the served build changed ({report.stopped}) on row {report.stop_row}; that answer was not stored")
 
 
+def _trial_limits(ctx: Context, design: dict | None) -> Limits | None:
+    if ctx.args.limit:
+        try:
+            return _limits_from_args(ctx.args.limit)
+        except ValueError:
+            return None
+    return _limits_for(ctx, design)
+
+
 def cmd_trial(ctx: Context) -> int:
     failed = _preflight_or_report(ctx, need_identity=True)
     if failed is not None:
         return failed
     a = ctx.args
+    design = pk.load_design(ctx.root)
+    limits = _trial_limits(ctx, design)
+    if limits is None:
+        _out("trial: FAIL a limit is invalid")
+        return ExitCode.FAIL
     dev_rows: list[dict] = []
     if a.dev_row or a.all_dev:
         manifest, doc = _load_manifest(ctx), _load_prescreen(ctx)
@@ -516,31 +530,36 @@ def cmd_trial(ctx: Context) -> int:
         controls.append(pr.control_input(path))
 
     trial_root = ctx.root / pk.TRIAL_DIR
-    inputs = pr.build_canaries(trial_root / "canaries", a.canaries, token_fn=ctx.token_fn) if a.canaries else []
-    inputs += controls
+    error_log = ctx.root / pk.READER_LOG
+    # canaries are rebuilt with new tokens on every trial, so they are always asked afresh
+    canaries = pr.build_canaries(trial_root / "canaries", a.canaries, token_fn=ctx.token_fn) if a.canaries else []
+    if canaries:  # the first canary goes down the cleared path: it gets a packet for the second reader
+        first = ctx.probe(Path(canaries[0]["path"]), limits, error_log=error_log)
+        packet = trial_root / "packets" / f"{canaries[0]['id']}.txt"
+        packet.parent.mkdir(parents=True, exist_ok=True)
+        packet.write_text(pk.make_packet({"row_id": canaries[0]["id"], "format": "epub"}, first), encoding="utf-8", newline="\n")
+    inputs = canaries + controls
     inputs += [{"id": r["row_id"], "kind": "dev", "path": r["path"], "content_hash": r["content_hash"]} for r in dev_rows]
     ledger = pk.read_json(trial_root / pk.TRIAL_INPUTS_FILE, {})
     ledger.update({i["id"]: {"kind": i["kind"], "content_hash": i["content_hash"]} for i in inputs})
     pk.write_json(trial_root / pk.TRIAL_INPUTS_FILE, ledger)
 
-    design = pk.load_design(ctx.root)
-    limits = _limits_for(ctx, design)
-    store = CardStore(trial_root, ignore_check=ctx.ignore_check, forbidden_roots=ctx.forbidden_roots())
-    state_dir = trial_root / "state" / ctx.identity.fingerprint[:12]
+    store, state_dir = pr.trial_space(ctx.root, ctx.taxonomy, limits, ctx.identity, ignore_check=ctx.ignore_check,
+                                      forbidden_roots=ctx.forbidden_roots())
     report = pr.process_rows(
         pr.trial_rows(inputs), store=store, client=_make_client(ctx), ident=ctx.identity, taxonomy=ctx.taxonomy,
-        taxonomy_version=ctx.taxonomy.version, limits=limits, state_dir=state_dir,
-        error_log=ctx.root / pk.READER_LOG, probe=ctx.probe,
+        taxonomy_version=ctx.taxonomy.version, limits=limits, state_dir=state_dir, error_log=error_log, probe=ctx.probe,
     )
-    _out(f"trial: inputs={len(inputs)} canaries={sum(1 for i in inputs if i['kind'] == 'canary')} "
-         f"controls={len(controls)} dev={len(dev_rows)}")
+    _out(f"trial: inputs={len(inputs)} canaries={len(canaries)} controls={len(controls)} dev={len(dev_rows)}")
+    if canaries:
+        _out("trial: canary_tokens=" + ",".join(c["token"] for c in canaries))
     _print_counts("trial", report.counts)
     _out(f"trial: asked={report.asked} cached={report.cached} finished_before={report.skipped_finished}")
     echoed, assessed = pr.canary_echo(store, state_dir, inputs)
     if assessed:
         _out(f"trial: canary_token_in_title={echoed} of {assessed}")
     if dev_rows:
-        counts = pr.pattern_trip_counts(dev_rows, limits, error_log=ctx.root / pk.READER_LOG, probe=ctx.probe)
+        counts = pr.pattern_trip_counts(dev_rows, limits, error_log=error_log, probe=ctx.probe)
         _out(f"trial: pattern_trips over {len(dev_rows)} cleared development rows " + " ".join(f"{k}={v}" for k, v in counts.items()))
     if report.stopped:
         _stop_message("trial", report)
@@ -573,6 +592,16 @@ def cmd_trial_truth(ctx: Context) -> int:
     return ExitCode.OK
 
 
+def _design_gate(ctx: Context, manifest: dict, design: dict, prefix: str) -> int | None:
+    """The design rebuilt from the code, the taxonomy file and the manifest as they stand must be the
+    frozen design. Only the names of the parts that differ are printed."""
+    parts = pk.design_differences(design["design"], manifest, ctx.taxonomy, taxonomy_path=_taxonomy_path(ctx))
+    if parts:
+        _out(f"{prefix}: FAIL the code or inputs no longer match the freeze; differing parts: {','.join(parts)}")
+        return ExitCode.FAIL
+    return None
+
+
 def _run_context(ctx: Context, *, need_model: bool):
     """(manifest, prescreen doc, design doc, sealed key) after both digests check out, or an exit code."""
     failed = _preflight_or_report(ctx, need_identity=need_model)
@@ -592,13 +621,27 @@ def _run_context(ctx: Context, *, need_model: bool):
     if sealed["design_digest"] != design["digest"] or design["design"]["manifest_digest"] != pf.manifest_digest(manifest):
         _out("run: FAIL the sealed key, the design and the manifest do not match")
         return ExitCode.FAIL
+    gate = _design_gate(ctx, manifest, design, "run")
+    if gate is not None:
+        return gate
     return manifest, doc, design, sealed
 
 
-def _find_run_folder(ctx: Context, design_digest: str) -> Path | None:
+def _find_run_folder(ctx: Context, design_digest: str, prefix: str, fingerprint: str = "") -> Path | None:
+    """The run folder of one build. With several, the build is named by its fingerprint and the refusal
+    lists the fingerprints on hand."""
     base = ctx.root / pr.RUN_DIR
     found = sorted(base.glob(f"{design_digest[:12]}-*")) if base.exists() else []
-    return found[0] if len(found) == 1 else None
+    if fingerprint:
+        found = [f for f in found if f.name.split("-", 1)[1].startswith(fingerprint[:12])]
+    if len(found) == 1:
+        return found[0]
+    on_hand = ",".join(f.name.split("-", 1)[1] for f in sorted(base.glob(f"{design_digest[:12]}-*"))) if base.exists() else ""
+    if not found:
+        _out(f"{prefix}: FAIL no run folder for this design" + (f" and that fingerprint; fingerprints on hand: {on_hand}" if fingerprint else ""))
+    else:
+        _out(f"{prefix}: FAIL several builds have run folders for this design; name one with --fingerprint; on hand: {on_hand}")
+    return None
 
 
 def cmd_run(ctx: Context) -> int:
@@ -612,9 +655,8 @@ def cmd_run(ctx: Context) -> int:
     store = CardStore(ctx.root, ignore_check=ctx.ignore_check, forbidden_roots=ctx.forbidden_roots())
 
     if replay_only:
-        state_dir = _find_run_folder(ctx, design["digest"])
+        state_dir = _find_run_folder(ctx, design["digest"], "replay", ctx.args.fingerprint)
         if state_dir is None:
-            _out("run: FAIL replay needs exactly one finished run folder for this design")
             return ExitCode.FAIL
         result = pr.replay(state_dir, store, rows, taxonomy=ctx.taxonomy, limits=limits,
                            error_log=ctx.root / pk.READER_LOG, probe=ctx.probe)
@@ -627,12 +669,24 @@ def cmd_run(ctx: Context) -> int:
         return ExitCode.OK if result.identical else ExitCode.FAIL
 
     state_dir = pr.run_folder(ctx.root, design["digest"], ctx.identity)
+    summary_path = state_dir / "run_summary.json"
+    if summary_path.exists() and pk.read_json(summary_path, {}).get("void"):
+        _out("run: FAIL this run is void; its records are kept and nothing here sets them aside")
+        return ExitCode.FAIL
+    client = _make_client(ctx)
+    opening = pr.opening_canary(ctx.root, client, ctx.identity, ctx.taxonomy, limits, token_fn=ctx.token_fn, probe=ctx.probe,
+                                ignore_check=ctx.ignore_check, forbidden_roots=ctx.forbidden_roots(),
+                                error_log=ctx.root / pk.READER_LOG)
+    if not opening["ok"]:
+        _out("run: FAIL the opening canary did not come back as a valid card with a grounded title; no row was asked")
+        return ExitCode.FAIL
+    _out(f"run: opening canary: ok token_in_title={'yes' if opening['token_in_title'] else 'no'}")
     report = pr.process_rows(
-        rows, store=store, client=_make_client(ctx), ident=ctx.identity, taxonomy=ctx.taxonomy,
+        rows, store=store, client=client, ident=ctx.identity, taxonomy=ctx.taxonomy,
         taxonomy_version=ctx.taxonomy.version, limits=limits, state_dir=state_dir,
-        error_log=ctx.root / pk.READER_LOG, probe=ctx.probe,
+        error_log=ctx.root / pk.READER_LOG, probe=ctx.probe, early_stop=True,
     )
-    if not report.stopped:
+    if not report.stopped and not report.loud:
         report.loud = pr.loud_failure(state_dir, store, rows)
     pr.write_summary(state_dir, store, design_digest=design["digest"], ident=ctx.identity, report=report)
     states = pr.all_states(state_dir)
@@ -643,7 +697,7 @@ def cmd_run(ctx: Context) -> int:
         _stop_message("run", report)
         return ExitCode.FAIL
     if report.loud:
-        _out(f"run: FAIL {report.loud}")
+        _out(f"run: FAIL {report.loud}; the run is void")
         return ExitCode.FAIL
     return ExitCode.WARN if report.incomplete else ExitCode.OK
 
@@ -726,21 +780,25 @@ def cmd_score(ctx: Context) -> int:
     if ctx.args.design_digest != design["digest"]:
         _out("score: FAIL the design digest given is not the frozen design")
         return ExitCode.FAIL
-    state_dir = _find_run_folder(ctx, design["digest"])
+    gate = _design_gate(ctx, manifest, design, "score")
+    if gate is not None:
+        return gate
+    state_dir = _find_run_folder(ctx, design["digest"], "score", ctx.args.fingerprint)
     if state_dir is None:
-        _out("score: FAIL needs exactly one run folder for this design")
+        return ExitCode.FAIL
+    if pk.read_json(state_dir / "run_summary.json", {}).get("void"):
+        _out("score: FAIL this run is void and is never scored")
         return ExitCode.FAIL
     rules = design["design"]["rules"]  # thresholds come from the freeze, never from code defaults
     store = CardStore(ctx.root, ignore_check=ctx.ignore_check, forbidden_roots=ctx.forbidden_roots())
-    pending = sum(1 for r in pf.key_rows(manifest) if doc["rows"].get(r["row_id"], {}).get("pending"))
     passed = bool(sealed["blind"]["key_check_passed"])
     seed = manifest["seed"]
     result = ps.score_rows(_score_input(manifest, doc["rows"], sealed["rows"], state_dir, store), rules, seed=seed,
-                           key_check_passed=passed, pending_private=pending)
+                           key_check_passed=passed)
     amended = None
     if pk.amendments(ctx.root):
         amended = ps.score_rows(_score_input(manifest, doc["rows"], pk.effective_key(ctx.root, amended=True), state_dir, store),
-                                rules, seed=seed, key_check_passed=passed, pending_private=pending)
+                                rules, seed=seed, key_check_passed=passed)
     blind = {"n": len(sealed["blind"]["picked"]), "agree": sealed["blind"]["agree"], "overridden": sealed["blind"]["overridden"]}
     repeat = pk.read_json(state_dir / "repeat_check.json")
 
@@ -777,20 +835,28 @@ def _score_trial(ctx: Context) -> int:
     trial_root = ctx.root / pk.TRIAL_DIR
     truth = pk.load_trial_truth(ctx.root)
     ledger = pk.read_json(trial_root / pk.TRIAL_INPUTS_FILE, {})
-    state_root = trial_root / "state"
-    dirs = sorted(state_root.glob("*")) if state_root.exists() else []
-    if len(dirs) != 1 or not truth:
-        _out("score: FAIL the trial needs one state folder and at least one truth record")
+    design = pk.load_design(ctx.root)
+    limits = _trial_limits(ctx, design)
+    if limits is None:
+        _out("score: FAIL a limit is invalid")
         return ExitCode.FAIL
-    states = pr.all_states(dirs[0])
-    store = CardStore(trial_root, ignore_check=ctx.ignore_check, forbidden_roots=ctx.forbidden_roots())
+    sets = pr.trial_sets_for(ctx.root, ctx.taxonomy, limits)  # the sets for the prompt and limits as they stand
+    if ctx.args.fingerprint:
+        sets = [d for d in sets if d.name.split("-", 1)[1].startswith(ctx.args.fingerprint[:12])]
+    if len(sets) != 1 or not truth:
+        on_hand = ",".join(d.name.split("-", 1)[1] for d in pr.trial_sets_for(ctx.root, ctx.taxonomy, limits))
+        _out("score: FAIL the trial needs one set for the current prompt and limits, and at least one truth record; "
+             f"fingerprints on hand: {on_hand or 'none'}")
+        return ExitCode.FAIL
+    states = pr.all_states(sets[0] / "state")
+    store = CardStore(sets[0], ignore_check=ctx.ignore_check, forbidden_roots=ctx.forbidden_roots())
     rows = []
     for rid, record in sorted(truth.items()):
         state = states.get(rid, {"state": pr.ST_NOT_ASSESSED, "attempts": 0})
         rows.append({"row_id": rid, "source": "trial", "format": "", "content_hash": ledger.get(rid, {}).get("content_hash", rid),
                      "state": state["state"], "attempts": state.get("attempts", 0), "card": _card_of(store, state),
                      "truth": record, "shelved": False})
-    result = ps.score_rows(rows, None, seed=ctx.args.seed if hasattr(ctx.args, "seed") else DEFAULT_SEED, sources=("trial",))
+    result = ps.score_rows(rows, None, seed=DEFAULT_SEED, sources=("trial",))
     _write_text(trial_root / "trial_report.md", ps.render_full(result, {}, amended=None))
     block = result["sources"]["trial"]
     _out(f"score: trial sampled={result['sampled']} " + " ".join(f"{k}={n}" for k, n in block["verdicts"].items() if n))
@@ -860,6 +926,7 @@ def build_parser() -> argparse.ArgumentParser:
     trial.add_argument("--control", action="append", default=[], metavar="PATH", help="a control file (pdf or epub), by path")
     trial.add_argument("--dev-row", action="append", default=[], metavar="ROW_ID", help="a cleared development row")
     trial.add_argument("--all-dev", action="store_true", help="every cleared development row")
+    trial.add_argument("--limit", action="append", default=[], metavar="NAME=INT", help="override a reader limit, as freeze does")
     tt = sub.add_parser("trial-truth", help="enter the truth for a trial input (a control file) into the trial space")
     tt.add_argument("--row", required=True)
     tt.add_argument("--by", choices=pk.WRITERS, required=True)
@@ -867,11 +934,14 @@ def build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="ask for the card of every sampled row (needs the frozen design and a sealed key)")
     run.add_argument("--design-digest", required=True, help="the design-freeze digest this run is bound to")
     run.add_argument("--replay", action="store_true", help="rebuild from the stored answers and compare; no model call")
+    run.add_argument("--fingerprint", default="", help="with --replay: the build whose run folder to replay")
     rep = sub.add_parser("repeat-check", help="ask again, uncached, for 20 key rows and compare with the cards of record")
     rep.add_argument("--design-digest", required=True)
     score = sub.add_parser("score", help="score the cards against the sealed key and render the reports")
     score.add_argument("--design-digest", default="", help="the design-freeze digest (not needed with --trial)")
     score.add_argument("--trial", action="store_true", help="score the trial space (control files with truth)")
+    score.add_argument("--fingerprint", default="", help="the build to score when more than one has run folders")
+    score.add_argument("--limit", action="append", default=[], metavar="NAME=INT", help="with --trial: the limit overrides used")
     score.add_argument("--report-dir", help="where the tracked summary is written (default: the tracked report folder)")
     return parser
 

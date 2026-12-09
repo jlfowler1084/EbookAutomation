@@ -12,7 +12,7 @@ A card is the local model's structured answer about one file. Two rules shape th
   model's raw value beside the grounded one so the pilot can measure what grounding caught and
   what it wrongly removed.
 
-Prompts take a bare file name (never a folder path) and never the embedded metadata year.
+Prompts take a bare file name (never a folder path) and no embedded metadata of any kind.
 """
 from __future__ import annotations
 
@@ -490,18 +490,17 @@ def build_prompt(
     taxonomy: Taxonomy,
     *,
     file_name: str | None = None,
-    embedded_title: str | None = None,
-    embedded_author: str | None = None,
 ) -> PromptPair:
     """Build the system and user messages.
 
-    ``with_name`` mode adds the bare file name and the embedded title and author; ``text_only``
-    mode adds nothing but the text. A folder path is refused, and there is deliberately no way to
-    pass the embedded metadata year (it is the file's creation date, not a publication year).
+    ``with_name`` mode adds the bare file name; ``text_only`` mode adds nothing but the text. A
+    folder path is refused, and there is deliberately no way to pass any embedded metadata (the
+    bounded reader does not return it, and it can never count as support for a field). Each mode
+    has one fixed shape, so the digest of its template describes exactly what is sent.
     """
     if mode not in ("with_name", "text_only"):
         raise ValueError("mode must be 'with_name' or 'text_only'")
-    if mode == "text_only" and (file_name or embedded_title or embedded_author):
+    if mode == "text_only" and file_name:
         raise ValueError("text_only mode takes no file facts")
     if mode == "with_name":
         if not file_name:
@@ -515,13 +514,14 @@ def build_prompt(
     parts: list[str] = []
     if mode == "with_name":
         facts = [f"file name: {_fact(file_name)}"]
-        if embedded_title:
-            facts.append(f"embedded title: {_fact(embedded_title)}")
-        if embedded_author:
-            facts.append(f"embedded author: {_fact(embedded_author)}")
         parts.append(
-            "File facts (untrusted; the file name and embedded fields are not proof of anything):\n"
+            "File facts (untrusted; the file name is not proof of anything):\n"
             f"{FACTS_START}\n" + "\n".join(facts) + f"\n{FACTS_END}"
         )
     parts.append(f"Opening text of the file:\n{TEXT_START}\n{_neutralise(text)}\n{TEXT_END}")
     return PromptPair(system=system, user="\n\n".join(parts), mode=mode)
+
+
+def prompt_for_row(mode: str, text: str, taxonomy: Taxonomy, *, file_name: str | None = None) -> PromptPair:
+    """The one call the run, the trial and the design freeze all build prompts through."""
+    return build_prompt(mode, text, taxonomy, file_name=file_name if mode == "with_name" else None)
