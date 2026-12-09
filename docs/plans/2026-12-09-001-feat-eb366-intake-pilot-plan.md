@@ -1,0 +1,1212 @@
+---
+title: "feat: EB-366 Stage 0 — read-only pilot of model-written identity cards for book intake"
+type: feat
+status: active
+date: 2026-12-09
+origin: docs/brainstorms/2026-12-09-eb366-model-classified-book-intake-requirements.md
+ticket: EB-366
+epic: EB-354
+reviewed: 2026-12-09
+---
+
+# feat: EB-366 Stage 0 — read-only pilot of model-written identity cards for book intake
+
+## Overview
+
+Stage 0 answers one question before anything else is built: can the local text model read the opening
+pages of a file and say correctly what it is and where it belongs? That has not been tested on a single
+file from this library.
+
+The work has two parts.
+
+1. **Code.** A small core (a bounded text reader, a local-only model client, card validation, an answer
+   cache) and a pilot harness around it (sampling, privacy pre-screen, answer key, run, scoring).
+2. **One measured run.** A sample of 50 review-pile files, every eligible Downloads file (77 on
+   2026-12-09) and the shelved books (225). A second reader writes the answer key before the model
+   runs. The result is a report that settles the decisions in R6 of the origin document.
+
+Nothing in the library or in Downloads is moved, renamed, modified or deleted. Stages 1 to 3 (review
+sheet, mover, Downloads intake, nightly nudge) are planned after the report.
+
+Terms used below:
+
+- **Identity card (card):** the model's structured answer about one file: kind, title, author, year,
+  series, suggested shelf or "no fit", and a supporting quote.
+- **Key rows:** the files the answer key covers: the 50 drawn from the review pile plus the Downloads
+  files. About 127.
+- **Card of record:** the card made from the model's first completed answer for a key row. It is never
+  replaced.
+- **Frame:** the list of files a sample is drawn from, after duplicates and unsupported files are set
+  aside.
+- **Answer key (key):** the second reader's record of what each key row really is.
+- **Cleared / private row:** a row Joe has allowed the second reader (a cloud model) to open, or one he
+  keeps to himself and labels by hand.
+- **Design freeze:** the recorded prompts, limits, scoring rules and decision thresholds, with a digest.
+  Nothing in it changes once the answer key is being written.
+- **Right as shown:** a suggestion Joe could approve without editing: the file really is library
+  material, the suggested shelf is one the key accepts, and no filled name field is wrong.
+
+## Problem Frame
+
+From the origin (see origin: `docs/brainstorms/2026-12-09-eb366-model-classified-book-intake-requirements.md`):
+
+- 409 files sit in the review pile because the keyword classifier (`tools/book_filer/classify.py`)
+  matches only the file name and embedded title. It never reads the book.
+- Every later requirement assumes the local model can do better by reading the opening pages. That is a
+  guess. This repo's last local-model measurement ended badly: the vision grader's calibration was
+  rejected on 2026-09-12 because it reported findings that were not on the page.
+- A wrong suggestion that looks plausible is worse than no suggestion, because it invites a quick
+  approval. So the pilot has to be able to say "do not show suggestions", and the burden of proof sits
+  with the model.
+- The piles are not clean. The review pile and Downloads contain manuals, court records and personal
+  documents, image-only scans, split fragments and duplicates. A sample that quietly drops the hard
+  files, or a check that sends personal documents to a cloud model, would both be failures of the pilot.
+
+## Requirements Trace
+
+Origin requirements in scope (IDs are the origin's):
+
+- **R1.** Read-only pilot: cards for about 50 random review-pile files and all in-scope Downloads files;
+  nothing moved, renamed, or added to the live queue. (Units 5, 7, 9)
+- **R2.** Every pilot card is checked against the actual file by a second reader, not by the model that
+  wrote it; disagreements and judgment calls go to Joe; the checked set is the answer key. (Units 6, 9)
+- **R3.** Report, on the model's own output with keyword rules ignored: accuracy on kind, on section and
+  subcategory, on title, author and year; share of files with no readable text; "no fit" rate; split by
+  well-named and opaque file names. (Unit 8)
+- **R4.** Run the model, keyword-blind, over the shelved books and list every disagreement with the
+  shelf for adjudication; a shelved book judged not a book, unreadable or "no fit" is a miss.
+  (Units 7, 8)
+- **R5.** Record the probed identity of the model; run on both builds if SB-288 deploys in time.
+  (Units 2, 7, 9)
+- **R6.** The report decides: show suggestions at all; any class safe to skim; whether a varied second
+  read or a second model adds information; the numeric targets. (Units 6, 8, 9) This plan narrows the
+  third question: it is recorded as "not tested" (see Key Technical Decisions).
+- **R11–R13.** Card fields, grounding of fields in the file's text, fixed-format validation, taxonomy
+  values only, path-safe names. (Unit 3)
+- **R14.** File content goes only to local model endpoints, enforced in code and proven by a test.
+  (Unit 2)
+- **R15–R16.** Bounded reading; "unreadable" is distinct from "not yet assessed"; no-text files are
+  unreadable but still listed. (Units 1, 7)
+- **R17.** Cards keyed by file content, recording model identity, prompt version and taxonomy version; a
+  failed probe is an unknown identity. (Units 2, 4)
+- **R18.** Cards and working files are local and never committed; no quote is kept for a card judged
+  "non-library document". (Units 3, 4, 6, 8)
+
+Constraints from the EB-366 ticket and the global rules:
+
+- **T1.** Model answers are cached so a rerun is byte-identical. (Units 4, 7)
+- **T2.** Read-only on the library and Downloads. (all units; proven in Units 5 and 7)
+- **T3.** An explicit "frozen + go" from Joe before any real-corpus run. (Units 5, 6, 9)
+- **T4.** Test-first. (Units 1 to 8)
+- **T5.** Code lands through a worktree branch and PR; real-corpus runs happen from the main working
+  tree. (Unit 9)
+- **C1–C3.** The Calibration Sessions rule: run the harness twice on the same input (Unit 7), run it on a
+  known-good baseline (Units 7, 9), and spot-check findings against the source before reporting
+  (Units 6, 9).
+
+## Scope Boundaries
+
+- No review sheet, approve command, mover, proposal-queue changes, Downloads watcher, nightly nudge or
+  Discord message. Those are Stages 1 to 3.
+- No second read of the same file, no second model, and no comparison with the keyword classifier's
+  verdict. The pilot measures one prompt on one build.
+- No change to `tools/llm_providers/text_provider.py`, `tools/book_filer/classify.py`,
+  `tools/book_filer/inbox.py`, `tools/book_filer/scan.py`, or any conversion-pipeline file.
+- No reading of MOBI, AZW or AZW3 files. They are counted and set aside.
+- No reading of page images by the local model. Image-only files are "unreadable".
+- No taxonomy change. "No fit" answers are recorded.
+- No model call from a scheduled job.
+- No relocation of sampled files by content hash. A sampled file that has moved is recorded as missing.
+  Re-running the key after a mover exists is a Stage 1 design problem.
+- No entry in `feature-manifest.json` until Stage 1 decides to keep the harness.
+
+### Deferred to Separate Tasks
+
+- **Stages 1 to 3 of EB-366:** planned after the pilot report. The ticket text says the file-moving
+  step is a separate ticket, so Stage 1 probably needs its own key under EB-354. Decide when planning it.
+- **Knowledge write-up:** `ce:compound` after Unit 9, into `docs/solutions/`.
+
+## Context & Research
+
+### Relevant Code and Patterns
+
+- `tools/book_filer/manifest.py` — `canonical_projection` (sorted rows, volatile fields dropped, stable
+  key order) and `manifest_digest`. The pattern for T1.
+- `tools/book_filer/scan.py` — `BOOK_EXTS`, `_atomic_write_text`, the `--compare-to` run-A/run-B check.
+  `_iter_book_files` cannot supply the pilot's listing: it walks without a depth limit, drops hidden,
+  system and dot files without a note, and never returns files outside `BOOK_EXTS`. `_hash_file` returns
+  an empty hash on error, which would merge every failure into one duplicate group.
+- `tools/book_filer/move.py` — `sha256_file`, which raises on error.
+- `tools/book_filer/reparse.py` — `has_reparse_in_ancestry`.
+- `tools/book_filer/pathsafe.py` — `sanitize_component`, `build_base_name`, `compute_shelf_path`.
+  `sanitize_component` turns a slash into " - ", so the two subcategories whose names contain a slash
+  have different names on disk.
+- `tools/book_filer/taxonomy.py` — `load_taxonomy`; `.sections` is keyed by the full section label
+  ("01 History" and so on). `tools/book_filer/config.py` — `load_library_config`, `LibraryConfig`.
+- `tools/book_filer/metadata.py` — `extract_metadata`, the stdlib zip-and-OPF EPUB pattern, and the
+  plausible-year bounds. The PDF year it returns comes from the creation date, not a publication year.
+- `tools/book_filer/fragments.py` — `detect_fragment_sets`.
+- `tools/llm_providers/text_provider.py` — the request shape that works against `sb-chat` today:
+  temperature 0, `chat_template_kwargs` with thinking off, redirects refused, truncated or empty output
+  raised as an error. It resolves its own target from the environment and `config/settings.json`, so a
+  caller cannot pin it, and it sends no schema.
+- `tools/llm_providers/local_provider.py` — `_probe_local_server`, the `/props` reading pattern.
+- `tools/scan_bench.py` — `ExitCode` and `_ExitCodeParser` (0/1/2/3), `make_run_id`, per-item atomic
+  `_write_json` for resumability, start and finish JSON envelopes, `run_with_tree_kill`.
+- Tests: `tests/test_book_filer_<module>.py`, each inserting `tools/` on `sys.path`; fixtures are
+  in-file helpers under `tmp_path` (`_make_epub` and `_make_pdf` in `tests/test_book_filer_metadata.py`;
+  that PDF has no text layer). `tests/test_text_provider.py` shows how HTTP is mocked. Nothing blocks
+  network access in the suite.
+- `.gitignore` ignores `data/batch_reports/book_inbox_sweep/` and `data/scan_bench/runs/**`. A new
+  folder under `data/batch_reports/` is **not** ignored, and that tree is exempt from worktree
+  enforcement, so anything written there can be committed straight to `master`.
+- `git check-ignore` on a folder that does not exist yet reports "not ignored" even when a trailing-slash
+  rule covers it. Asking about a path inside the folder gives the right answer. A path outside any
+  repository gives a third exit code. (Checked in this repo by the feasibility review.)
+
+### Institutional Learnings
+
+- `docs/solutions/eb392-phase0-provenance-adaptive-ctx-scan-bench-2026-09-06.md` — identity must come
+  from what the server returns; the model id is only an alias; the gateway does not serve `/props`.
+  Cloud-off needs proof. A timeout on `subprocess.run` cannot be trusted to stop a process on Windows.
+- `docs/solutions/eb361-vqa-grader-determinism-self-check-2026-06-02.md` — temperature 0 does not give
+  repeatable answers on the shared server. Measure it, and treat "could not assess" as its own outcome.
+- `docs/solutions/eb377-phase3-50book-regression-sweep-2026-06-07.md` — sampling the real library hit
+  stubs, fragments and duplicate names. The manifest is a reviewed artifact with a recorded seed.
+- `docs/solutions/eb355-book-filer-classification-metadata-accuracy-2026-06-02.md` — a gate can be
+  gamed by abstaining; embedded metadata carries junk authors and implausible years.
+- `docs/solutions/eb365-book-filer-format-tier-demotion-2026-06-03.md` — the shelf a book sits on is not
+  an answer key.
+- `docs/solutions/eb353-vqa-grader-code-false-positive-2026-06-02.md` — the local model invented
+  evidence on clean input; requiring a quote helped.
+- `docs/solutions/eb-149-vqa-coverage-loss-surfacing.md` and
+  `docs/solutions/eb340-vqa-sweep2-findings-2026-06-01.md` — truncated output must be counted; a stage
+  that fails almost entirely is a failure, not a warning; identical answers across inputs signal a
+  degenerate model.
+- `docs/solutions/scrum-282-vqa-baseline-methodology.md` — check git-tracking before writing under
+  `data/`; name matching needs Unicode-aware normalisation.
+- `docs/solutions/eb375-book-filer-actuator-first-apply-2026-06-07.md` — keep run output outside the
+  library; a safety hook reacts to delete verbs near the library path.
+
+### External References
+
+- llama.cpp server documentation (`tools/server/README.md`, read 2026-12-09 through Context7): the chat
+  endpoint accepts `response_format` of type `json_schema` and constrains output to the schema.
+- PyMuPDF documentation (read 2026-12-09 through Context7): it opens PDF, EPUB and MOBI. AZW and AZW3
+  are not listed.
+
+### Serving Facts
+
+Read from the SecondBrain repository's files on 2026-12-09, not from a live probe:
+
+- The gateway on port 8000 is a small pass-through proxy. It rewrites only the model name and forwards
+  the rest of the request body. It chooses its backend on every request from a tier selection, and
+  marks each response with `X-SB-Tier`, `X-SB-Selection-Id` and `X-SB-Backend-Model` headers.
+- Weights identity and context size are on the flash backend's `/props` (port 8082). The other tier has
+  no `/props`.
+- The gateway stops waiting on the backend after 120 seconds (504), answers 503 with a retry hint while
+  the GPU is leased, restarting or faulted, 502 on a backend model mismatch, and passes backend error
+  statuses through. Chat clients take no lease. The lease was free on 2026-12-09.
+- The served build is stock Qwen3.8-Flash-Next at UD-Q4_K_XL, one slot, 131072 context. SB-288 is on a
+  feature branch only.
+
+## Key Technical Decisions
+
+- **The answer key is written before the model runs, and the design is frozen before the key is
+  written.** Cards do not exist when the second reader works, so the reader cannot be influenced by
+  them. Prompts, limits and thresholds are fixed before any key-row packet exists, so nobody can fit
+  them to the test files.
+- **The sealed key decides.** After scoring, Joe may accept a model shelf the key did not list. Those
+  amendments are scored and shown as an upper bound. They never feed a decision, because they are made
+  with the model's answer in view and can only raise the score.
+- **The model carries the burden of proof.** Suggestions are shown only if the result clears the bar.
+  An inconclusive result means "do not show". *(Recommended default; Joe confirms.)*
+- **Each source is judged alone.** The review pile is a sample and decides Stage 1. Downloads is a
+  complete count and decides Stage 2. Pooling them would let the easier source carry the harder one.
+- **A privacy pre-screen comes first, row by row, with no whole-sample waiver.** The second reader is a
+  cloud model and the piles hold personal documents. A row reaches the second reader only when Joe has
+  marked that row cleared. A blank is private. A local pattern check on the text can send a cleared row
+  back to private; it can never clear one. *(Recommended default; Joe confirms.)* R14 governs the
+  automated intake path. This second read is a supervised measurement step, and the pre-screen is what
+  keeps it within R14's intent.
+- **The harness prints counts and row ids only.** File names, titles, quotes and error text never reach
+  the console, because a run started from a Claude session puts console output in a cloud transcript,
+  and session-end hooks write notes to another repository.
+- **A self-contained local-only client, not `text_provider.py`.** `request_text` picks its own target
+  and cannot be pinned, and changing it would touch four conversion call sites. The intake client reads
+  its own settings, reads no environment variable, and accepts loopback addresses only.
+- **Schema-constrained output, then validation in code anyway.** The shelf field is an enumeration of
+  the taxonomy's 56 section-and-subcategory pairs plus "no fit". Code still validates every answer,
+  because R13 must hold even if the server ignores the schema.
+- **One prompt, two modes.** Key rows are read with the file name and embedded title and author.
+  Shelved rows are read from text alone, because their names were written from the same metadata the
+  keyword rules used.
+- **No second read and no second model.** *(Recommended; Joe confirms. This narrows R6.)* With about 70
+  scorable rows, the gap between "the two reads agree" and "they disagree" could not be told from
+  noise, and a later-pages read differs from the main read in three ways at once. The question is
+  recorded as "not tested", and Stage 1 does not build a second read. The Stage 1 audit record (R36) is
+  where a second read could later earn its place.
+- **Sample design.** One unit per distinct file content. A seeded draw of 50 from the review pile,
+  proportional across format and name class so the sample weights itself, plus a separate 15-file
+  development set. No reserve is drawn in advance; the recorded order allows a further draw later.
+- **Model identity is the weights, read from the backend, and checked on every answer.** The run
+  refuses to start when identity is unknown, compares the gateway's response headers with the probe on
+  every answer, and stops if anything changes.
+- **Every completed answer is stored once and never re-asked.** That includes invalid answers; asking
+  again on a server that does not repeat itself would be best-of-N. Cards are derived from the stored
+  answer, so a grounding-rule fix can be recomputed without a model call and reported as after the fact.
+- **Working files live under a new ignored folder, `data/book_intake/`.** Preflight refuses to run if
+  git does not ignore it. Rule text and a counts-only summary are tracked under
+  `data/batch_reports/eb366-intake-pilot/`.
+- **The core stays small.** R13, R14 and R17 need the reader, the client and the validation now. If the
+  pilot says no, the text reader still serves a file-facts review sheet and the rest is deleted.
+- **PDF and EPUB only.** The pilot's sources hold one AZW3 file and no MOBI files.
+- **Text is extracted in a child process with a hard time limit.** Downloads files are untrusted, and
+  only a separate process can bound the time a PDF library spends on a bad file.
+- **Run now, and decide for the build Stage 1 will use.** The decisions hold for the build that was
+  measured. If `sb-chat` serves different weights when Stage 1 planning starts, the key rows are run
+  and scored again first, and that result decides.
+
+## Open Questions
+
+### Resolved During Planning
+
+- **How the sample is drawn, how much text is read, and the prompt (origin, deferred):** see the sample
+  design above. Starting limits: 12 pages or 24,000 characters, a 60-second extraction limit, and at
+  least 200 letters and digits for a file to count as readable. They are tuned on the development set
+  only and fixed at the design freeze. The prompt lists section and subcategory names, never the
+  keyword lists.
+- **Before or after SB-288, and which machine (origin, deferred):** now, on the Blackwell slot through
+  the gateway, in the daytime. Requests are short, one at a time, and the run resumes after
+  interruptions.
+- **MOBI and AZW text (origin, deferred):** out of the pilot. The question returns in Stage 1 planning.
+- **Where the Downloads path comes from:** a new settings key whose default is the user-profile
+  Downloads folder, resolved at run time. Top level only.
+- **How shelved books are selected and compared:** a shelved row's shelf is the first two folder names
+  under the library root, mapped back to the taxonomy through the sanitised names `compute_shelf_path`
+  writes. A folder under a section that maps to nothing is reported as a frame error. Legacy top-level
+  folders and `_eb87_verify` are not shelves.
+- **How the listing is made:** the pilot has its own lister. It gives every directory entry one state
+  and a reason, goes one level deep for Downloads and all the way down elsewhere, and reuses
+  `has_reparse_in_ancestry`. `scan.py` is not modified.
+- **When two frame states apply to one file,** the first of these wins: hash error, skipped by lister,
+  unsupported format, settling, fragment member, duplicate, in frame.
+- **How thin-text rows get truth:** the cleared-rows list gives the second reader the file's path, and
+  the reader opens the file's first pages itself. No page-rendering step is built.
+- **Where pre-freeze model calls go:** a `trial` command with its own record space serves the canary,
+  the control books and the development rows.
+
+### Deferred to Implementation
+
+- **Which identity fields the backend exposes** on this build, and whether the selection id changes on a
+  flash-variant switch or only on a tier switch. The first live smoke shows it.
+- **Whether schema-constrained output is honoured end to end.** The gateway code and the server
+  documentation say yes; the smoke confirms it. If not, validation in code still holds.
+- **The name-class rule** (what makes a file name "opaque"). It only steers the draw; the key records
+  the true name quality.
+- **Whether a memory limit on the reader's child process is simple to add on Windows.** If not, it is
+  recorded as a known gap.
+- **Whether `tools/verify-manifest.ps1` needs the new settings keys registered.**
+- **Prompt wording.**
+- **What the session hooks and the model server's logs keep.** The canary check in Unit 9 answers this
+  before any library file is read.
+
+## Output Structure
+
+    tools/
+      book_intake_pilot.py            harness CLI (thin)
+      book_filer/
+        textprobe.py                  bounded text reader, child-process worker
+        local_model.py                local-only client, identity probe
+        card.py                       schema, prompt, validation, grounding
+        cardstore.py                  answer cache, canonical projection, ignore check
+        pilot_frame.py                lister, frame states, draw, pre-screen
+        pilot_key.py                  design freeze, packets, truth entry, key seal
+        pilot_score.py                metrics, intervals, decisions, reports
+        config.py                     (modified) intake settings loader
+    tests/
+      test_book_filer_textprobe.py
+      test_book_filer_local_model.py
+      test_book_filer_card.py
+      test_book_filer_cardstore.py
+      test_book_filer_pilot_frame.py
+      test_book_filer_pilot_key.py
+      test_book_filer_pilot_score.py
+      test_book_intake_pilot.py
+      test_book_filer_config.py       (modified)
+    config/settings.json              (modified) new library.intake block
+    .gitignore                        (modified) ignores data/book_intake/
+    data/
+      book_intake/                    git-ignored: manifest, answers, packets, key, full report
+      batch_reports/eb366-intake-pilot/
+        labelling-guide.md            tracked
+        preregistration.md            tracked: rule text, digests, counts
+        summary.md                    tracked: numbers and decisions only
+
+## High-Level Technical Design
+
+> *This illustrates the intended approach and is directional guidance for review, not implementation
+> specification. The implementing agent should treat it as context, not code to reproduce.*
+
+**Order of work once the code is merged.** The two gates are Joe's explicit go-aheads.
+
+```mermaid
+flowchart TB
+    A[Preflight, then trial on canary documents and control books] --> G1{Gate A: go, thresholds, tolerable misfile rate}
+    G1 --> C[Draw: list, hash, frame states, sample; write the pre-screen sheet]
+    C --> D[Joe's pre-screen: each row cleared or private]
+    D --> E[Prompt shaping on cleared development rows]
+    E --> F[Design freeze: prompts, limits, rules; rule text committed and pushed]
+    F --> H[Answer key: reader on cleared rows; Joe on private rows, referred rows and blind labels]
+    H --> I[Seal the key; digest committed and pushed]
+    I --> G2{Gate B: frozen + go}
+    G2 --> J[Run: key rows and shelved rows, resumable]
+    J --> K[Repeat check and replay]
+    K --> L[Score against the sealed key; report; decisions]
+```
+
+**The two prompt modes.** Neither ever sees a folder path or the embedded metadata year.
+
+| Mode | Rows | The model sees | Why |
+|---|---|---|---|
+| With name | Key rows; trial rows | File name, embedded title and author, front text | This is what Stage 1 would show. |
+| Text only | Shelved books | Front text | A keyword-blind read cannot see a name written from the keyword rules' metadata. |
+
+**Where each row can end.** Every listed file gets exactly one frame state, and every sampled row gets
+exactly one run state. Counts reconcile to the listing.
+
+| Stage | State | Meaning | Counted as |
+|---|---|---|---|
+| Frame | in frame | Eligible | — |
+| Frame | skipped by lister | Hidden, system, dot, zero-byte or behind a reparse point | Reported by reason |
+| Frame | unsupported format | MOBI, AZW, AZW3 | Reported |
+| Frame | fragment member | Part of a detected split work | Reported |
+| Frame | duplicate | Byte-identical to another listed file | Scored once |
+| Frame | hash error | Could not be read to hash | Reported |
+| Frame | settling | Downloads file still arriving or just modified | Reported |
+| Run | assessed | A valid card exists | Scored |
+| Run | unreadable, no text | Too little text in the window | Its own share (R16) |
+| Run | unreadable, limit | Too large, timed out, encrypted or corrupt | Its own share (R15) |
+| Run | invalid output | Schema, taxonomy, truncated or empty answer | A miss; never re-asked |
+| Run | not assessed | Transport failure after the attempt cap | Reported; run is incomplete |
+| Run | source missing / changed | File gone or content differs from the draw | Excluded, reported |
+
+**Records.** Each is a local file under the working root unless marked tracked.
+
+| Record | Written by | Identified by |
+|---|---|---|
+| Manifest | `draw` | Its digest; lists content hash, path, frame state, role, stratum and draw order |
+| Pre-screen decisions | `prescreen` | Row id; cleared or private, and Joe's kind and shelf for private rows |
+| Design freeze | `freeze` | Its digest; rendered to the tracked `preregistration.md` |
+| Answer key | `key` | Sealed digest; later amendments in a separate log |
+| Answer cache | `run`, `trial` | Content hash, digest of the full prompt text, identity fingerprint |
+| Run records | `run` | A folder named by design-freeze digest and identity fingerprint; one state per row |
+| Repeat-check result | `repeat-check` | A file in the run folder |
+| Reports | `score` | Full report (local); `summary.md` (tracked) |
+
+**Decisions the report makes.** The numbers are proposals. Joe sets them at Gate A, before any model
+output on a library file exists, and they do not move afterwards. "LB" is the lower end of a 95% Wilson
+interval. All of them read the sealed key.
+
+1. **Show suggestions, per source.** Measured over rows where a suggestion would be shown: a valid card
+   of record whose kind is library material.
+   - *Show* when the share right as shown is at least 70% with LB at least 55%; and at most 15% of that
+     source's true non-library rows were shown as library material; and the shelved-book miss rate is at
+     most 20%.
+   - *Otherwise do not show.* The review sheet carries file facts only.
+   - If the review pile's share reaches 70% but its LB does not reach 55%, one further draw of 50 from
+     the unsampled pile may be labelled and pooled, once. Downloads has no remainder, so its answer
+     stands.
+   - With about 30 scorable review-pile rows, this passes 22 right or more. A model that is truly right
+     80% of the time passes about 87 times in 100; one that is right 60% of the time passes about 9.
+   - The report also gives the share of all true library rows that would get a right suggestion, which
+     says how much work a "show" would save.
+2. **A class safe to skim.** One class is listed in advance: kind is book, title and author both
+   grounded. It qualifies only with at least 30 rows and LB at least 85% right as shown. The pilot will
+   very likely have too few rows, and then the answer is no. A skim class can be earned later from the
+   Stage 1 audit record.
+3. **A varied second read or a second model.** Not tested. Stage 1 does not build one.
+4. **Numeric targets.** At Gate A Joe writes down the misfile rate he would tolerate. The report sets
+   the observed rates beside it and proposes targets. Joe sets them.
+
+Three conditions qualify every decision:
+
+- **Opaque names.** With fewer than 10 scorable opaque-named rows in a source, the report says the
+  result does not cover opaque-named files in that source.
+- **Key check.** Joe's blind labels must agree with the second reader's on at least 13 of 15 rows. Below
+  that, the key is not used for decisions until the reader's rows have been re-checked.
+- **Build.** The decisions hold for the weights that were measured.
+
+**Joe's time.** These are my estimates.
+
+| Step | What Joe does | Estimate | Needed for a final report |
+|---|---|---|---|
+| Gate A | Go; set thresholds and tolerable misfile rate | 15 min | Yes |
+| Pre-screen | About 140 rows; open each opaque-named one; mark cleared or private; give kind for private rows | 45–75 min | Yes |
+| Blind labels | About 15 rows, from the opened file | 45 min | Yes |
+| Referred rows | Cleared rows the reader thinks are not library material, or is unsure about | 10–20 min | Yes |
+| Gate B | Frozen + go | 5 min | Yes |
+| Shelved sample | Judge 20 disagreements | 30 min | No; the report says if skipped |
+| Amendments | Look at shelves the model chose outside the key | 30 min | No |
+| Decisions | Read the report; set targets | 20 min | Yes |
+
+About three to four hours over four sittings.
+
+## Implementation Units
+
+Units 1, 2 and 3 are independent and can be built in parallel. After them the order is 4, 5, 6, 7, 8, 9.
+
+### Phase 1 — Card core
+
+- [ ] **Unit 1: Bounded text reader**
+
+**Goal:** Return a limited slice of a PDF's or EPUB's text, or a clear reason why not, without ever
+hanging and without changing the file.
+
+**Requirements:** R15, R16, T2
+
+**Dependencies:** None
+
+**Files:**
+- Create: `tools/book_filer/textprobe.py`
+- Test: `tests/test_book_filer_textprobe.py`
+
+**Approach:**
+- PDF through PyMuPDF, page by page. EPUB through the stdlib zip and OPF spine order, following
+  `metadata.py::_extract_epub`, with tags stripped. Nothing is extracted to disk.
+- An EPUB file with a DOCTYPE or ENTITY declaration in its package or content files is refused. An EPUB
+  that lists its content in `META-INF/encryption.xml` is "unreadable, limit".
+- Two windows: the front window the model sees, and a wider evidence window (more front pages plus the
+  last few pages) for the answer key.
+- Limits on file size, pages, characters and wall-clock time. EPUB entries are read with a cap on
+  uncompressed bytes and entry count.
+- The read happens in a child process that the parent stops at the time limit. The child gets a minimal
+  environment (no API keys, no proxy variables) and never runs with the file's folder as its working
+  directory. Its result comes back as UTF-8 JSON. Its error stream goes to a local log file, never to
+  the console.
+- The result separates "unreadable" (no text, too large, timed out, encrypted, corrupt) from
+  "unsupported format". It carries page count, characters read, whether it was cut short, and a digest
+  of the text.
+- Text is returned as read. Normalisation belongs to Unit 3.
+
+**Execution note:** Test-first. The time-limit behaviour needs a live child process in the test; a
+faked timeout would pass against a design that leaves the child running.
+
+**Patterns to follow:**
+- `tools/book_filer/metadata.py` (`_extract_epub`) for EPUB structure.
+- `tools/scan_bench.py` (`run_with_tree_kill`) for stopping a child on Windows. Do not copy its secret
+  redaction or its lossy decoding over book text.
+- `tests/test_book_filer_metadata.py` (`_make_epub`, `_make_pdf`) for building fixtures under `tmp_path`.
+
+**Test scenarios:**
+- Happy path: a three-page PDF with text returns the text in page order with the page count and
+  `readable` true.
+- Happy path: an EPUB with three spine documents returns text in spine order with tags removed and
+  entities decoded.
+- Edge case: a 40-page PDF returns no more than the page limit and stops at the character limit on a
+  word boundary, marked as cut short.
+- Edge case: a PDF whose first five pages are images and whose sixth has text is readable.
+- Edge case: an image-only PDF returns "unreadable, no text" without raising.
+- Edge case: accented and CJK text comes back through the child unchanged.
+- Error path: a corrupt PDF, a corrupt zip, an encrypted PDF and an EPUB with `encryption.xml` each
+  return "unreadable, limit" with a reason.
+- Error path: an EPUB whose package file declares an entity is refused.
+- Error path: a file over the size limit is refused without being opened.
+- Error path: an `.azw3` file returns "unsupported format", not "unreadable".
+- Error path: an EPUB with an entry larger than the byte cap stops at the cap; an EPUB whose entry names
+  contain `..` writes nothing to disk.
+- Error path: a worker that sleeps past the limit is stopped; the parent returns within the limit plus
+  a small margin and no child process survives.
+- Integration: a worker that exits abnormally still yields a result in the parent, and its error text
+  does not appear on the parent's console.
+- Integration: a cloud key variable set in the parent is absent in the child.
+- Integration: after a read, the file's bytes and modification time are unchanged.
+
+**Verification:**
+- Every fixture ends in exactly one of readable, unreadable (with reason) or unsupported, and no test
+  leaves a process or a file behind.
+
+- [ ] **Unit 2: Local-only model client and identity probe**
+
+**Goal:** Send one structured request to the local model and prove nothing else can receive it; record
+which weights answered.
+
+**Requirements:** R5, R14, R17
+
+**Dependencies:** None. The caller supplies the schema.
+
+**Files:**
+- Create: `tools/book_filer/local_model.py`
+- Modify: `tools/book_filer/config.py` (a separate intake settings loader; `LibraryConfig` is unchanged)
+- Modify: `config/settings.json` (a new `library.intake` block)
+- Test: `tests/test_book_filer_local_model.py`
+- Test: `tests/test_book_filer_config.py`
+
+**Approach:**
+- New `library.intake` keys: model base URL, model alias, backend `/props` URL, download source and
+  working-files root. Code supplies defaults, so the block is additive. Adding a block to the pipeline
+  configuration is called out here for Joe's review.
+- The client reads no environment variable. Its HTTP session ignores proxy settings from the
+  environment and refuses redirects. It does not import `tools/llm_providers`.
+- Loopback only. The host of the model URL and of the `/props` URL must be `localhost`, `127.0.0.1` or
+  `::1`, checked with the standard address parser. `localhost` is connected as the literal loopback
+  address and is never looked up. Every other form is rejected when settings load.
+- The request pins temperature 0, a fixed seed, thinking off and an output cap that exceeds the
+  schema's longest possible answer. The request time limit sits below the gateway's 120 seconds.
+- Status handling. A 503 is retried after the server's hint, up to a total wait. A 502, a 504, a
+  backend 5xx, a timeout and a connection error get a capped number of attempts and then "not
+  assessed". Attempts are counted per row and the cap holds across resumes. A 4xx rejection of the
+  request is a harness fault: it stops the run and is never stored as an answer. Truncated or empty
+  output is "invalid output".
+- Identity: the gateway's model entry (tier, selection id, backend model) plus the backend's `/props`
+  (weights file name, context size, build, slots). The flash tier is required. The fingerprint uses the
+  weights file name, quantisation, context size and build. No weights identity means "unknown". The
+  probe is never cached.
+- Every answer's `X-SB-Tier`, `X-SB-Selection-Id` and `X-SB-Backend-Model` headers are compared with the
+  probe. A mismatch discards that answer and reports an identity change.
+
+**Execution note:** Test-first. Finish with one live smoke that sends synthetic text only, to confirm
+schema-constrained output, thinking off, the identity fields and the response headers. It touches no
+library file, so it does not need a gate.
+
+**Patterns to follow:**
+- `tools/llm_providers/text_provider.py` for the request shape that works today.
+- `tools/llm_providers/local_provider.py` (`_probe_local_server`) for reading `/props`.
+- `tests/test_text_provider.py` for mocking HTTP.
+
+**Test scenarios:**
+- Happy path: with a loopback URL, one POST goes to exactly that URL carrying thinking off, temperature
+  0, the seed, the supplied schema and the output cap; the answer, finish reason and token counts come
+  back.
+- Error path (R14): with `EBOOK_TEXT_PROVIDER=claude`, `LOCAL_LLM_TEXT_BASE_URL` set to a public URL,
+  cloud keys present, proxy variables set and `llm.text.provider` set to `claude`, the request still
+  goes only to the intake URL and through no proxy.
+- Error path (R14): each of these hosts fails settings load with zero HTTP calls: a public host name, a
+  public address, `api.anthropic.com`, `192.168.1.83`, `::ffff:8.8.8.8`, `0x7f.1`, `2130706433`, a
+  link-local address.
+- Error path (R14): a non-loopback `/props` URL fails settings load.
+- Error path: a 307 to another host is a failure and is not followed.
+- Error path: a 503 with a retry hint waits (injected clock) and retries; past the total wait it
+  reports "not assessed".
+- Error path: a 504, a 502, a timeout and a connection error each stop at the attempt cap with "not
+  assessed"; the cap still holds when the count is carried in from an earlier session.
+- Error path: a 400 from the backend raises a harness fault and stores nothing.
+- Error path: a finish reason of "length" and an empty answer each report "invalid output".
+- Happy path: identity from a model entry plus `/props` yields the same fingerprint when only a session
+  id differs, and a different one when the weights file differs.
+- Error path: an answer whose tier or backend-model header differs from the probe is discarded and
+  reported as an identity change.
+- Edge case: `/props` unreachable, or a tier other than flash, gives "unknown".
+- Edge case: two probes in one process see a change between them.
+- Happy path: with no `library.intake` block the loader returns the defaults; the Downloads default
+  resolves from the user profile at run time.
+
+**Verification:**
+- The suite shows no settings, environment or redirect path that moves a request off loopback. The live
+  smoke returns a schema-valid answer and a known identity, or it answers the deferred questions with
+  what it showed.
+
+- [ ] **Unit 3: Identity card — schema, prompt, validation and grounding**
+
+**Goal:** Turn a model answer into a card whose every field is either supported by the file's text or
+blank, and that cannot carry anything but card fields.
+
+**Requirements:** R11, R12, R13, R18
+
+**Dependencies:** None (taxonomy loader only)
+
+**Files:**
+- Create: `tools/book_filer/card.py`
+- Test: `tests/test_book_filer_card.py`
+
+**Approach:**
+- Card fields: kind; title; authors; year; series; shelf; a suggested category name when the shelf is
+  "no fit"; quote. Kind allows book, paper or article, periodical, non-library document, and "cannot
+  tell". Strings carry length caps.
+- The schema is built from the loaded taxonomy. Shelf is one field whose allowed values are the 56
+  section-and-subcategory pairs plus "no fit", so an invalid pair cannot be expressed. The pair keys
+  keep the taxonomy's exact names, including the two that contain a slash.
+- One prompt builder with two modes: with file name and embedded title and author, or text only. Both
+  wrap the text in a delimited block and neutralise the delimiter if it occurs in the text. Neither
+  accepts a folder path, the metadata year, or taxonomy keyword lists.
+- Validation rejects unknown shelves and wrong types, strips control characters, and blanks a year
+  outside the plausible range used by `metadata.py`.
+- Grounding uses normalised text: Unicode compatibility folding (which resolves ligatures), case
+  folding, line-break hyphens rejoined, punctuation ignored. Per field:
+  - **Quote:** must appear as a continuous run of words.
+  - **Title and series:** compared as a run of letters and digits with spaces removed, so a title set
+    with letter-spacing or broken across lines still matches. Only the main title (before the first
+    colon or dash) has to match. A very short title needs a whole-word match.
+  - **Authors:** matched as a set of name words with initials collapsed, so "J. R. R. Tolkien" matches
+    "J.R.R. TOLKIEN" and "Last, First" matches "First Last".
+  - **Year:** the four digits must appear, within the plausible range.
+  Support comes from the text body only. The file name and embedded metadata never count. An unsupported
+  field is blanked and flagged.
+- The card keeps both the model's raw fields and the fields after grounding, so the pilot can measure
+  what grounding caught and what it wrongly removed.
+- The suggested file name comes from `build_base_name` and `sanitize_component`. A card with no title
+  keeps the original name.
+- The quote is dropped from a card judged non-library document, and from any card made for a private
+  row. Only the "quote was grounded" flag stays.
+
+**Execution note:** Test-first.
+
+**Patterns to follow:**
+- `tools/book_filer/pathsafe.py` for names.
+- `tools/book_filer/metadata.py` (`_clean_field`, the year bounds) for field hygiene.
+
+**Test scenarios:**
+- Happy path: the schema built from the taxonomy has exactly 56 shelf values plus "no fit", and the two
+  names containing a slash are present unchanged.
+- Happy path: a valid answer becomes a card with every field carried through, including series and, for
+  "no fit", the suggested category.
+- Error path: an unknown shelf, a missing kind, a wrong type and an over-long string are each invalid.
+- Edge case: a year of 1066 or of next year plus two is blanked and flagged.
+- Happy path (grounding): a quote that differs from the text only by a ligature, a line-break hyphen,
+  curly quotes or doubled spaces is grounded.
+- Error path (grounding): a quote not in the text is flagged.
+- Happy path (grounding): a title printed in capitals across two lines, and one printed with a space
+  between every letter, each ground a mixed-case title; a title with a subtitle grounds when the main
+  title appears.
+- Edge case (grounding): a two-word title whose lines appear in reverse order in the text is blanked.
+  This is a known wrong removal, and the control-book check counts it.
+- Edge case (grounding): the title "It" does not ground against the word "with".
+- Happy path (grounding): "Last, First" grounds against "First Last"; initials with and without spaces
+  match.
+- Error path (grounding): a title that appears only in the file name is blanked; an invented author is
+  blanked; a year absent from the text is blanked.
+- Edge case: a title, author and text with accented and CJK characters ground correctly.
+- Edge case: a card with no title proposes the original file name.
+- Error path: a title of `..\..\Windows`, `CON`, or one ending in dots yields a sanitised single name
+  with no path separator.
+- Happy path: the with-name prompt contains the file name and embedded title; the text-only prompt
+  contains neither.
+- Error path: giving the builder a path with a folder in it raises; the built prompt contains no
+  backslash-separated path and no keyword list.
+- Edge case: text containing the delimiter string cannot close the data block early.
+- Happy path (R18): a non-library card, and a card built with the private flag, carry no quote.
+- Edge case: a card of kind "cannot tell" is valid and carries no shelf requirement.
+- Edge case: a form-word title ("Dictionary of …") and a page of publisher boilerplate do not ground a
+  title that is not on the page.
+
+**Verification:**
+- No input, however hostile, produces a card value outside the schema, a name with a path separator, or
+  a filled field the text does not support.
+
+- [ ] **Unit 4: Answer cache and canonical projection**
+
+**Goal:** Store each completed model answer once, under a key that changes when anything that could
+change the answer changes, and make a rerun byte-identical.
+
+**Requirements:** R17, R18, T1
+
+**Dependencies:** Units 2 and 3
+
+**Files:**
+- Create: `tools/book_filer/cardstore.py`
+- Modify: `.gitignore` (ignore `data/book_intake/`)
+- Test: `tests/test_book_filer_cardstore.py`
+
+**Approach:**
+- The key is the file's content hash, a digest of the full prompt text, and the identity fingerprint.
+  The prompt text already contains the taxonomy's names and the text window, so a change in either
+  changes the key. Each record also notes the prompt version and taxonomy version for R17.
+- Every completed answer is stored once, valid or not. A second write to a key is refused. Transport
+  failures store nothing. Writes are atomic.
+- Cards are derived from the stored answer and the text by Unit 3's rules.
+- For a private row or a non-library card, the raw answer is not kept. The record holds the derived card
+  without its quote and a digest of the answer.
+- The ignore check asks git about a path inside the working root, which works whether or not the folder
+  exists yet. "Not ignored" and "not a repository" both refuse. The check can be replaced in tests. A
+  root inside the library or a download source is refused. A record with an unknown identity is refused.
+- The canonical projection is sorted by content hash and prompt mode, drops timings and attempt counts,
+  and uses fixed key order, UTF-8 and LF. A compare function reports whether two projections are
+  identical and, if not, which keys differ.
+
+**Execution note:** Test-first.
+
+**Patterns to follow:**
+- `tools/book_filer/manifest.py` (`canonical_projection`, `manifest_digest`).
+- `tools/book_filer/scan.py` (`_atomic_write_text`, the `--compare-to` report).
+
+**Test scenarios:**
+- Happy path: a stored answer is read back equal; the same file under a different identity or a
+  different prompt text is a different entry.
+- Happy path: changing one character of the prompt text changes the key.
+- Error path: a second write to the same key is refused and the first record is intact.
+- Happy path: an invalid answer is stored, and asking for the same key again makes zero model calls.
+- Error path: a crash between the temporary file and the rename leaves the previous state; leftover
+  temporary files are ignored on load.
+- Error path: a corrupt record is reported and treated as absent.
+- Happy path: records inserted in two different orders give identical projection bytes; timings never
+  appear in the projection.
+- Error path: two projections differing in one field compare as not identical and name the key.
+- Happy path: with an ignore rule in a test repository, the check passes for a working root that does
+  not exist yet.
+- Error path: the check refuses a root git would track, a root outside any repository, and a root inside
+  the library.
+- Error path: writing a record with an unknown identity is refused.
+- Happy path (R18): the record of a private row, and of a non-library card, contains neither the quote
+  nor the raw answer.
+
+**Verification:**
+- A rerun over an unchanged cache reproduces the projection byte for byte, and nothing can be written to
+  a location git would track.
+
+### Phase 2 — Pilot harness
+
+- [ ] **Unit 5: Frame, draw and privacy pre-screen**
+
+**Goal:** Produce a reviewed, reproducible list of exactly which files the pilot measures, with every
+listed file accounted for, and record Joe's cleared-or-private decision for each sampled row.
+
+**Requirements:** R1, R4, T2, T3
+
+**Dependencies:** Units 1, 2 and 4
+
+**Files:**
+- Create: `tools/book_filer/pilot_frame.py`
+- Create: `tools/book_intake_pilot.py` (subcommands `preflight`, `draw`, `prescreen`, `status`)
+- Test: `tests/test_book_filer_pilot_frame.py`
+- Test: `tests/test_book_intake_pilot.py`
+
+**Approach:**
+- `preflight` refuses to continue unless the working root is git-ignored, the model URL is loopback, and
+  identity is known. Every other subcommand runs it first.
+- `draw` lists the review pile, the Downloads top level and the shelf folders with the pilot's own
+  lister, hashes with a hasher that raises, and gives each directory entry one frame state and a reason.
+  A source that is missing or cannot be listed is an error, not an empty source.
+- One unit per content hash. A file in both the review pile and Downloads is counted under Downloads.
+  Duplicates inside one source keep the first path in sorted order. Downloads files byte-identical to a
+  shelved book are counted and reported.
+- The draw is a seeded shuffle of content hashes within strata (PDF or EPUB by named or opaque),
+  allocated in proportion to each stratum's size. In each stratum's recorded order the first rows are
+  pilot rows (50 in all), the next are development rows (15 in all). A later further draw takes the
+  next rows in the same order. Key rows are the 50 pilot rows plus every in-frame Downloads row.
+- The pre-screen sheet is a local file with one line per key row and development row: row id, full
+  path, size, pages, name class, a decision column, and for private rows a kind column and a shelf
+  column. Rows whose names match a short list of personal-document words are pre-marked private for Joe
+  to confirm. There is no way to clear the whole sample at once.
+- `prescreen` imports the sheet and validates it. Blank rows stay private and pending. A private row
+  Joe judges to be library material needs his best shelf. It writes the cleared-rows list (row id and
+  path) for the second reader. From the cleared key rows it picks about 15 by seed, at least 5 of them
+  opaque-named, for Joe's blind labels.
+- `status` reports which records exist, in counts. There is no separate state file.
+- Console output is counts and row ids only. A top-level handler prints an exception's class and a row
+  id and nothing else.
+
+**Execution note:** Test-first, against a fake library tree under `tmp_path`.
+
+**Patterns to follow:**
+- `tools/book_filer/reparse.py` (`has_reparse_in_ancestry`) and the hidden-and-system attribute test in
+  `tools/book_filer/scan.py`.
+- `tools/scan_bench.py` (`ExitCode`, `_ExitCodeParser`, start and finish envelopes, `make_run_id`).
+- `tests/test_book_filer_scan.py` (`_make_settings`, `_make_taxonomy`) for the fake tree.
+
+**Test scenarios:**
+- Happy path: a fake tree with a review pile, section and subcategory folders, a legacy folder, an extra
+  underscore folder and a Downloads folder yields rows in the right groups; shelved rows come only from
+  folders that map to the taxonomy.
+- Happy path: books under the two slash-named subcategories' on-disk folders map to the taxonomy's
+  names.
+- Error path: a folder under a section that maps to no subcategory is reported as a frame error.
+- Happy path: the same seed and listing give the same draw; another seed gives a different one; pilot
+  and development rows are disjoint; a further draw is disjoint from both.
+- Happy path: allocations are proportional to stratum sizes and sum to 50.
+- Edge case: every directory entry has exactly one frame state and the counts sum to the listing.
+- Edge case: a zero-byte file, a hidden file, an `.azw3` file, a fragment set, a partly downloaded file
+  and a file modified inside the settle window each land in their own state.
+- Edge case: a file that is both unsupported and settling gets "unsupported format"; one that is both a
+  fragment and a duplicate gets "fragment member".
+- Edge case: two byte-identical files across the review pile and Downloads become one unit counted
+  under Downloads; a Downloads file identical to a shelved book is reported.
+- Error path: a file that cannot be hashed gets "hash error" and never joins a duplicate group.
+- Error path: a missing source exits with the infrastructure code and writes no manifest.
+- Happy path: the pre-screen import accepts cleared and private decisions, keeps blanks private and
+  pending, rejects an unknown decision value, and requires a shelf for a private row marked as library
+  material.
+- Happy path: the cleared-rows list contains cleared rows only; the blind-label pick includes at least
+  five opaque-named rows when that many are cleared.
+- Error path: console output of `draw`, `prescreen` and `status` on a tree whose names contain a
+  sentinel string does not contain it, including when a forced exception occurs.
+- Integration: after `draw`, every file in the fake library and Downloads has unchanged bytes and
+  modification time.
+- Error path: a usage error exits with code 3, not 2.
+
+**Verification:**
+- A manifest exists whose counts reconcile, whose draw can be reproduced from the seed, and that nobody
+  had to read file names in a console to produce.
+
+- [ ] **Unit 6: Design freeze and answer key**
+
+**Goal:** Fix the measurement's design, then let the second reader and Joe record what each key row
+really is, before any card exists.
+
+**Requirements:** R2, R6, R18, T3, C3
+
+**Dependencies:** Units 1, 3 and 5
+
+**Files:**
+- Create: `tools/book_filer/pilot_key.py`
+- Modify: `tools/book_intake_pilot.py` (subcommands `freeze`, `key`)
+- Create: `data/batch_reports/eb366-intake-pilot/labelling-guide.md`
+- Test: `tests/test_book_filer_pilot_key.py`
+
+**Approach:**
+- `freeze` binds the manifest digest, the prompt template digests, the limits, the reader and rule
+  versions, the taxonomy digest, the decision rules with Joe's thresholds, and his tolerable misfile
+  rate. It records a digest and renders `preregistration.md` (rule text, digests and counts; no file
+  names). It refuses once any key-row packet exists.
+- `key packets` runs only after the design freeze. It writes one text file per cleared key row from the
+  evidence window, under a fixed header that says the content is data and not instructions.
+- A local pattern check reads each packet. Text that looks like a personal record (identity, account or
+  case numbers, a date of birth, a tax form name) or like instructions to a reader sends the row back to
+  private and pending. The check can only make a row private.
+- A truth record holds: kind; whether the file is a fragment; whether its name is well-formed or
+  opaque; title, authors, acceptable years, series; every shelf the reader would accept, with one
+  marked best, or "no fit"; and who wrote it.
+- Truth is entered through the CLI, which validates shelves against the taxonomy.
+- The labelling guide covers: what each kind means; that papers always accept 09 / Science & Academic
+  Papers (R23); the near-twin shelves in different sections that must be checked against each other;
+  that every shelf the reader would not object to is listed; and that a cleared row the reader judges
+  not library material, or is unsure about, is referred to Joe for the kind decision.
+- The reader works from the packet and may open the file itself, by the path in the cleared-rows list,
+  when the packet's text is thin. Reader subagents get read-only tools. The parent session enters the
+  truth.
+- Joe's blind labels are made from the opened file. Two labels agree when the kind is the same, Joe's
+  best shelf is among the reader's acceptable shelves, and the main title is the same. Where they
+  differ, Joe's label stands.
+- `key seal` refuses while any key row lacks truth, then records the key's digest. A later change is an
+  amendment with a reason and a timestamp, kept in a separate log.
+- `key purge` removes packets and trial output at the seal. It deletes only inside the working root.
+
+**Execution note:** Test-first.
+
+**Patterns to follow:**
+- `tools/book_filer/calibration.py` (`SpotCheck`, `evaluate_calibration`, `digest_projection`) for a
+  signed, digest-bound human verdict.
+
+**Test scenarios:**
+- Happy path: `freeze` writes a digest that changes when a limit, a prompt template, a threshold or the
+  taxonomy file changes.
+- Happy path: the rendered `preregistration.md` contains the rule text and digests and no sentinel
+  string from the fake tree's file names.
+- Error path: `freeze` is refused when a key-row packet already exists; `key packets` is refused before
+  the design freeze.
+- Happy path: packets exist for cleared key rows only and begin with the data header.
+- Error path: a packet whose text contains an identity-number pattern, or an instruction-like line, is
+  not written and its row becomes private and pending.
+- Happy path: a truth record with four acceptable shelves is stored and read back.
+- Error path: an unknown shelf and a missing kind are each rejected.
+- Happy path: a private row is complete with kind only when the kind is non-library, and needs a shelf
+  when it is library material.
+- Happy path: a paper's truth always includes the default paper shelf.
+- Error path: `key seal` is refused while one key row has no truth, and names the row id only.
+- Happy path: after the seal an edit is stored as an amendment and the sealed digest is unchanged.
+- Happy path: agreement between Joe's label and the reader's is computed by the stated rule; where they
+  differ Joe's is used and the difference is counted.
+- Error path: `key purge` given a root outside the working folder is refused.
+- Error path: console output of `freeze` and `key` contains no sentinel taken from file names or text.
+
+**Verification:**
+- A design freeze and a sealed key exist, each with a digest, and the key was written with no card on
+  disk.
+
+- [ ] **Unit 7: Trial, run and repeat check**
+
+**Goal:** Produce the cards for every sampled row, resumably and without changing any source file, and
+show how far the model repeats itself.
+
+**Requirements:** R1, R4, R5, R15, R16, T1, T2, C1, C2
+
+**Dependencies:** Units 1 to 6
+
+**Files:**
+- Modify: `tools/book_intake_pilot.py` (subcommands `trial`, `run`, `repeat-check`)
+- Test: `tests/test_book_intake_pilot.py`
+
+**Approach:**
+- `trial` needs no freeze and no seal, and writes to its own record space that the pilot's tables never
+  read. It takes three kinds of input: canary documents it builds itself (each with a random token and a
+  distinctive sentence), control files named by path, and cleared development rows from the manifest.
+- `run` takes the design-freeze digest as an argument and requires a sealed key. It checks both digests
+  before the first row. Its records go in a folder named by the design-freeze digest and the identity
+  fingerprint, so a different build starts a fresh folder.
+- For each row: re-hash the file; read text; ask in the right mode. A file with no readable text gets no
+  model call. Each row ends in exactly one run state, written atomically, so a stopped run resumes
+  without repeating finished rows. Attempts are counted and capped across resumes.
+- Identity is probed at the start, at the end, at intervals, and after any 503, and every answer's
+  headers are checked. A change stops the run with the failure code.
+- The run fails loudly, not as a warning, when nearly every row is invalid or unassessed, or when nearly
+  every assessed row has the same shelf.
+- `repeat-check` runs after the run. It asks once more, uncached, for 20 key rows and compares each
+  answer with the card of record, field by field. It writes its result to the run folder and nothing to
+  the cache.
+- Replay: rebuilding from the stored answers must reproduce the projection byte for byte. A row whose
+  re-read text digest differs is named, not silently different.
+- Console output is counts and row ids only.
+
+**Execution note:** Test-first, with a fake model client over the fake tree from Unit 5.
+
+**Patterns to follow:**
+- `tools/scan_bench.py` for resumable per-item writes, envelopes and exit codes.
+- `tools/vqa_determinism_check.py` (`run_determinism_check`, `_detect_provider_drift`) for "could not
+  assess" as its own outcome.
+- `tools/book_filer/scan.py` (`--compare-to`) for the replay comparison.
+
+**Test scenarios:**
+- Happy path: `trial` on canary documents, on control files given by path, and on cleared development
+  rows writes cards to the trial space without a freeze or a seal; the pilot's run folder is untouched.
+- Error path: `trial` refuses a development row that is not cleared.
+- Happy path: a fake-client run over the fake tree ends every row in one state, and the counts
+  reconcile to the manifest.
+- Happy path: stopping the run partway and resuming makes no second call for finished rows.
+- Edge case: an unreadable file causes zero model calls; shelved rows are asked in text-only mode.
+- Error path: a file changed after the draw is "source changed"; a deleted one is "source missing";
+  neither is replaced.
+- Error path: a transport failure is "not assessed" and is retried on resume until the attempt cap; an
+  invalid answer is a miss and is not asked again.
+- Error path: an identity change between probes, or a header mismatch on one answer, stops the run with
+  code 2 and keeps earlier records.
+- Happy path: a run under a second identity writes to a second folder and leaves the first intact.
+- Error path: 95% invalid answers exits with code 2; 95% identical shelves over 20 or more rows exits
+  with code 2.
+- Error path: `run` without a sealed key, or with a wrong design-freeze digest, refuses to start.
+- Integration (T2): after a full fake run, every file in the fake library and Downloads has unchanged
+  bytes and modification time, and nothing was written outside the working root.
+- Integration: captured prompts for shelved rows contain no file name, no folder name and no drive path.
+- Error path: console output of a run over names and text containing a sentinel does not contain it,
+  including when a file forces an extraction error.
+- Happy path: the repeat check reports no difference for a repeating fake client and names the
+  differing fields for a varying one; it reports "could not assess" when identity changed; the card of
+  record is unchanged afterwards.
+- Happy path: replaying from the cache reproduces the projection; altering one stored record makes the
+  comparison fail; a changed text digest is named.
+
+**Verification:**
+- On the fake tree, the run accounts for every row, can be stopped and resumed, changes no source file,
+  and replays byte for byte.
+
+- [ ] **Unit 8: Scoring and report**
+
+**Goal:** Turn the cards and the sealed key into the report and the decisions.
+
+**Requirements:** R3, R4, R6, R18, C3
+
+**Dependencies:** Units 4 to 7
+
+**Files:**
+- Create: `tools/book_filer/pilot_score.py`
+- Modify: `tools/book_intake_pilot.py` (subcommand `score`)
+- Test: `tests/test_book_filer_pilot_score.py`
+
+**Approach:**
+- `score` reports for each source separately, with counts and Wilson intervals:
+  - kind: book or not, both error directions, and the full table;
+  - the share right as shown, over rows where a suggestion would be shown and over all true library
+    rows;
+  - section and subcategory against the key's acceptable shelves;
+  - "no fit": how often it is right and how often it is missed;
+  - title, author and year: how often a field is filled and how often a filled field is right, before
+    and after grounding, with what grounding caught and what it wrongly removed (series is recorded
+    and not scored);
+  - quote grounding;
+  - the unreadable share, and what those files really are;
+  - every failure bucket, and how many cards of record came from a second or later attempt;
+  - the repeat check's differences.
+- Results are split by true name quality and by format. A source with fewer than 10 scorable
+  opaque-named rows gets the stated caveat.
+- Shelved books: the miss rate, the full disagreement list, and a sheet of 20 seeded disagreements with
+  the two shelves in random order and unlabelled, for Joe.
+- The agreement between Joe's blind labels and the reader's, against the pass mark.
+- Decisions are computed from the frozen rules against the sealed key. Results against the amended key
+  are shown beside them, labelled as an upper bound.
+- Every table shows the full sampled count and where each row went. A duplicate content is scored once.
+- The same scorer runs on the trial space for the control books.
+- Two reports: a full local report with file names, and a tracked summary rendered from numbers only.
+- A report produced while private rows are pending or rows are unassessed is marked provisional, exits
+  with the warning code, and withholds the non-library error rates.
+
+**Execution note:** Test-first, against a small hand-built fixture with known answers.
+
+**Patterns to follow:**
+- `tools/book_filer/calibration.py` for a verdict computed from recorded inputs.
+
+**Test scenarios:**
+- Happy path: a 12-row fixture yields the exact expected count for every metric, per source.
+- Edge case: a zero denominator prints "n/a", never 100%; a Wilson interval for a known count matches a
+  reference value.
+- Edge case: titles differing by accents, by a subtitle, or by author order compare as equal; a year
+  matching any acceptable year is right.
+- Happy path: a blank field counts against coverage and not against precision; a wrong filled field
+  counts against precision and makes the row not right as shown.
+- Happy path: every sampled row appears in exactly one bucket of every table; two rows with the same
+  content are scored once.
+- Happy path (show): 22 of 30 right with no other clause failing gives "show"; 21 of 30 gives "do not
+  show" and flags that a further draw is allowed; 15 of 30 gives "do not show" with no further draw.
+- Error path (show): 25 of 30 right but 4 of 10 true non-library rows shown as library material gives
+  "do not show"; so does a shelved miss rate over the threshold.
+- Happy path (skim): the listed class with 29 rows is "no, too few rows"; with 30 of 30 right it
+  qualifies.
+- Happy path: thresholds come from the design freeze, not from code defaults; decisions read the sealed
+  key even when amendments exist.
+- Happy path (shelved): a shelved book judged non-library, unreadable or "no fit" is a miss; a
+  different shelf is listed as a disagreement; the adjudication sheet does not reveal which shelf is the
+  model's.
+- Happy path: 12 of 15 agreeing blind labels marks the key as failing its check.
+- Edge case: with a private row still pending, the report is provisional, exits with code 1 and omits
+  the non-library error rates.
+- Error path: sentinel strings placed in every text field of the fixtures do not appear in the tracked
+  summary.
+- Error path: file-derived strings in the full local report are escaped (leading `=`, pipes,
+  backticks).
+
+**Verification:**
+- On fixtures, the report accounts for every sampled row, each decision can come out either way, and
+  the tracked summary carries no text taken from a file.
+
+### Phase 3 — The pilot itself
+
+- [ ] **Unit 9: Operate the pilot**
+
+**Goal:** Run the pilot on the real sample, deliver the report, and record the decisions.
+
+**Requirements:** R1–R6, T3, T5, C1, C2, C3
+
+**Dependencies:** Units 1 to 8 merged to `master`; the local model serving on the flash tier
+
+**Files:**
+- Create: `data/batch_reports/eb366-intake-pilot/preregistration.md` (rendered by `freeze`)
+- Create: `data/batch_reports/eb366-intake-pilot/summary.md` (rendered by `score`)
+
+**Approach:**
+1. **Canary check, before any library file is read.** `trial` builds two canary documents. One goes
+   down the cleared path: the local model reads it, then the second reader reads its packet in a
+   session. The other goes down the private path: the local model only. In a later session, after the
+   first session's end-of-session hooks have run, search for both tokens and both sentences in: the
+   session notes vault and its recent git history, the memory folder, hook log folders, the Claude
+   transcript folder, the model gateway's and server's logs, and this repository outside the working
+   root. The private token must be nowhere outside the working root. If the model server keeps request
+   bodies, Joe decides before Gate B whether that is acceptable. The cleared token is expected in the
+   transcript; anywhere else is reported to Joe. The reader confirms the cleared token arrived
+   unaltered.
+2. **Control books.** `trial` reads the ten baseline books in `archive/`; their truth is entered with the
+   key tool; the scorer runs on them. These files are the repo's own test corpus, not the library, so
+   this precedes Gate A. Every miss is explained as a harness fault (then fixed) or a model error (then
+   recorded). At most one of the ten may have a correct title or author removed by grounding; more than
+   that means the grounding rule is fixed before the design freeze. A clean result shows the harness
+   works. It does not show the model reads, since these books are well known.
+3. **Gate A.** Joe gives the go for read-only preparation and sets the thresholds and his tolerable
+   misfile rate. Then `draw`.
+4. **Joe's first sitting:** the pre-screen sheet.
+5. **Prompt shaping** with `trial` on cleared development rows only.
+6. **Design freeze.** Commit and push `preregistration.md`.
+7. **Answer key.** Packets; the second reader writes truth for cleared key rows; Joe labels private
+   rows, referred rows and his blind rows.
+8. **Seal the key.** Add its digest to `preregistration.md`; commit and push. Purge packets and trial
+   output.
+9. **Gate B — "frozen + go".** A go given more than 14 days after the draw re-hashes and re-probes. The
+   sample is not re-drawn.
+10. **The run,** from the main working tree, in the daytime. Then the repeat check and the replay.
+11. **Score.** Joe looks at the shelved sample and at shelves outside the key if he has time.
+12. **Report and decisions.** Commit `summary.md`.
+13. **If the design must change after results are seen,** a further draw is labelled and the new design
+    is judged on it alone. The first sample's numbers are reported as they were.
+14. **If `sb-chat` serves different weights before Stage 1 planning,** run and score again against the
+    same sealed key. That result decides.
+
+**Test expectation:** none — this unit is the measurement itself. Its checks are the gates and outcomes
+below.
+
+**Verification:**
+- The private canary token is found nowhere outside the working root, and Joe has seen the result for
+  the model server's logs.
+- Every control miss has an explanation on record.
+- The replay comparison is byte-identical, and the repeat check's differences are reported.
+- The report accounts for every key row and every shelved row in the manifest by state.
+- Each decision is recorded with the rule and the numbers that produced it.
+- `git status` shows no file from the working root.
+- No file in the library or Downloads has changed: the manifest hashes match a final re-hash.
+
+## System-Wide Impact
+
+- **Interaction graph:** new modules in `tools/book_filer/` and one new CLI. Nothing existing calls
+  them. `config.py` gains a separate loader; the nightly sweep (`inbox.py`, started by
+  `scripts/Invoke-BookFileGuarded.ps1`) is untouched.
+- **Error propagation:** a failure for one file becomes that file's run state. Only guardrail failures
+  (preflight, identity change, a rejected request, near-total failure, replay mismatch) stop the run.
+- **State lifecycle risks:** the answer cache is write-once and atomic. The design is frozen before the
+  key, and the key is sealed before the run. Packets and trial output hold file text and are removed at
+  the seal.
+- **API surface parity:** `module/EbookAutomation.psm1::Send-ToTextLLM` mirrors `text_provider.py` and
+  has the same cloud switches. Neither is used here. Stage 1 must not route intake through either.
+- **Integration coverage:** the read-only guarantee, the local-only guarantee and the counts-only
+  console are each proven by a test over a fake tree, and again on the real run by the final re-hash
+  and the canary.
+- **Unchanged invariants:** `classify.py` verdicts, the proposal queue, the journal, the mover
+  primitives, the taxonomy file, `scan.py` and the `llm.text` settings are not modified. The shared
+  model slot gets short single requests only.
+
+## Risks & Dependencies
+
+| Risk | Mitigation |
+|------|------------|
+| A personal document reaches a cloud model through the second reader | Row-by-row clearing by Joe; blank means private; no whole-sample waiver; a local pattern check that can only make a row private |
+| File-derived text leaks through console output, session notes or server logs | Counts-only console, proven by sentinel tests including forced errors; the two-path canary check before any library file is read |
+| Hostile text in a file steers the second reader | Packets carry a data header; reader subagents have read-only tools; the parent enters truth through the validating CLI; instruction-like text sends the row to Joe |
+| The measurement flatters the model | Design frozen before the key; key sealed before cards exist; the sealed key decides; no folder path or metadata year in prompts; grounding against body text only; each source judged alone |
+| The decision rule cannot fail | The model carries the burden of proof; the rule's tests show "show" and "do not show" both occurring |
+| The second reader is wrong | Joe's blind labels from the opened file, with a pass mark. This catches a badly wrong reader; it cannot certify a good one |
+| The served model changes mid-run or before Stage 1 | Identity from the backend plus a header check on every answer; a change stops the run; the decisions are re-taken on the build Stage 1 will use |
+| The backend's `/props` is unavailable, or the gateway is on its other tier | The run refuses to start; Joe switches the tier |
+| Answers are not repeatable | Every answer stored once; replays are byte-identical; the repeat check reports real differences |
+| A retry becomes a second sample | Attempts are capped and counted; the report says how many cards of record came from a later attempt |
+| The sample is too small | A stated rule for one further draw; the skim question is expected to end in "no" |
+| Joe's time runs out | The table above marks which steps a final report needs; optional steps are cut first; a provisional report is marked as such |
+| A sampled file is moved or deleted during the pilot | Recorded as missing or changed; never replaced |
+| A hostile or broken file hangs or exploits the reader | Child process with a hard time limit and a minimal environment; size and entry caps; entity declarations refused |
+| Working files get committed | New ignored folder; preflight checks it; the cache refuses a tracked root |
+| The session's own hooks use the same model slot | Run from a plain terminal where possible; requests are short and retried |
+
+Dependencies: the `sb-chat` gateway and the flash backend's `/props` (SecondBrain); the ten baseline
+books in `archive/` (main working tree only); Joe's time as tabled above.
+
+## Documentation / Operational Notes
+
+- **New cross-project dependency:** the book filer becomes a client of the `sb-chat` gateway on port
+  8000 and of the flash backend's `/props` on port 8082. Record it in the cross-project dependency
+  registry when Unit 2 lands.
+- **Run location:** code is edited in a worktree; every command that reads the library, Downloads or
+  `archive/` runs from the main working tree. No junctions.
+- **Commits:** `data/batch_reports/eb366-intake-pilot/` holds rules, digests and counts only and may be
+  committed to `master` directly. Pushing it before the run is what shows the order of events; it is an
+  aid for one operator, not a control against tampering.
+- **What is kept, and until when:**
+
+  | Working file | Holds | Kept until |
+  |---|---|---|
+  | Manifest, pre-screen sheet | Paths and names | The pilot closes; then kept with the key |
+  | Packets, trial output, reader error log | File text | The key is sealed |
+  | Answer cache | Raw answers for cleared library rows; cards without quotes for the rest | Kept, for replay and re-scoring |
+  | Answer key, amendments | Titles, authors, shelves | Kept |
+  | Full report | File names and titles | Kept |
+
+  The originals sit on the same machine, so these files add little exposure beyond them.
+- **Cleanup:** the harness removes its own packets. No command in this plan names the library path next
+  to a delete verb.
+- **Model tier:** implementation suits a Sonnet session. The second read should use the strongest
+  available session, since its labels are the measuring stick.
+- **After the pilot:** `ce:compound`, then `ce:plan` for Stages 1 to 3 with the report as input.
+
+## Sources & References
+
+- **Origin document:** [docs/brainstorms/2026-12-09-eb366-model-classified-book-intake-requirements.md](../brainstorms/2026-12-09-eb366-model-classified-book-intake-requirements.md)
+- **Ticket:** EB-366 (To Do, parent EB-354, no comments as of 2026-12-09). Its description requires
+  cached model answers, read-only library access, test-first work and an explicit "frozen + go".
+- Related code: `tools/book_filer/`, `tools/llm_providers/text_provider.py`, `tools/scan_bench.py`,
+  `config/books-taxonomy.json`, `config/settings.json`
+- Related plans: `docs/plans/2026-06-07-001-feat-eb380-steady-state-autofiler-plan.md`,
+  `docs/plans/2026-09-05-001-feat-eb392-phase0-scan-bench-plan.md`
+- Related requirements: `docs/brainstorms/2026-06-03-eb365-format-tier-demotion-requirements.md` (the
+  "frozen + go" convention, §7.2)
+- External docs: llama.cpp `tools/server/README.md` (`response_format`); PyMuPDF supported formats
