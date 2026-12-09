@@ -249,9 +249,13 @@ Probed live on 2026-12-09, during the build:
 - **Schema-constrained output, then validation in code anyway.** The shelf field is an enumeration of
   the taxonomy's 56 section-and-subcategory pairs plus "no fit". Code still validates every answer,
   because R13 must hold even if the server ignores the schema.
-- **One prompt, two modes.** Key rows are read with the file name and embedded title and author.
-  Shelved rows are read from text alone, because their names were written from the same metadata the
-  keyword rules used.
+- **One prompt, two modes.** Key rows are read with the bare file name and the front text. Shelved
+  rows are read from text alone, because their names were written from the same metadata the keyword
+  rules used. *(Changed during the build.)* The embedded title and author are not sent in either mode.
+  The bounded reader does not return them, and reading them any other way would open files outside
+  the child process. In this library they are often junk, and they can never count as support for a
+  field. Stage 1 sends the model the same inputs the pilot measured. Adding the embedded fields later
+  is a design change, and it is measured before it is relied on.
 - **No second read and no second model.** *(Confirmed by Joe, 2026-12-09. This narrows R6.)* With about 70
   scorable rows, the gap between "the two reads agree" and "they disagree" could not be told from
   noise, and a later-pages read differs from the main read in three ways at once. The question is
@@ -325,6 +329,12 @@ Probed live on 2026-12-09, during the build:
   function returns the next rows, but no subcommand yet pre-screens, labels, seals and pools a second
   batch. It is built only if the first result lands where the rule allows a further draw, and before
   any further row is read.
+- **Voiding a run as a command.** *Recorded during the build:* the rule is set (Unit 7), and no command
+  yet sets a void run's records aside so the rows can be asked again. It is written and reviewed only
+  if a run fails loudly, and before any row is asked again. The run's opening canary and its early
+  stop are what make that unlikely.
+- **Whether the real reader reads the canary documents.** *Answered in review:* yes. The bounded reader
+  reads a canary the trial built, and the text it returns carries the token. A test keeps it so.
 - **Whether a memory limit on the reader's child process is simple to add on Windows.** If not, it is
   recorded as a known gap. *Answered during the build:* not added; it is a known gap.
 - **Whether `tools/verify-manifest.ps1` needs the new settings keys registered.** *Answered during the
@@ -344,6 +354,7 @@ Probed live on 2026-12-09, during the build:
         cardstore.py                  answer cache, canonical projection, ignore check
         pilot_frame.py                lister, frame states, draw, pre-screen
         pilot_key.py                  design freeze, packets, truth entry, key seal
+        pilot_run.py                  trial and run engine, repeat check, replay
         pilot_score.py                metrics, intervals, decisions, reports
         config.py                     (modified) intake settings loader
     tests/
@@ -355,6 +366,7 @@ Probed live on 2026-12-09, during the build:
       test_book_filer_pilot_key.py
       test_book_filer_pilot_score.py
       test_book_intake_pilot.py
+      test_book_intake_run.py
       test_book_filer_config.py       (modified)
     config/settings.json              (modified) new library.intake block
     .gitignore                        (modified) ignores data/book_intake/
@@ -387,11 +399,11 @@ flowchart TB
     K --> L[Score against the sealed key; report; decisions]
 ```
 
-**The two prompt modes.** Neither ever sees a folder path or the embedded metadata year.
+**The two prompt modes.** Neither ever sees a folder path or any embedded metadata.
 
 | Mode | Rows | The model sees | Why |
 |---|---|---|---|
-| With name | Key rows; trial rows | File name, embedded title and author, front text | This is what Stage 1 would show. |
+| With name | Key rows; trial rows | Bare file name, front text | This is what Stage 1 would show. |
 | Text only | Shelved books | Front text | A keyword-blind read cannot see a name written from the keyword rules' metadata. |
 
 **Where each row can end.** Every listed file gets exactly one frame state, and every sampled row gets
@@ -656,9 +668,10 @@ blank, and that cannot carry anything but card fields.
 - The schema is built from the loaded taxonomy. Shelf is one field whose allowed values are the 56
   section-and-subcategory pairs plus "no fit", so an invalid pair cannot be expressed. The pair keys
   keep the taxonomy's exact names, including the two that contain a slash.
-- One prompt builder with two modes: with file name and embedded title and author, or text only. Both
-  wrap the text in a delimited block and neutralise the delimiter if it occurs in the text. Neither
-  accepts a folder path, the metadata year, or taxonomy keyword lists.
+- One prompt builder with two modes: with the bare file name, or text only. Both wrap the text in a
+  delimited block and neutralise the delimiter if it occurs in the text. Neither accepts a folder
+  path, embedded metadata of any kind, or taxonomy keyword lists. Each mode has one fixed shape, so
+  the digest of its template describes exactly what is sent.
 - Validation rejects unknown shelves and wrong types, strips control characters, and blanks a year
   outside the plausible range used by `metadata.py`.
 - Grounding uses normalised text: Unicode compatibility folding (which resolves ligatures), case
@@ -709,8 +722,8 @@ blank, and that cannot carry anything but card fields.
 - Edge case: a card with no title proposes the original file name.
 - Error path: a title of `..\..\Windows`, `CON`, or one ending in dots yields a sanitised single name
   with no path separator.
-- Happy path: the with-name prompt contains the file name and embedded title; the text-only prompt
-  contains neither.
+- Happy path: the with-name prompt contains the file name; the text-only prompt does not. Neither
+  can be given an embedded title, author or year.
 - Error path: giving the builder a path with a folder in it raises; the built prompt contains no
   backslash-separated path and no keyword list.
 - Edge case: text containing the delimiter string cannot close the data block early.
@@ -903,9 +916,15 @@ really is, before any card exists.
 
 **Approach:**
 - `freeze` binds the manifest digest, the prompt template digests, the limits, the reader and rule
-  versions, the taxonomy digest, the decision rules with Joe's thresholds, and his tolerable misfile
-  rate. It records a digest and renders `preregistration.md` (rule text, digests and counts; no file
-  names). It refuses once any key-row packet exists.
+  versions, the taxonomy digest, the request settings (token limit, temperature, seed, thinking off,
+  attempt cap), a digest of the answer schema, the decision rules with Joe's thresholds, and his
+  tolerable misfile rate. The template digests and the request settings are taken from the same
+  definitions the run sends from, so the freeze cannot describe a request the run does not make. It
+  records a digest and renders `preregistration.md` (rule text, digests and counts; no file names). It
+  refuses once any key-row packet exists.
+- The design can be rebuilt at any time from the code, the taxonomy file and the manifest as they
+  stand, with the limits and rules read back from the freeze. Every later command that depends on the
+  design compares that rebuild with the freeze (Units 7 and 8).
 - `key packets` runs only after the design freeze. It writes one text file per cleared key row from the
   evidence window, under a fixed header that says the content is data and not instructions.
 - A local pattern check reads each packet. Text that looks like a personal record (identity, account or
@@ -947,8 +966,10 @@ really is, before any card exists.
   signed, digest-bound human verdict.
 
 **Test scenarios:**
-- Happy path: `freeze` writes a digest that changes when a limit, a prompt template, a threshold or the
-  taxonomy file changes.
+- Happy path: `freeze` writes a digest that changes when a limit, a prompt template, a threshold, the
+  taxonomy file, a request setting or the answer schema changes.
+- Happy path: the frozen with-name template digest equals the digest of the prompt the run builds for
+  an empty text and a placeholder file name.
 - Happy path: the rendered `preregistration.md` contains the rule text and digests and no sentinel
   string from the fake tree's file names.
 - Error path: `freeze` is refused when a key-row packet already exists; `key packets` is refused before
@@ -986,8 +1007,10 @@ show how far the model repeats itself.
 **Dependencies:** Units 1 to 6
 
 **Files:**
-- Modify: `tools/book_intake_pilot.py` (subcommands `trial`, `run`, `repeat-check`)
-- Test: `tests/test_book_intake_pilot.py`
+- Create: `tools/book_filer/pilot_run.py` (the engine shared by `trial` and `run`, the repeat check,
+  the replay)
+- Modify: `tools/book_intake_pilot.py` (subcommands `trial`, `trial-truth`, `run`, `repeat-check`)
+- Test: `tests/test_book_intake_run.py`
 
 **Approach:**
 - `trial` needs no freeze and no seal, and writes to its own record space that the pilot's tables never
@@ -996,22 +1019,47 @@ show how far the model repeats itself.
 - Everything `trial` writes, its answer cache included, lives in the trial folder and never where the
   pilot's cards live. The design freeze and the key refuse to proceed once a card exists, and a trial
   must not trigger that.
+- A trial's records are kept under the prompt, limits and build they were made with. A change to any
+  of them starts a fresh set, so a reworded prompt is asked again and its results are not mixed with
+  the old ones. Canary documents are rebuilt with new tokens on every trial and are always asked
+  afresh. `score` on the trial space reads the set for the prompt, limits and build as they stand.
+  *(Found in review: a second trial reused the first one's results without asking the model.)*
+- `trial` accepts the same limit overrides as `freeze`, so a limit can be tried before it is frozen.
+- For the canary check in Unit 9, `trial` writes a packet for its first canary, in the same format as
+  a key-row packet. The other canaries are asked as private rows and get no packet.
 - Truth for control files is entered into the trial space with the same record checks as the key. It
   needs no manifest, freeze or seal.
 - For cleared development rows, `trial` also reports how many would trip each pattern of the packet
   check, in counts. That shows how often the check sends back an ordinary book before the design is
   frozen.
-- `run` takes the design-freeze digest as an argument and requires a sealed key. It checks both digests
-  before the first row. Its records go in a folder named by the design-freeze digest and the identity
-  fingerprint, so a different build starts a fresh folder.
-- For each row: re-hash the file; read text; ask in the right mode. A file with no readable text gets no
+- `run` takes the design-freeze digest as an argument and requires a sealed key. Before the first row
+  it checks three things: the digest given is the frozen one; the sealed key and the manifest belong
+  to it; and the design rebuilt from the code and the taxonomy file as they stand now is the frozen
+  design. A mismatch refuses the run and names the parts that differ. `repeat-check`, the replay and
+  `score` make the same check. *(Found in review: the run compared the argument with the stored
+  freeze only, so a prompt or a taxonomy changed after the freeze ran under the old digest.)* Its
+  records go in a folder named by the design-freeze digest and the identity fingerprint, so a
+  different build starts a fresh folder.
+- Every `run` session opens by asking about one canary it has just built, through the same client and
+  with the same request settings, in the trial space. Unless that comes back as a valid card with a
+  title that survives grounding, no row is asked. Whether the canary's token is in the title is
+  reported. This catches a server that has stopped honouring the schema, or a broken request, before
+  it can spend a key row.
+- For each row: re-hash the file; read text; ask in the right mode. The with-name mode sends the bare
+  file name and the front text and nothing else about the file. A file with no readable text gets no
   model call. Each row ends in exactly one run state, written atomically, so a stopped run resumes
   without repeating finished rows. Attempts are counted and capped across resumes.
 - Identity is probed at the start and again after every answer, and every answer's headers are
   checked. An answer is stored only if the weights were the same before and after it. A change stops
   the run with the failure code.
-- The run fails loudly, not as a warning, when nearly every row is invalid or unassessed, or when nearly
-  every assessed row has the same shelf.
+- The run fails loudly, not as a warning, in two cases. When nearly every asked row is invalid or
+  unassessed, it stops as soon as that is clear (from the 20th asked row on), not when the run ends.
+  When nearly every assessed row has the same shelf, it fails when the run ends, because a short run
+  of like files can share a shelf honestly.
+- A run that fails loudly is void. Its records are kept and marked void, `score` refuses it, and the
+  report says so. If the fault is fixed without changing the frozen design, the rows are asked again
+  under it. That is the only case in which a key row is asked twice. If the fix changes the design,
+  step 13 of Unit 9 applies.
 - `repeat-check` runs after the run. It asks once more, uncached, for 20 key rows and compares each
   answer with the card of record, field by field. It writes its result to the run folder and nothing to
   the cache.
@@ -1036,6 +1084,12 @@ show how far the model repeats itself.
   the key.
 - Happy path: `trial` prints, per pattern, the count of development rows that would trip the packet
   check, and no text from any file.
+- Happy path: a second `trial` asks the model about its new canaries and reports the new tokens. After
+  the prompt wording changes, `trial` asks the development rows again and keeps the earlier set apart.
+- Happy path: `trial` writes a packet for the first canary only; the other canaries are asked as
+  private rows and keep no quote.
+- Integration: the real bounded reader reads a canary document the trial built, and its text contains
+  the token.
 - Happy path: a fake-client run over the fake tree ends every row in one state, and the counts
   reconcile to the manifest.
 - Happy path: stopping the run partway and resuming makes no second call for finished rows.
@@ -1048,9 +1102,15 @@ show how far the model repeats itself.
   answer is not stored, the run stops with code 2 and earlier records are kept. A header mismatch on
   one answer does the same.
 - Happy path: a run under a second identity writes to a second folder and leaves the first intact.
-- Error path: 95% invalid answers exits with code 2; 95% identical shelves over 20 or more rows exits
-  with code 2.
+- Error path: with every answer invalid, the run stops at the 20th asked row with code 2 and later
+  rows have no state; 95% identical shelves over 20 or more rows exits with code 2 when the run ends.
+  Either way the run is marked void.
+- Error path: when the run's opening canary comes back invalid, no row is asked and the run exits with
+  code 2.
 - Error path: `run` without a sealed key, or with a wrong design-freeze digest, refuses to start.
+- Error path: with a sealed key, a change to the prompt wording, the taxonomy file or a request
+  setting makes `run`, `repeat-check` and the replay refuse, and the refusal names what differs.
+- Integration: the captured with-name prompt holds the file name and the text and no embedded field.
 - Integration (T2): after a full fake run, every file in the fake library and Downloads has unchanged
   bytes and modification time, and nothing was written outside the working root.
 - Integration: captured prompts for shelved rows contain no file name, no folder name and no drive path.
@@ -1106,8 +1166,16 @@ show how far the model repeats itself.
   shown beside it as "name fields not checked".
 - The same scorer runs on the trial space for the control books.
 - Two reports: a full local report with file names, and a tracked summary rendered from numbers only.
-- A report produced while private rows are pending or rows are unassessed is marked provisional, exits
-  with the warning code, and withholds the non-library error rates.
+- `score` reads the run folder of one build. When a design has folders for more than one build, the
+  build is named by its fingerprint, and the refusal lists the fingerprints on hand. The replay does
+  the same. *(Found in review: with two folders `score` refused outright, which blocked step 14 of
+  Unit 9 and any run resumed after a weights change.)*
+- `score` makes the same design check as `run`, and refuses a run marked void.
+- A report produced while rows are unassessed is marked provisional, exits with the warning code, and
+  withholds the non-library error rates. The seal already requires truth for every key row, so a
+  row's pending mark from the pre-screen plays no part in scoring. *(Found in review: that mark was
+  never cleared, so a row sent back by the pattern check and then labelled through the key tool left
+  the report provisional for good.)*
 
 **Execution note:** Test-first, against a small hand-built fixture with known answers.
 
@@ -1138,8 +1206,14 @@ show how far the model repeats itself.
   different shelf is listed as a disagreement; the adjudication sheet does not reveal which shelf is the
   model's.
 - Happy path: 12 of 15 agreeing blind labels marks the key as failing its check.
-- Edge case: with a private row still pending, the report is provisional, exits with code 1 and omits
-  the non-library error rates.
+- Edge case: with a row unassessed, the report is provisional, exits with code 1 and omits the
+  non-library error rates.
+- Happy path: a key row that was pending at the pre-screen, was labelled through the key tool and is
+  in the sealed key does not make the report provisional; the decisions are "show" or "do not show".
+- Error path: with run folders for two builds, `score` refuses and lists the fingerprints; given one
+  fingerprint it scores that build.
+- Error path: `score` refuses a void run, and refuses when the scoring version in code differs from
+  the frozen one.
 - Error path: sentinel strings placed in every text field of the fixtures do not appear in the tracked
   summary.
 - Error path: file-derived strings in the full local report are escaped (leading `=`, pipes,
@@ -1164,9 +1238,10 @@ show how far the model repeats itself.
 - Create: `data/batch_reports/eb366-intake-pilot/summary.md` (rendered by `score`)
 
 **Approach:**
-1. **Canary check, before any library file is read.** `trial` builds two canary documents. One goes
-   down the cleared path: the local model reads it, then the second reader reads its packet in a
-   session. The other goes down the private path: the local model only. In a later session, after the
+1. **Canary check, before any library file is read.** `trial` builds two canary documents and writes a
+   packet for the first. The first goes down the cleared path: the local model reads it, then the
+   second reader reads its packet in a session. The second goes down the private path: it is asked as
+   a private row, by the local model only. In a later session, after the
    first session's end-of-session hooks have run, search for both tokens and both sentences in: the
    session notes vault and its recent git history, the memory folder, hook log folders, the Claude
    transcript folder, the model gateway's and server's logs, and this repository outside the working
@@ -1193,13 +1268,15 @@ show how far the model repeats itself.
    output.
 9. **Gate B — "frozen + go".** A go given more than 14 days after the draw re-hashes and re-probes. The
    sample is not re-drawn.
-10. **The run,** from the main working tree, in the daytime. Then the repeat check and the replay.
+10. **The run,** from the main working tree, in the daytime. It opens with its own canary check and
+    refuses to start if the code or the taxonomy no longer match the freeze (Unit 7). Then the repeat
+    check and the replay. A run that fails loudly is void and is handled as Unit 7 says.
 11. **Score.** Joe looks at the shelved sample and at shelves outside the key if he has time.
 12. **Report and decisions.** Commit `summary.md`.
 13. **If the design must change after results are seen,** a further draw is labelled and the new design
     is judged on it alone. The first sample's numbers are reported as they were.
 14. **If `sb-chat` serves different weights before Stage 1 planning,** run and score again against the
-    same sealed key. That result decides.
+    same sealed key, naming the new build to `score`. That result decides.
 
 **Test expectation:** none — this unit is the measurement itself. Its checks are the gates and outcomes
 below.
