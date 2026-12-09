@@ -207,8 +207,19 @@ Read from the SecondBrain repository's files on 2026-12-09, not from a live prob
 - The gateway stops waiting on the backend after 120 seconds (504), answers 503 with a retry hint while
   the GPU is leased, restarting or faulted, 502 on a backend model mismatch, and passes backend error
   statuses through. Chat clients take no lease. The lease was free on 2026-12-09.
-- The served build is stock Qwen3.8-Flash-Next at UD-Q4_K_XL, one slot, 131072 context. SB-288 is on a
-  feature branch only.
+- Those files named stock Qwen3.8-Flash-Next at UD-Q4_K_XL as the served build. The live probe below
+  shows otherwise.
+
+Probed live on 2026-12-09, during the build:
+
+- The served build is Qwen3.8-Flash-Next-heretic-2 at IQ4_XS (4.25 bits per weight), one slot, 131072
+  context, llama.cpp build b10679, behind the alias `sb-flash`. The pilot measures whatever `/props`
+  reports at the run.
+- The gateway's model entry carries `selected_tier`, `selection_id` and `backend_model`.
+- None of the gateway's three response headers changes when the weights are swapped inside the flash
+  tier. The backend-model value is the fixed alias `sb-flash`, and the tier-selection code keeps the
+  same selection id when the tier is unchanged. Only the weights file in `/props` tells two flash
+  builds apart.
 
 ## Key Technical Decisions
 
@@ -250,8 +261,10 @@ Read from the SecondBrain repository's files on 2026-12-09, not from a live prob
   proportional across format and name class so the sample weights itself, plus a separate 15-file
   development set. No reserve is drawn in advance; the recorded order allows a further draw later.
 - **Model identity is the weights, read from the backend, and checked on every answer.** The run
-  refuses to start when identity is unknown, compares the gateway's response headers with the probe on
-  every answer, and stops if anything changes.
+  refuses to start when identity is unknown. It re-reads the backend's `/props` after every answer and
+  keeps the answer only if the weights are the same as before it, because the gateway's response
+  headers do not change when the weights are swapped inside the flash tier. The headers are still
+  compared, to catch a tier change. Any change stops the run.
 - **Every completed answer is stored once and never re-asked.** That includes invalid answers; asking
   again on a server that does not repeat itself would be best-of-N. Cards are derived from the stored
   answer, so a grounding-rule fix can be recomputed without a model call and reported as after the fact.
@@ -299,14 +312,17 @@ Read from the SecondBrain repository's files on 2026-12-09, not from a live prob
 ### Deferred to Implementation
 
 - **Which identity fields the backend exposes** on this build, and whether the selection id changes on a
-  flash-variant switch or only on a tier switch. The first live smoke shows it.
+  flash-variant switch or only on a tier switch. The first live smoke shows it. *Answered during the
+  build:* `/props` gives the weights file, quantisation, build, slot count and context size. The
+  selection id does not change on a weights swap inside the flash tier, so it is not part of identity.
 - **Whether schema-constrained output is honoured end to end.** The gateway code and the server
   documentation say yes; the smoke confirms it. If not, validation in code still holds.
 - **The name-class rule** (what makes a file name "opaque"). It only steers the draw; the key records
   the true name quality.
 - **Whether a memory limit on the reader's child process is simple to add on Windows.** If not, it is
-  recorded as a known gap.
-- **Whether `tools/verify-manifest.ps1` needs the new settings keys registered.**
+  recorded as a known gap. *Answered during the build:* not added; it is a known gap.
+- **Whether `tools/verify-manifest.ps1` needs the new settings keys registered.** *Answered during the
+  build:* no.
 - **Prompt wording.**
 - **What the session hooks and the model server's logs keep.** The canary check in Unit 9 answers this
   before any library file is read.
@@ -474,8 +490,11 @@ hanging and without changing the file.
 **Approach:**
 - PDF through PyMuPDF, page by page. EPUB through the stdlib zip and OPF spine order, following
   `metadata.py::_extract_epub`, with tags stripped. Nothing is extracted to disk.
-- An EPUB file with a DOCTYPE or ENTITY declaration in its package or content files is refused. An EPUB
-  that lists its content in `META-INF/encryption.xml` is "unreadable, limit".
+- An EPUB file with an ENTITY declaration, or a DOCTYPE that carries an internal subset, in its package
+  or content files is refused. A plain DOCTYPE is allowed, because ordinary EPUBs carry one. A package
+  file that is not UTF-8 is refused, so the check cannot be sidestepped by its encoding. An EPUB whose
+  `META-INF/encryption.xml` lists a spine document is "unreadable, limit"; one that lists only fonts
+  stays readable.
 - Two windows: the front window the model sees, and a wider evidence window (more front pages plus the
   last few pages) for the answer key.
 - Limits on file size, pages, characters and wall-clock time. EPUB entries are read with a cap on
@@ -508,9 +527,12 @@ faked timeout would pass against a design that leaves the child running.
 - Edge case: a PDF whose first five pages are images and whose sixth has text is readable.
 - Edge case: an image-only PDF returns "unreadable, no text" without raising.
 - Edge case: accented and CJK text comes back through the child unchanged.
-- Error path: a corrupt PDF, a corrupt zip, an encrypted PDF and an EPUB with `encryption.xml` each
-  return "unreadable, limit" with a reason.
-- Error path: an EPUB whose package file declares an entity is refused.
+- Error path: a corrupt PDF, a corrupt zip, an encrypted PDF and an EPUB whose `encryption.xml` lists a
+  spine document each return "unreadable, limit" with a reason.
+- Edge case: an EPUB with a plain XHTML DOCTYPE, and one whose `encryption.xml` lists only fonts, are
+  readable.
+- Error path: an EPUB whose package file declares an entity is refused; so is one whose package file
+  is UTF-16.
 - Error path: a file over the size limit is refused without being opened.
 - Error path: an `.azw3` file returns "unsupported format", not "unreadable".
 - Error path: an EPUB with an entry larger than the byte cap stops at the cap; an EPUB whose entry names
@@ -563,7 +585,9 @@ which weights answered.
   weights file name, quantisation, context size and build. No weights identity means "unknown". The
   probe is never cached.
 - Every answer's `X-SB-Tier`, `X-SB-Selection-Id` and `X-SB-Backend-Model` headers are compared with the
-  probe. A mismatch discards that answer and reports an identity change.
+  probe. A mismatch discards that answer and reports an identity change. These headers catch a tier
+  change only; a weights swap inside the flash tier is caught by the `/props` check after each answer
+  (Unit 7).
 
 **Execution note:** Test-first. Finish with one live smoke that sends synthetic text only, to confirm
 schema-constrained output, thinking off, the identity fields and the response headers. It touches no
@@ -935,8 +959,9 @@ show how far the model repeats itself.
 - For each row: re-hash the file; read text; ask in the right mode. A file with no readable text gets no
   model call. Each row ends in exactly one run state, written atomically, so a stopped run resumes
   without repeating finished rows. Attempts are counted and capped across resumes.
-- Identity is probed at the start, at the end, at intervals, and after any 503, and every answer's
-  headers are checked. A change stops the run with the failure code.
+- Identity is probed at the start and again after every answer, and every answer's headers are
+  checked. An answer is stored only if the weights were the same before and after it. A change stops
+  the run with the failure code.
 - The run fails loudly, not as a warning, when nearly every row is invalid or unassessed, or when nearly
   every assessed row has the same shelf.
 - `repeat-check` runs after the run. It asks once more, uncached, for 20 key rows and compares each
@@ -966,8 +991,9 @@ show how far the model repeats itself.
   neither is replaced.
 - Error path: a transport failure is "not assessed" and is retried on resume until the attempt cap; an
   invalid answer is a miss and is not asked again.
-- Error path: an identity change between probes, or a header mismatch on one answer, stops the run with
-  code 2 and keeps earlier records.
+- Error path: when the weights differ between the probe before an answer and the probe after it, that
+  answer is not stored, the run stops with code 2 and earlier records are kept. A header mismatch on
+  one answer does the same.
 - Happy path: a run under a second identity writes to a second folder and leaves the first intact.
 - Error path: 95% invalid answers exits with code 2; 95% identical shelves over 20 or more rows exits
   with code 2.
@@ -1157,7 +1183,7 @@ below.
 | The measurement flatters the model | Design frozen before the key; key sealed before cards exist; the sealed key decides; no folder path or metadata year in prompts; grounding against body text only; each source judged alone |
 | The decision rule cannot fail | The model carries the burden of proof; the rule's tests show "show" and "do not show" both occurring |
 | The second reader is wrong | Joe's blind labels from the opened file, with a pass mark. This catches a badly wrong reader; it cannot certify a good one |
-| The served model changes mid-run or before Stage 1 | Identity from the backend plus a header check on every answer; a change stops the run; the decisions are re-taken on the build Stage 1 will use |
+| The served model changes mid-run or before Stage 1 | Identity re-read from the backend after every answer, plus a header check; a change stops the run; the decisions are re-taken on the build Stage 1 will use |
 | The backend's `/props` is unavailable, or the gateway is on its other tier | The run refuses to start; Joe switches the tier |
 | Answers are not repeatable | Every answer stored once; replays are byte-identical; the repeat check reports real differences |
 | A retry becomes a second sample | Attempts are capped and counted; the report says how many cards of record came from a later attempt |
