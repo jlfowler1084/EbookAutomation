@@ -12,6 +12,10 @@ Book text may only ever go to a loopback address. This module therefore:
 
 The served build is identified from the gateway's model entry plus the backend's
 ``/props`` and re-checked against the gateway's response headers on every answer.
+The three headers (tier, selection id, backend model) only catch a tier change: swapping
+weights inside the flash tier leaves all three unchanged (the backend model is the fixed
+alias ``sb-flash`` and the selection id is kept while the tier is). Weights identity is
+therefore re-read from ``/props`` by the caller after every answer (see the pilot's run).
 Weights identity and context size live on ``/props``; tier, selection id and backend
 model come from the gateway. A server text body is never copied into an exception,
 because error bodies can echo request content.
@@ -178,7 +182,7 @@ class LocalModelClient:
             entry = entries[0]
         if entry is None:
             return Identity.unknown("gateway lists no entry for the alias")
-        tier = _first_str(entry, ("tier", "sb_tier", "x_sb_tier")).lower()
+        tier = _first_str(entry, ("selected_tier", "tier", "sb_tier", "x_sb_tier")).lower()
         selection_id = _first_str(entry, ("selection_id", "sb_selection_id", "x_sb_selection_id"))
         backend_model = _first_str(entry, ("backend_model", "sb_backend_model", "x_sb_backend_model"))
         if tier != REQUIRED_TIER:
@@ -236,8 +240,11 @@ class LocalModelClient:
     @staticmethod
     def _headers_match(expected: Identity, resp: requests.Response) -> bool:
         tier = resp.headers.get("X-SB-Tier", "").strip().lower()
+        selection = resp.headers.get("X-SB-Selection-Id", "").strip()
         backend = resp.headers.get("X-SB-Backend-Model", "").strip()
         if expected.tier and tier != expected.tier:
+            return False
+        if expected.selection_id and selection != expected.selection_id:
             return False
         if expected.backend_model and backend != expected.backend_model:
             return False

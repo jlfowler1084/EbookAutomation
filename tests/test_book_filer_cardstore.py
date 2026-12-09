@@ -40,7 +40,7 @@ def identity(weights="Weights-A.gguf", *, known=True) -> Identity:
     fp = hashlib.sha256(weights.encode()).hexdigest()
     return Identity(
         known=True, tier="flash", selection_id="sel-1", backend_model="m", weights_file=weights,
-        quantisation="IQ4_XS", n_ctx=131072, build="b1", total_slots=1, fingerprint=fp,
+        quantisation="QTEST", n_ctx=131072, build="b1", total_slots=1, fingerprint=fp,
     )
 
 

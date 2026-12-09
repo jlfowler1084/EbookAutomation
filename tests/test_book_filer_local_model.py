@@ -96,10 +96,10 @@ def chat_ok(content='{"kind": "book"}', *, finish="stop", tier="flash", backend=
 
 
 def models_ok(tier="flash", backend="flash-model-a", sel="sel-1", alias="sb-chat"):
-    return make_response(200, {"data": [{"id": alias, "tier": tier, "selection_id": sel, "backend_model": backend}]})
+    return make_response(200, {"data": [{"id": alias, "selected_tier": tier, "selection_id": sel, "backend_model": backend}]})
 
 
-def props_ok(weights="Weights-A-IQ4_XS-00001-of-00005.gguf", ftype="IQ4_XS - 4.25 bpw", build="b1-abc", n_ctx=131072):
+def props_ok(weights="Weights-A-QTEST-00001-of-00005.gguf", ftype="QTEST - 1.00 bpw", build="b1-abc", n_ctx=131072):
     return make_response(
         200,
         {
@@ -352,12 +352,25 @@ def test_identity_from_model_entry_plus_props(tmp_path, gw, sleeps):
     client = make_client(tmp_path, gw, sleeps)
     ident = known_identity(gw, client)
     assert ident.tier == "flash"
-    assert ident.weights_file == "Weights-A-IQ4_XS-00001-of-00005.gguf"
-    assert ident.quantisation == "IQ4_XS - 4.25 bpw"
+    assert ident.weights_file == "Weights-A-QTEST-00001-of-00005.gguf"
+    assert ident.quantisation == "QTEST - 1.00 bpw"
     assert ident.n_ctx == 131072
     assert ident.build == "b1-abc"
     assert ident.selection_id == "sel-1" and ident.backend_model == "flash-model-a"
     assert len(ident.fingerprint) == 64
+
+
+def test_tier_is_read_from_selected_tier_the_gateways_real_field_name_and_bare_tier_still_works(tmp_path, gw, sleeps):
+    client = make_client(tmp_path, gw, sleeps)
+    gw.queue("GET", MODELS_PATH, models_ok())
+    gw.queue("GET", PROPS_PATH, props_ok())
+    assert client.probe_identity().known
+    entry = {"id": "sb-chat", "tier": "flash", "selection_id": "sel-1", "backend_model": "flash-model-a"}
+    gw.queues[("GET", MODELS_PATH)] = [make_response(200, {"data": [entry]})]
+    assert client.probe_identity().known  # tolerated alias
+    entry = {"id": "sb-chat", "selected_tier": "pro", "selection_id": "sel-1", "backend_model": "flash-model-a"}
+    gw.queues[("GET", MODELS_PATH)] = [make_response(200, {"data": [entry]})]
+    assert not client.probe_identity().known  # a non-flash selected_tier is refused
 
 
 def test_fingerprint_ignores_the_session_id_but_not_the_weights(tmp_path, gw, sleeps):
@@ -367,7 +380,7 @@ def test_fingerprint_ignores_the_session_id_but_not_the_weights(tmp_path, gw, sl
     b = client.probe_identity()
     assert b.known and b.selection_id == "sel-2"
     assert a.fingerprint == b.fingerprint
-    gw.queues[("GET", PROPS_PATH)] = [props_ok(weights="Weights-B-IQ4_XS-00001-of-00005.gguf")]
+    gw.queues[("GET", PROPS_PATH)] = [props_ok(weights="Weights-B-QTEST-00001-of-00005.gguf")]
     c = client.probe_identity()
     assert c.known and c.fingerprint != a.fingerprint
     for field_change in (props_ok(ftype="Q8_0"), props_ok(build="b2-def"), props_ok(n_ctx=65536)):
@@ -384,6 +397,9 @@ def test_answer_with_a_different_tier_or_backend_header_is_discarded_as_identity
     gw.queues[("POST", CHAT_PATH)] = [chat_ok(backend="flash-model-b")]
     wrong_backend = ask(client, ident)
     assert wrong_backend.status == "identity_changed" and wrong_backend.text == ""
+    gw.queues[("POST", CHAT_PATH)] = [chat_ok(sel="sel-2")]
+    wrong_selection = ask(client, ident)
+    assert wrong_selection.status == "identity_changed" and wrong_selection.text == ""
     gw.queues[("POST", CHAT_PATH)] = [make_response(200, {"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]})]
     missing = ask(client, ident)
     assert missing.status == "identity_changed"  # absent headers cannot confirm identity
@@ -411,7 +427,7 @@ def test_props_unreachable_or_non_flash_tier_is_unknown(tmp_path, gw, sleeps):
 def test_two_probes_in_one_process_see_a_change_and_the_probe_is_never_cached(tmp_path, gw, sleeps):
     client = make_client(tmp_path, gw, sleeps)
     first = known_identity(gw, client)
-    gw.queues[("GET", PROPS_PATH)] = [props_ok(weights="Weights-C-IQ4_XS-00001-of-00005.gguf")]
+    gw.queues[("GET", PROPS_PATH)] = [props_ok(weights="Weights-C-QTEST-00001-of-00005.gguf")]
     second = client.probe_identity()
     assert identity_changed(first, second) is True
     assert identity_changed(first, first) is False
