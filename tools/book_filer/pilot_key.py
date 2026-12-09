@@ -57,6 +57,7 @@ CLEARED_FILE = "cleared_rows.json"
 BLIND_PICKS_FILE = "blind_labels.json"
 TRIAL_DIR = "trial"
 READER_LOG = "reader_errors.log"
+PACKETS_MARKER = "packets_run.json"
 PREREG_FILE = "preregistration.md"
 
 LIBRARY_TRUTH_KINDS = ("book", "paper_or_article", "periodical")
@@ -113,6 +114,15 @@ def cards_exist(root: Path) -> bool:
 def packets_exist(root: Path) -> bool:
     packets = root / PACKETS_DIR
     return packets.exists() and any(packets.glob("*.txt"))
+
+
+def packets_run(root: Path) -> bool:
+    """True once ``key packets`` has run. A marker, not the packet files: a run can write none."""
+    return (root / PACKETS_MARKER).exists()
+
+
+def prescreen_closed(root: Path) -> bool:
+    return packets_run(root) or is_sealed(root)
 
 
 def is_sealed(root: Path) -> bool:
@@ -188,7 +198,7 @@ def rules_from_design(design: dict) -> Rules:
 def freeze(root: Path, manifest: dict, taxonomy: Taxonomy, *, taxonomy_path: Path | None, limits: Limits, rules: Rules,
            report_dir: Path | None) -> dict:
     """Record the design and its digest. Refused once any key-row packet exists."""
-    if packets_exist(root):
+    if packets_exist(root) or packets_run(root):
         raise OrderRefused("a key-row packet exists; the design is already frozen")
     if cards_exist(root):
         raise OrderRefused("cards exist; the design must be frozen before the model runs")
@@ -348,8 +358,11 @@ def write_packets(
     probe: Callable[..., ProbeResult] = probe_text,
 ) -> PacketResult:
     """One packet per cleared key row. Rows that trip the pattern check become private and pending."""
+    if is_sealed(root):
+        raise OrderRefused("the key is sealed")
     if cards_exist(root):
         raise OrderRefused("cards exist; the key must be written before the model runs")
+    write_json(root / PACKETS_MARKER, {"design_digest": design_digest(design), "at": time.time()})
     limits = limits_from_design(design)
     decisions = decisions_doc["rows"]
     written: list[str] = []
@@ -427,9 +440,13 @@ def validate_truth(raw: dict, *, row: dict, decision: dict, taxonomy: Taxonomy, 
     if not isinstance(fragment, bool):
         errors.append("is_fragment_invalid")
         fragment = False
-    name_quality = raw.get("name_quality", "well_formed" if row["name_class"] == pf.NAME_NAMED else "opaque")
-    if name_quality not in NAME_QUALITIES:
+    name_quality = raw.get("name_quality")  # required; never defaulted from the name class
+    if name_quality is None:
+        errors.append("name_quality_missing")
+    elif name_quality not in NAME_QUALITIES:
         errors.append("name_quality_invalid")
+    if by == "reader" and kind == "non_library_document" and referred is not True:
+        errors.append("non_library_needs_referral")  # whether a file is library material is Joe's call
     title = _cap(raw.get("title"), errors, "title_invalid")
     series = _cap(raw.get("series"), errors, "series_invalid")
     authors_in = raw.get("authors", [])
@@ -508,9 +525,7 @@ def load_blind(root: Path) -> dict:
 def store_truth(root: Path, record: dict, *, reason: str | None = None) -> str:
     """Before the seal a record replaces any earlier one for its row. After the seal it is an
     amendment (a reason is required) and the sealed key is untouched. Returns 'stored' or 'amended'."""
-    if cards_exist(root):
-        raise OrderRefused("cards exist; the key must be written before the model runs")
-    if is_sealed(root):
+    if is_sealed(root):  # an amendment is made after scoring, when cards exist
         if not reason or not reason.strip():
             raise OrderRefused("an edit after the seal needs a reason")
         entry = {"row_id": record["row_id"], "reason": _clean_line(reason)[:200], "recorded_at": time.time(), "record": record}
@@ -519,6 +534,8 @@ def store_truth(root: Path, record: dict, *, reason: str | None = None) -> str:
         with open(path, "a", encoding="utf-8", newline="\n") as fh:
             fh.write(json.dumps(entry, sort_keys=True, ensure_ascii=False) + "\n")
         return "amended"
+    if cards_exist(root):
+        raise OrderRefused("cards exist; the key must be written before the model runs")
     truth = load_truth(root)
     truth[record["row_id"]] = record
     write_json(root / KEY_DIR / TRUTH_FILE, truth)

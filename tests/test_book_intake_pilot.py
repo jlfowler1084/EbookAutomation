@@ -30,13 +30,14 @@ def world(tmp_path):
     return w
 
 
-def run(w, *argv, ident=None, ignore=lambda p: True, client=None, pages=lambda p: 9):
+def run(w, *argv, ident=None, ignore=lambda p: True, client=None, pages=lambda p: 9, probe=None):
     return cli.main(
         ["--settings", str(w.settings), *argv],
         client_factory=lambda cfg: client or FakeClient(ident),
         ignore_check=ignore,
         now=lambda: NOW,
         pages_fn=pages,
+        probe=probe,
     )
 
 
@@ -102,11 +103,44 @@ def test_preflight_refuses_a_working_root_inside_the_library(tmp_path, capsys):
     assert "working_root" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("command", ["draw", "prescreen", "status"])
-def test_every_other_subcommand_runs_preflight_first_and_writes_nothing_when_it_fails(world, command, capsys):
-    assert run(world, command, ignore=lambda p: False) == cli.ExitCode.FAIL
+@pytest.mark.parametrize("command", ["draw", "prescreen", "status", "freeze", "key"])
+def test_every_subcommand_checks_the_working_root_first_and_writes_nothing_when_it_fails(world, command, capsys):
+    argv = {"freeze": ["freeze", "--tolerable-misfile-rate", "0.05"], "key": ["key", "packets"]}.get(command, [command])
+    assert run(world, *argv, ignore=lambda p: False) == cli.ExitCode.FAIL
     assert not world.work.exists()
     assert "preflight: FAIL" in capsys.readouterr().out
+
+
+class DownClient:
+    """The gateway is down: any identity probe fails."""
+
+    def __init__(self):
+        self.probes = 0
+
+    def probe_identity(self):
+        self.probes += 1
+        raise ConnectionError("gateway down")
+
+
+def test_commands_other_than_draw_work_with_the_gateway_down_or_on_another_tier(world):
+    assert run(world, "draw", "--pilot-size", "10", "--dev-size", "3") == 0
+    down = DownClient()
+    for client in (down, FakeClient(identity(known=False))):
+        assert run(world, "status", client=client) == 0
+        assert run(world, "prescreen", client=client) in (0, 1)
+        assert run(world, "freeze", "--tolerable-misfile-rate", "0.05", "--report-dir", str(world.root / "rep"),
+                   client=client) == 0
+    assert run(world, "key", "packets", client=down) in (0, 1)
+    assert run(world, "status", client=down) == 0
+    assert down.probes == 0  # these commands never call the gateway
+
+
+def test_draw_refuses_an_unknown_identity_or_a_dead_gateway_and_writes_nothing(world, capsys):
+    assert run(world, "draw", client=FakeClient(identity(known=False))) == cli.ExitCode.FAIL
+    assert "identity" in capsys.readouterr().out
+    assert run(world, "draw", client=DownClient()) == cli.ExitCode.FAIL
+    assert "identity" in capsys.readouterr().out
+    assert not world.work.exists()
 
 
 # --------------------------------------------------------------------------- draw
@@ -333,3 +367,43 @@ def test_default_pages_counts_pages_through_the_bounded_reader(tmp_path):
     doc.close()
     assert cli.default_pages(pdf) == 2
     assert cli.default_pages(tmp_path / "missing.pdf") == 0
+
+
+def test_a_path_in_the_row_id_column_is_never_printed_the_sheet_line_is(world, capfd):
+    run(world, "draw")
+    rows = read_sheet(world)
+    rows[0]["row_id"] = f"C:/private/{SENTINEL}/file.pdf"
+    write_sheet(world, rows)
+    capfd.readouterr()
+    assert run(world, "prescreen") == cli.ExitCode.FAIL
+    cap = capfd.readouterr()
+    assert SENTINEL not in cap.out + cap.err and "private" not in cap.out
+    assert "prescreen: line 2 unknown_row" in cap.out
+
+
+def test_a_blank_row_id_is_reported_by_line_number(world, capsys):
+    run(world, "draw")
+    rows = read_sheet(world)
+    rows[1]["row_id"] = ""
+    write_sheet(world, rows)
+    capsys.readouterr()
+    assert run(world, "prescreen") == cli.ExitCode.FAIL
+    assert "prescreen: line 3 unknown_row" in capsys.readouterr().out
+
+
+def test_a_sheet_saved_as_ansi_still_imports(world, capsys):
+    run(world, "draw")
+    rows = read_sheet(world)
+    rows[0]["path"] = "C:/books/caf" + chr(0xE9) + " " + chr(0xFC) + "ber/x.pdf"  # non-ASCII in the path column
+    first = rows[0]["row_id"]
+    path = world.work / cli.SHEET_FILE
+    with open(path, "w", encoding="cp1252", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=pf.SHEET_COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)
+    with pytest.raises(UnicodeDecodeError):
+        path.read_text(encoding="utf-8")  # it really is not UTF-8
+    capsys.readouterr()
+    assert run(world, "prescreen") in (0, 1)
+    decisions = json.loads((world.work / cli.PRESCREEN_FILE).read_text(encoding="utf-8"))["rows"]
+    assert first in decisions and len(decisions) == len(rows)

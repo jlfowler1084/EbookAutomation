@@ -432,8 +432,8 @@ def test_private_row_without_a_kind_stays_pending_and_unknown_rows_are_rejected(
     rid = pf.sheet_rows(m)[0]["row_id"]
     res = pf.apply_prescreen(m, sheet_from(m, **{rid: {"decision": "private"}}), w.taxonomy)
     assert res.decisions[rid]["pending"] is True
-    bad = pf.apply_prescreen(m, [{"row_id": "P-doesnotexist", "decision": "cleared"}], w.taxonomy)
-    assert ("P-doesnotexist", "unknown_row") in bad.errors
+    bad = pf.apply_prescreen(m, [{"row_id": "P-0000000000", "decision": "cleared"}], w.taxonomy)
+    assert ("P-0000000000", "unknown_row") in bad.errors
     dup = pf.apply_prescreen(m, [{"row_id": rid, "decision": "cleared"}, {"row_id": rid, "decision": "private"}], w.taxonomy)
     assert (rid, "duplicate_row") in dup.errors
 

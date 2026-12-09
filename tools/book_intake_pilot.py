@@ -125,9 +125,10 @@ def default_pages(path: Path) -> int:
 
 
 # =========================================================================== preflight
-def run_preflight(ctx: Context) -> tuple[bool, list[str]]:
-    """The working root is git-ignored and outside the library and downloads, the model URL is
-    loopback (checked again here), and the served build's identity is known."""
+def run_preflight(ctx: Context, *, need_identity: bool = False) -> tuple[bool, list[str]]:
+    """The working root is git-ignored and outside the library and downloads, and the model URLs are
+    loopback (checked again here). Commands that call the model also need the served identity known;
+    the others (pre-screen, status, freeze, the key, scoring) work with the gateway down."""
     failures: list[str] = []
     try:
         CardStore(ctx.root, ignore_check=ctx.ignore_check, forbidden_roots=ctx.forbidden_roots())
@@ -140,15 +141,19 @@ def run_preflight(ctx: Context) -> tuple[bool, list[str]]:
         validate_loopback_url(ctx.intake.props_url, "props_url")
     except ValueError:
         failures.append("model_url")
-    identity = ctx.client_factory(ctx.intake).probe_identity()
-    if not identity.known:
-        failures.append("identity")
-    ctx.identity = identity
+    if need_identity:
+        try:
+            identity = ctx.client_factory(ctx.intake).probe_identity()
+        except Exception:  # noqa: BLE001 - a dead gateway is a refusal, not a crash
+            identity = None
+        if identity is None or not identity.known:
+            failures.append("identity")
+        ctx.identity = identity
     return (not failures), failures
 
 
-def _preflight_or_report(ctx: Context) -> int | None:
-    ok, failures = run_preflight(ctx)
+def _preflight_or_report(ctx: Context, *, need_identity: bool = False) -> int | None:
+    ok, failures = run_preflight(ctx, need_identity=need_identity)
     if ok:
         return None
     _out("preflight: FAIL " + ",".join(failures))
@@ -156,7 +161,7 @@ def _preflight_or_report(ctx: Context) -> int | None:
 
 
 def cmd_preflight(ctx: Context) -> int:
-    ok, failures = run_preflight(ctx)
+    ok, failures = run_preflight(ctx, need_identity=True)
     if not ok:
         _out("preflight: FAIL " + ",".join(failures))
         return ExitCode.FAIL
@@ -167,7 +172,7 @@ def cmd_preflight(ctx: Context) -> int:
 
 # =========================================================================== draw
 def cmd_draw(ctx: Context) -> int:
-    failed = _preflight_or_report(ctx)
+    failed = _preflight_or_report(ctx, need_identity=True)
     if failed is not None:
         return failed
     manifest_path = ctx.root / MANIFEST_FILE
@@ -220,6 +225,9 @@ def cmd_prescreen(ctx: Context) -> int:
     failed = _preflight_or_report(ctx)
     if failed is not None:
         return failed
+    if pk.prescreen_closed(ctx.root):
+        _out("prescreen: FAIL closed; key packets has run or the key is sealed")
+        return ExitCode.FAIL
     manifest = _load_manifest(ctx)
     if manifest is None:
         _out("prescreen: FAIL no manifest; run draw first")
@@ -232,8 +240,8 @@ def cmd_prescreen(ctx: Context) -> int:
     result = pf.apply_prescreen(manifest, pf.read_prescreen_sheet(sheet_path), ctx.taxonomy)
     if not result.ok:
         _out(f"prescreen: rejected errors={len(result.errors)}")
-        for row_id, code in result.errors:
-            _out(f"prescreen: row {row_id or '(blank)'} {code}")
+        for ref, code in result.errors:  # a row id (checked for its shape) or a sheet line number, never cell text
+            _out(f"prescreen: {ref if ref.startswith('line ') else 'row ' + ref} {code}")
         return ExitCode.FAIL
 
     decisions = result.decisions

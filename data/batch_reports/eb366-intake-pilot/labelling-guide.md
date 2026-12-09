@@ -27,7 +27,7 @@ One JSON object per row. Fields:
 |---|---|
 | `kind` | `book`, `paper_or_article`, `periodical` or `non_library_document` (see below) |
 | `is_fragment` | `true` if the file is one part of a split work (a chapter file, `part 2 of 5`) |
-| `name_quality` | `well_formed` if the file name reads like a title or author; `opaque` if it does not |
+| `name_quality` | **required in every record.** `well_formed` if the file name reads like a title or author; `opaque` if it does not |
 | `title` | the main title as printed; blank if none is printed |
 | `authors` | author names as printed |
 | `acceptable_years` | every plausible publication year (an edition and its first printing both count) |

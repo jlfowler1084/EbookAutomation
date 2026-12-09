@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .card import KINDS, NO_FIT, SHELF_SEP, shelf_values
+from .card import NO_FIT, SHELF_SEP, shelf_values
 from .fragments import detect_fragment_sets
 from .move import sha256_file
 from .pathsafe import sanitize_component
@@ -72,6 +72,8 @@ DECISION_CLEARED = "cleared"
 DECISION_PRIVATE = "private"
 _DECISIONS = ("", DECISION_CLEARED, DECISION_PRIVATE)
 _LIBRARY_KINDS = ("book", "paper_or_article", "periodical")
+_SHEET_KINDS = _LIBRARY_KINDS + ("non_library_document",)  # the four truth kinds; "cannot_tell" is not a decision
+_ROW_ID_SHAPE = re.compile(r"[PDS]-[0-9a-f]{10}")
 
 DEFAULT_SETTLE_S = 600
 DEFAULT_PILOT_SIZE = 50
@@ -553,9 +555,27 @@ class PrescreenResult:
         return not self.errors
 
 
+class SheetLine(dict):
+    """One sheet row; ``number`` is its line in the file, for messages that must not quote cells."""
+
+    number: int = 0
+
+
 def read_prescreen_sheet(path: Path) -> list[dict]:
-    with open(path, "r", encoding="utf-8-sig", newline="") as fh:
-        return list(csv.DictReader(fh))
+    # errors="replace": a copy Excel saved as ANSI still imports (only the path column can hold such bytes)
+    with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as fh:
+        reader = csv.DictReader(fh)
+        rows = []
+        for row in reader:
+            line = SheetLine(row)
+            line.number = reader.line_num
+            rows.append(line)
+        return rows
+
+
+def _ref(rid: str, line: dict, index: int) -> str:
+    """What may be printed about a sheet row: its id when that has the id shape, else its line number."""
+    return rid if _ROW_ID_SHAPE.fullmatch(rid) else f"line {getattr(line, 'number', 0) or index + 2}"
 
 
 def apply_prescreen(manifest: dict, sheet: list[dict], taxonomy: Taxonomy) -> PrescreenResult:
@@ -565,14 +585,15 @@ def apply_prescreen(manifest: dict, sheet: list[dict], taxonomy: Taxonomy) -> Pr
     errors: list[tuple[str, str]] = []
     decisions: dict[str, dict] = {}
     seen: set[str] = set()
-    for line in sheet:
+    for index, line in enumerate(sheet):
         rid = (line.get("row_id") or "").strip()
+        ref = _ref(rid, line, index)
         if rid in seen:
-            errors.append((rid, "duplicate_row"))
+            errors.append((ref, "duplicate_row"))
             continue
         seen.add(rid)
         if rid not in expected:
-            errors.append((rid, "unknown_row"))
+            errors.append((ref, "unknown_row"))
             continue
         decision = (line.get("decision") or "").strip().lower()
         kind = (line.get("kind") or "").strip()
@@ -582,7 +603,7 @@ def apply_prescreen(manifest: dict, sheet: list[dict], taxonomy: Taxonomy) -> Pr
             continue
         entry = {"decision": decision or DECISION_PRIVATE, "pending": decision == "", "kind": "", "shelf": ""}
         if decision != DECISION_CLEARED:
-            if kind and kind not in KINDS:
+            if kind and kind not in _SHEET_KINDS:
                 errors.append((rid, "unknown_kind"))
                 continue
             if kind in _LIBRARY_KINDS:
