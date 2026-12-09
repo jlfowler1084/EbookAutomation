@@ -220,13 +220,13 @@ Read from the SecondBrain repository's files on 2026-12-09, not from a live prob
   amendments are scored and shown as an upper bound. They never feed a decision, because they are made
   with the model's answer in view and can only raise the score.
 - **The model carries the burden of proof.** Suggestions are shown only if the result clears the bar.
-  An inconclusive result means "do not show". *(Recommended default; Joe confirms.)*
+  An inconclusive result means "do not show". *(Confirmed by Joe, 2026-12-09.)*
 - **Each source is judged alone.** The review pile is a sample and decides Stage 1. Downloads is a
   complete count and decides Stage 2. Pooling them would let the easier source carry the harder one.
 - **A privacy pre-screen comes first, row by row, with no whole-sample waiver.** The second reader is a
   cloud model and the piles hold personal documents. A row reaches the second reader only when Joe has
   marked that row cleared. A blank is private. A local pattern check on the text can send a cleared row
-  back to private; it can never clear one. *(Recommended default; Joe confirms.)* R14 governs the
+  back to private; it can never clear one. *(Confirmed by Joe, 2026-12-09.)* R14 governs the
   automated intake path. This second read is a supervised measurement step, and the pre-screen is what
   keeps it within R14's intent.
 - **The harness prints counts and row ids only.** File names, titles, quotes and error text never reach
@@ -241,7 +241,7 @@ Read from the SecondBrain repository's files on 2026-12-09, not from a live prob
 - **One prompt, two modes.** Key rows are read with the file name and embedded title and author.
   Shelved rows are read from text alone, because their names were written from the same metadata the
   keyword rules used.
-- **No second read and no second model.** *(Recommended; Joe confirms. This narrows R6.)* With about 70
+- **No second read and no second model.** *(Confirmed by Joe, 2026-12-09. This narrows R6.)* With about 70
   scorable rows, the gap between "the two reads agree" and "they disagree" could not be told from
   noise, and a later-pages read differs from the main read in three ways at once. The question is
   recorded as "not tested", and Stage 1 does not build a second read. The Stage 1 audit record (R36) is
