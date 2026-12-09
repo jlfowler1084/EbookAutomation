@@ -49,6 +49,9 @@ from xml.etree import ElementTree as ET
 
 logger = logging.getLogger(__name__)
 
+# Bound into the pilot's design freeze: bump when reading behaviour changes.
+READER_VERSION = "textprobe-v1"
+
 STATUS_READABLE = "readable"
 STATUS_UNREADABLE = "unreadable"
 STATUS_UNSUPPORTED = "unsupported"

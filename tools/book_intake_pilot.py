@@ -1,6 +1,6 @@
 """EB-366 Stage 0 intake pilot: harness CLI (thin; the logic lives in tools/book_filer/pilot_*.py).
 
-Subcommands (this unit): preflight, draw, prescreen, status.
+Subcommands: preflight, draw, prescreen, status, freeze, key {packets,truth,blind,seal,purge}.
 
 Privacy rules the whole CLI follows:
 * Console output is counts and row ids only. File names, titles, quotes and error text never reach
@@ -27,11 +27,14 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from book_filer import metadata  # noqa: E402
 from book_filer import pilot_frame as pf  # noqa: E402
+from book_filer import pilot_key as pk  # noqa: E402
 from book_filer.cardstore import CardStore, RootRefused  # noqa: E402
 from book_filer.config import IntakeConfig, load_intake_config, load_library_config  # noqa: E402
 from book_filer.local_model import Identity, LocalModelClient  # noqa: E402
 from book_filer.taxonomy import Taxonomy, load_taxonomy  # noqa: E402
+from book_filer.textprobe import Limits, probe_text  # noqa: E402
 
 log = logging.getLogger("book_intake_pilot")
 
@@ -88,9 +91,15 @@ def _dump(obj: object) -> str:
 
 
 # =========================================================================== context
+REPORT_DIR = Path(__file__).resolve().parent.parent / "data" / "batch_reports" / "eb366-intake-pilot"
+
+
 class Context:
-    def __init__(self, args: argparse.Namespace, *, client_factory, ignore_check, now, pages_fn) -> None:
+    def __init__(self, args: argparse.Namespace, *, client_factory, ignore_check, now, pages_fn, probe=None) -> None:
         self.args = args
+        self.probe = probe or probe_text
+        report = getattr(args, "report_dir", None)
+        self.report_dir = Path(report) if report else REPORT_DIR
         settings = Path(args.settings) if args.settings else None
         self.library = load_library_config(settings)
         self.intake: IntakeConfig = load_intake_config(settings)
@@ -270,9 +279,178 @@ def cmd_status(ctx: Context) -> int:
         path = ctx.root / name
         count = len(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else None
         _out(f"status: {label} " + ("absent" if count is None else f"count={count}"))
+    design = pk.load_design(ctx.root)
+    _out("status: design " + ("absent" if design is None else f"frozen digest={design['digest'][:12]}"))
+    packets = ctx.root / pk.PACKETS_DIR
+    _out(f"status: packets count={sum(1 for _ in packets.glob('*.txt')) if packets.exists() else 0}")
+    _out(f"status: truth rows={len(pk.load_truth(ctx.root))} blind rows={len(pk.load_blind(ctx.root))}")
+    sealed = pk.load_sealed(ctx.root)
+    _out("status: key " + ("unsealed" if sealed is None else f"sealed digest={sealed['digest'][:12]} rows={len(sealed['rows'])}"
+                          f" amendments={len(pk.amendments(ctx.root))}"))
     answers = ctx.root / "answers"
     _out(f"status: answers records={sum(1 for _ in answers.glob('*/*.json')) if answers.exists() else 0}")
     return ExitCode.OK
+
+
+# =========================================================================== freeze and key
+def _load_prescreen(ctx: Context) -> dict | None:
+    return pk.read_json(ctx.root / PRESCREEN_FILE)
+
+
+def _taxonomy_path(ctx: Context) -> Path | None:
+    return Path(ctx.args.taxonomy) if ctx.args.taxonomy else None
+
+
+def _limits_from_args(pairs: list[str]) -> Limits:
+    from dataclasses import fields
+
+    allowed = {f.name: f.type for f in fields(Limits)}
+    values: dict[str, int] = {}
+    for pair in pairs:
+        name, sep, raw = pair.partition("=")
+        if not sep or name not in allowed or not raw.lstrip("-").isdigit():
+            raise ValueError("limit must be NAME=INT with a known name")
+        values[name] = int(raw)
+    return Limits(**values)
+
+
+def cmd_freeze(ctx: Context) -> int:
+    failed = _preflight_or_report(ctx)
+    if failed is not None:
+        return failed
+    manifest = _load_manifest(ctx)
+    if manifest is None:
+        _out("freeze: FAIL no manifest; run draw first")
+        return ExitCode.FAIL
+    a = ctx.args
+    try:
+        limits = _limits_from_args(a.limit)
+        rules = pk.Rules(
+            tolerable_misfile_rate=a.tolerable_misfile_rate, show_share_min=a.show_share, show_lb_min=a.show_lb,
+            nonlib_shown_max=a.nonlib_shown_max, shelved_miss_max=a.shelved_miss_max,
+            skim_min_rows=a.skim_min_rows, skim_lb_min=a.skim_lb,
+        )
+    except ValueError:
+        _out("freeze: FAIL a limit or rule is invalid")
+        return ExitCode.FAIL
+    try:
+        result = pk.freeze(ctx.root, manifest, ctx.taxonomy, taxonomy_path=_taxonomy_path(ctx), limits=limits,
+                           rules=rules, report_dir=ctx.report_dir)
+    except pk.OrderRefused as exc:
+        _out(f"freeze: FAIL {exc}")
+        return ExitCode.FAIL
+    _out(f"freeze: design digest={result['digest'][:12]} manifest digest={result['design']['manifest_digest'][:12]}")
+    _out(f"freeze: taxonomy digest={result['design']['taxonomy_digest'][:12]} preregistration rendered")
+    return ExitCode.OK
+
+
+def _key_context(ctx: Context):
+    """(manifest, prescreen doc, design doc) or an exit code when something upstream is missing."""
+    failed = _preflight_or_report(ctx)
+    if failed is not None:
+        return failed
+    manifest, doc, design = _load_manifest(ctx), _load_prescreen(ctx), pk.load_design(ctx.root)
+    if manifest is None or doc is None:
+        _out("key: FAIL manifest or pre-screen missing")
+        return ExitCode.FAIL
+    if design is None:
+        _out("key: FAIL the design is not frozen; run freeze first")
+        return ExitCode.FAIL
+    return manifest, doc, design
+
+
+def _key_packets(ctx: Context, manifest: dict, doc: dict, design: dict) -> int:
+    try:
+        result = pk.write_packets(ctx.root, manifest, doc, design["design"], probe=ctx.probe)
+    except pk.OrderRefused as exc:
+        _out(f"key packets: FAIL {exc}")
+        return ExitCode.FAIL
+    if result.reverted:
+        pk.revert_to_private(ctx.root, manifest, doc, result.reverted)
+    _out(f"key packets: written={len(result.written)} unreadable={len(result.unreadable)} reverted_to_private={len(result.reverted)}")
+    for row_id in sorted(result.reverted):
+        _out(f"key packets: row {row_id} " + ",".join(result.reverted[row_id]))
+    return ExitCode.WARN if result.reverted else ExitCode.OK
+
+
+def _read_record_file(path: str):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _key_truth(ctx: Context, manifest: dict, doc: dict, *, blind: bool) -> int:
+    a = ctx.args
+    label = "key blind" if blind else "key truth"
+    rows = {r["row_id"]: r for r in pf.key_rows(manifest)}
+    if a.row not in rows:
+        _out(f"{label}: FAIL row {a.row} is not a key row")
+        return ExitCode.FAIL
+    if blind and a.row not in pk.read_json(ctx.root / BLIND_FILE, []):
+        _out(f"{label}: FAIL row {a.row} is not a blind pick")
+        return ExitCode.FAIL
+    raw = _read_record_file(a.file)
+    if raw is None:
+        _out(f"{label}: FAIL row {a.row} the record file is unreadable")
+        return ExitCode.FAIL
+    record, errors = pk.validate_truth(
+        raw, row=rows[a.row], decision=doc["rows"].get(a.row, {}), taxonomy=ctx.taxonomy,
+        by="joe" if blind else a.by, min_year=metadata._MIN_PLAUSIBLE_YEAR, max_year=metadata._MAX_PLAUSIBLE_YEAR,
+    )
+    if errors:
+        _out(f"{label}: row {a.row} rejected " + ",".join(errors))
+        return ExitCode.FAIL
+    try:
+        outcome = "stored" if blind else pk.store_truth(ctx.root, record, reason=a.reason)
+        if blind:
+            pk.store_blind(ctx.root, record)
+    except pk.OrderRefused as exc:
+        _out(f"{label}: FAIL {exc}")
+        return ExitCode.FAIL
+    _out(f"{label}: row {a.row} {outcome}")
+    return ExitCode.OK
+
+
+def _key_seal(ctx: Context, manifest: dict, doc: dict, design: dict) -> int:
+    try:
+        result = pk.seal(ctx.root, manifest, doc, design["design"], ctx.taxonomy, report_dir=ctx.report_dir)
+    except pk.IncompleteKey as exc:
+        _out(f"key seal: FAIL {exc} count={len(exc.row_ids)}")
+        for row_id in exc.row_ids:
+            _out(f"key seal: row {row_id}")
+        return ExitCode.FAIL
+    except pk.OrderRefused as exc:
+        _out(f"key seal: FAIL {exc}")
+        return ExitCode.FAIL
+    _out(f"key seal: sealed digest={result.digest[:12]} rows={result.rows}")
+    _out(f"key seal: blind agree={result.blind_agree} of {result.blind_n} overridden={result.blind_overridden} "
+         f"key_check={'passed' if result.key_check_passed else 'FAILED'}")
+    return ExitCode.OK if result.key_check_passed else ExitCode.WARN
+
+
+def cmd_key(ctx: Context) -> int:
+    sub = ctx.args.key_command
+    if sub == "purge":
+        failed = _preflight_or_report(ctx)
+        if failed is not None:
+            return failed
+        try:
+            removed = pk.purge(ctx.root, target_root=Path(ctx.args.root) if ctx.args.root else None)
+        except pk.PurgeRefused as exc:
+            _out(f"key purge: FAIL {exc}")
+            return ExitCode.FAIL
+        _out(f"key purge: removed={len(removed)}")
+        return ExitCode.OK
+    upstream = _key_context(ctx)
+    if isinstance(upstream, int):
+        return upstream
+    manifest, doc, design = upstream
+    if sub == "packets":
+        return _key_packets(ctx, manifest, doc, design)
+    if sub in ("truth", "blind"):
+        return _key_truth(ctx, manifest, doc, blind=sub == "blind")
+    return _key_seal(ctx, manifest, doc, design)
 
 
 # =========================================================================== entry point
@@ -281,6 +459,8 @@ COMMANDS: dict[str, Callable[[Context], int]] = {
     "draw": cmd_draw,
     "prescreen": cmd_prescreen,
     "status": cmd_status,
+    "freeze": cmd_freeze,
+    "key": cmd_key,
 }
 
 
@@ -298,6 +478,33 @@ def build_parser() -> argparse.ArgumentParser:
     pre = sub.add_parser("prescreen", help="import the pre-screen sheet (cleared or private, row by row)")
     pre.add_argument("--sheet", help="sheet to import (default: the one draw wrote)")
     sub.add_parser("status", help="counts of the records that exist")
+
+    frz = sub.add_parser("freeze", help="fix the design (prompts, limits, rules, thresholds) and render the preregistration")
+    frz.add_argument("--tolerable-misfile-rate", type=float, required=True, help="the misfile rate Joe would tolerate (0 to 1)")
+    frz.add_argument("--show-share", type=float, default=0.70)
+    frz.add_argument("--show-lb", type=float, default=0.55)
+    frz.add_argument("--nonlib-shown-max", type=float, default=0.15)
+    frz.add_argument("--shelved-miss-max", type=float, default=0.20)
+    frz.add_argument("--skim-min-rows", type=int, default=30)
+    frz.add_argument("--skim-lb", type=float, default=0.85)
+    frz.add_argument("--limit", action="append", default=[], metavar="NAME=INT", help="override a reader limit")
+    frz.add_argument("--report-dir", help="where preregistration.md is rendered (default: the tracked report folder)")
+
+    key = sub.add_parser("key", help="the answer key: packets, truth entry, blind labels, seal, purge")
+    ksub = key.add_subparsers(dest="key_command", required=True, parser_class=_ExitCodeParser)
+    ksub.add_parser("packets", help="write one packet per cleared key row (after the freeze)")
+    truth = ksub.add_parser("truth", help="enter one row's truth from a JSON record file")
+    truth.add_argument("--row", required=True)
+    truth.add_argument("--by", choices=pk.WRITERS, required=True)
+    truth.add_argument("--file", required=True)
+    truth.add_argument("--reason", help="required for an edit after the seal (it becomes an amendment)")
+    blind = ksub.add_parser("blind", help="enter one of Joe's blind labels from a JSON record file")
+    blind.add_argument("--row", required=True)
+    blind.add_argument("--file", required=True)
+    seal = ksub.add_parser("seal", help="seal the key (refused while any key row lacks truth)")
+    seal.add_argument("--report-dir")
+    purge = ksub.add_parser("purge", help="remove packets, trial output and the reader error log (after the seal)")
+    purge.add_argument("--root", help="folder to purge; must be inside the working root")
     return parser
 
 
@@ -308,6 +515,7 @@ def main(
     ignore_check=None,
     now: Callable[[], float] | None = None,
     pages_fn: Callable[[Path], int] | None = None,
+    probe=None,
 ) -> int:
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr, format="%(levelname)s %(name)s: %(message)s")
     parser = build_parser()
@@ -316,7 +524,7 @@ def main(
     except SystemExit as exc:
         return int(exc.code) if isinstance(exc.code, int) else ExitCode.ERROR
     try:
-        ctx = Context(args, client_factory=client_factory, ignore_check=ignore_check, now=now, pages_fn=pages_fn)
+        ctx = Context(args, client_factory=client_factory, ignore_check=ignore_check, now=now, pages_fn=pages_fn, probe=probe)
         return COMMANDS[args.command](ctx)
     except pf.SourceError as exc:
         _err(f"error: source {exc.source}: {exc.reason}")

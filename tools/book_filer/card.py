@@ -28,6 +28,7 @@ from .pathsafe import build_base_name, sanitize_component
 from .taxonomy import Taxonomy
 
 PROMPT_VERSION = "intake-card-v1"
+GROUNDING_VERSION = "grounding-v1"  # bound into the pilot's design freeze; bump when a grounding rule changes
 NO_FIT = "no fit"
 SHELF_SEP = " | "
 
