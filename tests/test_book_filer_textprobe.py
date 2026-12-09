@@ -307,6 +307,67 @@ def test_epub_entity_declaration_in_package_is_refused(tmp_path):
     assert SENTINEL not in (r.front_text + r.evidence_text + r.reason)
 
 
+_ENTITY_DOCTYPE = f'<!DOCTYPE package [<!ENTITY boom "{SENTINEL}">]>'
+
+
+def _rewrite_member(path: Path, member: str, raw: bytes) -> None:
+    with zipfile.ZipFile(path) as zf:
+        entries = {n: zf.read(n) for n in zf.namelist()}
+    entries[member] = raw
+    with zipfile.ZipFile(path, "w") as zf:
+        for n, b in entries.items():
+            zf.writestr(n, b)
+
+
+@pytest.mark.parametrize("codec", ["utf-16", "utf-16-le", "utf-16-be", "utf-32"])
+def test_epub_package_file_that_is_not_utf8_is_refused_so_a_utf16_entity_cannot_hide(tmp_path, codec):
+    """The entity check runs on raw bytes; UTF-16 text hides b'<!ENTITY' from a byte regex."""
+    p = tmp_path / "wide.epub"
+    _make_epub(p, [("a.xhtml", f"<p>{FILLER * 3}</p>")])
+    with zipfile.ZipFile(p) as zf:
+        opf = zf.read("OEBPS/content.opf").decode("utf-8")
+    wide = opf.replace("<package ", f"{_ENTITY_DOCTYPE}<package ", 1).replace('<?xml version="1.0"?>', "", 1)
+    assert b"<!ENTITY" not in wide.encode(codec)  # the premise: a byte-level regex cannot see it
+    _rewrite_member(p, "OEBPS/content.opf", wide.encode(codec))
+    r = probe_text(p, _limits())
+    assert r.status == STATUS_UNREADABLE and r.category == CAT_LIMIT
+    assert "utf" in r.reason.lower()
+    assert SENTINEL not in r.front_text + r.evidence_text + r.reason
+
+
+@pytest.mark.parametrize("member", ["META-INF/container.xml", "OEBPS/content.opf", "META-INF/encryption.xml"])
+def test_every_checked_package_member_is_refused_when_not_utf8(tmp_path, member):
+    p = tmp_path / "wide2.epub"
+    enc = (
+        '<?xml version="1.0"?><encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"/>'
+    )
+    _make_epub(p, [("a.xhtml", f"<p>{FILLER * 3}</p>")], encryption_xml=enc)
+    with zipfile.ZipFile(p) as zf:
+        original = zf.read(member).decode("utf-8")
+    _rewrite_member(p, member, original.encode("utf-16"))
+    r = probe_text(p, _limits())
+    assert r.status == STATUS_UNREADABLE and r.category == CAT_LIMIT and "utf" in r.reason.lower()
+
+
+def test_a_nul_byte_alone_in_a_package_file_is_refused(tmp_path):
+    p = tmp_path / "nul.epub"
+    _make_epub(p, [("a.xhtml", f"<p>{FILLER * 3}</p>")])
+    with zipfile.ZipFile(p) as zf:
+        opf = zf.read("OEBPS/content.opf")
+    _rewrite_member(p, "OEBPS/content.opf", opf + b"\x00")
+    r = probe_text(p, _limits())
+    assert r.status == STATUS_UNREADABLE and "utf" in r.reason.lower()
+
+
+def test_a_utf8_bom_on_a_package_file_is_still_fine(tmp_path):
+    p = tmp_path / "bom.epub"
+    _make_epub(p, [("a.xhtml", f"<p>{FILLER * 3}</p>")])
+    with zipfile.ZipFile(p) as zf:
+        opf = zf.read("OEBPS/content.opf")
+    _rewrite_member(p, "OEBPS/content.opf", bytes([0xEF, 0xBB, 0xBF]) + opf)
+    assert probe_text(p, _limits()).status == STATUS_READABLE
+
+
 def test_epub_plain_xhtml_doctype_without_entities_is_readable(tmp_path):
     """Real EPUBs routinely carry a plain XHTML DOCTYPE; refusing it would skew the pilot."""
     p = tmp_path / "doctype.epub"

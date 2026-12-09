@@ -28,6 +28,7 @@ so the worker starts quickly and the parent never imports ``tools/scan_bench``
 """
 from __future__ import annotations
 
+import codecs
 import hashlib
 import json
 import logging
@@ -388,6 +389,24 @@ def _has_entity_declaration(raw: bytes) -> bool:
     return bool(_ENTITY_RE.search(raw) or _DOCTYPE_SUBSET_RE.search(raw))
 
 
+_NOT_UTF8_BOMS = (codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE, codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+_NUL = bytes(1)
+
+
+def _check_package_bytes(raw: bytes) -> None:
+    """Refuse a package-level XML file that is not UTF-8, then one that declares entities.
+
+    The entity check works on raw bytes, and UTF-16/32 text hides ``<!ENTITY`` from a byte
+    pattern while the XML parser still decodes and honours it. So a UTF-16/32 byte-order mark,
+    or any NUL byte, is refused before the pattern runs and before the parser sees the file.
+    A UTF-8 byte-order mark is fine.
+    """
+    if _NUL in raw or raw.startswith(_NOT_UTF8_BOMS):
+        raise _Refused(CAT_LIMIT, "package file is not utf-8")
+    if _has_entity_declaration(raw):
+        raise _Refused(CAT_LIMIT, "entity declaration in package")
+
+
 class _Refused(Exception):
     def __init__(self, category: str, reason: str) -> None:
         super().__init__(reason)
@@ -421,8 +440,7 @@ def _epub_documents(path: Path, limits: Limits) -> tuple[list[str], int, bool, z
         cap = limits.epub_entry_bytes
 
         container_raw, _ = _read_capped(zf, "META-INF/container.xml", cap)
-        if _has_entity_declaration(container_raw):
-            raise _Refused(CAT_LIMIT, "entity declaration in package")
+        _check_package_bytes(container_raw)
         container = ET.fromstring(container_raw)
         rootfile = container.find(".//{urn:oasis:names:tc:opendocument:xmlns:container}rootfile")
         if rootfile is None or not rootfile.get("full-path"):
@@ -431,8 +449,7 @@ def _epub_documents(path: Path, limits: Limits) -> tuple[list[str], int, bool, z
         if opf_name is None:
             raise _Refused(CAT_LIMIT, "unsafe package path")
         opf_raw, _ = _read_capped(zf, opf_name, cap)
-        if _has_entity_declaration(opf_raw):
-            raise _Refused(CAT_LIMIT, "entity declaration in package")
+        _check_package_bytes(opf_raw)
         opf = ET.fromstring(opf_raw)
 
         base = posixpath.dirname(opf_name)
@@ -452,8 +469,7 @@ def _epub_documents(path: Path, limits: Limits) -> tuple[list[str], int, bool, z
 
         if "META-INF/encryption.xml" in names:
             enc_raw, _ = _read_capped(zf, "META-INF/encryption.xml", cap)
-            if _has_entity_declaration(enc_raw):
-                raise _Refused(CAT_LIMIT, "entity declaration in package")
+            _check_package_bytes(enc_raw)
             enc = ET.fromstring(enc_raw)
             encrypted = {
                 posixpath.normpath(unquote(el.get("URI", "")))
