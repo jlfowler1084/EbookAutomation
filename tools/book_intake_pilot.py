@@ -20,8 +20,10 @@ import argparse
 import json
 import logging
 import os
+import secrets
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Callable
 
@@ -30,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from book_filer import metadata  # noqa: E402
 from book_filer import pilot_frame as pf  # noqa: E402
 from book_filer import pilot_key as pk  # noqa: E402
+from book_filer import pilot_run as pr  # noqa: E402
 from book_filer.cardstore import CardStore, RootRefused  # noqa: E402
 from book_filer.config import IntakeConfig, load_intake_config, load_library_config  # noqa: E402
 from book_filer.local_model import Identity, LocalModelClient  # noqa: E402
@@ -95,8 +98,10 @@ REPORT_DIR = Path(__file__).resolve().parent.parent / "data" / "batch_reports" /
 
 
 class Context:
-    def __init__(self, args: argparse.Namespace, *, client_factory, ignore_check, now, pages_fn, probe=None) -> None:
+    def __init__(self, args: argparse.Namespace, *, client_factory, ignore_check, now, pages_fn, probe=None,
+                 token_fn=None) -> None:
         self.args = args
+        self.token_fn = token_fn or (lambda: secrets.token_hex(4))
         self.probe = probe or probe_text
         report = getattr(args, "report_dir", None)
         self.report_dir = Path(report) if report else REPORT_DIR
@@ -461,6 +466,211 @@ def cmd_key(ctx: Context) -> int:
     return _key_seal(ctx, manifest, doc, design)
 
 
+# =========================================================================== trial, run, repeat-check
+def _limits_for(ctx: Context, design: dict | None) -> Limits:
+    return pk.limits_from_design(design["design"]) if design is not None else Limits()
+
+
+def _make_client(ctx: Context):
+    return ctx.client_factory(ctx.intake)
+
+
+def _print_counts(prefix: str, counts) -> None:
+    _out(f"{prefix}: " + " ".join(f"{state}={counts.get(state, 0)}" for state in pr.RUN_STATES))
+
+
+def _stop_message(prefix: str, report: pr.RunReport) -> None:
+    _out(f"{prefix}: STOPPED the served build changed ({report.stopped}) on row {report.stop_row}; that answer was not stored")
+
+
+def cmd_trial(ctx: Context) -> int:
+    failed = _preflight_or_report(ctx, need_identity=True)
+    if failed is not None:
+        return failed
+    a = ctx.args
+    dev_rows: list[dict] = []
+    if a.dev_row or a.all_dev:
+        manifest, doc = _load_manifest(ctx), _load_prescreen(ctx)
+        if manifest is None or doc is None:
+            _out("trial: FAIL development rows need the manifest and the pre-screen")
+            return ExitCode.FAIL
+        cleared = {rid for rid, d in doc["rows"].items() if d["decision"] == pf.DECISION_CLEARED}
+        dev = {r["row_id"]: r for r in manifest["rows"] if r["role"] == pf.ROLE_DEV}
+        wanted = sorted(set(a.dev_row))
+        for rid in wanted:
+            if rid not in dev or rid not in cleared:
+                _out(f"trial: FAIL row {rid if pf._ROW_ID_SHAPE.fullmatch(rid) else '(unknown)'} is not a cleared development row")
+                return ExitCode.FAIL
+        if a.all_dev:
+            wanted = sorted(set(wanted) | (cleared & set(dev)))
+        dev_rows = [dev[rid] for rid in wanted]
+    controls = []
+    for raw in a.control:
+        path = Path(raw)
+        if not path.is_file() or path.suffix.lower() not in (".pdf", ".epub"):
+            _out("trial: FAIL a control file is missing or not a pdf or epub")
+            return ExitCode.FAIL
+        controls.append(pr.control_input(path))
+
+    trial_root = ctx.root / pk.TRIAL_DIR
+    inputs = pr.build_canaries(trial_root / "canaries", a.canaries, token_fn=ctx.token_fn) if a.canaries else []
+    inputs += controls
+    inputs += [{"id": r["row_id"], "kind": "dev", "path": r["path"], "content_hash": r["content_hash"]} for r in dev_rows]
+    ledger = pk.read_json(trial_root / pk.TRIAL_INPUTS_FILE, {})
+    ledger.update({i["id"]: {"kind": i["kind"], "content_hash": i["content_hash"]} for i in inputs})
+    pk.write_json(trial_root / pk.TRIAL_INPUTS_FILE, ledger)
+
+    design = pk.load_design(ctx.root)
+    limits = _limits_for(ctx, design)
+    store = CardStore(trial_root, ignore_check=ctx.ignore_check, forbidden_roots=ctx.forbidden_roots())
+    state_dir = trial_root / "state" / ctx.identity.fingerprint[:12]
+    report = pr.process_rows(
+        pr.trial_rows(inputs), store=store, client=_make_client(ctx), ident=ctx.identity, taxonomy=ctx.taxonomy,
+        taxonomy_version=ctx.taxonomy.version, limits=limits, state_dir=state_dir,
+        error_log=ctx.root / pk.READER_LOG, probe=ctx.probe,
+    )
+    _out(f"trial: inputs={len(inputs)} canaries={sum(1 for i in inputs if i['kind'] == 'canary')} "
+         f"controls={len(controls)} dev={len(dev_rows)}")
+    _print_counts("trial", report.counts)
+    _out(f"trial: asked={report.asked} cached={report.cached} finished_before={report.skipped_finished}")
+    echoed, assessed = pr.canary_echo(store, state_dir, inputs)
+    if assessed:
+        _out(f"trial: canary_token_in_title={echoed} of {assessed}")
+    if dev_rows:
+        counts = pr.pattern_trip_counts(dev_rows, limits, error_log=ctx.root / pk.READER_LOG, probe=ctx.probe)
+        _out(f"trial: pattern_trips over {len(dev_rows)} cleared development rows " + " ".join(f"{k}={v}" for k, v in counts.items()))
+    if report.stopped:
+        _stop_message("trial", report)
+        return ExitCode.FAIL
+    return ExitCode.WARN if report.incomplete else ExitCode.OK
+
+
+def cmd_trial_truth(ctx: Context) -> int:
+    failed = _preflight_or_report(ctx)
+    if failed is not None:
+        return failed
+    a = ctx.args
+    ledger = pk.read_json(ctx.root / pk.TRIAL_DIR / pk.TRIAL_INPUTS_FILE, {})
+    if a.row not in ledger or ledger[a.row]["kind"] == "canary":
+        _out("trial-truth: FAIL not a control or development input of the trial")
+        return ExitCode.FAIL
+    raw = _read_record_file(a.file)
+    if raw is None:
+        _out("trial-truth: FAIL the record file is unreadable")
+        return ExitCode.FAIL
+    record, errors = pk.validate_truth(
+        raw, row={"row_id": a.row, "name_class": ""}, decision={}, taxonomy=ctx.taxonomy, by=a.by,
+        min_year=metadata._MIN_PLAUSIBLE_YEAR, max_year=metadata._MAX_PLAUSIBLE_YEAR,
+    )
+    if errors:
+        _out(f"trial-truth: row {a.row} rejected " + ",".join(errors))
+        return ExitCode.FAIL
+    pk.store_trial_truth(ctx.root, record)
+    _out(f"trial-truth: row {a.row} stored")
+    return ExitCode.OK
+
+
+def _run_context(ctx: Context, *, need_model: bool):
+    """(manifest, prescreen doc, design doc, sealed key) after both digests check out, or an exit code."""
+    failed = _preflight_or_report(ctx, need_identity=need_model)
+    if failed is not None:
+        return failed
+    manifest, doc, design = _load_manifest(ctx), _load_prescreen(ctx), pk.load_design(ctx.root)
+    if manifest is None or doc is None or design is None:
+        _out("run: FAIL the manifest, pre-screen or design freeze is missing")
+        return ExitCode.FAIL
+    sealed = pk.load_sealed(ctx.root)
+    if sealed is None:
+        _out("run: FAIL the key is not sealed")
+        return ExitCode.FAIL
+    if ctx.args.design_digest != design["digest"]:
+        _out("run: FAIL the design digest given is not the frozen design")
+        return ExitCode.FAIL
+    if sealed["design_digest"] != design["digest"] or design["design"]["manifest_digest"] != pf.manifest_digest(manifest):
+        _out("run: FAIL the sealed key, the design and the manifest do not match")
+        return ExitCode.FAIL
+    return manifest, doc, design, sealed
+
+
+def _find_run_folder(ctx: Context, design_digest: str) -> Path | None:
+    base = ctx.root / pr.RUN_DIR
+    found = sorted(base.glob(f"{design_digest[:12]}-*")) if base.exists() else []
+    return found[0] if len(found) == 1 else None
+
+
+def cmd_run(ctx: Context) -> int:
+    replay_only = ctx.args.replay
+    upstream = _run_context(ctx, need_model=not replay_only)
+    if isinstance(upstream, int):
+        return upstream
+    manifest, doc, design, sealed = upstream
+    rows = pr.rows_for_run(manifest, doc["rows"])
+    limits = pk.limits_from_design(design["design"])
+    store = CardStore(ctx.root, ignore_check=ctx.ignore_check, forbidden_roots=ctx.forbidden_roots())
+
+    if replay_only:
+        state_dir = _find_run_folder(ctx, design["digest"])
+        if state_dir is None:
+            _out("run: FAIL replay needs exactly one finished run folder for this design")
+            return ExitCode.FAIL
+        result = pr.replay(state_dir, store, rows, taxonomy=ctx.taxonomy, limits=limits,
+                           error_log=ctx.root / pk.READER_LOG, probe=ctx.probe)
+        _out(f"replay: identical={'yes' if result.identical else 'no'} rebuilt={result.rebuilt} "
+             f"not_rebuildable={result.not_rebuildable} differing_records={len(result.differing_records)}")
+        for rid in result.text_changed:
+            _out(f"replay: text digest changed for row {rid}")
+        for rid in result.rebuilt_differs:
+            _out(f"replay: rebuilt card differs for row {rid}")
+        return ExitCode.OK if result.identical else ExitCode.FAIL
+
+    state_dir = pr.run_folder(ctx.root, design["digest"], ctx.identity)
+    report = pr.process_rows(
+        rows, store=store, client=_make_client(ctx), ident=ctx.identity, taxonomy=ctx.taxonomy,
+        taxonomy_version=ctx.taxonomy.version, limits=limits, state_dir=state_dir,
+        error_log=ctx.root / pk.READER_LOG, probe=ctx.probe,
+    )
+    if not report.stopped:
+        report.loud = pr.loud_failure(state_dir, store, rows)
+    pr.write_summary(state_dir, store, design_digest=design["digest"], ident=ctx.identity, report=report)
+    states = pr.all_states(state_dir)
+    _out(f"run: rows={len(rows)} recorded={len(states)} asked={report.asked} cached={report.cached} "
+         f"finished_before={report.skipped_finished}")
+    _print_counts("run", Counter(s["state"] for s in states.values()))
+    if report.stopped:
+        _stop_message("run", report)
+        return ExitCode.FAIL
+    if report.loud:
+        _out(f"run: FAIL {report.loud}")
+        return ExitCode.FAIL
+    return ExitCode.WARN if report.incomplete else ExitCode.OK
+
+
+def cmd_repeat_check(ctx: Context) -> int:
+    upstream = _run_context(ctx, need_model=True)
+    if isinstance(upstream, int):
+        return upstream
+    manifest, doc, design, sealed = upstream
+    state_dir = pr.run_folder(ctx.root, design["digest"], ctx.identity)
+    if not (state_dir / "run_summary.json").exists():
+        _out("repeat-check: could not assess; no finished run exists for the served build")
+        return ExitCode.FAIL
+    rows = pr.rows_for_run(manifest, doc["rows"])
+    store = CardStore(ctx.root, ignore_check=ctx.ignore_check, forbidden_roots=ctx.forbidden_roots())
+    key_ids = [r["row_id"] for r in pf.key_rows(manifest)]
+    result = pr.repeat_check(
+        state_dir, store, rows, key_ids, client=_make_client(ctx), ident=ctx.identity, taxonomy=ctx.taxonomy,
+        limits=pk.limits_from_design(design["design"]), seed=manifest["seed"], error_log=ctx.root / pk.READER_LOG,
+        probe=ctx.probe,
+    )
+    if not result.assessed:
+        _out(f"repeat-check: could not assess ({result.reason})")
+        return ExitCode.FAIL
+    _out(f"repeat-check: rows={result.rows} differing={len(result.differing)}")
+    for rid, fields in sorted(result.differing.items()):
+        _out(f"repeat-check: row {rid} " + ",".join(fields))
+    return ExitCode.WARN if result.differing else ExitCode.OK
+
+
 # =========================================================================== entry point
 COMMANDS: dict[str, Callable[[Context], int]] = {
     "preflight": cmd_preflight,
@@ -469,6 +679,10 @@ COMMANDS: dict[str, Callable[[Context], int]] = {
     "status": cmd_status,
     "freeze": cmd_freeze,
     "key": cmd_key,
+    "trial": cmd_trial,
+    "trial-truth": cmd_trial_truth,
+    "run": cmd_run,
+    "repeat-check": cmd_repeat_check,
 }
 
 
@@ -513,6 +727,21 @@ def build_parser() -> argparse.ArgumentParser:
     seal.add_argument("--report-dir")
     purge = ksub.add_parser("purge", help="remove packets, trial output and the reader error log (after the seal)")
     purge.add_argument("--root", help="folder to purge; must be inside the working root")
+
+    trial = sub.add_parser("trial", help="try the model on canaries, control files and cleared development rows (no freeze or seal)")
+    trial.add_argument("--canaries", type=int, default=3, help="canary documents to build and ask about")
+    trial.add_argument("--control", action="append", default=[], metavar="PATH", help="a control file (pdf or epub), by path")
+    trial.add_argument("--dev-row", action="append", default=[], metavar="ROW_ID", help="a cleared development row")
+    trial.add_argument("--all-dev", action="store_true", help="every cleared development row")
+    tt = sub.add_parser("trial-truth", help="enter the truth for a trial input (a control file) into the trial space")
+    tt.add_argument("--row", required=True)
+    tt.add_argument("--by", choices=pk.WRITERS, required=True)
+    tt.add_argument("--file", required=True)
+    run = sub.add_parser("run", help="ask for the card of every sampled row (needs the frozen design and a sealed key)")
+    run.add_argument("--design-digest", required=True, help="the design-freeze digest this run is bound to")
+    run.add_argument("--replay", action="store_true", help="rebuild from the stored answers and compare; no model call")
+    rep = sub.add_parser("repeat-check", help="ask again, uncached, for 20 key rows and compare with the cards of record")
+    rep.add_argument("--design-digest", required=True)
     return parser
 
 
@@ -524,6 +753,7 @@ def main(
     now: Callable[[], float] | None = None,
     pages_fn: Callable[[Path], int] | None = None,
     probe=None,
+    token_fn=None,
 ) -> int:
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr, format="%(levelname)s %(name)s: %(message)s")
     parser = build_parser()
@@ -532,7 +762,7 @@ def main(
     except SystemExit as exc:
         return int(exc.code) if isinstance(exc.code, int) else ExitCode.ERROR
     try:
-        ctx = Context(args, client_factory=client_factory, ignore_check=ignore_check, now=now, pages_fn=pages_fn, probe=probe)
+        ctx = Context(args, client_factory=client_factory, ignore_check=ignore_check, now=now, pages_fn=pages_fn, probe=probe, token_fn=token_fn)
         return COMMANDS[args.command](ctx)
     except pf.SourceError as exc:
         _err(f"error: source {exc.source}: {exc.reason}")

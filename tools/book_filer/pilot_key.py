@@ -56,6 +56,8 @@ PRESCREEN_FILE = "prescreen.json"
 CLEARED_FILE = "cleared_rows.json"
 BLIND_PICKS_FILE = "blind_labels.json"
 TRIAL_DIR = "trial"
+TRIAL_TRUTH_FILE = "truth.json"
+TRIAL_INPUTS_FILE = "inputs.json"
 READER_LOG = "reader_errors.log"
 PACKETS_MARKER = "packets_run.json"
 PREREG_FILE = "preregistration.md"
@@ -540,6 +542,18 @@ def store_truth(root: Path, record: dict, *, reason: str | None = None) -> str:
     truth[record["row_id"]] = record
     write_json(root / KEY_DIR / TRUTH_FILE, truth)
     return "stored"
+
+
+def load_trial_truth(root: Path) -> dict:
+    return read_json(root / TRIAL_DIR / TRIAL_TRUTH_FILE, {})
+
+
+def store_trial_truth(root: Path, record: dict) -> None:
+    """Truth for a trial input (a control file). It lives in the trial space; the key is never touched,
+    and no manifest, freeze or seal is needed."""
+    truth = load_trial_truth(root)
+    truth[record["row_id"]] = record
+    write_json(root / TRIAL_DIR / TRIAL_TRUTH_FILE, truth)
 
 
 def store_blind(root: Path, record: dict) -> None:
