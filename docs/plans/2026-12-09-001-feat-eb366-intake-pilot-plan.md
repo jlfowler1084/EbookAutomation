@@ -214,7 +214,7 @@ Probed live on 2026-12-09, during the build:
 
 - The served build is Qwen3.8-Flash-Next-heretic-2 at IQ4_XS (4.25 bits per weight), one slot, 131072
   context, llama.cpp build b10679, behind the alias `sb-flash`. The pilot measures whatever `/props`
-  reports at the run.
+  reports at the run. *(Joe confirmed on 2026-12-09 that this is the build he means to serve.)*
 - The gateway's model entry carries `selected_tier`, `selection_id` and `backend_model`.
 - None of the gateway's three response headers changes when the weights are swapped inside the flash
   tier. The backend-model value is the fixed alias `sb-flash`, and the tier-selection code keeps the
@@ -1264,6 +1264,8 @@ books in `archive/` (main working tree only); Joe's time as tabled above.
   registry when Unit 2 lands.
 - **Run location:** code is edited in a worktree; every command that reads the library, Downloads or
   `archive/` runs from the main working tree. No junctions.
+- **Known test failures on `master`:** two tests unrelated to this work fail in the main suite and are
+  tracked as EB-400. A suite result of "2 failed" on this branch means those two and nothing else.
 - **Commits:** `data/batch_reports/eb366-intake-pilot/` holds rules, digests and counts only and may be
   committed to `master` directly. Pushing it before the run is what shows the order of events; it is an
   aid for one operator, not a control against tampering.
