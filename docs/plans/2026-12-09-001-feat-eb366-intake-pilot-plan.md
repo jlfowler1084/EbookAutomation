@@ -318,7 +318,13 @@ Probed live on 2026-12-09, during the build:
 - **Whether schema-constrained output is honoured end to end.** The gateway code and the server
   documentation say yes; the smoke confirms it. If not, validation in code still holds.
 - **The name-class rule** (what makes a file name "opaque"). It only steers the draw; the key records
-  the true name quality.
+  the true name quality. *Answered during the build:* a name is "named" when it has two or more real
+  words, or one word of eight or more letters. Generic words (scan, document, copy and the like) and
+  long runs of hex digits do not count. A one-word title shorter than that is drawn as opaque.
+- **The further draw as a command.** *Recorded during the build:* the manifest keeps the order and a
+  function returns the next rows, but no subcommand yet pre-screens, labels, seals and pools a second
+  batch. It is built only if the first result lands where the rule allows a further draw, and before
+  any further row is read.
 - **Whether a memory limit on the reader's child process is simple to add on Windows.** If not, it is
   recorded as a known gap. *Answered during the build:* not added; it is a known gap.
 - **Whether `tools/verify-manifest.ps1` needs the new settings keys registered.** *Answered during the
@@ -796,13 +802,19 @@ listed file accounted for, and record Joe's cleared-or-private decision for each
 
 **Approach:**
 - `preflight` refuses to continue unless the working root is git-ignored, the model URL is loopback, and
-  identity is known. Every other subcommand runs it first.
+  identity is known. Every other subcommand checks the working root and the URL first. Only the
+  subcommands that depend on the served build (`draw`, which records it, and `trial`, `run` and
+  `repeat-check`, which call the model) also need a known identity. A busy or switched model stack must
+  not block the pre-screen, key entry, `status` or `score`.
 - `draw` lists the review pile, the Downloads top level and the shelf folders with the pilot's own
   lister, hashes with a hasher that raises, and gives each directory entry one frame state and a reason.
   A source that is missing or cannot be listed is an error, not an empty source.
 - One unit per content hash. A file in both the review pile and Downloads is counted under Downloads.
   Duplicates inside one source keep the first path in sorted order. Downloads files byte-identical to a
-  shelved book are counted and reported.
+  shelved book are counted and reported. A review-pile file identical to a shelved book is treated the
+  same way: it stays in the frame and is flagged.
+- Any file that is not a PDF or an EPUB is "unsupported format", with its extension as the reason. The
+  settle window for Downloads is 600 seconds unless set otherwise.
 - The draw is a seeded shuffle of content hashes within strata (PDF or EPUB by named or opaque),
   allocated in proportion to each stratum's size. In each stratum's recorded order the first rows are
   pilot rows (50 in all), the next are development rows (15 in all). A later further draw takes the
@@ -814,7 +826,14 @@ listed file accounted for, and record Joe's cleared-or-private decision for each
 - `prescreen` imports the sheet and validates it. Blank rows stay private and pending. A private row
   Joe judges to be library material needs his best shelf. It writes the cleared-rows list (row id and
   path) for the second reader. From the cleared key rows it picks about 15 by seed, at least 5 of them
-  opaque-named, for Joe's blind labels.
+  opaque-named, for Joe's blind labels. A private row's kind is one of the four kinds the answer key
+  uses.
+- The pre-screen closes when the first key-row packet is written. From then on, and after the seal,
+  `prescreen` is refused, so a re-import cannot clear a row the pattern check sent back. A private row
+  that still needs a label gets it through `key truth`.
+- The sheet is read tolerantly, so a copy saved by a spreadsheet program in a legacy encoding still
+  imports. Text from the sheet is never printed: a row id is printed only when it has the shape of a
+  row id, and otherwise the sheet's line number is printed.
 - `status` reports which records exist, in counts. There is no separate state file.
 - Console output is counts and row ids only. A top-level handler prints an exception's class and a row
   id and nothing else.
@@ -856,6 +875,12 @@ listed file accounted for, and record Joe's cleared-or-private decision for each
 - Integration: after `draw`, every file in the fake library and Downloads has unchanged bytes and
   modification time.
 - Error path: a usage error exits with code 3, not 2.
+- Error path: `prescreen` after a packet exists, or after the seal, is refused and changes no record.
+- Error path: a sheet whose row-id column holds a sentinel string is rejected and the sentinel is not
+  printed.
+- Happy path: a sheet saved in a legacy single-byte encoding imports.
+- Error path: with the model identity unknown, `prescreen`, `status`, `freeze` and the `key` commands
+  still run, and `draw` refuses.
 
 **Verification:**
 - A manifest exists whose counts reconcile, whose draw can be reproduced from the seed, and that nobody
@@ -885,11 +910,18 @@ really is, before any card exists.
   evidence window, under a fixed header that says the content is data and not instructions.
 - A local pattern check reads each packet. Text that looks like a personal record (identity, account or
   case numbers, a date of birth, a tax form name) or like instructions to a reader sends the row back to
-  private and pending. The check can only make a row private.
+  private and pending. The check can only make a row private. It is cautious on purpose and will send
+  back some ordinary books; Joe labels those rows himself. No override is built. `trial` reports how
+  many development rows trip it (Unit 7), and that count decides whether one is needed.
 - A truth record holds: kind; whether the file is a fragment; whether its name is well-formed or
   opaque; title, authors, acceptable years, series; every shelf the reader would accept, with one
   marked best, or "no fit"; and who wrote it.
-- Truth is entered through the CLI, which validates shelves against the taxonomy.
+- Truth is entered through the CLI, which validates shelves against the taxonomy. The name quality must
+  be stated in every record; it is never filled in from the draw's name class. A reader's record that
+  says a row is not library material must be marked as referred, and Joe's record settles it.
+- A private row Joe labelled on the pre-screen sheet is complete as it stands, with a kind and, for
+  library material, a shelf. It has no title or author, so those fields are not checked for that row.
+  Joe can enter a full record with `key truth` instead.
 - The labelling guide covers: what each kind means; that papers always accept 09 / Science & Academic
   Papers (R23); the near-twin shelves in different sections that must be checked against each other;
   that every shelf the reader would not object to is listed; and that a cleared row the reader judges
@@ -900,8 +932,12 @@ really is, before any card exists.
 - Joe's blind labels are made from the opened file. Two labels agree when the kind is the same, Joe's
   best shelf is among the reader's acceptable shelves, and the main title is the same. Where they
   differ, Joe's label stands.
-- `key seal` refuses while any key row lacks truth, then records the key's digest. A later change is an
-  amendment with a reason and a timestamp, kept in a separate log.
+- `key seal` refuses while any key row lacks truth or any blind row lacks Joe's label, then records the
+  key's digest. With fewer than 15 blind rows the pass mark keeps the same proportion, rounded up. A
+  later change is an amendment with a reason and a timestamp, kept in a separate log. Amendments are
+  accepted at any time after the seal, including after the run, which is when Joe makes them.
+- After the seal, `key packets` is refused as well, so nothing in the pre-screen record or the blind
+  picks changes once the key is sealed.
 - `key purge` removes packets and trial output at the seal. It deletes only inside the working root.
 
 **Execution note:** Test-first.
@@ -926,7 +962,11 @@ really is, before any card exists.
   when it is library material.
 - Happy path: a paper's truth always includes the default paper shelf.
 - Error path: `key seal` is refused while one key row has no truth, and names the row id only.
-- Happy path: after the seal an edit is stored as an amendment and the sealed digest is unchanged.
+- Happy path: after the seal an edit is stored as an amendment and the sealed digest is unchanged. The
+  same holds when cards already exist.
+- Error path: `key packets` after the seal is refused.
+- Error path: a record with no name quality is rejected; so is a reader's record that says "not library
+  material" without being referred.
 - Happy path: agreement between Joe's label and the reader's is computed by the stated rule; where they
   differ Joe's is used and the difference is counted.
 - Error path: `key purge` given a root outside the working folder is refused.
@@ -953,6 +993,14 @@ show how far the model repeats itself.
 - `trial` needs no freeze and no seal, and writes to its own record space that the pilot's tables never
   read. It takes three kinds of input: canary documents it builds itself (each with a random token and a
   distinctive sentence), control files named by path, and cleared development rows from the manifest.
+- Everything `trial` writes, its answer cache included, lives in the trial folder and never where the
+  pilot's cards live. The design freeze and the key refuse to proceed once a card exists, and a trial
+  must not trigger that.
+- Truth for control files is entered into the trial space with the same record checks as the key. It
+  needs no manifest, freeze or seal.
+- For cleared development rows, `trial` also reports how many would trip each pattern of the packet
+  check, in counts. That shows how often the check sends back an ordinary book before the design is
+  frozen.
 - `run` takes the design-freeze digest as an argument and requires a sealed key. It checks both digests
   before the first row. Its records go in a folder named by the design-freeze digest and the identity
   fingerprint, so a different build starts a fresh folder.
@@ -983,6 +1031,11 @@ show how far the model repeats itself.
 - Happy path: `trial` on canary documents, on control files given by path, and on cleared development
   rows writes cards to the trial space without a freeze or a seal; the pilot's run folder is untouched.
 - Error path: `trial` refuses a development row that is not cleared.
+- Happy path: after a `trial`, the design freeze, packets, truth entry and the seal all still succeed.
+- Happy path: truth entered for a control file is stored in the trial space, and nothing is written to
+  the key.
+- Happy path: `trial` prints, per pattern, the count of development rows that would trip the packet
+  check, and no text from any file.
 - Happy path: a fake-client run over the fake tree ends every row in one state, and the counts
   reconcile to the manifest.
 - Happy path: stopping the run partway and resuming makes no second call for finished rows.
@@ -1048,6 +1101,9 @@ show how far the model repeats itself.
 - Decisions are computed from the frozen rules against the sealed key. Results against the amended key
   are shown beside them, labelled as an upper bound.
 - Every table shows the full sampled count and where each row went. A duplicate content is scored once.
+- A key row whose truth has no title or author (a private row labelled on the pre-screen sheet) is
+  judged on kind and shelf only. Wherever "right as shown" is reported, the count of such rows is
+  shown beside it as "name fields not checked".
 - The same scorer runs on the trial space for the control books.
 - Two reports: a full local report with file names, and a tracked summary rendered from numbers only.
 - A report produced while private rows are pending or rows are unassessed is marked provisional, exits
@@ -1066,6 +1122,8 @@ show how far the model repeats itself.
   matching any acceptable year is right.
 - Happy path: a blank field counts against coverage and not against precision; a wrong filled field
   counts against precision and makes the row not right as shown.
+- Edge case: a row whose truth has no title is judged on kind and shelf, and is counted under "name
+  fields not checked".
 - Happy path: every sampled row appears in exactly one bucket of every table; two rows with the same
   content are scored once.
 - Happy path (show): 22 of 30 right with no other clause failing gives "show"; 21 of 30 gives "do not
@@ -1128,7 +1186,9 @@ show how far the model repeats itself.
 5. **Prompt shaping** with `trial` on cleared development rows only.
 6. **Design freeze.** Commit and push `preregistration.md`.
 7. **Answer key.** Packets; the second reader writes truth for cleared key rows; Joe labels private
-   rows, referred rows and his blind rows.
+   rows, referred rows and his blind rows. The pre-screen is closed from the first packet on, so these
+   labels go in through the key tool. Joe can dictate a row id with its kind and shelf, and the session
+   enters it without seeing the file.
 8. **Seal the key.** Add its digest to `preregistration.md`; commit and push. Purge packets and trial
    output.
 9. **Gate B — "frozen + go".** A go given more than 14 days after the draw re-hashes and re-probes. The
