@@ -42,3 +42,161 @@ def test_load_library_config_parses_fields(tmp_path):
 def test_load_library_config_rejects_bad_mode(tmp_path):
     with pytest.raises(ValueError, match="materialize_mode"):
         load_library_config(_write_settings(tmp_path, materialize_mode="symlink"))
+
+
+# ---------------------------------------------------------------- EB-366 Unit 2: intake settings
+import socket  # noqa: E402
+
+from book_filer.config import IntakeConfig, load_intake_config  # noqa: E402
+
+
+@pytest.fixture
+def no_network(monkeypatch):
+    """Every hostile-host test must fail at settings load with zero connection attempts."""
+    attempts: list[str] = []
+
+    def _boom(*a, **k):
+        attempts.append("net")
+        raise AssertionError("network access attempted during settings load")
+
+    monkeypatch.setattr(socket.socket, "connect", _boom)
+    monkeypatch.setattr(socket, "getaddrinfo", _boom)
+    monkeypatch.setattr(socket, "create_connection", _boom)
+    return attempts
+
+
+def _write_intake_settings(tmp_path: Path, intake: dict | None, extra: dict | None = None) -> Path:
+    data = {"library": {"library_root": r"F:\Books"}}
+    if intake is not None:
+        data["library"]["intake"] = intake
+    data.update(extra or {})
+    p = tmp_path / "settings.json"
+    p.write_text(json.dumps(data), encoding="utf-8")
+    return p
+
+
+def test_intake_defaults_when_block_absent(tmp_path, monkeypatch):
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "profile"))
+    monkeypatch.setenv("HOME", str(tmp_path / "profile"))
+    cfg = load_intake_config(_write_intake_settings(tmp_path, None))
+    assert isinstance(cfg, IntakeConfig)
+    assert cfg.model_base_url == "http://localhost:8000/v1"
+    assert cfg.model_alias == "sb-chat"
+    assert cfg.props_url == "http://localhost:8082/props"
+    assert cfg.working_root.name == "book_intake" and cfg.working_root.parent.name == "data"
+    assert cfg.working_root.is_absolute()
+
+
+def test_download_source_default_resolves_from_user_profile_at_run_time(tmp_path, monkeypatch):
+    settings = _write_intake_settings(tmp_path, {"download_source": None})
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "first"))
+    monkeypatch.setenv("HOME", str(tmp_path / "first"))
+    cfg = load_intake_config(settings)
+    assert cfg.resolve_download_source() == tmp_path / "first" / "Downloads"
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "second"))
+    monkeypatch.setenv("HOME", str(tmp_path / "second"))
+    assert cfg.resolve_download_source() == tmp_path / "second" / "Downloads"  # resolved when asked, not at load
+
+
+def test_intake_block_overrides_defaults(tmp_path):
+    cfg = load_intake_config(
+        _write_intake_settings(
+            tmp_path,
+            {
+                "model_base_url": "http://127.0.0.1:9000/v1",
+                "model_alias": "other-alias",
+                "props_url": "http://[::1]:9082/props",
+                "download_source": str(tmp_path / "dl"),
+                "working_root": str(tmp_path / "work"),
+            },
+        )
+    )
+    assert cfg.model_base_url == "http://127.0.0.1:9000/v1"
+    assert cfg.model_alias == "other-alias"
+    assert cfg.props_url == "http://[::1]:9082/props"
+    assert cfg.resolve_download_source() == tmp_path / "dl"
+    assert cfg.working_root == tmp_path / "work"
+
+
+def test_relative_working_root_resolves_against_the_repo_root(tmp_path):
+    cfg = load_intake_config(_write_intake_settings(tmp_path, {"working_root": "data/elsewhere"}))
+    assert cfg.working_root.is_absolute()
+    assert cfg.working_root.parts[-2:] == ("data", "elsewhere")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://example.com:8000/v1",  # a public host name
+        "http://8.8.8.8:8000/v1",  # a public address
+        "https://api.anthropic.com/v1",
+        "http://192.168.1.83:8000/v1",  # LAN address: deliberately not allowed
+        "http://[::ffff:8.8.8.8]:8000/v1",  # IPv4-mapped public address
+        "http://0x7f.1:8000/v1",  # shorthand hex form of loopback
+        "http://2130706433:8000/v1",  # decimal form of 127.0.0.1
+        "http://169.254.169.254/v1",  # link-local
+    ],
+)
+def test_hostile_model_hosts_fail_at_settings_load_with_zero_network_calls(tmp_path, no_network, url):
+    with pytest.raises(ValueError):
+        load_intake_config(_write_intake_settings(tmp_path, {"model_base_url": url}))
+    assert no_network == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://192.168.1.83:8082/props",
+        "http://example.com/props",
+        "http://[::ffff:8.8.8.8]/props",
+        "http://0x7f.1/props",
+    ],
+)
+def test_non_loopback_props_url_fails_at_settings_load(tmp_path, no_network, url):
+    with pytest.raises(ValueError):
+        load_intake_config(_write_intake_settings(tmp_path, {"props_url": url}))
+    assert no_network == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "ftp://127.0.0.1/v1",
+        "file:///etc/hosts",
+        "http://user:pw@127.0.0.1:8000/v1",
+        "http://evil.example@127.0.0.1:8000/v1",
+        "http://127.0.0.1.evil.example/v1",
+        "http://localhost.evil.example/v1",
+        "http://localhost./v1",
+        "//127.0.0.1/v1",
+        "127.0.0.1:8000/v1",
+        "",
+    ],
+)
+def test_malformed_or_disguised_urls_are_rejected(tmp_path, no_network, url):
+    with pytest.raises(ValueError):
+        load_intake_config(_write_intake_settings(tmp_path, {"model_base_url": url}))
+    assert no_network == []
+
+
+@pytest.mark.parametrize("url", ["http://localhost:8000/v1", "http://LOCALHOST:8000/v1", "http://127.0.0.1:8000/v1", "http://[::1]:8000/v1"])
+def test_the_three_loopback_forms_are_accepted(tmp_path, url):
+    assert load_intake_config(_write_intake_settings(tmp_path, {"model_base_url": url})).model_base_url == url
+
+
+def test_direct_construction_validates_too(tmp_path):
+    with pytest.raises(ValueError):
+        IntakeConfig(
+            model_base_url="http://example.com/v1",
+            model_alias="sb-chat",
+            props_url="http://localhost:8082/props",
+            download_source=None,
+            working_root=tmp_path,
+        )
+
+
+def test_shipped_settings_json_loads_and_is_loopback():
+    cfg = load_intake_config()  # the repo's real config/settings.json
+    assert cfg.model_base_url.startswith("http://localhost:")
+    assert cfg.props_url.startswith("http://localhost:")
+    assert load_library_config().library_root  # LibraryConfig is untouched by the new block

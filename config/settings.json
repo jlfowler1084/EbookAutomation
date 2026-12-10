@@ -214,6 +214,13 @@
     "trash_retention_days": 30,
     "operational_folders": ["_Inbox", "_Needs_Review", "_Quarantine", "_Duplicates_Pending", "_Trash_Pending", "_Migration_Manifests"],
     "scan_exclude": ["Audio_Books"],
-    "max_path_length": 240
+    "max_path_length": 240,
+    "intake": {
+      "model_base_url": "http://localhost:8000/v1",
+      "model_alias": "sb-chat",
+      "props_url": "http://localhost:8082/props",
+      "download_source": null,
+      "working_root": "data/book_intake"
+    }
   }
 }

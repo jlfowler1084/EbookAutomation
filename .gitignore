@@ -130,3 +130,6 @@ web_service/frontend/.baselines/**
 
 # EB-380 guarded inbox sweep: default run dir is rewritten on every sweep (live queue, not a report)
 data/batch_reports/book_inbox_sweep/
+
+# EB-366 intake pilot: working files hold file-derived text (answers, packets, key); never committed
+data/book_intake/
