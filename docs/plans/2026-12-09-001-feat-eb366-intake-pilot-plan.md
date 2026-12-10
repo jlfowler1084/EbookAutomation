@@ -448,6 +448,10 @@ interval. All of them read the sealed key.
      source's true non-library rows were shown as library material; and the shelved-book miss rate is at
      most 20%.
    - *Otherwise do not show.* The review sheet carries file facts only.
+   - A clause with no row to judge does not pass. With no scorable shelved row, every source's answer
+     is "inconclusive", which is read as do not show. A source with no true non-library row has that
+     clause reported as "not tested"; it does not block the answer. *(Found in review: with every
+     shelved row left out, the shelved clause passed on nothing.)*
    - If the review pile's share reaches 70% but its LB does not reach 55%, one further draw of 50 from
      the unsampled pile may be labelled and pooled, once. Downloads has no remainder, so its answer
      stands.
@@ -458,7 +462,8 @@ interval. All of them read the sealed key.
 2. **A class safe to skim.** One class is listed in advance: kind is book, title and author both
    grounded. It qualifies only with at least 30 rows and LB at least 85% right as shown. The pilot will
    very likely have too few rows, and then the answer is no. A skim class can be earned later from the
-   Stage 1 audit record.
+   Stage 1 audit record. The skim answer is "yes" only when the key check passed and the report is not
+   provisional; otherwise it carries the same qualifier as the show decision.
 3. **A varied second read or a second model.** Not tested. Stage 1 does not build one.
 4. **Numeric targets.** At Gate A Joe writes down the misfile rate he would tolerate. The report sets
    the observed rates beside it and proposes targets. Joe sets them.
@@ -974,7 +979,7 @@ really is, before any card exists.
 - Happy path: the rendered `preregistration.md` contains the rule text, the digests (the answer
   schema's among them) and the request settings, and no sentinel string from the fake tree's file
   names.
-- Error path: `freeze` is refused when a key-row packet already exists; `key packets` is refused before
+- Error path: `freeze` is refused when a key-row packet already exists or the key is sealed; `key packets` is refused before
   the design freeze.
 - Happy path: packets exist for cleared key rows only and begin with the data header.
 - Error path: a packet whose text contains an identity-number pattern, or an instruction-like line, is
@@ -1018,6 +1023,11 @@ show how far the model repeats itself.
 - `trial` needs no freeze and no seal, and writes to its own record space that the pilot's tables never
   read. It takes three kinds of input: canary documents it builds itself (each with a random token and a
   distinctive sentence), control files named by path, and cleared development rows from the manifest.
+- No key row may have had model output before the seal. `trial` refuses a control file whose content
+  is a sampled row, unless that row is a development row. The comparison is by content hash, so a copy
+  under another name is caught. A file whose content was a trial control before the draw is counted in
+  the frame and never sampled. *(Found in review: a control book with a copy in Downloads could have
+  been drawn as a key row after the model's answer on it had been seen.)*
 - Everything `trial` writes, its answer cache included, lives in the trial folder and never where the
   pilot's cards live. The design freeze and the key refuse to proceed once a card exists, and a trial
   must not trigger that.
@@ -1063,10 +1073,16 @@ show how far the model repeats itself.
 - Identity is probed at the start and again after every answer, and every answer's headers are
   checked. An answer is stored only if the weights were the same before and after it. A change stops
   the run with the failure code.
-- The run fails loudly, not as a warning, in two cases. When nearly every asked row is invalid or
-  unassessed, it stops as soon as that is clear (from the 20th asked row on), not when the run ends.
-  When nearly every assessed row has the same shelf, it fails when the run ends, because a short run
-  of like files can share a shelf honestly.
+- The run fails loudly, not as a warning, in two cases. When nearly every row that got an answer got
+  an invalid one, it stops as soon as that is clear (from the 20th answered row on), not when the run
+  ends. When nearly every assessed row has the same shelf, it fails when the run ends, because a short
+  run of like files can share a shelf honestly.
+- Rows with no answer are not part of that rule: they are asked again, so they say nothing about the
+  model. When three rows in a row end "not assessed" while the server still identifies itself, the
+  session stops with the failure code and the run is not void. *(Changed in review: "not assessed"
+  rows used to count towards a void run. `sb-chat` is shared, so a server kept busy by another job
+  for the first twenty rows would have voided a run in which the model had answered nothing, and
+  nothing yet sets a void run aside.)*
 - A run that fails loudly is void. Its records are kept and marked void, `score` refuses it, and the
   report says so. If the fault is fixed without changing the frozen design, the rows are asked again
   under it. That is the only case in which a key row is asked twice. If the fix changes the design,
@@ -1114,12 +1130,20 @@ show how far the model repeats itself.
   fails. The session stops with code 2 after one such row, and the rows after it have no state. A
   later session with a healthy client asks every remaining row, and `score` is not provisional.
 - Error path: a row ends "not assessed" while the identity probe still succeeds and is unchanged. The
-  run goes on to the next row.
+  run goes on to the next row. After three such rows in a row the session stops with code 2, the run
+  is not void, and a later session asks those rows again. Twenty rows with no answer and none invalid
+  do not make a run void.
+- Error path: `trial` refuses a control file with the content of a sampled key row, also under another
+  name, and accepts one with the content of a development row. A draw made after a trial counts a
+  file whose content was a control and does not sample it.
+- Error path: a row whose stored record exists but cannot be read stops the session before any request
+  is made for it, and the row id is named.
+- Error path: interrupting the reader while it waits on its child leaves no child process running.
 - Error path: when the weights differ between the probe before an answer and the probe after it, that
   answer is not stored, the run stops with code 2 and earlier records are kept. A header mismatch on
   one answer does the same.
 - Happy path: a run under a second identity writes to a second folder and leaves the first intact.
-- Error path: with every answer invalid, the run stops at the 20th asked row with code 2 and later
+- Error path: with every answer invalid, the run stops at the 20th answered row with code 2 and later
   rows have no state; 95% identical shelves over 20 or more rows exits with code 2 when the run ends.
   Either way the run is marked void.
 - Error path: when the run's opening canary comes back invalid, no row is asked and the run exits with
@@ -1187,7 +1211,11 @@ show how far the model repeats itself.
   build is named by its fingerprint, and the refusal lists the fingerprints on hand. The replay does
   the same. *(Found in review: with two folders `score` refused outright, which blocked step 14 of
   Unit 9 and any run resumed after a weights change.)*
-- `score` makes the same design check as `run`, and refuses a run marked void.
+- `score` makes the same design check as `run`, and refuses a run marked void. It also refuses a run
+  folder that has no run summary: that session did not end normally, so the last checks never ran,
+  and `run` is started again first.
+- `score` prints the repeat check's result and writes it in the tracked summary: none on hand, could
+  not assess, or how many of the rows asked differ.
 - A report produced while any row is in the run state "not assessed" is marked provisional, exits
   with the warning code, and withholds the non-library error rates. A later session can always ask
   such a row again (Unit 7), so a provisional report can always be completed.
@@ -1240,7 +1268,11 @@ show how far the model repeats itself.
 - Error path: with run folders for two builds, `score` refuses and lists the fingerprints; given one
   fingerprint it scores that build.
 - Error path: `score` refuses a void run, and refuses when the scoring version in code differs from
-  the frozen one.
+  the frozen one. It refuses a run folder that has row states and no run summary.
+- Edge case (decisions): with no scorable shelved row, every source's answer is "inconclusive". With
+  the key check failed, or with a provisional report, the skim answer is not "yes".
+- Happy path: the console and the tracked summary state the repeat check's result, also when there is
+  none on hand.
 - Error path: sentinel strings placed in every text field of the fixtures do not appear in the tracked
   summary.
 - Error path: file-derived strings in the full local report are escaped (leading `=`, pipes,
@@ -1281,7 +1313,8 @@ show how far the model repeats itself.
    this precedes Gate A. Every miss is explained as a harness fault (then fixed) or a model error (then
    recorded). At most one of the ten may have a correct title or author removed by grounding; more than
    that means the grounding rule is fixed before the design freeze. A clean result shows the harness
-   works. It does not show the model reads, since these books are well known.
+   works. It does not show the model reads, since these books are well known. A copy of one of them
+   met by the draw is counted and not sampled (Unit 7).
 3. **Gate A.** Joe gives the go for read-only preparation and sets the thresholds and his tolerable
    misfile rate. Then `draw`. From the draw until the run, files in Downloads and the review pile are
    best left where they are: a sampled file that is moved, deleted or changed drops out of the result
@@ -1356,6 +1389,8 @@ below.
 | Answers are not repeatable | Every answer stored once; replays are byte-identical; the repeat check reports real differences |
 | A retry becomes a second sample | Only a row that got no answer is asked again, so nothing is chosen between answers. An invalid answer is never asked again. Attempts are counted, and the report says how many cards of record came from a later attempt |
 | The server goes down part-way through the run | The session stops at the first row that gets no answer while identity cannot be read. A later session asks the remaining rows |
+| `sb-chat` is kept busy by another job during the run | Three rows in a row with no answer stop the session. The run is not void and is started again later |
+| A control book has a copy in Downloads or the review pile | `trial` refuses a control whose content is a sampled row; the draw counts a file that was a control and does not sample it |
 | A sampled file is deleted or changed before the run | The row is left out of every rate and counted in the report. Joe is asked to leave Downloads and the review pile alone between the draw and the run |
 | The sample is too small | A stated rule for one further draw; the skim question is expected to end in "no" |
 | Joe's time runs out | The table above marks which steps a final report needs; optional steps are cut first; a provisional report is marked as such |
