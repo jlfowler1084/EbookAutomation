@@ -495,9 +495,12 @@ About three to four hours over four sittings.
 
 Units 1, 2 and 3 are independent and can be built in parallel. After them the order is 4, 5, 6, 7, 8, 9.
 
+Units 1 to 8 landed on `master` on 2026-12-10 as one squashed pull request (#237). Unit 9 is under way;
+its progress is recorded under the unit.
+
 ### Phase 1 — Card core
 
-- [ ] **Unit 1: Bounded text reader**
+- [x] **Unit 1: Bounded text reader**
 
 **Goal:** Return a limited slice of a PDF's or EPUB's text, or a clear reason why not, without ever
 hanging and without changing the file.
@@ -571,7 +574,7 @@ faked timeout would pass against a design that leaves the child running.
 - Every fixture ends in exactly one of readable, unreadable (with reason) or unsupported, and no test
   leaves a process or a file behind.
 
-- [ ] **Unit 2: Local-only model client and identity probe**
+- [x] **Unit 2: Local-only model client and identity probe**
 
 **Goal:** Send one structured request to the local model and prove nothing else can receive it; record
 which weights answered.
@@ -654,7 +657,7 @@ library file, so it does not need a gate.
   smoke returns a schema-valid answer and a known identity, or it answers the deferred questions with
   what it showed.
 
-- [ ] **Unit 3: Identity card — schema, prompt, validation and grounding**
+- [x] **Unit 3: Identity card — schema, prompt, validation and grounding**
 
 **Goal:** Turn a model answer into a card whose every field is either supported by the file's text or
 blank, and that cannot carry anything but card fields.
@@ -742,7 +745,7 @@ blank, and that cannot carry anything but card fields.
 - No input, however hostile, produces a card value outside the schema, a name with a path separator, or
   a filled field the text does not support.
 
-- [ ] **Unit 4: Answer cache and canonical projection**
+- [x] **Unit 4: Answer cache and canonical projection**
 
 **Goal:** Store each completed model answer once, under a key that changes when anything that could
 change the answer changes, and make a rerun byte-identical.
@@ -804,7 +807,7 @@ change the answer changes, and make a rerun byte-identical.
 
 ### Phase 2 — Pilot harness
 
-- [ ] **Unit 5: Frame, draw and privacy pre-screen**
+- [x] **Unit 5: Frame, draw and privacy pre-screen**
 
 **Goal:** Produce a reviewed, reproducible list of exactly which files the pilot measures, with every
 listed file accounted for, and record Joe's cleared-or-private decision for each sampled row.
@@ -905,7 +908,7 @@ listed file accounted for, and record Joe's cleared-or-private decision for each
 - A manifest exists whose counts reconcile, whose draw can be reproduced from the seed, and that nobody
   had to read file names in a console to produce.
 
-- [ ] **Unit 6: Design freeze and answer key**
+- [x] **Unit 6: Design freeze and answer key**
 
 **Goal:** Fix the measurement's design, then let the second reader and Joe record what each key row
 really is, before any card exists.
@@ -1004,7 +1007,7 @@ really is, before any card exists.
 - A design freeze and a sealed key exist, each with a digest, and the key was written with no card on
   disk.
 
-- [ ] **Unit 7: Trial, run and repeat check**
+- [x] **Unit 7: Trial, run and repeat check**
 
 **Goal:** Produce the cards for every sampled row, resumably and without changing any source file, and
 show how far the model repeats itself.
@@ -1039,6 +1042,12 @@ show how far the model repeats itself.
 - `trial` accepts the same limit overrides as `freeze`, so a limit can be tried before it is frozen.
 - For the canary check in Unit 9, `trial` writes a packet for its first canary, in the same format as
   a key-row packet. The other canaries are asked as private rows and get no packet.
+- `trial` reports the token of the cleared canary only, and how many private canaries it asked. A
+  private canary's token is never printed, and its row id does not carry the token. *(Found on the
+  first real run, 2026-12-10: `trial` printed every token, and every canary's row id is built from its
+  token. A session that runs the canary check would then hold the private token in its own transcript,
+  and the Unit 9 check could not pass. **Not yet built.** Until it is, Unit 9 step 1 says how the check
+  is run.)*
 - Truth for control files is entered into the trial space with the same record checks as the key. It
   needs no manifest, freeze or seal.
 - For cleared development rows, `trial` also reports how many would trip each pattern of the packet
@@ -1111,8 +1120,11 @@ show how far the model repeats itself.
   the key.
 - Happy path: `trial` prints, per pattern, the count of development rows that would trip the packet
   check, and no text from any file.
-- Happy path: a second `trial` asks the model about its new canaries and reports the new tokens. After
-  the prompt wording changes, `trial` asks the development rows again and keeps the earlier set apart.
+- Happy path: a second `trial` asks the model about its new canaries and reports the new cleared token.
+  After the prompt wording changes, `trial` asks the development rows again and keeps the earlier set
+  apart.
+- Happy path: with private canaries asked, nothing `trial` prints contains a private canary's token,
+  on a clean pass and on a forced stop at a private canary's row. *(Not yet built.)*
 - Happy path: `trial` writes a packet for the first canary only; the other canaries are asked as
   private rows and keep no quote.
 - Integration: the real bounded reader reads a canary document the trial built, and its text contains
@@ -1167,7 +1179,7 @@ show how far the model repeats itself.
 - On the fake tree, the run accounts for every row, can be stopped and resumed, changes no source file,
   and replays byte for byte.
 
-- [ ] **Unit 8: Scoring and report**
+- [x] **Unit 8: Scoring and report**
 
 **Goal:** Turn the cards and the sealed key into the report and the decisions.
 
@@ -1308,6 +1320,25 @@ show how far the model repeats itself.
    bodies, Joe decides before Gate B whether that is acceptable. The cleared token is expected in the
    transcript; anywhere else is reported to Joe. The reader confirms the cleared token arrived
    unaltered.
+   - *How the check is run while `trial` still prints every token (Unit 7):* the console output of the
+     canary trial is passed through a filter that keeps the cleared token and hides the others, so the
+     session never sees a private token. The search reads the private token from the canary's file
+     name inside the working root and prints only the places it was found, never the token. The folder
+     of canary files and the trial's input ledger are not listed or printed in a session.
+   - *What counts as evidence:* only the tokens. The canary sentences are built from a fixed word list
+     in the code, so a sentence found in a transcript where the code was read is not a leak.
+   - *The search proves itself:* it must find the cleared token in the transcript of the session that
+     read the packet. A search that does not is broken, and its "nowhere" means nothing.
+   - *First half, done 2026-12-10* on the build Joe confirmed (flash tier, `n_ctx` 131072): two
+     canaries, both answered with valid cards. Neither title carried its token; the model left it off.
+     The cleared packet arrived with its token unaltered. A search of files written since the trial
+     found the private token nowhere: this repository outside the working root, the Claude project
+     folder (transcripts and memory), the rest of the Claude home folder, the Claude temp folder, and
+     the gateway's and the model server's log folder. The cleared token was in the session transcript
+     and nowhere else. The server log records each request's timings and slot, and none of its text.
+   - *Second half, still to do in a later session:* the same search after the first session's
+     end-of-session hooks have run, adding the session notes vault and its recent git history. Any
+     place session summaries are sent outside this machine is named to Joe.
 2. **Control books.** `trial` reads the ten baseline books in `archive/`; their truth is entered with the
    key tool; the scorer runs on them. These files are the repo's own test corpus, not the library, so
    this precedes Gate A. Every miss is explained as a harness fault (then fixed) or a model error (then
