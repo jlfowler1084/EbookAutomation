@@ -1350,10 +1350,27 @@ show how far the model repeats itself.
      the first search. The private token was nowhere. The cleared token was in this session's
      transcript and nowhere else. This does not stand in for the second half: the session's
      end-of-session hooks had not yet run.
-   - *Second half, still to do in a later session:* the same search after the first session's
-     end-of-session hooks have run. It must find the cleared token in the first session's transcript,
-     or the search is broken. Any place session summaries are sent outside this machine is named to
-     Joe. The draw waits for this.
+   - *Second half, done 2026-12-10* in a new session, on the same build (flash tier, `n_ctx` 131072,
+     fingerprint `774b2bad9d1d`). The first session's last turn ended at 11:38 local time, and its last
+     session note has the same time, so its end-of-session hooks had run. (The `Stop` hook runs at the
+     end of every turn; that session left 25 notes.) The search covered files written since 00:00
+     local time (1005 minutes), which began before `trial` ran at 10:56. Targets: the Claude home
+     folder, the Claude temp folder, this repository and its commits, the ClaudeInfra repository and
+     its commits, the session notes vault and its commits, and the model service's log folder.
+     - *The search proved itself:* it found the cleared token in the first session's transcript (61
+       times).
+     - *Private hits: zero in all nine targets.*
+     - *The cleared token elsewhere:* one log file in an earlier session's scratchpad in the Claude
+       temp folder, where an earlier search had written its output. It was in no session note, memory
+       file or distiller output, in neither repository nor its commits, and not in the model logs.
+     - *Where session summaries leave this machine:* (1) each turn's session note goes to the vault,
+       which commits every hour and pushes to its GitHub remote. A note holds the first 200
+       characters of each prompt, the paths of edited files, tool counts and git state. (2) Discord:
+       at each prompt, the ticket and its summary line; at session end, the ticket, the summary
+       line, a file count and the subjects of the session's commits. (3) Nightly jobs read the vault
+       notes and post digests to Discord. The start-of-session brief is written by the local model
+       and is not tracked in git. Everything a session sees also goes to the Claude API. That is the
+       cleared path by design.
 2. **Control books.** `trial` reads the ten baseline books in `archive/`; their truth is entered with the
    key tool; the scorer runs on them. These files are the repo's own test corpus, not the library, so
    this precedes Gate A. Every miss is explained as a harness fault (then fixed) or a model error (then
@@ -1397,6 +1414,12 @@ show how far the model repeats itself.
      5), so a folder much larger than 77 files makes the pre-screen and the key much larger than the
      estimates under "Joe's time"; Joe then decides whether Downloads is sampled like the review pile.
      Either change is made test-first, by pull request, before the draw.
+   - *Count, 2026-12-10, after the second half of the canary check:* the folder Joe named holds no PDF
+     and no EPUB, at the top level or below it. It holds no files of any kind, only two empty
+     subfolders. The committed config and the working copy name the same folder. It is not the
+     user-profile Downloads folder. It is the one folder the staging tool watches, in copy mode.
+     A draw now would give the Downloads part of the sample no rows, against the 77 it was sized for.
+     **The draw was not run.** It waits for Joe's decision.
 4. **Joe's first sitting:** the pre-screen sheet.
 5. **Prompt shaping** with `trial` on cleared development rows only.
 6. **Design freeze.** Commit and push `preregistration.md`.
