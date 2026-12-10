@@ -1420,7 +1420,30 @@ show how far the model repeats itself.
      A draw now would give the Downloads part of the sample no rows, against the 77 it was sized for.
      **The draw was not run.** Joe's decision, 2026-12-10: name another folder, which is then counted
      the same way before the draw.
+   - *Folder choice, 2026-12-10:* Joe chose the user-profile Downloads folder, the one the pilot was
+     sized on. `download_source` is now `null`, the built-in default, which resolves to that folder.
+   - *Count, 2026-12-10:* 77 files at the top level (45 PDF, 32 EPUB) and none below it. That is
+     the sizing count, inside Joe's range of 50 to 120, and every file is at the top level. The
+     lister needs no change.
+   - *Draw, 2026-12-10,* with the defaults (seed 366, 50 pilot rows, 15 development rows, 600 s
+     settle window), on the build fingerprinted `774b2bad9d1d`. Manifest digest `d6352dc1a18e`.
+     926 files listed.
+     - *Downloads:* 71 in frame. Counted and not sampled: 3 settling, 2 duplicates, 2 copies of
+       control books. The other 214 files were not books (203 other formats, 11 skipped by the
+       lister). These 7 plus the 71 in frame make 78 book files against the 77 counted a few
+       minutes earlier, so one file probably changed or arrived during that time and was counted
+       as settling.
+     - *Review pile:* 313 in frame. Counted and not sampled: 57 fragment members, 33 duplicates, 5
+       copies of control books, 1 other format.
+     - *Shelf:* 217 in frame. Counted and not sampled: 4 copies of control books, 4 other formats.
+     - *Roles:* 50 pilot, 15 development, 248 reserve (the review pile); 71 key (every in-frame
+       Downloads row); 217 shelved. No Downloads file was also on the shelf.
+     - *Pre-screen sheet:* 136 rows (50 + 15 + 71), written to the working root. It was not opened
+       in the session.
+     - From now until the run, files in Downloads and the review pile are best left where they are.
 4. **Joe's first sitting:** the pre-screen sheet.
+   - *Handed to Joe 2026-12-10:* 136 rows. He marks each row cleared or private; then
+     `python tools/book_intake_pilot.py prescreen` imports it.
 5. **Prompt shaping** with `trial` on cleared development rows only.
 6. **Design freeze.** Commit and push `preregistration.md`.
 7. **Answer key.** Packets; the second reader writes truth for cleared key rows; Joe labels private
