@@ -78,6 +78,10 @@ _LIBRARY_KINDS = ("book", "paper_or_article", "periodical")
 _SHEET_KINDS = _LIBRARY_KINDS + ("non_library_document",)  # the four truth kinds; "cannot_tell" is not a decision
 _ROW_ID_SHAPE = re.compile(r"[PDS]-[0-9a-f]{10}")
 
+DEPTH_TOP = "top"  # Downloads: the files directly in the folder
+DEPTH_ALL = "all"  # Downloads: those, and the files in every folder below it
+DOWNLOADS_DEPTHS = (DEPTH_TOP, DEPTH_ALL)
+
 DEFAULT_SETTLE_S = 600
 DEFAULT_PILOT_SIZE = 50
 DEFAULT_DEV_SIZE = 15
@@ -255,12 +259,18 @@ def list_shelves(library_root: Path, taxonomy: Taxonomy) -> list[Entry]:
     return out
 
 
-def list_sources(library_root: Path, downloads_dir: Path, taxonomy: Taxonomy) -> list[Entry]:
+def list_sources(
+    library_root: Path, downloads_dir: Path, taxonomy: Taxonomy, *, downloads_depth: str = DEPTH_TOP
+) -> list[Entry]:
+    """``downloads_depth``: ``DEPTH_TOP`` lists the files directly in Downloads and reports each folder as not
+    scanned; ``DEPTH_ALL`` goes all the way down, for a folder where each download sits in a folder of its own."""
+    if downloads_depth not in DOWNLOADS_DEPTHS:
+        raise ValueError("unknown Downloads depth")
     review = library_root / REVIEW_DIR_NAME
     _check_root(review, SRC_REVIEW)
     _check_root(downloads_dir, SRC_DOWNLOADS)
     entries = _scan_tree(review, SRC_REVIEW, max_depth=None)
-    entries += _scan_tree(downloads_dir, SRC_DOWNLOADS, max_depth=0)  # top level only
+    entries += _scan_tree(downloads_dir, SRC_DOWNLOADS, max_depth=0 if downloads_depth == DEPTH_TOP else None)
     entries += list_shelves(library_root, taxonomy)
     return entries
 
@@ -472,6 +482,35 @@ def draw_sample(
     return record
 
 
+def draw_downloads(rows: list[dict], *, seed: int, sample_size: int | None) -> dict:
+    """With no sample size every in-frame Downloads row stays a key row, and nothing is recorded.
+
+    With one, Downloads is drawn the way the review pile is: a seeded shuffle within strata (format x name
+    class) and a proportional allocation. In each stratum's recorded order the first rows are key rows and
+    the rest are held in reserve. A reserve row is never on the sheet, in the key or in the run.
+    """
+    if sample_size is None:
+        return {}
+    if sample_size < 1:
+        raise ValueError("a Downloads sample needs at least one row")
+    strata: dict[str, list[dict]] = {}
+    for r in rows:
+        if r["source"] == SRC_DOWNLOADS:
+            strata.setdefault(f"{r['format']}-{r['name_class']}", []).append(r)
+    alloc = allocate(sample_size, {k: len(v) for k, v in strata.items()})
+    record: dict[str, dict] = {}
+    for key in sorted(strata):
+        ids = sorted(r["row_id"] for r in strata[key])
+        random.Random(f"{seed}|downloads|{key}").shuffle(ids)
+        record[key] = {"order": ids, "key": alloc[key]}
+        by_id = {r["row_id"]: r for r in strata[key]}
+        for i, rid in enumerate(ids):
+            row = by_id[rid]
+            row["stratum"], row["order"] = key, i
+            row["role"] = ROLE_KEY if i < alloc[key] else ROLE_RESERVE
+    return record
+
+
 def further_rows(manifest: dict, n: int = DEFAULT_PILOT_SIZE) -> list[str]:
     """The next ``n`` reserve rows, allocated proportionally and taken in each stratum's order."""
     reserve_by_stratum: dict[str, list[str]] = {}
@@ -489,9 +528,21 @@ def further_rows(manifest: dict, n: int = DEFAULT_PILOT_SIZE) -> list[str]:
 _VOLATILE_KEYS = ("provenance", "created_at")
 
 
-def build_manifest(entries: list[Entry], *, seed: int, pilot_size: int, dev_size: int, provenance: dict | None = None) -> dict:
+def build_manifest(
+    entries: list[Entry],
+    *,
+    seed: int,
+    pilot_size: int,
+    dev_size: int,
+    downloads_depth: str = DEPTH_TOP,
+    downloads_sample: int | None = None,
+    provenance: dict | None = None,
+) -> dict:
+    """``downloads_depth`` is recorded as the depth the entries were listed at. ``downloads_sample``: see
+    ``draw_downloads``."""
     rows = make_rows(entries)
     strata = draw_sample(rows, seed=seed, pilot_size=pilot_size, dev_size=dev_size)
+    downloads_strata = draw_downloads(rows, seed=seed, sample_size=downloads_sample)
     counts = state_counts(entries)
     listed = len(entries)
     if sum(sum(c.values()) for c in counts.values()) != listed:
@@ -504,6 +555,12 @@ def build_manifest(entries: list[Entry], *, seed: int, pilot_size: int, dev_size
         "listing_total": listed,
         "counts": counts,
         "downloads_also_shelved": sum(1 for r in rows if r["source"] == SRC_DOWNLOADS and r["also_shelved"]),
+        "downloads": {
+            "depth": downloads_depth,
+            "sample_size": downloads_sample,
+            "in_frame": sum(1 for r in rows if r["source"] == SRC_DOWNLOADS),
+            "strata": downloads_strata,
+        },
         "strata": strata,
         "rows": sorted(rows, key=lambda r: r["row_id"]),
         "entries": [
