@@ -422,8 +422,8 @@ exactly one run state. Counts reconcile to the listing.
 | Run | unreadable, no text | Too little text in the window | Its own share (R16) |
 | Run | unreadable, limit | Too large, timed out, encrypted or corrupt | Its own share (R15) |
 | Run | invalid output | Schema, taxonomy, truncated or empty answer | A miss; never re-asked |
-| Run | not assessed | Transport failure after the attempt cap | Reported; run is incomplete |
-| Run | source missing / changed | File gone or content differs from the draw | Excluded, reported |
+| Run | not assessed | No answer came back (transport failure) | Reported; asked again by a later session; the report is provisional until then |
+| Run | source missing / changed | File gone or content differs from the draw | Left out of every rate, counted in the report; never makes it provisional |
 
 **Records.** Each is a local file under the working root unless marked tracked.
 
@@ -595,7 +595,8 @@ which weights answered.
   schema's longest possible answer. The request time limit sits below the gateway's 120 seconds.
 - Status handling. A 503 is retried after the server's hint, up to a total wait. A 502, a 504, a
   backend 5xx, a timeout and a connection error get a capped number of attempts and then "not
-  assessed". Attempts are counted per row and the cap holds across resumes. A 4xx rejection of the
+  assessed". The cap bounds one request. Attempts are also counted per row across sessions, for the
+  report; whether a later session asks the row again is the run's rule (Unit 7). A 4xx rejection of the
   request is a harness fault: it stops the run and is never stored as an answer. Truncated or empty
   output is "invalid output".
 - Identity: the gateway's model entry (tier, selection id, backend model) plus the backend's `/props`
@@ -920,8 +921,8 @@ really is, before any card exists.
   attempt cap), a digest of the answer schema, the decision rules with Joe's thresholds, and his
   tolerable misfile rate. The template digests and the request settings are taken from the same
   definitions the run sends from, so the freeze cannot describe a request the run does not make. It
-  records a digest and renders `preregistration.md` (rule text, digests and counts; no file names). It
-  refuses once any key-row packet exists.
+  records a digest and renders `preregistration.md` (rule text, digests, the request settings and
+  counts; no file names). It refuses once any key-row packet exists.
 - The design can be rebuilt at any time from the code, the taxonomy file and the manifest as they
   stand, with the limits and rules read back from the freeze. Every later command that depends on the
   design compares that rebuild with the freeze (Units 7 and 8).
@@ -970,8 +971,9 @@ really is, before any card exists.
   taxonomy file, a request setting or the answer schema changes.
 - Happy path: the frozen with-name template digest equals the digest of the prompt the run builds for
   an empty text and a placeholder file name.
-- Happy path: the rendered `preregistration.md` contains the rule text and digests and no sentinel
-  string from the fake tree's file names.
+- Happy path: the rendered `preregistration.md` contains the rule text, the digests (the answer
+  schema's among them) and the request settings, and no sentinel string from the fake tree's file
+  names.
 - Error path: `freeze` is refused when a key-row packet already exists; `key packets` is refused before
   the design freeze.
 - Happy path: packets exist for cleared key rows only and begin with the data header.
@@ -1048,7 +1050,16 @@ show how far the model repeats itself.
 - For each row: re-hash the file; read text; ask in the right mode. The with-name mode sends the bare
   file name and the front text and nothing else about the file. A file with no readable text gets no
   model call. Each row ends in exactly one run state, written atomically, so a stopped run resumes
-  without repeating finished rows. Attempts are counted and capped across resumes.
+  without repeating finished rows.
+- A row that ends "not assessed" got no answer, so asking it again selects nothing. A later session
+  asks it again, however many attempts it has used; the attempts are still counted and reported. An
+  invalid answer is different: it was seen, it is a miss, and it is never asked again. *(Changed in
+  review: the cap used to hold across sessions. The client spends the whole cap inside one request
+  when the server is down, so one outage part-way through a run shut every remaining row out for
+  good, and the report could never leave "provisional".)*
+- When a row ends "not assessed", identity is probed before the next row. If it cannot be read, or
+  it has changed, the session stops with the failure code, as it does for a weights change. An outage
+  then costs one row's wait, not the time to fail on every remaining row.
 - Identity is probed at the start and again after every answer, and every answer's headers are
   checked. An answer is stored only if the weights were the same before and after it. A change stops
   the run with the failure code.
@@ -1062,7 +1073,7 @@ show how far the model repeats itself.
   step 13 of Unit 9 applies.
 - `repeat-check` runs after the run. It asks once more, uncached, for 20 key rows and compares each
   answer with the card of record, field by field. It writes its result to the run folder and nothing to
-  the cache.
+  the cache. It refuses a void run, and it reports "could not assess" when it has no row to compare.
 - Replay: rebuilding from the stored answers must reproduce the projection byte for byte. A row whose
   re-read text digest differs is named, not silently different.
 - Console output is counts and row ids only.
@@ -1096,8 +1107,14 @@ show how far the model repeats itself.
 - Edge case: an unreadable file causes zero model calls; shelved rows are asked in text-only mode.
 - Error path: a file changed after the draw is "source changed"; a deleted one is "source missing";
   neither is replaced.
-- Error path: a transport failure is "not assessed" and is retried on resume until the attempt cap; an
-  invalid answer is a miss and is not asked again.
+- Error path: a transport failure is "not assessed". A later session asks that row again even when
+  it has already used the cap, and its attempts keep adding up. An invalid answer is a miss and is
+  not asked again.
+- Error path: the client answers 8 rows and then returns "not assessed" while the identity probe
+  fails. The session stops with code 2 after one such row, and the rows after it have no state. A
+  later session with a healthy client asks every remaining row, and `score` is not provisional.
+- Error path: a row ends "not assessed" while the identity probe still succeeds and is unchanged. The
+  run goes on to the next row.
 - Error path: when the weights differ between the probe before an answer and the probe after it, that
   answer is not stored, the run stops with code 2 and earlier records are kept. A header mismatch on
   one answer does the same.
@@ -1117,8 +1134,8 @@ show how far the model repeats itself.
 - Error path: console output of a run over names and text containing a sentinel does not contain it,
   including when a file forces an extraction error.
 - Happy path: the repeat check reports no difference for a repeating fake client and names the
-  differing fields for a varying one; it reports "could not assess" when identity changed; the card of
-  record is unchanged afterwards.
+  differing fields for a varying one; it reports "could not assess" when identity changed, and when
+  no key row has a card of record; it refuses a void run; the card of record is unchanged afterwards.
 - Happy path: replaying from the cache reproduces the projection; altering one stored record makes the
   comparison fail; a changed text digest is named.
 
@@ -1171,9 +1188,16 @@ show how far the model repeats itself.
   the same. *(Found in review: with two folders `score` refused outright, which blocked step 14 of
   Unit 9 and any run resumed after a weights change.)*
 - `score` makes the same design check as `run`, and refuses a run marked void.
-- A report produced while rows are unassessed is marked provisional, exits with the warning code, and
-  withholds the non-library error rates. The seal already requires truth for every key row, so a
-  row's pending mark from the pre-screen plays no part in scoring. *(Found in review: that mark was
+- A report produced while any row is in the run state "not assessed" is marked provisional, exits
+  with the warning code, and withholds the non-library error rates. A later session can always ask
+  such a row again (Unit 7), so a provisional report can always be completed.
+- A row whose source file is missing or changed is left out of every rate, as a duplicate is. The
+  report and the console give the count for each source. Such a row does not make the report
+  provisional: the file is gone for a reason that has nothing to do with the model, and waiting will
+  not bring it back. *(Found in review: one file deleted from Downloads between the draw and the run
+  left every source's decision at "provisional" for good.)*
+- The seal already requires truth for every key row, so a row's pending mark from the pre-screen
+  plays no part in scoring. *(Found in review: that mark was
   never cleared, so a row sent back by the pattern check and then labelled through the key tool left
   the report provisional for good.)*
 
@@ -1206,8 +1230,11 @@ show how far the model repeats itself.
   different shelf is listed as a disagreement; the adjudication sheet does not reveal which shelf is the
   model's.
 - Happy path: 12 of 15 agreeing blind labels marks the key as failing its check.
-- Edge case: with a row unassessed, the report is provisional, exits with code 1 and omits the
-  non-library error rates.
+- Edge case: with a row in the state "not assessed", the report is provisional, exits with code 1 and
+  omits the non-library error rates.
+- Edge case: with one key row "source missing" and one shelved row "source changed", the report is
+  not provisional and the decisions are "show" or "do not show". Neither row is in any rate's
+  denominator, and the report gives the count of each for its source.
 - Happy path: a key row that was pending at the pre-screen, was labelled through the key tool and is
   in the sealed key does not make the report provisional; the decisions are "show" or "do not show".
 - Error path: with run folders for two builds, `score` refuses and lists the fingerprints; given one
@@ -1256,7 +1283,9 @@ show how far the model repeats itself.
    that means the grounding rule is fixed before the design freeze. A clean result shows the harness
    works. It does not show the model reads, since these books are well known.
 3. **Gate A.** Joe gives the go for read-only preparation and sets the thresholds and his tolerable
-   misfile rate. Then `draw`.
+   misfile rate. Then `draw`. From the draw until the run, files in Downloads and the review pile are
+   best left where they are: a sampled file that is moved, deleted or changed drops out of the result
+   and is only counted (Unit 8).
 4. **Joe's first sitting:** the pre-screen sheet.
 5. **Prompt shaping** with `trial` on cleared development rows only.
 6. **Design freeze.** Commit and push `preregistration.md`.
@@ -1269,8 +1298,10 @@ show how far the model repeats itself.
 9. **Gate B — "frozen + go".** A go given more than 14 days after the draw re-hashes and re-probes. The
    sample is not re-drawn.
 10. **The run,** from the main working tree, in the daytime. It opens with its own canary check and
-    refuses to start if the code or the taxonomy no longer match the freeze (Unit 7). Then the repeat
-    check and the replay. A run that fails loudly is void and is handled as Unit 7 says.
+    refuses to start if the code or the taxonomy no longer match the freeze (Unit 7). If the server
+    stops answering, the session stops; `run` is started again when the server is back and asks only
+    the rows that have no answer yet. Then the repeat check and the replay. A run that fails loudly is
+    void and is handled as Unit 7 says.
 11. **Score.** Joe looks at the shelved sample and at shelves outside the key if he has time.
 12. **Report and decisions.** Commit `summary.md`.
 13. **If the design must change after results are seen,** a further draw is labelled and the new design
@@ -1323,7 +1354,9 @@ below.
 | The served model changes mid-run or before Stage 1 | Identity re-read from the backend after every answer, plus a header check; a change stops the run; the decisions are re-taken on the build Stage 1 will use |
 | The backend's `/props` is unavailable, or the gateway is on its other tier | The run refuses to start; Joe switches the tier |
 | Answers are not repeatable | Every answer stored once; replays are byte-identical; the repeat check reports real differences |
-| A retry becomes a second sample | Attempts are capped and counted; the report says how many cards of record came from a later attempt |
+| A retry becomes a second sample | Only a row that got no answer is asked again, so nothing is chosen between answers. An invalid answer is never asked again. Attempts are counted, and the report says how many cards of record came from a later attempt |
+| The server goes down part-way through the run | The session stops at the first row that gets no answer while identity cannot be read. A later session asks the remaining rows |
+| A sampled file is deleted or changed before the run | The row is left out of every rate and counted in the report. Joe is asked to leave Downloads and the review pile alone between the draw and the run |
 | The sample is too small | A stated rule for one further draw; the skim question is expected to end in "no" |
 | Joe's time runs out | The table above marks which steps a final report needs; optional steps are cut first; a provisional report is marked as such |
 | A sampled file is moved or deleted during the pilot | Recorded as missing or changed; never replaced |
