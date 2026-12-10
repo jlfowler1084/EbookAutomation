@@ -1554,10 +1554,10 @@ with open(r'$rawTextFile', 'w', encoding='utf-8') as f:
         try {
             $coverImage = Join-Path $script:TempDir ('ebook_cover_{0}.jpg' -f [System.IO.Path]::GetRandomFileName())
 
-            # Find the poppler bin dir: the legacy tools\poppler folder, then
-            # pdftoppm on PATH on every platform (SCRUM-331; Windows used to
-            # need the tools\poppler junction).
-            $popplerBinDir = Resolve-PopplerBinDir
+            # Find the poppler bin dir: paths.poppler when set, the legacy
+            # tools\poppler folder, then pdftoppm on PATH on every platform
+            # (SCRUM-331; Windows used to need the tools\poppler junction).
+            $popplerBinDir = Resolve-PopplerBinDir -ConfiguredPath $cfg.paths.poppler
 
             if ($popplerBinDir) {
                 Write-EbookLog "Kindle: using pdftoppm from $popplerBinDir"
@@ -1595,7 +1595,7 @@ else:
                     $coverImage = $null
                 }
             } else {
-                Write-EbookLog "Kindle: pdftoppm not found in tools\poppler or on PATH -- skipping cover extraction" -Level WARN
+                Write-EbookLog "Kindle: pdftoppm not found (paths.poppler, tools\poppler, PATH) -- skipping cover extraction" -Level WARN
                 $coverImage = $null
             }
         } catch {

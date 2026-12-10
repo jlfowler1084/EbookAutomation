@@ -12,19 +12,25 @@
     PATH is swapped per test for a TestDrive folder and restored afterwards, so
     the PATH cases exercise real Get-Command resolution. Each test builds its
     own fixtures because Pester removes TestDrive items when a block ends.
+    Paths use Join-Path segments and the fake binary is marked executable off
+    Windows, so the file also runs on Linux/macOS PS7.
     Run with:
         Invoke-Pester -Path tests/Resolve-PopplerBinDir.Tests.ps1
 #>
 
 BeforeAll {
-    $modulePath = Join-Path $PSScriptRoot '..\module\EbookAutomation.psm1'
+    $modulePath = Join-Path $PSScriptRoot '..' 'module' 'EbookAutomation.psm1'
     Import-Module $modulePath -Force
 
     function New-FakePoppler {
         param([Parameter(Mandatory)][string]$Directory)
         $exeName = if ($IsLinux -or $IsMacOS) { 'pdftoppm' } else { 'pdftoppm.exe' }
         New-Item -ItemType Directory -Path $Directory -Force | Out-Null
-        New-Item -ItemType File -Path (Join-Path $Directory $exeName) -Force | Out-Null
+        $exe = New-Item -ItemType File -Path (Join-Path $Directory $exeName) -Force
+        # Not chmod: PATH is already swapped out when fixtures are built.
+        if ($IsLinux -or $IsMacOS) {
+            [System.IO.File]::SetUnixFileMode($exe.FullName, [System.IO.UnixFileMode]'UserRead, UserWrite, UserExecute')
+        }
         return (Get-Item -LiteralPath $Directory).FullName
     }
 
@@ -52,9 +58,9 @@ Describe 'Resolve-PopplerBinDir' {
     }
 
     It 'prefers the configured root and descends to its nested bin dir' {
-        $cfgBin = New-FakePoppler (Join-Path $case 'cfg\poppler-25.07.0\Library\bin')
+        $cfgBin = New-FakePoppler (Join-Path $case 'cfg' 'poppler-25.07.0' 'Library' 'bin')
         $legacy = Join-Path $case 'legacy'
-        New-FakePoppler (Join-Path $legacy 'Library\bin') | Out-Null
+        New-FakePoppler (Join-Path $legacy 'Library' 'bin') | Out-Null
         $env:PATH = New-FakePoppler (Join-Path $case 'onpath')
 
         Invoke-Resolver -ConfiguredPath (Join-Path $case 'cfg') -LegacyRoot $legacy |
@@ -69,7 +75,7 @@ Describe 'Resolve-PopplerBinDir' {
 
     It 'uses the legacy tools\poppler folder when nothing is configured' {
         $legacy = Join-Path $case 'legacy'
-        $legacyBin = New-FakePoppler (Join-Path $legacy 'Release-25\poppler-25\Library\bin')
+        $legacyBin = New-FakePoppler (Join-Path $legacy 'Release-25' 'poppler-25' 'Library' 'bin')
 
         Invoke-Resolver -ConfiguredPath '' -LegacyRoot $legacy | Should -Be $legacyBin
     }
