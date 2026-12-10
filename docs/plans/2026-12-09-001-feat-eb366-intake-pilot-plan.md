@@ -1398,9 +1398,8 @@ show how far the model repeats itself.
    - *Thresholds:* the proposed numbers, unchanged. Show at 70% right as shown with LB 55%; at most 15%
      of true non-library rows shown as library material; shelved miss rate at most 20%; the skim class
      at 30 rows and LB 85%.
-   - *Tolerable misfile rate:* not yet written down. Joe asked for a recommendation, and it is 10%. He
-     gives his number before prompt shaping (step 5), so that it comes before every model answer on a
-     library file. `freeze` records it.
+   - *Tolerable misfile rate: 10%,* given by Joe 2026-12-10, the recommended number. It comes before
+     prompt shaping (step 5) and so before every model answer on a library file. `freeze` records it.
    - *Downloads folder:* Joe named the folder his download client saves books to. It is not the
      user-profile Downloads folder. It is set in `library.intake.download_source`.
    - *Open before the draw:* the count that sized the Downloads part of the sample (77 files, all at
@@ -1419,7 +1418,8 @@ show how far the model repeats itself.
      subfolders. The committed config and the working copy name the same folder. It is not the
      user-profile Downloads folder. It is the one folder the staging tool watches, in copy mode.
      A draw now would give the Downloads part of the sample no rows, against the 77 it was sized for.
-     **The draw was not run.** It waits for Joe's decision.
+     **The draw was not run.** Joe's decision, 2026-12-10: name another folder, which is then counted
+     the same way before the draw.
 4. **Joe's first sitting:** the pre-screen sheet.
 5. **Prompt shaping** with `trial` on cleared development rows only.
 6. **Design freeze.** Commit and push `preregistration.md`.
