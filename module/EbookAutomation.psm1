@@ -50,6 +50,47 @@ function Resolve-ProjectPath {
     return Join-Path $script:ModuleRoot $RelativeOrAbsolute
 }
 
+function Resolve-PopplerBinDir {
+    <#
+    .SYNOPSIS
+        Return the directory that holds pdftoppm (the Poppler bin dir), or $null.
+    .DESCRIPTION
+        Search order: the configured paths.poppler value (when set), the legacy
+        tools\poppler folder, then pdftoppm on PATH. An empty paths.poppler is the
+        supported setting wherever Poppler is on PATH (SCRUM-331): the repo then
+        needs no tools\poppler junction pointing outside the tree. A $null result
+        lets callers skip the step or leave pdf2image to search PATH itself.
+    .PARAMETER ConfiguredPath
+        The paths.poppler value from settings.json: a Poppler root or bin dir,
+        absolute or project-relative. Empty means "not configured".
+    .PARAMETER LegacyRoot
+        The legacy in-repo Poppler folder. Defaults to tools\poppler under the
+        project root; tests point it elsewhere.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [string]$ConfiguredPath,
+        [string]$LegacyRoot = (Join-Path $script:ModuleRoot 'tools' 'poppler')
+    )
+    # Assign the filter to a variable first: an inline (if ...) as a -Filter
+    # argument is unreliable on Linux PS7.
+    $exeName = if ($IsLinux -or $IsMacOS) { 'pdftoppm' } else { 'pdftoppm.exe' }
+    $roots = @()
+    if ($ConfiguredPath) { $roots += Resolve-ProjectPath $ConfiguredPath }
+    if ($LegacyRoot) { $roots += $LegacyRoot }
+    foreach ($root in $roots) {
+        if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
+        $hit = Get-ChildItem -LiteralPath $root -Recurse -File -Filter $exeName -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($hit) { return $hit.DirectoryName }
+    }
+    $onPath = Get-Command -Name 'pdftoppm' -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($onPath) { return [System.IO.Path]::GetDirectoryName($onPath.Source) }
+    return $null
+}
+
 function Get-EbookMetadataFromFilename {
     <#
     .SYNOPSIS
@@ -1513,21 +1554,13 @@ with open(r'$rawTextFile', 'w', encoding='utf-8') as f:
         try {
             $coverImage = Join-Path $script:TempDir ('ebook_cover_{0}.jpg' -f [System.IO.Path]::GetRandomFileName())
 
-            # Find poppler bin path — bundled under tools/poppler on Windows,
-            # system-installed on Linux/macOS. Assign filter to variable first:
-            # inline (if ...) as a -Filter argument is unreliable on Linux PS7.
-            $popplerFilter = if ($IsLinux -or $IsMacOS) { 'pdftoppm' } else { 'pdftoppm.exe' }
-            $popplerBin = Get-ChildItem (Join-Path $script:ModuleRoot 'tools' 'poppler') -Recurse -Filter $popplerFilter -ErrorAction SilentlyContinue | Select-Object -First 1
+            # Find the poppler bin dir: the legacy tools\poppler folder, then
+            # pdftoppm on PATH on every platform (SCRUM-331; Windows used to
+            # need the tools\poppler junction).
+            $popplerBinDir = Resolve-PopplerBinDir
 
-            if (-not $popplerBin -and ($IsLinux -or $IsMacOS)) {
-                $sysCmd = Get-Command pdftoppm -ErrorAction SilentlyContinue
-                if ($sysCmd) {
-                    $popplerBin = Get-Item $sysCmd.Source
-                    Write-EbookLog "Kindle: using system pdftoppm at $($popplerBin.FullName)"
-                }
-            }
-
-            if ($popplerBin) {
+            if ($popplerBinDir) {
+                Write-EbookLog "Kindle: using pdftoppm from $popplerBinDir"
                 # Use a temp script + sys.argv to avoid Unicode filename issues in inline Python
                 $coverScript = Join-Path $script:TempDir 'ebook_extract_cover.py'
                 @"
@@ -1547,7 +1580,7 @@ else:
                 $safePdfCopy = Join-Path $script:TempDir ('ebook_cover_src_{0}.pdf' -f [System.IO.Path]::GetRandomFileName())
                 Copy-Item $InputFile $safePdfCopy -Force
 
-                $coverOutput = & $python $coverScript $safePdfCopy $popplerBin.DirectoryName $coverImage 2>&1
+                $coverOutput = & $python $coverScript $safePdfCopy $popplerBinDir $coverImage 2>&1
 
                 # Cleanup temp files
                 Remove-Item $safePdfCopy -Force -ErrorAction SilentlyContinue
@@ -1562,7 +1595,7 @@ else:
                     $coverImage = $null
                 }
             } else {
-                Write-EbookLog "Kindle: poppler not found in tools\poppler -- skipping cover extraction" -Level WARN
+                Write-EbookLog "Kindle: pdftoppm not found in tools\poppler or on PATH -- skipping cover extraction" -Level WARN
                 $coverImage = $null
             }
         } catch {
@@ -5759,7 +5792,7 @@ function Test-ConversionQuality {
         Returns a report object and writes a _visual_qa_report.json file alongside
         the input file.
 
-        Requires: Calibre, poppler (in tools\poppler), ANTHROPIC_API_KEY env var.
+        Requires: Calibre, poppler (pdftoppm on PATH or in tools\poppler), ANTHROPIC_API_KEY env var.
     .PARAMETER InputFile
         Path to the KFX, AZW3, or EPUB file to evaluate.
     .PARAMETER OutputDir
