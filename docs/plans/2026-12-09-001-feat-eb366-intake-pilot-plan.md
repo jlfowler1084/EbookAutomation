@@ -1046,8 +1046,8 @@ show how far the model repeats itself.
   private canary's token is never printed, and its row id does not carry the token. *(Found on the
   first real run, 2026-12-10: `trial` printed every token, and every canary's row id is built from its
   token. A session that runs the canary check would then hold the private token in its own transcript,
-  and the Unit 9 check could not pass. **Not yet built.** Until it is, Unit 9 step 1 says how the check
-  is run.)*
+  and the Unit 9 check could not pass. Built in pull request #239, which is not merged. Until it is,
+  Unit 9 step 1 says how the check is run.)*
 - Truth for control files is entered into the trial space with the same record checks as the key. It
   needs no manifest, freeze or seal.
 - For cleared development rows, `trial` also reports how many would trip each pattern of the packet
@@ -1124,7 +1124,7 @@ show how far the model repeats itself.
   After the prompt wording changes, `trial` asks the development rows again and keeps the earlier set
   apart.
 - Happy path: with private canaries asked, nothing `trial` prints contains a private canary's token,
-  on a clean pass and on a forced stop at a private canary's row. *(Not yet built.)*
+  on a clean pass and on a forced stop at a private canary's row.
 - Happy path: `trial` writes a packet for the first canary only; the other canaries are asked as
   private rows and keep no quote.
 - Integration: the real bounded reader reads a canary document the trial built, and its text contains
@@ -1206,6 +1206,12 @@ show how far the model repeats itself.
   - the unreadable share, and what those files really are;
   - every failure bucket, and how many cards of record came from a second or later attempt;
   - the repeat check's differences.
+- A filled title is right when its main title is the key's, or when all of its words are the key's. A
+  leading article is not compared, and neither is the mark between title and subtitle. *(Found on the
+  control books: the scorer marked two right titles wrong. On one the model had left off a leading
+  "The"; on the other the model wrote a colon between title and subtitle and the key did not. The rule
+  is in pull request #239 and moves the scoring version to `pilot-score-v3`. It changes what counts
+  as a right title, so it waits for Joe's yes.)*
 - Results are split by true name quality and by format. A source with fewer than 10 scorable
   opaque-named rows gets the stated caveat.
 - Shelved books: the miss rate, the full disagreement list, and a sheet of 20 seeded disagreements with
@@ -1250,8 +1256,9 @@ show how far the model repeats itself.
 - Happy path: a 12-row fixture yields the exact expected count for every metric, per source.
 - Edge case: a zero denominator prints "n/a", never 100%; a Wilson interval for a known count matches a
   reference value.
-- Edge case: titles differing by accents, by a subtitle, or by author order compare as equal; a year
-  matching any acceptable year is right.
+- Edge case: titles differing by accents, by a subtitle, by a leading article, by the mark between
+  title and subtitle, or by author order compare as equal; a shorter title is still a different
+  title; a year matching any acceptable year is right.
 - Happy path: a blank field counts against coverage and not against precision; a wrong filled field
   counts against precision and makes the row not right as shown.
 - Edge case: a row whose truth has no title is judged on kind and shelf, and is counted under "name
@@ -1346,6 +1353,17 @@ show how far the model repeats itself.
    that means the grounding rule is fixed before the design freeze. A clean result shows the harness
    works. It does not show the model reads, since these books are well known. A copy of one of them
    met by the draw is counted and not sampled (Unit 7).
+   - *Done 2026-12-10.* The key was written before the model was asked. All ten were read and
+     answered, in 10 to 42 seconds each. The scorer returned 8 right as shown and 2 wrong.
+   - *Both misses are harness faults in the title rule, and neither is a model error* (Unit 8). With
+     the rule in pull request #239 the result is ten of ten.
+   - Grounding removed no title and no author.
+   - Three of the ten quotes were not found word for word in the text and were dropped. That is a
+     point for prompt shaping (step 5).
+   - The key accepts a translator or an editor in the author field. On one book the model named only
+     the translator. Joe decides whether that is right as shown before the design freeze.
+   - Every one of these file names carries the title and the author, and every book is well known. The
+     result shows the harness works end to end on the live model. It says nothing about opaque names.
 3. **Gate A.** Joe gives the go for read-only preparation and sets the thresholds and his tolerable
    misfile rate. Then `draw`. From the draw until the run, files in Downloads and the review pile are
    best left where they are: a sampled file that is moved, deleted or changed drops out of the result
