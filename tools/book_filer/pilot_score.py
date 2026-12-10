@@ -96,13 +96,25 @@ def _compact(text: str) -> str:
     return re.sub(r"[\W_]+", "", _fold(text))
 
 
+_LEAD_ARTICLE = re.compile(r"^\s*(?:the|an|a)\s+")  # a whole leading word; an article standing alone is kept
+
+
+def _without_article(text: str) -> str:
+    return _compact(_LEAD_ARTICLE.sub("", _fold(text), count=1))
+
+
 def _main_title(title: str) -> str:
-    return _compact(_TITLE_SPLIT.split(title or "", maxsplit=1)[0])
+    return _without_article(_TITLE_SPLIT.split(title or "", maxsplit=1)[0])
 
 
 def titles_match(model: str, truth: str) -> bool:
+    """The main titles agree, or the whole titles do. A leading article is not compared, and neither is the
+    mark between title and subtitle: "X: Y" and "X Y" are the same words."""
     a, b = _main_title(model), _main_title(truth)
-    return bool(a) and a == b
+    if a and a == b:
+        return True
+    whole_a, whole_b = _without_article(model or ""), _without_article(truth or "")
+    return bool(whole_a) and whole_a == whole_b
 
 
 def _name_tokens(name: str) -> set[str]:

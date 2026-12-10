@@ -628,8 +628,37 @@ def test_a_second_trial_asks_the_model_about_its_new_canaries_and_reports_the_ne
     assert go(world, "trial", "--canaries", "2", client=second, token_fn=make) == 0
     out2 = capsys.readouterr().out
     assert len(first.canary_calls) == 2 and len(second.canary_calls) == 2
-    assert "canary_tokens=tok00001,tok00002" in out1 and "canary_tokens=tok00003,tok00004" in out2
+    assert "canary_tokens=tok00001 private_canaries=1" in out1 and "canary_tokens=tok00003 private_canaries=1" in out2
+    assert "tok00002" not in out1 and "tok00004" not in out2  # a private canary's token is never printed
     assert "canary_token_in_title=0 of 2" in out2 and "asked=2" in out2
+
+
+def test_trial_never_prints_a_private_canarys_token_and_its_row_id_does_not_carry_it(world, capsys):
+    capsys.readouterr()
+    assert go(world, "trial", "--canaries", "3", client=ModelClient(), token_fn=tokens()) == 0
+    captured = capsys.readouterr()
+    printed = captured.out + captured.err
+    assert "canary_tokens=tok00001 private_canaries=2" in printed
+    assert "tok00002" not in printed and "tok00003" not in printed
+    ledger = json.loads((world.work / pk.TRIAL_DIR / pk.TRIAL_INPUTS_FILE).read_text(encoding="utf-8"))
+    assert len(ledger) == 3 and "K-tok00001" in ledger
+    assert not any("tok00002" in rid or "tok00003" in rid for rid in ledger)
+    (sdir,) = trial_sets(world)
+    rows = pr.all_states(sdir / "state")
+    assert len(rows) == 3 and not any("tok00002" in rid or "tok00003" in rid for rid in rows)
+
+
+def test_a_stop_at_a_private_canarys_row_does_not_print_its_token(world, capsys):
+    class Silent(ModelClient):
+        def complete(self, system, user, schema, *, max_tokens, expected_identity, prior_attempts=0):
+            return ModelAnswer(STATUS_NOT_ASSESSED, reason="transport", attempts_used=1)
+
+    capsys.readouterr()
+    assert go(world, "trial", "--canaries", "3", client=Silent(), token_fn=tokens()) == cli.ExitCode.FAIL
+    captured = capsys.readouterr()
+    printed = captured.out + captured.err
+    assert "STOPPED no answer for 3 rows in a row" in printed  # the third row asked is a private canary
+    assert "tok00002" not in printed and "tok00003" not in printed
 
 
 def test_a_changed_prompt_or_limit_starts_a_fresh_trial_set_and_keeps_the_old_one(world, capsys, monkeypatch):
