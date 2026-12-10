@@ -1046,8 +1046,8 @@ show how far the model repeats itself.
   private canary's token is never printed, and its row id does not carry the token. *(Found on the
   first real run, 2026-12-10: `trial` printed every token, and every canary's row id is built from its
   token. A session that runs the canary check would then hold the private token in its own transcript,
-  and the Unit 9 check could not pass. Built in pull request #239, which is not merged. Until it is,
-  Unit 9 step 1 says how the check is run.)*
+  and the Unit 9 check could not pass. Fixed in pull request #239, merged 2026-12-10. The first check
+  ran before the fix, the way Unit 9 step 1 describes.)*
 - Truth for control files is entered into the trial space with the same record checks as the key. It
   needs no manifest, freeze or seal.
 - For cleared development rows, `trial` also reports how many would trip each pattern of the packet
@@ -1210,8 +1210,8 @@ show how far the model repeats itself.
   leading article is not compared, and neither is the mark between title and subtitle. *(Found on the
   control books: the scorer marked two right titles wrong. On one the model had left off a leading
   "The"; on the other the model wrote a colon between title and subtitle and the key did not. The rule
-  is in pull request #239 and moves the scoring version to `pilot-score-v3`. It changes what counts
-  as a right title, so it waits for Joe's yes.)*
+  changes what counts as a right title, so it was Joe's to confirm, and he did on 2026-12-10. It
+  landed in pull request #239 and moved the scoring version to `pilot-score-v3`.)*
 - Results are split by true name quality and by format. A source with fewer than 10 scorable
   opaque-named rows gets the stated caveat.
 - Shelved books: the miss rate, the full disagreement list, and a sheet of 20 seeded disagreements with
@@ -1327,11 +1327,12 @@ show how far the model repeats itself.
    bodies, Joe decides before Gate B whether that is acceptable. The cleared token is expected in the
    transcript; anywhere else is reported to Joe. The reader confirms the cleared token arrived
    unaltered.
-   - *How the check is run while `trial` still prints every token (Unit 7):* the console output of the
-     canary trial is passed through a filter that keeps the cleared token and hides the others, so the
-     session never sees a private token. The search reads the private token from the canary's file
-     name inside the working root and prints only the places it was found, never the token. The folder
-     of canary files and the trial's input ledger are not listed or printed in a session.
+   - *How the first check was run, before `trial` was fixed (Unit 7):* the console output of the
+     canary trial was passed through a filter that kept the cleared token and hid the others, so the
+     session never saw a private token. From pull request #239 on, `trial` needs no filter.
+   - *How the search is run:* it reads the private token from the canary's file name inside the
+     working root and prints only the places it was found, never the token. The folder of canary files
+     and the trial's input ledger are not listed or printed in a session.
    - *What counts as evidence:* only the tokens. The canary sentences are built from a fixed word list
      in the code, so a sentence found in a transcript where the code was read is not a leak.
    - *The search proves itself:* it must find the cleared token in the transcript of the session that
@@ -1343,9 +1344,16 @@ show how far the model repeats itself.
      folder (transcripts and memory), the rest of the Claude home folder, the Claude temp folder, and
      the gateway's and the model server's log folder. The cleared token was in the session transcript
      and nowhere else. The server log records each request's timings and slot, and none of its text.
+   - *Wider search, same session, 2026-12-10:* the same search over files changed since the trial, in
+     more places: the session notes vault and its recent commits, the ClaudeInfra repository (where the
+     session hooks live) and its recent commits, this repository's recent commits, and every place of
+     the first search. The private token was nowhere. The cleared token was in this session's
+     transcript and nowhere else. This does not stand in for the second half: the session's
+     end-of-session hooks had not yet run.
    - *Second half, still to do in a later session:* the same search after the first session's
-     end-of-session hooks have run, adding the session notes vault and its recent git history. Any
-     place session summaries are sent outside this machine is named to Joe.
+     end-of-session hooks have run. It must find the cleared token in the first session's transcript,
+     or the search is broken. Any place session summaries are sent outside this machine is named to
+     Joe. The draw waits for this.
 2. **Control books.** `trial` reads the ten baseline books in `archive/`; their truth is entered with the
    key tool; the scorer runs on them. These files are the repo's own test corpus, not the library, so
    this precedes Gate A. Every miss is explained as a harness fault (then fixed) or a model error (then
@@ -1356,7 +1364,7 @@ show how far the model repeats itself.
    - *Done 2026-12-10.* The key was written before the model was asked. All ten were read and
      answered, in 10 to 42 seconds each. The scorer returned 8 right as shown and 2 wrong.
    - *Both misses are harness faults in the title rule, and neither is a model error* (Unit 8). With
-     the rule in pull request #239 the result is ten of ten.
+     the fixed rule merged (#239), `score` on the same ten cards returns ten right as shown.
    - Grounding removed no title and no author.
    - Three of the ten quotes were not found word for word in the text and were dropped. That is a
      point for prompt shaping (step 5).
@@ -1368,6 +1376,27 @@ show how far the model repeats itself.
    misfile rate. Then `draw`. From the draw until the run, files in Downloads and the review pile are
    best left where they are: a sampled file that is moved, deleted or changed drops out of the result
    and is only counted (Unit 8).
+   - *Go given 2026-12-10* for the read-only draw. It runs in a new session, after the second half of
+     the canary check.
+   - *Thresholds:* the proposed numbers, unchanged. Show at 70% right as shown with LB 55%; at most 15%
+     of true non-library rows shown as library material; shelved miss rate at most 20%; the skim class
+     at 30 rows and LB 85%.
+   - *Tolerable misfile rate:* not yet written down. Joe asked for a recommendation, and it is 10%. He
+     gives his number before prompt shaping (step 5), so that it comes before every model answer on a
+     library file. `freeze` records it.
+   - *Downloads folder:* Joe named the folder his download client saves books to. It is not the
+     user-profile Downloads folder. It is set in `library.intake.download_source`.
+   - *Open before the draw:* the count that sized the Downloads part of the sample (77 files, all at
+     the top level; see origin) was taken in the user-profile Downloads folder. The folder Joe named
+     has not been counted, and the lister reads Downloads at the top level only. Joe's staging tool for
+     that folder (not yet committed) walks it all the way down, which suggests each download sits in
+     its own folder. The draw is recorded once and is not redone, so a count comes first: files at the
+     top level and files below it, PDF and EPUB, numbers only, after the second half of the canary
+     check. Two things hang on it. If most files are below the top level, Joe decides whether the
+     lister goes all the way down for Downloads. And every in-frame Downloads row is a key row (Unit
+     5), so a folder much larger than 77 files makes the pre-screen and the key much larger than the
+     estimates under "Joe's time"; Joe then decides whether Downloads is sampled like the review pile.
+     Either change is made test-first, by pull request, before the draw.
 4. **Joe's first sitting:** the pre-screen sheet.
 5. **Prompt shaping** with `trial` on cleared development rows only.
 6. **Design freeze.** Commit and push `preregistration.md`.
