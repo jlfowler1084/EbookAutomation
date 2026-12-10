@@ -464,7 +464,14 @@ def test_epub_traversal_names_write_nothing_and_are_not_read(tmp_path):
 # --------------------------------------------------------------------------- child process
 def _pids_alive(pids: list[int]) -> list[int]:
     psutil = pytest.importorskip("psutil")
-    return [p for p in pids if psutil.pid_exists(p) and psutil.Process(p).status() != psutil.STATUS_ZOMBIE]
+    alive = []
+    for p in pids:
+        try:  # one call, not pid_exists() then Process(): a process killed a moment ago can vanish between the two
+            if psutil.Process(p).status() != psutil.STATUS_ZOMBIE:
+                alive.append(p)
+        except psutil.NoSuchProcess:
+            pass  # gone is what the caller is waiting for
+    return alive
 
 
 def _wait_dead(pids: list[int], timeout: float = 8.0) -> list[int]:

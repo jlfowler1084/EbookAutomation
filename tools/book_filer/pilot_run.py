@@ -136,6 +136,19 @@ def _unreadable_state(probe: ProbeResult) -> str:
     return ST_NO_TEXT if probe.category == "no_text" else ST_LIMIT
 
 
+def _probe_identity(client) -> Identity:
+    """The served identity now. A probe that cannot be made is "unknown", which is never the same as anything."""
+    try:
+        return client.probe_identity()
+    except Exception:  # noqa: BLE001 - a gateway that is gone is an outcome here, not a crash
+        return Identity.unknown("probe failed")
+
+
+def _stop_reason(after: Identity) -> str:
+    """``unreachable``: the backend could not be read or identified. ``weights``: it was read and differs."""
+    return "weights" if after.known else "unreachable"
+
+
 def process_rows(
     rows: list[RunRow],
     *,
@@ -157,14 +170,13 @@ def process_rows(
     current = ident  # the probe taken before the next request
     for row in rows:
         prior = load_state(state_dir, row.row_id)
-        if prior is not None:
-            finished = prior["state"] not in _INCOMPLETE  # a source that was missing or changed is checked again
-            exhausted = prior["state"] == ST_NOT_ASSESSED and prior.get("attempts", 0) >= lm.DEFAULT_MAX_ATTEMPTS
-            if finished or exhausted:
-                report.counts[prior["state"]] += 1
-                report.skipped_finished += 1
-                continue
-        attempts_before = (prior or {}).get("attempts", 0)
+        if prior is not None and prior["state"] not in _INCOMPLETE:
+            # finished. A row with no answer, or whose source was missing or changed, is looked at again by every
+            # later session; an invalid answer was seen, is a miss, and is never asked again.
+            report.counts[prior["state"]] += 1
+            report.skipped_finished += 1
+            continue
+        attempts_before = (prior or {}).get("attempts", 0)  # kept for the report, across sessions
 
         try:
             digest = hasher(row.path)
@@ -197,8 +209,10 @@ def process_rows(
             continue
 
         started = time.monotonic()
+        # The client's cap bounds one request, so every request starts fresh (prior_attempts=0). The running total
+        # lives in the row's state, for the report; it never decides whether the row is asked.
         answer = client.complete(
-            pair.system, pair.user, schema, max_tokens=lm.MAX_TOKENS, expected_identity=current, prior_attempts=attempts_before
+            pair.system, pair.user, schema, max_tokens=lm.MAX_TOKENS, expected_identity=current, prior_attempts=0
         )
         report.asked += 1
         attempts = attempts_before + answer.attempts_used
@@ -209,14 +223,21 @@ def process_rows(
         if answer.status == STATUS_NOT_ASSESSED:
             _write_state(state_dir, row.row_id, state=ST_NOT_ASSESSED, attempts=attempts, reason=answer.reason[:80])
             report.counts[ST_NOT_ASSESSED] += 1
+            # No answer came back. Before spending the next row's wait, find out whether the server is still there:
+            # an outage then costs one row, not the time to fail on every remaining row.
+            after = _probe_identity(client)
+            if identity_changed(current, after):
+                report.stopped, report.stop_row = _stop_reason(after), row.row_id
+                return report
+            current = after
             if early_stop and invalid_clause(state_dir):
                 report.loud = "invalid_or_unassessed"
                 return report
             continue
 
-        after = client.probe_identity()  # the weights must be the same after the answer as before it
+        after = _probe_identity(client)  # the weights must be the same after the answer as before it
         if identity_changed(current, after):
-            report.stopped, report.stop_row = "weights", row.row_id
+            report.stopped, report.stop_row = _stop_reason(after), row.row_id
             return report
         current = after
 
@@ -384,6 +405,8 @@ def repeat_check(
         })
         return result
 
+    if not picked:  # nothing to compare with: "no difference" would be a claim about zero rows
+        return finish(False, "no_card_of_record")
     for rid in picked:
         row = by_id[rid]
         result = probe(row.path, limits, error_log=error_log)

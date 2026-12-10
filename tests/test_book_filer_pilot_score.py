@@ -224,8 +224,59 @@ def test_the_pre_screen_pending_mark_plays_no_part_in_scoring():
     assert not decided(shown_rows(22, 30))["provisional"]
 
 
-def test_an_unassessed_row_also_makes_the_report_provisional():
-    assert decided([mk_row(1), mk_row(2, state="source_missing", no_card=True)])["provisional"]
+def test_a_row_with_no_answer_yet_makes_the_report_provisional():
+    assert decided([mk_row(1), mk_row(2, state="not_assessed", no_card=True)])["provisional"]
+
+
+# a source that is gone or changed is left out of every rate, as a duplicate is, and never makes the report provisional
+def gone_rows():
+    """22 of 30 right in review, plus one key row whose source is missing and one shelved row whose source changed."""
+    rows = shown_rows(22, 30)
+    rows.append(mk_row(300, state="source_missing", no_card=True))
+    rows.append(mk_row(301, source="shelf", shelved=True, state="source_changed", no_card=True,
+                       truth=mk_truth(title="", authors=[])))
+    return rows
+
+
+def test_a_missing_or_changed_source_does_not_make_the_report_provisional():
+    result = decided(gone_rows())
+    assert not result["provisional"] and result["unassessed"] == 0
+    assert result["decisions"]["review"]["show"] == "show"  # decided, not "provisional"
+    assert result["sources"]["review"]["nonlibrary_shown_rate"] is not None  # the non-library rates are not withheld
+
+
+def test_a_missing_or_changed_source_is_in_no_denominator_and_is_counted_for_its_source():
+    clean = decided(shown_rows(22, 30))
+    result = decided(gone_rows())
+    block, base = result["sources"]["review"], clean["sources"]["review"]
+    for name in ("right_as_shown", "right_over_true_library", "unreadable", "section_right", "subcategory_right",
+                 "nonlibrary_shown_rate", "book_or_not", "skim"):
+        assert block[name] == base[name], name
+    assert block["left_out"] == {"source_missing": 1, "source_changed": 0}
+    assert result["sources"]["shelf"]["left_out"] == {"source_missing": 0, "source_changed": 1}
+    assert result["shelved_miss_rate"]["n"] == 0  # the changed shelved row is not a scorable shelved book
+    assert result["sources"]["shelf"]["shelved"]["unassessed"] == 0 and result["sources"]["shelf"]["shelved"]["n"] == 0
+    assert block["sampled"] == 31 and block["scored"] == 30  # the table still shows every sampled row
+
+
+def test_every_sampled_row_is_in_one_bucket_even_when_its_source_is_gone():
+    for source in ("review", "shelf"):
+        block = decided(gone_rows())["sources"][source]
+        assert sum(block["verdicts"].values()) == sum(block["states"].values()) == sum(block["kind_table"].values()) == block["sampled"]
+
+
+def test_the_copy_that_is_still_there_is_the_one_scored_when_the_other_copy_is_gone():
+    rows = [mk_row(1, content="same", state="source_missing", no_card=True), mk_row(2, content="same")]
+    block = decided(rows)["sources"]["review"]
+    assert block["verdicts"][ps.V_RIGHT] == 1 and block["verdicts"][ps.V_DUP] == 1 and block["left_out"]["source_missing"] == 0
+
+
+def test_the_summary_reports_the_left_out_count_for_each_source_and_not_provisional():
+    result = decided(gone_rows())
+    text = ps.render_summary(result, rules=RULES, design_digest="d" * 64, key_digest="k" * 64,
+                             blind={"n": 15, "agree": 15, "overridden": 0}, amended=None)
+    assert "PROVISIONAL" not in text
+    assert "left out (source missing 1, source changed 0)" in text and "left out (source missing 0, source changed 1)" in text
 
 
 # --------------------------------------------------------------------------- shelved books
@@ -321,14 +372,40 @@ def test_score_writes_a_summary_with_no_file_derived_text_and_a_sheet_for_joe(wo
 
 def test_score_is_provisional_with_exit_1_when_a_row_is_unassessed(world, capsys):
     digest = sealed(world)
-    victim = next(r for r in json.loads((world.work / cli.MANIFEST_FILE).read_text(encoding="utf-8"))["rows"]
-                  if r["role"] == pf.ROLE_PILOT)
-    Path(victim["path"]).unlink()
-    assert go(world, *run_args(world), client=ModelClient()) == cli.ExitCode.WARN
+    assert go(world, *run_args(world), client=ModelClient(transport_at={3})) == cli.ExitCode.WARN  # one row got no answer
     capsys.readouterr()
     assert go(world, "score", "--design-digest", digest, "--report-dir", str(world.root / "tracked")) == cli.ExitCode.WARN
     assert "provisional=yes" in capsys.readouterr().out
     assert "PROVISIONAL" in (world.root / "tracked" / "summary.md").read_text(encoding="utf-8")
+
+
+def test_a_key_row_deleted_after_the_seal_is_left_out_and_the_report_is_not_provisional(world, capsys):
+    """Repro (EB-366 review): one key row's file deleted after the seal made every source 'provisional' for good."""
+    digest = sealed(world)
+    manifest = json.loads((world.work / cli.MANIFEST_FILE).read_text(encoding="utf-8"))
+    victim = next(r for r in pf.key_rows(manifest))
+    Path(victim["path"]).unlink()
+    assert go(world, *run_args(world), client=ModelClient()) == cli.ExitCode.WARN  # the run still reports the gap
+    capsys.readouterr()
+    assert go(world, "score", "--design-digest", digest, "--report-dir", str(world.root / "tracked")) == 0
+    out = capsys.readouterr().out
+    assert "provisional=no" in out and "decision=provisional" not in out
+    assert f"score: {victim['source']} left_out source_missing=1 source_changed=0" in out
+    assert SENTINEL not in out
+    summary = (world.root / "tracked" / "summary.md").read_text(encoding="utf-8")
+    assert "PROVISIONAL" not in summary and "left out (source missing 1, source changed 0)" in summary
+
+
+def test_a_changed_shelved_row_is_counted_and_never_provisional(world, capsys):
+    digest = sealed(world)
+    manifest = json.loads((world.work / cli.MANIFEST_FILE).read_text(encoding="utf-8"))
+    shelved_row = next(r for r in manifest["rows"] if r["role"] == pf.ROLE_SHELVED)
+    Path(shelved_row["path"]).write_bytes(b"not the file that was drawn")
+    assert go(world, *run_args(world), client=ModelClient()) == cli.ExitCode.WARN
+    capsys.readouterr()
+    assert go(world, "score", "--design-digest", digest, "--report-dir", str(world.root / "tracked")) == 0
+    out = capsys.readouterr().out
+    assert "provisional=no" in out and f"score: {shelved_row['source']} left_out source_missing=0 source_changed=1" in out
 
 
 def test_score_refuses_a_wrong_design_digest_and_needs_no_gateway(world, capsys):

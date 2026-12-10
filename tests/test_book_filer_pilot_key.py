@@ -231,6 +231,9 @@ def test_the_rendered_preregistration_has_rules_digests_and_counts_but_no_names(
     d = json.loads((world.work / pk.DESIGN_FILE).read_text(encoding="utf-8"))
     assert d["digest"] in text and d["design"]["manifest_digest"] in text and d["design"]["taxonomy_digest"] in text
     assert "72%" in text and "4%" in text  # the thresholds and the misfile rate as frozen
+    assert d["design"]["schema_digest"] in text  # the answer schema's digest is shown, not only frozen
+    for name, value in d["design"]["request"].items():  # every request setting, by name and value
+        assert f"- {name}: {value}" in text
     assert "not yet sealed" in text
     assert "Each source is judged alone" in text and "do not show" in text.lower()
     assert SENTINEL not in text

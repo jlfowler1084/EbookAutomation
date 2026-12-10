@@ -36,11 +36,15 @@ V_SH_AGREE = "shelved_agrees"
 V_SH_DISAGREE = "shelved_other_shelf"
 V_SH_MISS = "shelved_miss"
 V_SH_NO_CARD = "shelved_no_card"
-VERDICTS = (V_DUP, V_RIGHT, V_WRONG, V_NOT_SHOWN, V_NO_CARD, V_NL_SHOWN, V_NL_OK, V_NL_NO_CARD,
+V_LEFT_OUT = "left_out_source_gone"
+VERDICTS = (V_DUP, V_LEFT_OUT, V_RIGHT, V_WRONG, V_NOT_SHOWN, V_NO_CARD, V_NL_SHOWN, V_NL_OK, V_NL_NO_CARD,
             V_SH_AGREE, V_SH_DISAGREE, V_SH_MISS, V_SH_NO_CARD)
 
-_STATES_NO_CARD = ("unreadable_no_text", "unreadable_limit", "invalid_output", "not_assessed", "source_missing", "source_changed")
-_UNASSESSED = ("not_assessed", "source_missing", "source_changed")
+# "not assessed": no answer came back, and a later session can always ask the row again. Only these make a report
+# provisional. A source that is missing or changed is left out of every rate, as a duplicate is, and counted per source:
+# the file is gone for a reason that has nothing to do with the model, and waiting will not bring it back.
+_UNASSESSED = ("not_assessed",)
+_LEFT_OUT = ("source_missing", "source_changed")
 
 
 # =========================================================================== small maths and formatting
@@ -157,10 +161,10 @@ def _right_as_shown(card: dict, truth: dict) -> bool:
 
 
 def dedup(rows: list[dict]) -> list[dict]:
-    """The same content is scored once: key rows first, then by row id."""
+    """The same content is scored once: a copy that is still there first, then key rows, then by row id."""
     seen: set[str] = set()
     out = []
-    for r in sorted(rows, key=lambda r: (bool(r.get("shelved")), r["row_id"])):
+    for r in sorted(rows, key=lambda r: (r["state"] in _LEFT_OUT, bool(r.get("shelved")), r["row_id"])):
         dup = r["content_hash"] in seen
         seen.add(r["content_hash"])
         out.append({**r, "dup": dup})
@@ -170,6 +174,8 @@ def dedup(rows: list[dict]) -> list[dict]:
 def verdict(row: dict) -> str:
     if row["dup"]:
         return V_DUP
+    if row["state"] in _LEFT_OUT:
+        return V_LEFT_OUT
     card, truth = row.get("card"), row.get("truth")
     has_card = row["state"] in ("assessed",) and bool(card and card.get("valid"))
     if row.get("shelved"):
@@ -257,10 +263,15 @@ def _shelved_block(rows: list[dict], seed: int) -> dict:
 
 def score_source(source: str, rows: list[dict], rules: dict | None, *, seed: int, withhold_nonlibrary: bool) -> dict:
     n_sampled = len(rows)
-    verdicts = Counter(verdict(r) for r in rows)
-    states = Counter(("duplicate" if r["dup"] else r["state"]) for r in rows)
+    all_rows = rows
+    left_out = Counter(r["state"] for r in all_rows if not r["dup"] and r["state"] in _LEFT_OUT)
+    # From here every rate reads ``rows``: duplicates and rows whose source is gone are out of every denominator.
+    rows = [r for r in all_rows if r["dup"] or r["state"] not in _LEFT_OUT]
+    verdicts = Counter(verdict(r) for r in all_rows)  # but every sampled row is in one bucket of each table
+    states = Counter(("duplicate" if r["dup"] else r["state"]) for r in all_rows)
+    scored = sum(1 for r in rows if not r["dup"])
     kind_table: Counter = Counter()
-    for r in rows:
+    for r in all_rows:
         if r["dup"]:
             kind_table[("duplicate", "duplicate")] += 1
             continue
@@ -310,7 +321,8 @@ def score_source(source: str, rows: list[dict], rules: dict | None, *, seed: int
     skim = rate(sum(1 for r in skim_rows if verdict(r) == V_RIGHT), len(skim_rows))
 
     block = {
-        "source": source, "sampled": n_sampled, "duplicates": verdicts[V_DUP], "scored": n_sampled - verdicts[V_DUP],
+        "source": source, "sampled": n_sampled, "duplicates": verdicts[V_DUP], "scored": scored,
+        "left_out": {s: left_out[s] for s in _LEFT_OUT},
         "verdicts": {v: verdicts[v] for v in VERDICTS}, "states": dict(states),
         "kind_table": {f"{a} -> {b}": c for (a, b), c in sorted(kind_table.items())},
         "book_or_not": {
@@ -323,7 +335,7 @@ def score_source(source: str, rows: list[dict], rules: dict | None, *, seed: int
         "no_fit": {"right": no_fit_right, "missed": no_fit_missed, "true_no_fit_rows": len(no_fit_true)},
         "fields": _field_table(true_lib),
         "quote_grounding": rate(sum(1 for r in quoted if r["card"].get("quote_grounded")), len(quoted)),
-        "unreadable": {"share": rate(len(unreadable), n_sampled - verdicts[V_DUP]),
+        "unreadable": {"share": rate(len(unreadable), scored),
                        "true_kinds": dict(Counter((r["truth"]["kind"] if r.get("truth") else "shelved") for r in unreadable))},
         "second_or_later_attempt": sum(1 for r in rows if not r["dup"] and r["state"] == "assessed" and r.get("attempts", 0) > 1),
         "by_name_quality": split(lambda r: r["truth"].get("name_quality", "")),
@@ -380,7 +392,7 @@ def score_rows(
     provisional = bool(unassessed)
     by_source = {s: [r for r in rows if r["source"] == s] for s in sources}
     blocks = {s: score_source(s, by_source[s], rules, seed=seed, withhold_nonlibrary=provisional) for s in sources if by_source[s]}
-    shelved_rows = [r for r in rows if r.get("shelved")]
+    shelved_rows = [r for r in rows if r.get("shelved") and r["state"] not in _LEFT_OUT]
     shelved_all = _shelved_block(shelved_rows, seed)["miss_rate"]
     decisions = {}
     if rules is not None:
@@ -388,6 +400,7 @@ def score_rows(
                      for s, b in blocks.items() if s != "shelf"}
     return {
         "provisional": provisional, "unassessed": unassessed,
+        "left_out": sum(1 for r in rows if not r["dup"] and r["state"] in _LEFT_OUT),
         "key_check_passed": key_check_passed, "sampled": len(rows), "sources": blocks, "decisions": decisions,
         "shelved_miss_rate": shelved_all,
     }
@@ -415,7 +428,9 @@ def render_summary(result: dict, *, rules: dict, design_digest: str, key_digest:
         lines += [f"## {source}", "", f"- sampled {block['sampled']} (duplicates {block['duplicates']}, scored {block['scored']})",
                   f"- right as shown: {fmt(block['right_as_shown'])}; name fields not checked: {block['name_fields_not_checked']}",
                   f"- right over all true library rows: {fmt(block['right_over_true_library'])}",
-                  f"- unreadable share: {fmt(block['unreadable']['share'])}"]
+                  f"- unreadable share: {fmt(block['unreadable']['share'])}",
+                  f"- left out (source missing {block['left_out']['source_missing']}, "
+                  f"source changed {block['left_out']['source_changed']}): in no rate above, not counted as unassessed"]
         if block["opaque_caveat"]:
             lines.append(f"- caveat: fewer than {rules['opaque_min_rows']} scorable opaque-named rows; this result does not cover opaque-named files")
         decision = result["decisions"].get(source)
@@ -439,7 +454,9 @@ def render_full(result: dict, names: dict[str, str], *, amended: dict | None) ->
         lines += [f"## {source}", "", "| verdict | rows |", "|---|---|", *_verdict_lines(block), "",
                   "| kind table | rows |", "|---|---|"]
         lines += [f"| {md_cell(k)} | {v} |" for k, v in block["kind_table"].items()]
-        lines += ["", f"- right as shown: {fmt(block['right_as_shown'])}; name fields not checked: {block['name_fields_not_checked']}", ""]
+        lines += ["", f"- right as shown: {fmt(block['right_as_shown'])}; name fields not checked: {block['name_fields_not_checked']}",
+                  f"- left out of every rate (source missing {block['left_out']['source_missing']}, "
+                  f"source changed {block['left_out']['source_changed']})", ""]
         for d in block["shelved"]["disagreements"]:
             lines.append(f"- {md_cell(names.get(d['row_id'], d['row_id']))}: library `{md_cell(d['library_shelf'])}` vs model `{md_cell(d['model_shelf'])}`")
         lines.append("")

@@ -483,6 +483,10 @@ def _print_counts(prefix: str, counts) -> None:
 
 
 def _stop_message(prefix: str, report: pr.RunReport) -> None:
+    if report.stopped == "unreachable":
+        _out(f"{prefix}: STOPPED the model could not be reached or identified after row {report.stop_row}; "
+             "the run is not void; run it again when the server is back and it asks only the rows with no answer")
+        return
     _out(f"{prefix}: STOPPED the served build changed ({report.stopped}) on row {report.stop_row}; that answer was not stored")
 
 
@@ -602,26 +606,27 @@ def _design_gate(ctx: Context, manifest: dict, design: dict, prefix: str) -> int
     return None
 
 
-def _run_context(ctx: Context, *, need_model: bool):
-    """(manifest, prescreen doc, design doc, sealed key) after both digests check out, or an exit code."""
+def _run_context(ctx: Context, *, need_model: bool, prefix: str):
+    """(manifest, prescreen doc, design doc, sealed key) after both digests check out, or an exit code.
+    ``prefix`` is the command's own name (run, replay, repeat-check): every refusal prints it."""
     failed = _preflight_or_report(ctx, need_identity=need_model)
     if failed is not None:
         return failed
     manifest, doc, design = _load_manifest(ctx), _load_prescreen(ctx), pk.load_design(ctx.root)
     if manifest is None or doc is None or design is None:
-        _out("run: FAIL the manifest, pre-screen or design freeze is missing")
+        _out(f"{prefix}: FAIL the manifest, pre-screen or design freeze is missing")
         return ExitCode.FAIL
     sealed = pk.load_sealed(ctx.root)
     if sealed is None:
-        _out("run: FAIL the key is not sealed")
+        _out(f"{prefix}: FAIL the key is not sealed")
         return ExitCode.FAIL
     if ctx.args.design_digest != design["digest"]:
-        _out("run: FAIL the design digest given is not the frozen design")
+        _out(f"{prefix}: FAIL the design digest given is not the frozen design")
         return ExitCode.FAIL
     if sealed["design_digest"] != design["digest"] or design["design"]["manifest_digest"] != pf.manifest_digest(manifest):
-        _out("run: FAIL the sealed key, the design and the manifest do not match")
+        _out(f"{prefix}: FAIL the sealed key, the design and the manifest do not match")
         return ExitCode.FAIL
-    gate = _design_gate(ctx, manifest, design, "run")
+    gate = _design_gate(ctx, manifest, design, prefix)
     if gate is not None:
         return gate
     return manifest, doc, design, sealed
@@ -646,7 +651,7 @@ def _find_run_folder(ctx: Context, design_digest: str, prefix: str, fingerprint:
 
 def cmd_run(ctx: Context) -> int:
     replay_only = ctx.args.replay
-    upstream = _run_context(ctx, need_model=not replay_only)
+    upstream = _run_context(ctx, need_model=not replay_only, prefix="replay" if replay_only else "run")
     if isinstance(upstream, int):
         return upstream
     manifest, doc, design, sealed = upstream
@@ -703,13 +708,16 @@ def cmd_run(ctx: Context) -> int:
 
 
 def cmd_repeat_check(ctx: Context) -> int:
-    upstream = _run_context(ctx, need_model=True)
+    upstream = _run_context(ctx, need_model=True, prefix="repeat-check")
     if isinstance(upstream, int):
         return upstream
     manifest, doc, design, sealed = upstream
     state_dir = pr.run_folder(ctx.root, design["digest"], ctx.identity)
     if not (state_dir / "run_summary.json").exists():
         _out("repeat-check: could not assess; no finished run exists for the served build")
+        return ExitCode.FAIL
+    if pk.read_json(state_dir / "run_summary.json", {}).get("void"):
+        _out("repeat-check: FAIL this run is void and is never re-checked")
         return ExitCode.FAIL
     rows = pr.rows_for_run(manifest, doc["rows"])
     store = CardStore(ctx.root, ignore_check=ctx.ignore_check, forbidden_roots=ctx.forbidden_roots())
@@ -825,6 +833,9 @@ def cmd_score(ctx: Context) -> int:
         v = block["verdicts"]
         _out(f"score: {source} " + " ".join(f"{k}={n}" for k, n in v.items() if n))
         _out(f"score: {source} right_as_shown={ps.fmt(block['right_as_shown'])} name_fields_not_checked={block['name_fields_not_checked']}")
+        gone = block["left_out"]
+        if any(gone.values()):  # left out of every rate; never makes the report provisional
+            _out(f"score: {source} left_out " + " ".join(f"{k}={n}" for k, n in gone.items()))
         d = result["decisions"].get(source)
         if d:
             _out(f"score: {source} decision={d['show']} further_draw={'yes' if d['further_draw_allowed'] else 'no'} skim={d['skim']}")

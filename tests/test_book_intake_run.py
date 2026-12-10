@@ -54,14 +54,22 @@ class ModelClient(FakeClient):
     """A fake model. ``mode`` controls answers; ``swap_at`` changes the weights during that request."""
 
     def __init__(self, ident=None, *, mode="ok", swap_at=None, fail_at=None, title="The Lighthouse Keeper",
-                 canary_mode="ok", canary_title="The Lighthouse Keeper") -> None:
+                 canary_mode="ok", canary_title="The Lighthouse Keeper", transport_at=(), outage_after=None) -> None:
+        """``transport_at``: request numbers that get no answer while the server stays up. ``outage_after``: after
+        that many answered requests the server is gone, so every request fails with every attempt spent and the
+        identity probe cannot read the backend."""
         super().__init__(ident)
         self.mode, self.swap_at, self.fail_at, self.title = mode, swap_at, fail_at, title
         self.canary_mode, self.canary_title = canary_mode, canary_title
+        self.transport_at, self.outage_after, self.down = frozenset(transport_at), outage_after, False
         self.canary_calls: list[tuple[str, str]] = []  # the opening and trial canaries; ``calls`` counts rows only
         self.calls: list[tuple[str, str]] = []
         self.priors: list[int] = []
         self.max_attempts = 3
+
+    def probe_identity(self):
+        self.probes += 1
+        return identity(known=False) if self.down else self.ident
 
     def complete(self, system, user, schema, *, max_tokens, expected_identity, prior_attempts=0):
         if "CANARYMARK" in user:
@@ -78,7 +86,10 @@ class ModelClient(FakeClient):
             raise HarnessFault("rejected")
         if self.swap_at == n:
             self.ident = identity("Weights-B.gguf")  # the served weights change while this request runs
-        if self.mode == "transport":
+        if self.outage_after is not None and n > self.outage_after:
+            self.down = True  # the gateway cannot be reached: the client spends every attempt it has left
+            return ModelAnswer(STATUS_NOT_ASSESSED, reason="transport: ConnectionError", attempts_used=self.max_attempts - prior_attempts)
+        if n in self.transport_at or self.mode == "transport":
             return ModelAnswer(STATUS_NOT_ASSESSED, reason="transport", attempts_used=1)
         if self.mode == "headers":
             return ModelAnswer(STATUS_IDENTITY_CHANGED, reason="headers", attempts_used=1)
@@ -319,7 +330,7 @@ def test_a_changed_or_deleted_source_is_named_and_never_replaced(world, capsys):
     assert not any("key" in st[r["row_id"]] for r in (changed, gone))
 
 
-def test_a_transport_failure_is_retried_on_resume_until_the_cap(tmp_path):
+def test_a_transport_failure_is_asked_again_by_every_later_session_and_its_attempts_keep_adding_up(tmp_path, capsys):
     world = make_world(tmp_path)
     populate_review(world, pdf_named=10, pdf_opaque=6, epub_named=2)
     sealed(world)
@@ -327,16 +338,77 @@ def test_a_transport_failure_is_retried_on_resume_until_the_cap(tmp_path):
     assert go(world, *run_args(world), client=flaky) == cli.ExitCode.WARN
     n = len(states(world))
     assert all(s["state"] == pr.ST_NOT_ASSESSED and s["attempts"] == 1 for s in states(world).values())
-    again = ModelClient(mode="transport")
+    for expected in (2, 3, 4):  # the cap bounds one request: a new session starts the row's request fresh
+        again = ModelClient(mode="transport")
+        go(world, *run_args(world), client=again)
+        assert len(again.calls) == n and set(again.priors) == {0}
+        assert {s["attempts"] for s in states(world).values()} == {expected}  # kept for the report, past the cap
+    healthy = ModelClient()
+    capsys.readouterr()
+    assert go(world, *run_args(world), client=healthy) == 0
+    assert len(healthy.calls) == n  # asked again although every attempt of the cap was spent long ago
+    assert all(s["state"] == pr.ST_ASSESSED and s["attempts"] == 5 for s in states(world).values())
+    assert go(world, "score", "--design-digest", digest_of(world), "--report-dir", str(world.root / "tr")) == 0
+    assert "provisional=no" in capsys.readouterr().out
+
+
+def test_an_invalid_answer_is_never_asked_again_even_after_a_row_that_got_no_answer_was(tmp_path):
+    world = make_world(tmp_path)
+    populate_review(world, pdf_named=10, pdf_opaque=6, epub_named=2)
+    sealed(world)
+    mixed = ModelClient(mode="invalid", transport_at={2})
+    go(world, *run_args(world), client=mixed)
+    st = states(world)
+    assert sorted(s["state"] for s in st.values()).count(pr.ST_NOT_ASSESSED) == 1
+    again = ModelClient()
     go(world, *run_args(world), client=again)
-    assert len(again.calls) == n and set(again.priors) == {1}  # attempts carried across the resume
-    third = ModelClient(mode="transport")
-    go(world, *run_args(world), client=third)
-    assert set(third.priors) == {2}
-    fourth = ModelClient()
-    go(world, *run_args(world), client=fourth)
-    assert fourth.calls == []  # the cap is reached: no more attempts
-    assert all(s["state"] == pr.ST_NOT_ASSESSED for s in states(world).values())
+    assert len(again.calls) == 1  # only the row that got no answer; the invalid ones are misses
+    assert sum(1 for s in states(world).values() if s["state"] == pr.ST_INVALID) == len(st) - 1
+
+
+# --------------------------------------------------------------------------- run: the server is gone
+def test_an_outage_stops_the_session_at_the_first_row_with_no_answer_and_a_healthy_session_finishes(world, capsys):
+    """Repro (EB-366 review): the client answers 8 rows, then returns not-assessed with every attempt spent."""
+    sealed(world)
+    capsys.readouterr()
+    dying = ModelClient(outage_after=8)
+    assert go(world, *run_args(world), client=dying) == cli.ExitCode.FAIL
+    out = capsys.readouterr().out
+    assert "could not be reached or identified" in out and "the run is not void" in out
+    st = states(world)
+    assert len(dying.calls) == 9 and len(st) == 9  # one row's wait, not the time to fail on every remaining row
+    assert [s["state"] for s in st.values()].count(pr.ST_NOT_ASSESSED) == 1
+    (folder,) = run_dirs(world)
+    summary = json.loads((folder / "run_summary.json").read_text(encoding="utf-8"))
+    assert summary["stopped"] == "unreachable" and summary["void"] is False  # a stop is not a void run
+    healthy = ModelClient()
+    assert go(world, *run_args(world), client=healthy) == 0
+    total = len(states(world))
+    assert total > 9 and len(healthy.calls) == total - 8 and set(healthy.priors) == {0}  # every remaining row, and the stalled one
+    assert all(s["state"] == pr.ST_ASSESSED for s in states(world).values())
+    capsys.readouterr()
+    assert go(world, "score", "--design-digest", digest_of(world), "--report-dir", str(world.root / "tr")) == 0
+    assert "provisional=no" in capsys.readouterr().out
+
+
+def test_a_row_with_no_answer_while_the_identity_is_unchanged_does_not_stop_the_run(world, capsys):
+    sealed(world)
+    capsys.readouterr()
+    client = ModelClient(transport_at={3})
+    assert go(world, *run_args(world), client=client) == cli.ExitCode.WARN
+    st = states(world)
+    assert [s["state"] for s in st.values()].count(pr.ST_NOT_ASSESSED) == 1 and len(st) == len(client.calls)  # every row was reached
+    assert "could not be reached" not in capsys.readouterr().out
+
+
+def test_a_row_with_no_answer_while_the_weights_changed_stops_the_run_with_code_2(world, capsys):
+    sealed(world)
+    capsys.readouterr()
+    client = ModelClient(transport_at={4}, swap_at=4)
+    assert go(world, *run_args(world), client=client) == cli.ExitCode.FAIL
+    out = capsys.readouterr().out
+    assert "STOPPED" in out
+    assert len(client.calls) == 4 and len(states(world)) == 4  # the rows after it have no state
 
 
 def test_an_invalid_answer_is_a_miss_that_is_stored_and_not_asked_again(tmp_path):
@@ -449,6 +521,35 @@ def test_the_repeat_check_cannot_assess_when_the_identity_changed(world, capsys)
     assert go(world, "repeat-check", "--design-digest", digest_of(world), client=ModelClient(identity("Weights-C.gguf"))) == cli.ExitCode.FAIL
 
 
+def test_the_repeat_check_refuses_a_void_run(world, capsys):
+    """Repro (EB-366 review): on a void run it printed rows=0 differing=0 and exited 0."""
+    sealed(world)
+    assert go(world, *run_args(world), client=ModelClient(mode="invalid")) == cli.ExitCode.FAIL  # void
+    capsys.readouterr()
+    client = ModelClient()
+    assert go(world, "repeat-check", "--design-digest", digest_of(world), client=client) == cli.ExitCode.FAIL
+    out = capsys.readouterr().out
+    assert "repeat-check: FAIL" in out and "void" in out and "rows=0" not in out
+    assert client.calls == []
+    (folder,) = run_dirs(world)
+    assert not (folder / "repeat_check.json").exists()
+
+
+def test_the_repeat_check_cannot_assess_when_no_key_row_has_a_card_of_record(tmp_path, capsys):
+    w = make_world(tmp_path)
+    populate_review(w, pdf_named=10, pdf_opaque=6, epub_named=2)
+    sealed(w)
+    assert go(w, *run_args(w), client=ModelClient(mode="invalid")) == 0  # under 20 rows: invalid answers, not a void run
+    capsys.readouterr()
+    client = ModelClient()
+    assert go(w, "repeat-check", "--design-digest", digest_of(w), client=client) == cli.ExitCode.FAIL
+    out = capsys.readouterr().out
+    assert "could not assess" in out and "rows=0" not in out and client.calls == []
+    (folder,) = run_dirs(w)
+    saved = json.loads((folder / "repeat_check.json").read_text(encoding="utf-8"))
+    assert saved["assessed"] is False and saved["rows"] == 0
+
+
 # --------------------------------------------------------------------------- replay
 def test_replay_reproduces_the_projection_and_names_what_differs(world, capsys):
     sealed(world)
@@ -493,12 +594,14 @@ def test_the_run_refuses_when_the_code_no_longer_matches_the_freeze_and_names_th
     capsys.readouterr()
     with monkeypatch.context() as m:
         m.setattr(card_mod, "_SYSTEM_TEMPLATE", card_mod._SYSTEM_TEMPLATE + " reworded")
-        for argv in (run_args(world), ("repeat-check", "--design-digest", digest_of(world)), run_args(world, "--replay"),
-                     ("score", "--design-digest", digest_of(world), "--report-dir", str(world.root / "tr"))):
+        for prefix, argv in (("run", run_args(world)), ("repeat-check", ("repeat-check", "--design-digest", digest_of(world))),
+                             ("replay", run_args(world, "--replay")),
+                             ("score", ("score", "--design-digest", digest_of(world), "--report-dir", str(world.root / "tr")))):
             client = ModelClient()
             assert go(world, *argv, client=client) == cli.ExitCode.FAIL, argv
             out = capsys.readouterr().out
             assert "prompt_template_digests" in out and "reworded" not in out
+            assert f"{prefix}: FAIL the code or inputs no longer match the freeze" in out, prefix  # the command's own name
             assert client.calls == [] and client.canary_calls == []
     with monkeypatch.context() as m:
         from book_filer import local_model as lm
