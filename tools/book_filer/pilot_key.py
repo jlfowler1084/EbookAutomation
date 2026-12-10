@@ -240,6 +240,20 @@ def load_design(root: Path) -> dict | None:
     return doc
 
 
+def _downloads_line(manifest: dict) -> str:
+    """How Downloads was read and how its key rows were chosen, in counts. A manifest drawn before these options
+    existed has no ``downloads`` record: it was read at the top level and taken whole."""
+    record = manifest.get("downloads") or {"depth": pf.DEPTH_TOP, "sample_size": None}
+    rows = [r for r in manifest["rows"] if r["source"] == pf.SRC_DOWNLOADS]
+    depth = "read all the way down" if record["depth"] == pf.DEPTH_ALL else "read at the top level only"
+    asked = record["sample_size"]
+    if asked is None:
+        return f"- Downloads: {depth}; every in-frame row is a key row ({len(rows)})"
+    kept = sum(1 for r in rows if r["role"] == pf.ROLE_KEY)
+    note = "" if kept == asked else f" ({asked} asked for)"
+    return f"- Downloads: {depth}; key rows are a seeded sample of {kept} of the {len(rows)} in-frame rows{note}"
+
+
 def render_preregistration(design: dict, manifest: dict, *, key_digest: str | None, amended_note: bool = False) -> str:
     """Rule text, digests and counts. No file names, no row paths."""
     r = design["rules"]
@@ -271,6 +285,7 @@ def render_preregistration(design: dict, manifest: dict, *, key_digest: str | No
         "- frame states per source: "
         + "; ".join(f"{src}: " + ", ".join(f"{st} {counts[src].get(st, 0)}" for st in pf.ALL_STATES if counts[src].get(st, 0)) for src in pf.SOURCES),
         f"- Downloads rows also shelved: {manifest['downloads_also_shelved']}",
+        _downloads_line(manifest),
         "",
         "## Limits fixed by the freeze",
         "",

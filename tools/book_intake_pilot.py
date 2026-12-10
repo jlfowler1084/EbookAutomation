@@ -195,7 +195,9 @@ def cmd_draw(ctx: Context) -> int:
         _out("draw: FAIL manifest exists; the draw is recorded and is not redone")
         return ExitCode.FAIL
 
-    entries = pf.list_sources(ctx.library.library_root, ctx.intake.resolve_download_source(), ctx.taxonomy)
+    entries = pf.list_sources(
+        ctx.library.library_root, ctx.intake.resolve_download_source(), ctx.taxonomy, downloads_depth=ctx.args.downloads_depth
+    )
     pf.classify_entries(entries, now=ctx.now(), settle_s=ctx.args.settle_s, control_hashes=_trial_control_hashes(ctx))
     ident = ctx.identity
     manifest = pf.build_manifest(
@@ -203,6 +205,8 @@ def cmd_draw(ctx: Context) -> int:
         seed=ctx.args.seed,
         pilot_size=ctx.args.pilot_size,
         dev_size=ctx.args.dev_size,
+        downloads_depth=ctx.args.downloads_depth,
+        downloads_sample=ctx.args.downloads_sample,
         provenance={
             "identity_fingerprint": ident.fingerprint,
             "weights_file": ident.weights_file,
@@ -223,6 +227,12 @@ def cmd_draw(ctx: Context) -> int:
     for r in manifest["rows"]:
         roles[r["role"]] = roles.get(r["role"], 0) + 1
     _out("draw: roles " + " ".join(f"{k}={roles.get(k, 0)}" for k in (pf.ROLE_PILOT, pf.ROLE_DEV, pf.ROLE_RESERVE, pf.ROLE_KEY, pf.ROLE_SHELVED)))
+    downloads = manifest["downloads"]
+    downloads_roles = Counter(r["role"] for r in manifest["rows"] if r["source"] == pf.SRC_DOWNLOADS)
+    _out(
+        f"draw: downloads depth={downloads['depth']} in_frame={downloads['in_frame']}"
+        f" key={downloads_roles[pf.ROLE_KEY]} reserve={downloads_roles[pf.ROLE_RESERVE]}"
+    )
     _out(f"draw: downloads_also_shelved={manifest['downloads_also_shelved']}")
     _out(f"draw: sheet rows={sheet_count} manifest digest={pf.manifest_digest(manifest)[:12]}")
     return ExitCode.OK
@@ -922,6 +932,14 @@ COMMANDS: dict[str, Callable[[Context], int]] = {
 }
 
 
+def _sample_size(text: str) -> int:
+    """A Downloads sample size, checked while the command line is read: a bad value must not cost a full listing."""
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = _ExitCodeParser(prog="book_intake_pilot", description="EB-366 Stage 0 intake pilot harness (read-only).")
     parser.add_argument("--settings", help="path to a settings.json (default: config/settings.json)")
@@ -933,6 +951,14 @@ def build_parser() -> argparse.ArgumentParser:
     draw.add_argument("--pilot-size", type=int, default=pf.DEFAULT_PILOT_SIZE)
     draw.add_argument("--dev-size", type=int, default=pf.DEFAULT_DEV_SIZE)
     draw.add_argument("--settle-s", type=int, default=pf.DEFAULT_SETTLE_S, help="Downloads settle window in seconds")
+    draw.add_argument(
+        "--downloads-depth", choices=pf.DOWNLOADS_DEPTHS, default=pf.DEPTH_TOP,
+        help="Downloads: 'top' reads the files directly in the folder; 'all' also reads every folder below it",
+    )
+    draw.add_argument(
+        "--downloads-sample", type=_sample_size, default=None, metavar="N",
+        help="Downloads: key rows are a seeded sample of N in-frame rows (default: every in-frame row is a key row)",
+    )
     pre = sub.add_parser("prescreen", help="import the pre-screen sheet (cleared or private, row by row)")
     pre.add_argument("--sheet", help="sheet to import (default: the one draw wrote)")
     sub.add_parser("status", help="counts of the records that exist")

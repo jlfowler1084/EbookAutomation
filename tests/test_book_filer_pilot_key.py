@@ -99,9 +99,9 @@ def prescreen_doc(w) -> dict:
     return json.loads((w.work / cli.PRESCREEN_FILE).read_text(encoding="utf-8"))
 
 
-def prepare(w, *, private: dict[str, dict] | None = None, pilot=20) -> None:
+def prepare(w, *, private: dict[str, dict] | None = None, pilot=20, draw_args: tuple[str, ...] = ()) -> None:
     """draw, then clear every key row except the ``private`` ones (row id -> sheet columns), then import."""
-    assert run(w, "draw", "--pilot-size", str(pilot), "--dev-size", "3") == 0
+    assert run(w, "draw", "--pilot-size", str(pilot), "--dev-size", "3", *draw_args) == 0
     private = private or {}
     rows = sheet(w)
     key = {r["row_id"] for r in pf.key_rows(manifest(w))}
@@ -238,6 +238,41 @@ def test_the_rendered_preregistration_has_rules_digests_and_counts_but_no_names(
     assert "Each source is judged alone" in text and "do not show" in text.lower()
     assert SENTINEL not in text
     assert str(world.root) not in text and ".pdf" not in text.lower()
+
+
+def _prereg(world) -> str:
+    return (report_dir(world) / pk.PREREG_FILE).read_text(encoding="utf-8")
+
+
+def test_the_preregistration_says_downloads_was_read_at_the_top_level_and_taken_whole(world, capsys):
+    prepare(world)
+    assert run(world, *freeze_args(world)) == 0
+    assert "- Downloads: read at the top level only; every in-frame row is a key row (3)" in _prereg(world)
+
+
+def test_the_preregistration_says_when_downloads_was_read_all_the_way_down_and_sampled(world, capsys):
+    put(world.downloads / "One Download Folder" / "Nested Book Download.pdf")
+    prepare(world, draw_args=("--downloads-depth", "all", "--downloads-sample", "2"))
+    assert run(world, *freeze_args(world)) == 0
+    text = _prereg(world)
+    assert "- Downloads: read all the way down; key rows are a seeded sample of 2 of the 4 in-frame rows" in text
+    assert "Nested Book Download" not in text and "One Download Folder" not in text
+
+
+def test_the_preregistration_says_when_the_sample_asked_for_was_larger_than_the_folder(world, capsys):
+    prepare(world, draw_args=("--downloads-sample", "10"))
+    assert run(world, *freeze_args(world)) == 0
+    assert "- Downloads: read at the top level only; key rows are a seeded sample of 3 of the 3 in-frame rows (10 asked for)" in _prereg(world)
+
+
+def test_a_manifest_drawn_before_downloads_options_existed_still_renders(world, capsys):
+    prepare(world)
+    assert run(world, *freeze_args(world)) == 0
+    design = json.loads((world.work / pk.DESIGN_FILE).read_text(encoding="utf-8"))["design"]
+    older = manifest(world)
+    del older["downloads"]  # what a draw made before this option wrote
+    text = pk.render_preregistration(design, older, key_digest=None)
+    assert "- Downloads: read at the top level only; every in-frame row is a key row (3)" in text
 
 
 def test_freeze_needs_a_manifest_a_prescreen_and_valid_rules(world, capsys):
