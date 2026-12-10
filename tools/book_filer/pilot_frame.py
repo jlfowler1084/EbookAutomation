@@ -3,10 +3,12 @@
 The frame is the list of files a sample is drawn from. Every directory entry the lister meets gets
 exactly one *frame state* and a reason, so the counts always reconcile to the listing:
 
-    hash_error > skipped_by_lister / frame_error > unsupported_format > settling
+    hash_error > skipped_by_lister / frame_error > was_trial_control > unsupported_format > settling
               > fragment_member > duplicate > in_frame
 
 (the first that applies wins; a skipped file is never hashed, so it cannot also be a hash error).
+``was_trial_control``: the content is a file a trial already sent to the model as a control book. It is
+counted in the frame and never sampled, so no key row can have had model output before the seal.
 
 The pilot has its own lister because ``scan._iter_book_files`` has no depth limit, drops hidden,
 system and dot files without a note, and never returns files outside ``BOOK_EXTS``. Hashing uses
@@ -28,7 +30,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Collection
 
 from .card import NO_FIT, SHELF_SEP, shelf_values
 from .fragments import detect_fragment_sets
@@ -54,9 +56,10 @@ STATE_FRAGMENT = "fragment_member"
 STATE_DUPLICATE = "duplicate"
 STATE_HASH_ERROR = "hash_error"
 STATE_FRAME_ERROR = "frame_error"
+STATE_CONTROL = "was_trial_control"
 ALL_STATES = (
     STATE_IN_FRAME, STATE_SKIPPED, STATE_FRAME_ERROR, STATE_UNSUPPORTED,
-    STATE_SETTLING, STATE_FRAGMENT, STATE_DUPLICATE, STATE_HASH_ERROR,
+    STATE_SETTLING, STATE_FRAGMENT, STATE_DUPLICATE, STATE_HASH_ERROR, STATE_CONTROL,
 )
 
 ROLE_PILOT = "pilot"
@@ -277,8 +280,11 @@ def classify_entries(
     now: float,
     settle_s: int = DEFAULT_SETTLE_S,
     hasher: Callable[[Path], str] = sha256_file,
+    control_hashes: Collection[str] = (),
 ) -> None:
-    """Give every entry exactly one state, by the precedence in the module docstring."""
+    """Give every entry exactly one state, by the precedence in the module docstring.
+    ``control_hashes``: content hashes of files a trial used as control books (compared by content, so a copy under
+    another name is caught)."""
     ordered = sorted(entries, key=lambda e: (e.source, str(e.path).casefold()))
 
     for e in ordered:  # hash everything the lister did not already set aside
@@ -287,6 +293,10 @@ def classify_entries(
                 e.content_hash = hasher(e.path)
             except (OSError, ValueError):
                 e.state, e.reason = STATE_HASH_ERROR, "unreadable"
+    controls = set(control_hashes)
+    for e in ordered:
+        if e.state is None and e.content_hash in controls:
+            e.state, e.reason = STATE_CONTROL, "content_was_a_trial_control"
 
     fragment_members: set[str] = set()
     for source in SOURCES:

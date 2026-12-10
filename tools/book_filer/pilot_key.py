@@ -46,7 +46,7 @@ from .local_model import request_settings
 from .taxonomy import _DEFAULT_TAXONOMY, Taxonomy
 from .textprobe import READER_VERSION, Limits, ProbeResult, probe_text
 
-SCORING_VERSION = "pilot-score-v1"
+SCORING_VERSION = "pilot-score-v2"  # v2: empty clauses do not pass, skim carries the qualifier, the repeat check is reported
 DESIGN_FILE = "design_freeze.json"
 PACKETS_DIR = "packets"
 KEY_DIR = "key"
@@ -212,7 +212,9 @@ def rules_from_design(design: dict) -> Rules:
 
 def freeze(root: Path, manifest: dict, taxonomy: Taxonomy, *, taxonomy_path: Path | None, limits: Limits, rules: Rules,
            report_dir: Path | None) -> dict:
-    """Record the design and its digest. Refused once any key-row packet exists."""
+    """Record the design and its digest. Refused once any key-row packet exists or the key is sealed."""
+    if load_sealed(root) is not None:
+        raise OrderRefused("the key is sealed; the design cannot be frozen again")
     if packets_exist(root) or packets_run(root):
         raise OrderRefused("a key-row packet exists; the design is already frozen")
     if cards_exist(root):

@@ -278,16 +278,24 @@ def _run_child(cmd: list[str], limits: Limits, error_log: Path | str | None = No
         deadline = time.monotonic() + limits.time_limit_s
 
         failure: str | None = None
-        reader.join(timeout=limits.time_limit_s)
-        if overflow.is_set():
-            failure = "oversized"
-        elif reader.is_alive():
-            failure = "timeout"
-        else:
-            try:
-                proc.wait(timeout=max(0.1, deadline - time.monotonic()))
-            except subprocess.TimeoutExpired:
+        try:
+            reader.join(timeout=limits.time_limit_s)
+            if overflow.is_set():
+                failure = "oversized"
+            elif reader.is_alive():
                 failure = "timeout"
+            else:
+                try:
+                    proc.wait(timeout=max(0.1, deadline - time.monotonic()))
+                except subprocess.TimeoutExpired:
+                    failure = "timeout"
+        except BaseException:  # an interrupt (Ctrl-C, a shutdown) while waiting must not leave the reader running
+            _kill_process_tree(proc.pid)
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            raise
 
         if failure is not None:
             _kill_process_tree(proc.pid)  # while the root is still alive

@@ -29,8 +29,8 @@ from typing import Callable
 from . import pilot_frame as pf
 from . import pilot_key as pk
 from . import local_model as lm
-from .card import Card, build_schema, make_card, prompt_digest, prompt_for_row
-from .cardstore import CardStore, StoreKey
+from .card import GROUNDING_VERSION, Card, build_schema, make_card, prompt_digest, prompt_for_row
+from .cardstore import CardStore, StoreKey, compare_projections
 from .local_model import request_settings
 from .local_model import (
     STATUS_COMPLETED,
@@ -42,12 +42,13 @@ from .local_model import (
 )
 from .move import sha256_file
 from .taxonomy import Taxonomy
-from .textprobe import Limits, ProbeResult, probe_text
+from .textprobe import READER_VERSION, Limits, ProbeResult, probe_text
 
 RUN_DIR = "run"
 LOUD_SHARE = 0.95
 LOUD_MIN_ROWS = 20
 REPEAT_ROWS = 20
+UNANSWERED_STOP = 3  # rows in a row that end "not assessed" (identity unchanged) before the session stops
 
 ST_ASSESSED = "assessed"
 ST_NO_TEXT = "unreadable_no_text"
@@ -168,6 +169,7 @@ def process_rows(
     report = RunReport()
     schema = build_schema(taxonomy)
     current = ident  # the probe taken before the next request
+    streak = 0  # rows in a row, this session, that ended "not assessed"; any answered row resets it
     for row in rows:
         prior = load_state(state_dir, row.row_id)
         if prior is not None and prior["state"] not in _INCOMPLETE:
@@ -200,20 +202,23 @@ def process_rows(
         key = StoreKey(row.content_hash, prompt_digest(pair), pair.mode, pair.version, current)
 
         cached = store.get(key)
+        if cached is None and store.record_path(key).exists():
+            # a record exists but cannot be read: asking would try to write over it. Nothing is asked for this row.
+            report.stopped, report.stop_row = "unreadable_record", row.row_id
+            return report
         if cached is not None:
-            state = ST_ASSESSED if cached["card"]["valid"] else ST_INVALID
+            state = ST_ASSESSED if cached.get("status") == STATUS_COMPLETED and cached["card"]["valid"] else ST_INVALID
             _write_state(state_dir, row.row_id, state=state, attempts=attempts_before, key=store.key_id(key),
                          text_digest=result.text_digest, mode=pair.mode, private=row.private)
             report.counts[state] += 1
             report.cached += 1
+            streak = 0
             continue
 
         started = time.monotonic()
-        # The client's cap bounds one request, so every request starts fresh (prior_attempts=0). The running total
-        # lives in the row's state, for the report; it never decides whether the row is asked.
-        answer = client.complete(
-            pair.system, pair.user, schema, max_tokens=lm.MAX_TOKENS, expected_identity=current, prior_attempts=0
-        )
+        # The client's cap bounds one request, so every request starts fresh. The running total lives in the row's
+        # state, for the report; it never decides whether the row is asked.
+        answer = client.complete(pair.system, pair.user, schema, max_tokens=lm.MAX_TOKENS, expected_identity=current)
         report.asked += 1
         attempts = attempts_before + answer.attempts_used
 
@@ -230,11 +235,13 @@ def process_rows(
                 report.stopped, report.stop_row = _stop_reason(after), row.row_id
                 return report
             current = after
-            if early_stop and invalid_clause(state_dir):
-                report.loud = "invalid_or_unassessed"
+            streak += 1
+            if streak >= UNANSWERED_STOP:  # the server answers /props but nothing else: stop, and ask again later
+                report.stopped, report.stop_row = "unanswered", row.row_id
                 return report
             continue
 
+        streak = 0
         after = _probe_identity(client)  # the weights must be the same after the answer as before it
         if identity_changed(current, after):
             report.stopped, report.stop_row = _stop_reason(after), row.row_id
@@ -256,11 +263,12 @@ def process_rows(
 
 # =========================================================================== loud failure
 def invalid_clause(state_dir: Path) -> bool:
-    """Nearly every asked row invalid or unassessed, over 20 or more asked rows."""
-    asked = [x for x in all_states(state_dir).values() if x["state"] in (ST_ASSESSED, ST_INVALID, ST_NOT_ASSESSED)]
-    if len(asked) < LOUD_MIN_ROWS:
+    """Nearly every row that got an answer got an invalid one, over 20 or more answered rows. A row with no answer says
+    nothing about the model (it is asked again), so it is not counted."""
+    answered = [x for x in all_states(state_dir).values() if x["state"] in (ST_ASSESSED, ST_INVALID)]
+    if len(answered) < LOUD_MIN_ROWS:
         return False
-    return sum(1 for x in asked if x["state"] != ST_ASSESSED) / len(asked) >= LOUD_SHARE
+    return sum(1 for x in answered if x["state"] == ST_INVALID) / len(answered) >= LOUD_SHARE
 
 
 def loud_failure(state_dir: Path, store: CardStore, rows: list[RunRow]) -> str | None:
@@ -328,8 +336,6 @@ def replay(
     probe: Callable[..., ProbeResult] = probe_text,
 ) -> ReplayResult:
     """Rebuild the cards from the stored answers. No model call. Any difference is named."""
-    from .cardstore import compare_projections
-
     summary = pk.read_json(state_dir / "run_summary.json", {})
     saved = (state_dir / "projection.jsonl").read_bytes() if (state_dir / "projection.jsonl").exists() else b""
     comparison = compare_projections(saved, store.projection(summary.get("identity_fingerprint")))
@@ -500,9 +506,6 @@ TRIAL_SETS = "sets"
 
 def trial_config_id(taxonomy: Taxonomy, limits: Limits) -> str:
     """Names the prompt, limits, request and schema a trial's records were made with."""
-    from .card import GROUNDING_VERSION
-    from .textprobe import READER_VERSION
-
     payload = {
         "templates": pk.prompt_template_digests(taxonomy), "limits": asdict(limits), "request": request_settings(),
         "schema": pk._digest(build_schema(taxonomy)), "reader": READER_VERSION, "grounding": GROUNDING_VERSION,  # noqa: SLF001

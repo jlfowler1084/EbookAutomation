@@ -351,13 +351,20 @@ def score_source(source: str, rows: list[dict], rules: dict | None, *, seed: int
 
 # =========================================================================== decisions
 def decide(block: dict, rules: dict, shelved_miss: dict, *, provisional: bool, key_check_passed: bool) -> dict:
-    """The show decision and the skim decision for one source, from the frozen rules."""
+    """The show decision and the skim decision for one source, from the frozen rules.
+
+    A clause with no row to judge does not pass: with no scorable shelved row every answer is "inconclusive" (read as
+    do not show). A source with no true non-library row has that clause reported as "not tested"; it does not block.
+    The skim answer is "yes" only when the key check passed and the report is not provisional; otherwise it carries
+    the same qualifier text as the show answer."""
     share = block["right_as_shown"]
     share_ok = share["n"] > 0 and share["share"] >= rules["show_share_min"]
     lb_ok = share["n"] > 0 and share["lo"] >= rules["show_lb_min"]
     nl = block["nonlibrary_shown_rate"]
-    nl_ok = True if (nl is None or nl["n"] == 0) else nl["share"] <= rules["nonlib_shown_max"]
-    sh_ok = True if shelved_miss["n"] == 0 else shelved_miss["share"] <= rules["shelved_miss_max"]
+    nl_tested = nl is not None and nl["n"] > 0
+    nl_ok = True if not nl_tested else nl["share"] <= rules["nonlib_shown_max"]
+    sh_tested = shelved_miss["n"] > 0
+    sh_ok = sh_tested and shelved_miss["share"] <= rules["shelved_miss_max"]
     skim = block["skim"]
     if skim["rows"] < rules["skim_min_rows"]:
         skim_text = "no, too few rows"
@@ -365,15 +372,22 @@ def decide(block: dict, rules: dict, shelved_miss: dict, *, provisional: bool, k
         skim_text = "yes"
     else:
         skim_text = "no"
+    qualifier = None
     if not key_check_passed:
-        text = "inconclusive: the answer key failed its blind check"
+        qualifier = "inconclusive: the answer key failed its blind check"
     elif provisional:
-        text = "provisional"
+        qualifier = "provisional"
+    if qualifier:
+        text, skim_text = qualifier, qualifier
+    elif not sh_tested:
+        text = "inconclusive: no shelved row could be scored"
     else:
         text = "show" if (share_ok and lb_ok and nl_ok and sh_ok) else "do not show"
-    further = (block["source"] == FURTHER_DRAW_SOURCE and share_ok and not lb_ok and not provisional and key_check_passed)
+    further = (block["source"] == FURTHER_DRAW_SOURCE and share_ok and not lb_ok and not provisional and key_check_passed
+               and sh_tested)
     return {
         "show": text, "clauses": {"share": share_ok, "lower_bound": lb_ok, "non_library": nl_ok, "shelved_miss": sh_ok},
+        "not_tested": ["non_library"] if (nl is not None and not nl_tested) else [],
         "further_draw_allowed": further, "skim": skim_text,
     }
 
@@ -407,11 +421,25 @@ def score_rows(
 
 
 # =========================================================================== reports
+_REPEAT_REASONS = ("identity_changed", "text_changed", "not_assessed", "record_missing", "no_card_of_record")
+
+
+def repeat_text(repeat: dict | None) -> str:
+    """The repeat check's result in words: none on hand, could not assess (with the reason), or N of M rows differing.
+    Built from counts and a fixed set of reason codes, so it carries no file-derived text."""
+    if not repeat:
+        return "none on hand"
+    if not repeat.get("assessed"):
+        reason = repeat.get("reason")
+        return f"could not assess ({reason if reason in _REPEAT_REASONS else 'unknown'})"
+    return f"{len(repeat.get('differing') or {})} of {int(repeat.get('rows', 0))} rows differing"
+
 def _verdict_lines(block: dict) -> list[str]:
     return [f"| {v} | {block['verdicts'][v]} |" for v in VERDICTS]
 
 
-def render_summary(result: dict, *, rules: dict, design_digest: str, key_digest: str, blind: dict, amended: dict | None) -> str:
+def render_summary(result: dict, *, rules: dict, design_digest: str, key_digest: str, blind: dict, amended: dict | None,
+                   repeat: dict | None = None) -> str:
     """Tracked summary: numbers only. No file name, title, quote or row id."""
     lines = [
         "# EB-366 intake pilot: summary",
@@ -423,7 +451,8 @@ def render_summary(result: dict, *, rules: dict, design_digest: str, key_digest:
         lines += [f"**PROVISIONAL.** {result['unassessed']} rows unassessed. "
                   "Non-library error rates are withheld.", ""]
     lines += [f"Blind labels: {blind['agree']} of {blind['n']} agree; overridden {blind['overridden']}; "
-              f"key check {'passed' if result['key_check_passed'] else 'FAILED'}.", ""]
+              f"key check {'passed' if result['key_check_passed'] else 'FAILED'}.", "",
+              f"Repeat check: {repeat_text(repeat)}.", ""]
     for source, block in result["sources"].items():
         lines += [f"## {source}", "", f"- sampled {block['sampled']} (duplicates {block['duplicates']}, scored {block['scored']})",
                   f"- right as shown: {fmt(block['right_as_shown'])}; name fields not checked: {block['name_fields_not_checked']}",
@@ -437,6 +466,8 @@ def render_summary(result: dict, *, rules: dict, design_digest: str, key_digest:
         if decision:
             lines += [f"- decision: **{decision['show']}**; further draw allowed: {'yes' if decision['further_draw_allowed'] else 'no'}",
                       f"- class safe to skim: {decision['skim']} ({block['skim']['rows']} rows)"]
+            if decision["not_tested"]:
+                lines.append("- clauses not tested: " + ", ".join(decision["not_tested"]) + " (no row to judge; not blocking)")
         lines.append("")
     lines += [f"Shelved-book miss rate: {fmt(result['shelved_miss_rate'])}.", ""]
     if amended is not None:

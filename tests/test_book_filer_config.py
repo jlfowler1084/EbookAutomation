@@ -66,7 +66,7 @@ def no_network(monkeypatch):
 
 
 def _write_intake_settings(tmp_path: Path, intake: dict | None, extra: dict | None = None) -> Path:
-    data = {"library": {"library_root": "F:\Books"}}
+    data = {"library": {"library_root": r"F:\Books"}}
     if intake is not None:
         data["library"]["intake"] = intake
     data.update(extra or {})

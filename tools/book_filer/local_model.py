@@ -41,7 +41,7 @@ SEED = 366
 TEMPERATURE = 0
 THINKING = False
 MAX_TOKENS = 1024  # the answer is a small JSON object
-DEFAULT_MAX_ATTEMPTS = 3  # per row, across resumes
+DEFAULT_MAX_ATTEMPTS = 3  # per request: the client gives up on one request after this many failed tries
 
 
 def request_settings() -> dict:
@@ -270,9 +270,9 @@ class LocalModelClient:
         *,
         max_tokens: int,
         expected_identity: Identity,
-        prior_attempts: int = 0,
     ) -> ModelAnswer:
-        """One structured request. ``prior_attempts`` carries the per-row count in from earlier sessions."""
+        """One structured request. The attempt cap is per request: a later session's request for the same row
+        starts fresh, and the run keeps the row's running total for the report."""
         if not expected_identity.known:
             raise HarnessFault("model identity is unknown; refusing to ask")
         url = f"{self._base}/chat/completions"
@@ -282,8 +282,6 @@ class LocalModelClient:
         attempts_used = 0
         waited = 0
         while True:
-            if prior_attempts + attempts_used >= self._max_attempts:
-                return ModelAnswer(STATUS_NOT_ASSESSED, reason="attempt cap reached", attempts_used=attempts_used)
             try:
                 resp = self._session.post(
                     url, json=body, timeout=(CONNECT_TIMEOUT_S, READ_TIMEOUT_S), allow_redirects=False
@@ -293,7 +291,7 @@ class LocalModelClient:
             except requests.exceptions.RequestException as exc:
                 attempts_used += 1
                 logger.debug("intake model request failed: %s", type(exc).__name__)
-                if prior_attempts + attempts_used >= self._max_attempts:
+                if attempts_used >= self._max_attempts:
                     return ModelAnswer(
                         STATUS_NOT_ASSESSED, reason=f"transport: {type(exc).__name__}", attempts_used=attempts_used
                     )
@@ -314,7 +312,7 @@ class LocalModelClient:
                 raise HarnessFault(f"request rejected (HTTP {status})")
             if status >= 400:  # 408, 429, 5xx
                 attempts_used += 1
-                if prior_attempts + attempts_used >= self._max_attempts:
+                if attempts_used >= self._max_attempts:
                     return ModelAnswer(STATUS_NOT_ASSESSED, reason=f"HTTP {status}", attempts_used=attempts_used)
                 self._sleep(min(2 * attempts_used, 10))
                 continue

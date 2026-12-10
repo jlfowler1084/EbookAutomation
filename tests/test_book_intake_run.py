@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -334,20 +335,21 @@ def test_a_transport_failure_is_asked_again_by_every_later_session_and_its_attem
     world = make_world(tmp_path)
     populate_review(world, pdf_named=10, pdf_opaque=6, epub_named=2)
     sealed(world)
-    flaky = ModelClient(mode="transport")
+    flaky = ModelClient(transport_at={1, 2})  # two rows get no answer; fewer than three in a row, so the session goes on
     assert go(world, *run_args(world), client=flaky) == cli.ExitCode.WARN
-    n = len(states(world))
-    assert all(s["state"] == pr.ST_NOT_ASSESSED and s["attempts"] == 1 for s in states(world).values())
+    st = states(world)
+    stuck = sorted(rid for rid, s in st.items() if s["state"] == pr.ST_NOT_ASSESSED)
+    assert len(stuck) == 2 and all(st[r]["attempts"] == 1 for r in stuck)
     for expected in (2, 3, 4):  # the cap bounds one request: a new session starts the row's request fresh
-        again = ModelClient(mode="transport")
+        again = ModelClient(transport_at={1, 2})
         go(world, *run_args(world), client=again)
-        assert len(again.calls) == n and set(again.priors) == {0}
-        assert {s["attempts"] for s in states(world).values()} == {expected}  # kept for the report, past the cap
+        assert len(again.calls) == 2  # only the rows with no answer; the others are finished
+        assert {states(world)[r]["attempts"] for r in stuck} == {expected}  # kept for the report, past the cap
     healthy = ModelClient()
     capsys.readouterr()
     assert go(world, *run_args(world), client=healthy) == 0
-    assert len(healthy.calls) == n  # asked again although every attempt of the cap was spent long ago
-    assert all(s["state"] == pr.ST_ASSESSED and s["attempts"] == 5 for s in states(world).values())
+    assert len(healthy.calls) == 2  # asked again although every attempt of the cap was spent long ago
+    assert all(states(world)[r]["state"] == pr.ST_ASSESSED and states(world)[r]["attempts"] == 5 for r in stuck)
     assert go(world, "score", "--design-digest", digest_of(world), "--report-dir", str(world.root / "tr")) == 0
     assert "provisional=no" in capsys.readouterr().out
 
@@ -384,7 +386,7 @@ def test_an_outage_stops_the_session_at_the_first_row_with_no_answer_and_a_healt
     healthy = ModelClient()
     assert go(world, *run_args(world), client=healthy) == 0
     total = len(states(world))
-    assert total > 9 and len(healthy.calls) == total - 8 and set(healthy.priors) == {0}  # every remaining row, and the stalled one
+    assert total > 9 and len(healthy.calls) == total - 8  # every remaining row, and the stalled one
     assert all(s["state"] == pr.ST_ASSESSED for s in states(world).values())
     capsys.readouterr()
     assert go(world, "score", "--design-digest", digest_of(world), "--report-dir", str(world.root / "tr")) == 0
@@ -768,3 +770,181 @@ def test_the_real_reader_reads_a_canary_the_trial_built_and_its_text_carries_the
     (item,) = pr.build_canaries(tmp_path / "c", 1, token_fn=lambda: "abcd1234")
     result = probe_text(Path(item["path"]))
     assert result.readable and "abcd1234" in result.front_text
+
+
+# --------------------------------------------------------------------------- PR #237 review round
+def _copy(src, dst):
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, dst)
+    return dst
+
+
+def test_trial_refuses_a_control_with_the_content_of_a_sampled_row_also_under_another_name(world, tmp_path, capsys):
+    assert go(world, "draw", "--pilot-size", "10", "--dev-size", "4") == 0
+    rows = manifest(world)["rows"]
+    dev = next(r for r in rows if r["role"] == pf.ROLE_DEV)
+    seen: set[str] = set()
+    capsys.readouterr()
+    for row in rows:
+        if row["role"] == pf.ROLE_DEV or row["role"] in seen:
+            continue
+        seen.add(row["role"])
+        copy = _copy(row["path"], tmp_path / "controls" / f"Renamed {row['role']}.pdf")
+        assert go(world, "trial", "--canaries", "0", "--control", str(copy)) == cli.ExitCode.FAIL, row["role"]
+        out = capsys.readouterr().out
+        assert "content of a sampled row" in out and "Renamed" not in out and SENTINEL not in out
+    assert {pf.ROLE_PILOT, pf.ROLE_SHELVED} <= seen
+    assert not (world.work / pk.TRIAL_DIR / "sets").exists()  # nothing was asked
+    ok = _copy(dev["path"], tmp_path / "controls" / "Dev Copy.pdf")  # a development row may be a control
+    assert go(world, "trial", "--canaries", "0", "--control", str(ok)) == 0
+
+
+def test_a_draw_made_after_a_trial_counts_a_file_that_was_a_control_and_never_samples_it(world, tmp_path, capsys):
+    from test_book_filer_pilot_key import freeze_args
+
+    control = put(tmp_path / "controls" / "Control Book.pdf")
+    put(world.review / "Twin Of The Control.pdf", content=control.read_bytes())
+    assert go(world, "trial", "--canaries", "0", "--control", str(control)) == 0  # no manifest yet: nothing to compare with
+    capsys.readouterr()
+    assert go(world, "draw", "--pilot-size", "10", "--dev-size", "4") == 0
+    out = capsys.readouterr().out
+    assert f"{pf.STATE_CONTROL}=1" in out and "Twin" not in out
+    m = manifest(world)
+    assert m["counts"]["review"][pf.STATE_CONTROL] == 1
+    assert sum(sum(c.values()) for c in m["counts"].values()) == m["listing_total"]  # the counts still reconcile
+    control_hash = pr.control_input(control)["content_hash"]
+    assert all(r["content_hash"] != control_hash for r in m["rows"])  # never sampled
+    assert [e["state"] for e in m["entries"]].count(pf.STATE_CONTROL) == 1
+    clear_every_row(world)
+    assert go(world, *freeze_args(world)) == 0
+    assert f"{pf.STATE_CONTROL} 1" in (report_dir(world) / pk.PREREG_FILE).read_text(encoding="utf-8")
+
+
+def test_a_development_row_or_a_canary_in_the_ledger_does_not_mark_anything_as_a_control(world, tmp_path, capsys):
+    assert go(world, "trial", "--canaries", "2") == 0  # canaries are in the ledger, but they are not control files
+    assert go(world, "draw", "--pilot-size", "10", "--dev-size", "4") == 0
+    assert manifest(world)["counts"]["review"][pf.STATE_CONTROL] == 0
+
+
+# the void rule counts only rows that got an answer
+def test_rows_with_no_answer_are_not_part_of_the_void_rule(tmp_path):
+    d = tmp_path / "state"
+    for i in range(30):
+        pr._write_state(d, f"N{i:03d}", state=pr.ST_NOT_ASSESSED, attempts=3)  # noqa: SLF001
+    assert pr.invalid_clause(d) is False  # thirty rows with no answer and none invalid
+    for i in range(19):
+        pr._write_state(d, f"I{i:03d}", state=pr.ST_INVALID, attempts=1)  # noqa: SLF001
+    assert pr.invalid_clause(d) is False  # nineteen answered rows are under the minimum
+    pr._write_state(d, "I019", state=pr.ST_INVALID, attempts=1)  # noqa: SLF001
+    assert pr.invalid_clause(d) is True  # twenty answered, all invalid
+    pr._write_state(d, "A000", state=pr.ST_ASSESSED, attempts=1)  # noqa: SLF001
+    assert pr.invalid_clause(d) is True  # 20 of 21 is 95.2%
+    pr._write_state(d, "A001", state=pr.ST_ASSESSED, attempts=1)  # noqa: SLF001
+    assert pr.invalid_clause(d) is False  # 20 of 22 is 90.9%
+
+
+def test_three_rows_in_a_row_with_no_answer_stop_the_session_and_the_run_is_not_void(world, capsys):
+    sealed(world)
+    capsys.readouterr()
+    client = ModelClient(transport_at={4, 5, 6})  # the server still identifies itself
+    assert go(world, *run_args(world), client=client) == cli.ExitCode.FAIL
+    out = capsys.readouterr().out
+    assert "no answer for 3 rows in a row" in out and "run it again later" in out and "STOPPED" in out
+    st = states(world)
+    assert len(st) == 6 and [s["state"] for s in st.values()].count(pr.ST_NOT_ASSESSED) == 3  # the rows after have no state
+    (folder,) = run_dirs(world)
+    summary = json.loads((folder / "run_summary.json").read_text(encoding="utf-8"))
+    assert summary["stopped"] == "unanswered" and summary["void"] is False
+    healthy = ModelClient()
+    assert go(world, *run_args(world), client=healthy) == 0
+    assert len(healthy.calls) == len(states(world)) - 3  # the three, and every row after them
+
+
+def test_any_answered_row_resets_the_count_of_rows_with_no_answer(world, capsys):
+    sealed(world)
+    client = ModelClient(transport_at={1, 2, 4, 5, 7, 8})  # never three in a row
+    assert go(world, *run_args(world), client=client) == cli.ExitCode.WARN
+    st = states(world)
+    assert len(client.calls) == len(st) and [s["state"] for s in st.values()].count(pr.ST_NOT_ASSESSED) == 6
+
+
+def test_a_cached_record_is_assessed_only_when_its_status_is_completed_and_its_card_is_valid(tmp_path, monkeypatch):
+    from book_filer.cardstore import CardStore
+    from book_filer.move import sha256_file
+    from book_filer.textprobe import Limits
+
+    tax, ident = _tax(), identity()
+    store = CardStore(tmp_path / "w", ignore_check=lambda p: True)
+    path = put(tmp_path / "a.pdf")
+    row = pr.RunRow("R1", path, sha256_file(path), "with_name", False)
+
+    def run_one(state_dir, client):
+        pr.process_rows([row], store=store, client=client, ident=ident, taxonomy=tax, taxonomy_version=tax.version,
+                        limits=Limits(), state_dir=state_dir, probe=TextProbe())
+        return pr.load_state(state_dir, "R1")["state"]
+
+    assert run_one(tmp_path / "first", ModelClient()) == pr.ST_ASSESSED
+    record = pr._record_by_id(store, pr.load_state(tmp_path / "first", "R1")["key"])  # noqa: SLF001
+    for status, valid, expected in (("completed", True, pr.ST_ASSESSED), ("invalid_output", True, pr.ST_INVALID),
+                                    ("completed", False, pr.ST_INVALID)):
+        stub = {**record, "status": status, "card": {**record["card"], "valid": valid}}
+        monkeypatch.setattr(store, "get", lambda key, s=stub: s)
+        client = ModelClient()
+        assert run_one(tmp_path / f"{status}-{valid}", client) == expected and client.calls == []
+
+
+def test_a_stored_record_that_cannot_be_read_stops_the_session_before_any_request_and_names_the_row(world, capsys):
+    sealed(world)
+    assert go(world, *run_args(world), client=ModelClient()) == 0
+    (folder,) = run_dirs(world)
+    st = pr.all_states(folder)
+    victim = sorted(st)[5]
+    store = pr.CardStore(world.work, ignore_check=lambda p: True)
+    store.record_path_for_id(st[victim]["key"]).write_text("{ not json", encoding="utf-8")
+    (folder / "rows" / f"{victim}.json").unlink()  # the row has no state, so the next session reaches it
+    capsys.readouterr()
+    client = ModelClient()
+    assert go(world, *run_args(world), client=client) == cli.ExitCode.FAIL  # not exit 3 from an AlreadyStored crash
+    out = capsys.readouterr().out
+    assert victim in out and "cannot be read" in out and "STOPPED" in out
+    assert client.calls == []  # every other row is finished; this one was never asked
+    summary = json.loads((folder / "run_summary.json").read_text(encoding="utf-8"))
+    assert summary["stopped"] == "unreadable_record" and summary["void"] is False
+
+
+def test_freeze_and_status_print_the_full_design_digest(world, capsys):
+    from test_book_filer_pilot_key import freeze_args
+
+    assert go(world, "draw", "--pilot-size", "10", "--dev-size", "4") == 0
+    clear_every_row(world)
+    capsys.readouterr()
+    assert go(world, *freeze_args(world)) == 0
+    digest = digest_of(world)
+    assert len(digest) == 64 and f"design digest={digest}" in capsys.readouterr().out
+    assert go(world, "status") == 0
+    assert f"frozen digest={digest}" in capsys.readouterr().out
+
+
+def test_a_short_digest_is_refused_with_a_hint_and_run_prints_the_build_fingerprint_first(world, capsys):
+    digest = sealed(world)
+    capsys.readouterr()
+    for argv in (("run", "--design-digest", digest[:12]), ("repeat-check", "--design-digest", digest[:12]),
+                 ("score", "--design-digest", digest[:12])):
+        assert go(world, *argv) == cli.ExitCode.FAIL
+        assert "give the full digest that freeze printed" in capsys.readouterr().out, argv
+    assert go(world, *run_args(world), client=ModelClient()) == 0
+    first = capsys.readouterr().out.splitlines()[0]
+    assert first == f"run: build fingerprint={identity().fingerprint[:12]}"
+
+
+def test_freeze_is_refused_once_the_key_is_sealed(world, capsys):
+    from test_book_filer_pilot_key import freeze_args
+
+    sealed(world)
+    assert go(world, "key", "purge") == 0  # the packets are gone, so only the seal can refuse the freeze now
+    assert not pk.packets_exist(world.work)
+    before = (world.work / pk.DESIGN_FILE).read_bytes()
+    capsys.readouterr()
+    assert go(world, *freeze_args(world)) == cli.ExitCode.FAIL
+    assert "sealed" in capsys.readouterr().out
+    assert (world.work / pk.DESIGN_FILE).read_bytes() == before

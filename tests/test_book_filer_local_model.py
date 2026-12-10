@@ -292,16 +292,18 @@ def test_transient_failures_stop_at_the_attempt_cap(tmp_path, gw, sleeps, failur
     assert ans.attempts_used == 3
 
 
-def test_attempt_cap_holds_across_resumes(tmp_path, gw, sleeps):
+def test_the_attempt_cap_is_per_request_and_the_client_takes_no_count_from_earlier_sessions(tmp_path, gw, sleeps):
+    import inspect
+
     client = make_client(tmp_path, gw, sleeps, max_attempts=3)
+    assert "prior_attempts" not in inspect.signature(type(client).complete).parameters
     ident = known_identity(gw, client)
     gw.queue("POST", CHAT_PATH, make_response(504, {}))
-    ans = ask(client, ident, prior_attempts=2)
-    assert ans.status == "not_assessed" and ans.attempts_used == 1
-    assert len(gw.requests_to(CHAT_PATH)) == 1
-    ans2 = ask(client, ident, prior_attempts=3)
-    assert ans2.status == "not_assessed" and ans2.attempts_used == 0
-    assert len(gw.requests_to(CHAT_PATH)) == 1  # no call at all once the cap is used up
+    first = ask(client, ident)
+    assert first.status == "not_assessed" and first.attempts_used == 3
+    second = ask(client, ident)  # a later session's request for the same row starts fresh
+    assert second.status == "not_assessed" and second.attempts_used == 3
+    assert len(gw.requests_to(CHAT_PATH)) == 6
 
 
 def test_a_400_is_a_harness_fault_and_nothing_is_stored(tmp_path, gw, sleeps):

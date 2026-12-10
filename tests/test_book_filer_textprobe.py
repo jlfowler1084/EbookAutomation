@@ -10,7 +10,9 @@ import hashlib
 import json
 import os
 import sys
+import threading
 import time
+import types
 import zipfile
 from pathlib import Path
 
@@ -500,14 +502,42 @@ def test_worker_past_time_limit_is_stopped_and_no_process_survives(tmp_path, mon
         monkeypatch.setattr(textprobe, "_import_psutil", lambda: None)
     pidfile = tmp_path / "pids.txt"
     cmd = [sys.executable, "-c", _SLEEPER_WITH_GRANDCHILD, str(pidfile)]
+    limit = 5  # long enough that a slow start cannot reach the limit before the child has written its pid file
     t0 = time.monotonic()
-    out = textprobe._run_child(cmd, Limits(time_limit_s=2))
+    out = textprobe._run_child(cmd, Limits(time_limit_s=limit))
     elapsed = time.monotonic() - t0
     assert out.payload is None and out.failure == "timeout"
-    assert elapsed < 2 + 6  # limit plus a small margin, nowhere near the 120 s sleep
+    assert elapsed < limit + 6  # limit plus a small margin, nowhere near the 120 s sleep
     pids = [int(x) for x in pidfile.read_text().split()]
     assert len(pids) == 2
     assert _wait_dead(pids) == [], "child or grandchild survived the time limit"
+
+
+def test_an_interrupt_while_the_reader_waits_kills_the_child_tree_and_is_re_raised(tmp_path, monkeypatch):
+    psutil = pytest.importorskip("psutil")
+    pidfile = tmp_path / "pids.txt"
+
+    class Interrupting(threading.Thread):
+        def join(self, timeout=None):  # the wait on the child is interrupted once the child and grandchild are running
+            end = time.monotonic() + 30
+            while time.monotonic() < end and len(pidfile.read_text().split() if pidfile.exists() else []) < 2:
+                time.sleep(0.05)
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(textprobe, "threading", types.SimpleNamespace(Thread=Interrupting, Event=threading.Event))
+    pids: list[int] = []
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            textprobe._run_child([sys.executable, "-c", _SLEEPER_WITH_GRANDCHILD, str(pidfile)], Limits(time_limit_s=60))
+        pids = [int(x) for x in pidfile.read_text().split()]
+        assert len(pids) == 2
+        assert _wait_dead(pids) == [], "child or grandchild survived an interrupted wait"
+    finally:  # never leave a sleeper behind, whatever the assertions said
+        for pid in pids or [int(x) for x in (pidfile.read_text().split() if pidfile.exists() else [])]:
+            try:
+                psutil.Process(pid).kill()
+            except psutil.Error:
+                pass
 
 
 def test_worker_abnormal_exit_yields_failure_and_error_text_stays_off_console(tmp_path, capfd):

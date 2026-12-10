@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -51,7 +52,11 @@ def mk_row(i, *, source="review", truth=None, card=None, state="assessed", shelv
             "truth": truth if truth is not None else mk_truth(), "shelved": shelved}
 
 
-def decided(rows, rules=None, **kw):
+def decided(rows, rules=None, *, shelved_fill=True, **kw):
+    """Score with the frozen rules. A decision needs a scorable shelved row (a clause with nothing to judge does not
+    pass), so unless the rows bring one, ten shelved books that agree with their shelf are added."""
+    if shelved_fill and not any(r.get("shelved") and r["state"] == "assessed" for r in rows):
+        rows = rows + [shelved(900 + i) for i in range(10)]
     return ps.score_rows(rows, rules or RULES, seed=1, **kw)
 
 
@@ -208,6 +213,46 @@ def test_a_failed_blind_check_makes_the_decision_inconclusive():
     assert d["show"].startswith("inconclusive")
 
 
+def test_with_no_scorable_shelved_row_every_sources_answer_is_inconclusive():
+    gone_shelved = shelved(900, state="source_changed", no_card=True)
+    for rows in (shown_rows(30, 30), shown_rows(30, 30) + [gone_shelved],
+                 shown_rows(22, 30) + shown_rows(22, 30, source="downloads", start=500)):
+        result = ps.score_rows(rows, RULES, seed=1)
+        assert result["decisions"]
+        for d in result["decisions"].values():
+            assert d["show"] == "inconclusive: no shelved row could be scored"
+            assert not d["further_draw_allowed"] and not d["clauses"]["shelved_miss"]
+
+
+def test_a_source_with_no_true_non_library_row_reports_that_clause_as_not_tested_and_is_not_blocked():
+    d = decided(shown_rows(22, 30))["decisions"]["review"]
+    assert d["show"] == "show" and d["not_tested"] == ["non_library"]
+    nl = mk_truth(kind="non_library_document", acceptable_shelves=[], best_shelf="", title="", authors=[])
+    rows = shown_rows(22, 30) + [mk_row(100 + i, truth=nl, card=mk_card(kind="non_library_document", shelf="no fit")) for i in range(4)]
+    d = decided(rows)["decisions"]["review"]
+    assert d["show"] == "show" and d["not_tested"] == []
+
+
+def test_the_summary_says_which_clause_was_not_tested():
+    result = decided(shown_rows(22, 30))
+    text = ps.render_summary(result, rules=RULES, design_digest="d" * 64, key_digest="k" * 64,
+                             blind={"n": 15, "agree": 15, "overridden": 0}, amended=None)
+    assert "not tested: non_library" in text
+
+
+def test_the_skim_answer_is_yes_only_when_the_key_check_passed_and_the_report_is_not_provisional():
+    rows = shown_rows(30, 30)
+    assert decided(rows)["decisions"]["review"]["skim"] == "yes"
+    failed = decided(rows, key_check_passed=False)["decisions"]["review"]
+    assert failed["skim"] == failed["show"] and failed["skim"].startswith("inconclusive: the answer key failed")
+    prov = decided(rows + [mk_row(300, state="not_assessed", no_card=True)])["decisions"]["review"]
+    assert prov["skim"] == prov["show"] == "provisional"
+
+
+def test_the_scoring_version_was_bumped_for_the_decision_changes():
+    assert pk.SCORING_VERSION != "pilot-score-v1"
+
+
 def test_with_a_row_unassessed_the_report_is_provisional_and_withholds_the_non_library_rates():
     nl = mk_truth(kind="non_library_document", acceptable_shelves=[], best_shelf="", title="")
     rows = shown_rows(22, 30) + [mk_row(300, truth=nl), mk_row(301, state="not_assessed", no_card=True)]
@@ -246,8 +291,8 @@ def test_a_missing_or_changed_source_does_not_make_the_report_provisional():
 
 
 def test_a_missing_or_changed_source_is_in_no_denominator_and_is_counted_for_its_source():
-    clean = decided(shown_rows(22, 30))
-    result = decided(gone_rows())
+    clean = ps.score_rows(shown_rows(22, 30), RULES, seed=1)
+    result = ps.score_rows(gone_rows(), RULES, seed=1)
     block, base = result["sources"]["review"], clean["sources"]["review"]
     for name in ("right_as_shown", "right_over_true_library", "unreadable", "section_right", "subcategory_right",
                  "nonlibrary_shown_rate", "book_or_not", "skim"):
@@ -406,6 +451,45 @@ def test_a_changed_shelved_row_is_counted_and_never_provisional(world, capsys):
     assert go(world, "score", "--design-digest", digest, "--report-dir", str(world.root / "tracked")) == 0
     out = capsys.readouterr().out
     assert "provisional=no" in out and f"score: {shelved_row['source']} left_out source_missing=0 source_changed=1" in out
+
+
+def test_score_refuses_a_run_folder_with_no_run_summary(world, capsys):
+    digest = sealed(world)
+    assert go(world, *run_args(world), client=ModelClient()) == 0
+    (folder,) = run_dirs(world)
+    (folder / "run_summary.json").unlink()  # that session did not end normally
+    capsys.readouterr()
+    assert go(world, "score", "--design-digest", digest, "--report-dir", str(world.root / "tracked")) == cli.ExitCode.FAIL
+    out = capsys.readouterr().out
+    assert "did not finish" in out and "started again" in out
+    assert not (world.root / "tracked" / "summary.md").exists()
+
+
+def test_score_states_the_repeat_checks_result_on_the_console_and_in_the_tracked_summary(world, capsys):
+    digest = sealed(world)
+    assert go(world, *run_args(world), client=ModelClient()) == 0
+    tracked = world.root / "tracked"
+
+    def score():
+        capsys.readouterr()
+        assert go(world, "score", "--design-digest", digest, "--report-dir", str(tracked)) == 0
+        return capsys.readouterr().out, (tracked / "summary.md").read_text(encoding="utf-8")
+
+    out, summary = score()
+    assert "score: repeat-check none on hand" in out and "Repeat check: none on hand" in summary
+    assert go(world, "repeat-check", "--design-digest", digest, client=ModelClient()) == 0
+    out, summary = score()
+    assert "score: repeat-check 0 of 20 rows differing" in out and "Repeat check: 0 of 20 rows differing" in summary
+    assert go(world, "repeat-check", "--design-digest", digest, client=ModelClient(mode="vary")) == cli.ExitCode.WARN
+    out, summary = score()
+    found = re.search(r"score: repeat-check (\d+) of 20 rows differing", out)
+    assert found and int(found.group(1)) > 0 and f"Repeat check: {found.group(1)} of 20 rows differing" in summary
+    assert go(world, "repeat-check", "--design-digest", digest, client=ModelClient(swap_at=2)) == cli.ExitCode.FAIL
+    out, summary = score()
+    assert "score: repeat-check could not assess (identity_changed)" in out
+    assert "Repeat check: could not assess (identity_changed)" in summary
+    for blob in (out, summary):
+        assert SENTINEL not in blob
 
 
 def test_score_refuses_a_wrong_design_digest_and_needs_no_gateway(world, capsys):

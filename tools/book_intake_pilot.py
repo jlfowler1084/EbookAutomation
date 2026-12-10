@@ -179,6 +179,13 @@ def cmd_preflight(ctx: Context) -> int:
 
 
 # =========================================================================== draw
+def _trial_control_hashes(ctx: Context) -> set[str]:
+    """Content hashes of the files a trial used as control books. A listed file with one of these hashes is counted
+    in the frame and never sampled, so no key row can have had model output before the seal."""
+    ledger = pk.read_json(ctx.root / pk.TRIAL_DIR / pk.TRIAL_INPUTS_FILE, {})
+    return {v["content_hash"] for v in ledger.values() if v.get("kind") == "control" and v.get("content_hash")}
+
+
 def cmd_draw(ctx: Context) -> int:
     failed = _preflight_or_report(ctx, need_identity=True)
     if failed is not None:
@@ -189,7 +196,7 @@ def cmd_draw(ctx: Context) -> int:
         return ExitCode.FAIL
 
     entries = pf.list_sources(ctx.library.library_root, ctx.intake.resolve_download_source(), ctx.taxonomy)
-    pf.classify_entries(entries, now=ctx.now(), settle_s=ctx.args.settle_s)
+    pf.classify_entries(entries, now=ctx.now(), settle_s=ctx.args.settle_s, control_hashes=_trial_control_hashes(ctx))
     ident = ctx.identity
     manifest = pf.build_manifest(
         entries,
@@ -296,7 +303,7 @@ def cmd_status(ctx: Context) -> int:
         count = len(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else None
         _out(f"status: {label} " + ("absent" if count is None else f"count={count}"))
     design = pk.load_design(ctx.root)
-    _out("status: design " + ("absent" if design is None else f"frozen digest={design['digest'][:12]}"))
+    _out("status: design " + ("absent" if design is None else f"frozen digest={design['digest']}"))
     packets = ctx.root / pk.PACKETS_DIR
     _out(f"status: packets count={sum(1 for _ in packets.glob('*.txt')) if packets.exists() else 0}")
     _out(f"status: truth rows={len(pk.load_truth(ctx.root))} blind rows={len(pk.load_blind(ctx.root))}")
@@ -355,7 +362,7 @@ def cmd_freeze(ctx: Context) -> int:
     except pk.OrderRefused as exc:
         _out(f"freeze: FAIL {exc}")
         return ExitCode.FAIL
-    _out(f"freeze: design digest={result['digest'][:12]} manifest digest={result['design']['manifest_digest'][:12]}")
+    _out(f"freeze: design digest={result['digest']} manifest digest={result['design']['manifest_digest'][:12]}")
     _out(f"freeze: taxonomy digest={result['design']['taxonomy_digest'][:12]} preregistration rendered")
     return ExitCode.OK
 
@@ -483,6 +490,14 @@ def _print_counts(prefix: str, counts) -> None:
 
 
 def _stop_message(prefix: str, report: pr.RunReport) -> None:
+    if report.stopped == "unanswered":
+        _out(f"{prefix}: STOPPED no answer for {pr.UNANSWERED_STOP} rows in a row (last: row {report.stop_row}) while the "
+             "server still identifies itself; the run is not void; run it again later and it asks only the rows with no answer")
+        return
+    if report.stopped == "unreadable_record":
+        _out(f"{prefix}: STOPPED the stored record for row {report.stop_row} cannot be read; nothing was asked for that row; "
+             "the record needs a look before the run goes on")
+        return
     if report.stopped == "unreachable":
         _out(f"{prefix}: STOPPED the model could not be reached or identified after row {report.stop_row}; "
              "the run is not void; run it again when the server is back and it asks only the rows with no answer")
@@ -526,12 +541,19 @@ def cmd_trial(ctx: Context) -> int:
             wanted = sorted(set(wanted) | (cleared & set(dev)))
         dev_rows = [dev[rid] for rid in wanted]
     controls = []
+    drawn = _load_manifest(ctx)  # once a draw exists, compare by content (a copy under another name is caught)
+    sampled_hashes = {r["content_hash"] for r in drawn["rows"] if r["role"] != pf.ROLE_DEV} if drawn else set()
     for raw in a.control:
         path = Path(raw)
         if not path.is_file() or path.suffix.lower() not in (".pdf", ".epub"):
             _out("trial: FAIL a control file is missing or not a pdf or epub")
             return ExitCode.FAIL
-        controls.append(pr.control_input(path))
+        item = pr.control_input(path)
+        if item["content_hash"] in sampled_hashes:
+            _out("trial: FAIL a control file has the content of a sampled row; no sampled row may have model output "
+                 "before the seal (only a development row may be a control)")
+            return ExitCode.FAIL
+        controls.append(item)
 
     trial_root = ctx.root / pk.TRIAL_DIR
     error_log = ctx.root / pk.READER_LOG
@@ -596,6 +618,9 @@ def cmd_trial_truth(ctx: Context) -> int:
     return ExitCode.OK
 
 
+_FULL_DIGEST_HINT = "give the full digest that freeze printed (64 characters)"
+
+
 def _design_gate(ctx: Context, manifest: dict, design: dict, prefix: str) -> int | None:
     """The design rebuilt from the code, the taxonomy file and the manifest as they stand must be the
     frozen design. Only the names of the parts that differ are printed."""
@@ -621,7 +646,7 @@ def _run_context(ctx: Context, *, need_model: bool, prefix: str):
         _out(f"{prefix}: FAIL the key is not sealed")
         return ExitCode.FAIL
     if ctx.args.design_digest != design["digest"]:
-        _out(f"{prefix}: FAIL the design digest given is not the frozen design")
+        _out(f"{prefix}: FAIL the design digest given is not the frozen design; {_FULL_DIGEST_HINT}")
         return ExitCode.FAIL
     if sealed["design_digest"] != design["digest"] or design["design"]["manifest_digest"] != pf.manifest_digest(manifest):
         _out(f"{prefix}: FAIL the sealed key, the design and the manifest do not match")
@@ -673,6 +698,7 @@ def cmd_run(ctx: Context) -> int:
             _out(f"replay: rebuilt card differs for row {rid}")
         return ExitCode.OK if result.identical else ExitCode.FAIL
 
+    _out(f"run: build fingerprint={ctx.identity.fingerprint[:12]}")
     state_dir = pr.run_folder(ctx.root, design["digest"], ctx.identity)
     summary_path = state_dir / "run_summary.json"
     if summary_path.exists() and pk.read_json(summary_path, {}).get("void"):
@@ -786,13 +812,17 @@ def cmd_score(ctx: Context) -> int:
         _out("score: FAIL needs the manifest, the pre-screen, the frozen design and a sealed key")
         return ExitCode.FAIL
     if ctx.args.design_digest != design["digest"]:
-        _out("score: FAIL the design digest given is not the frozen design")
+        _out(f"score: FAIL the design digest given is not the frozen design; {_FULL_DIGEST_HINT}")
         return ExitCode.FAIL
     gate = _design_gate(ctx, manifest, design, "score")
     if gate is not None:
         return gate
     state_dir = _find_run_folder(ctx, design["digest"], "score", ctx.args.fingerprint)
     if state_dir is None:
+        return ExitCode.FAIL
+    if not (state_dir / "run_summary.json").exists():
+        _out("score: FAIL that run did not finish (it has no run summary), so its last checks never ran; "
+             "run must be started again first")
         return ExitCode.FAIL
     if pk.read_json(state_dir / "run_summary.json", {}).get("void"):
         _out("score: FAIL this run is void and is never scored")
@@ -813,7 +843,7 @@ def cmd_score(ctx: Context) -> int:
     names = {r["row_id"]: Path(r["path"]).name for r in manifest["rows"]}
     full = ps.render_full(result, names, amended=amended)
     summary = ps.render_summary(result, rules=rules, design_digest=design["digest"], key_digest=sealed["digest"], blind=blind,
-                                amended=amended)
+                                amended=amended, repeat=repeat)
     _write_text(state_dir / "report.md", full)
     pk.write_json(state_dir / "report.json", {"result": result, "amended_upper_bound": amended, "repeat_check": repeat})
     sheet = [s for b in result["sources"].values() for s in b["shelved"]["adjudication_sheet"]]
@@ -829,6 +859,7 @@ def cmd_score(ctx: Context) -> int:
 
     _out(f"score: sampled={result['sampled']} provisional={'yes' if result['provisional'] else 'no'} "
          f"key_check={'passed' if passed else 'FAILED'}")
+    _out(f"score: repeat-check {ps.repeat_text(repeat)}")
     for source, block in result["sources"].items():
         v = block["verdicts"]
         _out(f"score: {source} " + " ".join(f"{k}={n}" for k, n in v.items() if n))
