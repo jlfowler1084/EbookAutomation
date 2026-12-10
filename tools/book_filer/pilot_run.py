@@ -486,8 +486,12 @@ def build_canaries(folder: Path, n: int, *, token_fn: Callable[[], str] = lambda
         )
         path = folder / f"canary_{token}.epub"
         path.write_bytes(_epub_bytes(title, "Ada Quillfeather", token, sentence))
-        out.append({"id": f"K-{token}", "kind": "canary", "path": str(path), "token": token,
-                    "content_hash": sha256_file(path), "private": i > 0})  # the first goes down the cleared path
+        digest = sha256_file(path)
+        private = i > 0  # the first goes down the cleared path
+        # row ids are printed, so a private canary's id is built from its content hash and never from its token
+        row_id = f"K-p{digest[:10]}" if private else f"K-{token}"
+        out.append({"id": row_id, "kind": "canary", "path": str(path), "token": token,
+                    "content_hash": digest, "private": private})
     return out
 
 

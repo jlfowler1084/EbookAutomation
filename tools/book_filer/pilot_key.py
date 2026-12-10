@@ -46,7 +46,9 @@ from .local_model import request_settings
 from .taxonomy import _DEFAULT_TAXONOMY, Taxonomy
 from .textprobe import READER_VERSION, Limits, ProbeResult, probe_text
 
-SCORING_VERSION = "pilot-score-v2"  # v2: empty clauses do not pass, skim carries the qualifier, the repeat check is reported
+# v2: empty clauses do not pass, skim carries the qualifier, the repeat check is reported
+# v3: a title is not wrong for a leading article or for the mark between title and subtitle
+SCORING_VERSION = "pilot-score-v3"
 DESIGN_FILE = "design_freeze.json"
 PACKETS_DIR = "packets"
 KEY_DIR = "key"

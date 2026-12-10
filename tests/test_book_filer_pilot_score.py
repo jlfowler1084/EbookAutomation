@@ -119,6 +119,24 @@ def test_titles_with_accents_or_a_subtitle_and_authors_in_any_order_compare_equa
     assert ps.year_right(1999, [1998, 1999]) and not ps.year_right(2001, [1998, 1999]) and not ps.year_right(None, [1999])
 
 
+def test_a_leading_article_or_the_mark_between_title_and_subtitle_does_not_make_a_title_wrong():
+    # found on the control books: the model left a leading "The" off, and wrote a colon the key did not
+    assert ps.titles_match("Lighthouse Keeper", "The Lighthouse Keeper")
+    assert ps.titles_match("The Lighthouse Keeper", "Lighthouse Keeper")
+    assert ps.titles_match("An Orchard Year", "Orchard Year") and ps.titles_match("Winter Story", "A Winter Story")
+    assert ps.titles_match("Lighthouse Keeper: A Winter Story", "The Lighthouse Keeper")
+    assert ps.titles_match("Ada Quill: On the Tides and the Winter", "Ada Quill on the Tides and the Winter")
+    assert ps.titles_match("Ada Quill on the Tides and the Winter", "Ada Quill: On the Tides and the Winter")
+    assert not ps.titles_match("The Lighthouse", "The Lighthouse Keeper")  # a shorter title is still another title
+    assert not ps.titles_match("Ada Quill: On the Tides", "Ada Quill on the Winter")
+    assert not ps.titles_match("Theory of Tides", "Ory of Tides")  # only a whole leading word is an article
+    assert ps.titles_match("The", "The") and not ps.titles_match("The", "A") and not ps.titles_match("The", "")
+
+
+def test_the_scoring_version_was_bumped_for_the_title_rule():
+    assert pk.SCORING_VERSION not in ("pilot-score-v1", "pilot-score-v2")
+
+
 def test_a_blank_field_counts_against_coverage_not_precision_and_a_wrong_filled_field_fails_the_row():
     blank = mk_row(1, card=mk_card(title="", authors=[]))
     wrong = mk_row(2, card=mk_card(title="A Different Book"))

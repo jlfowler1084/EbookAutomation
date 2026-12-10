@@ -577,8 +577,9 @@ def cmd_trial(ctx: Context) -> int:
         taxonomy_version=ctx.taxonomy.version, limits=limits, state_dir=state_dir, error_log=error_log, probe=ctx.probe,
     )
     _out(f"trial: inputs={len(inputs)} canaries={len(canaries)} controls={len(controls)} dev={len(dev_rows)}")
-    if canaries:
-        _out("trial: canary_tokens=" + ",".join(c["token"] for c in canaries))
+    if canaries:  # only the cleared canary's token is printed: the Unit 9 check needs a private token to stay unseen
+        shown = [c["token"] for c in canaries if not c["private"]]
+        _out(f"trial: canary_tokens={','.join(shown)} private_canaries={len(canaries) - len(shown)}")
     _print_counts("trial", report.counts)
     _out(f"trial: asked={report.asked} cached={report.cached} finished_before={report.skipped_finished}")
     echoed, assessed = pr.canary_echo(store, state_dir, inputs)
