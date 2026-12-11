@@ -56,7 +56,7 @@ function Resolve-PopplerBinDir {
         Return the directory that holds pdftoppm (the Poppler bin dir), or $null.
     .DESCRIPTION
         Search order: the configured paths.poppler value (when set), the legacy
-        tools\poppler folder, then pdftoppm on PATH. An empty paths.poppler is the
+        tools\poppler folder, then pdftoppm on PATH (only when pdfinfo sits in the same folder). An empty paths.poppler is the
         supported setting wherever Poppler is on PATH (SCRUM-331): the repo then
         needs no tools\poppler junction pointing outside the tree. A $null result
         lets callers skip the step or leave pdf2image to search PATH itself.
@@ -87,7 +87,14 @@ function Resolve-PopplerBinDir {
     }
     $onPath = Get-Command -Name 'pdftoppm' -CommandType Application -ErrorAction SilentlyContinue |
         Select-Object -First 1
-    if ($onPath) { return [System.IO.Path]::GetDirectoryName($onPath.Source) }
+    if ($onPath) {
+        # pdf2image needs pdfinfo next to pdftoppm when handed a poppler_path.
+        # A lone pdftoppm (e.g. a partial install earlier on PATH) must not pin
+        # that folder: return $null so pdf2image searches PATH itself (SCRUM-332).
+        $pathDir = [System.IO.Path]::GetDirectoryName($onPath.Source)
+        $infoName = if ($IsLinux -or $IsMacOS) { 'pdfinfo' } else { 'pdfinfo.exe' }
+        if (Test-Path -LiteralPath (Join-Path $pathDir $infoName) -PathType Leaf) { return $pathDir }
+    }
     return $null
 }
 
@@ -484,13 +491,11 @@ function Convert-ToTTS {
             }
         }
 
-        # Add poppler path from config if available
-        if ($cfg.paths.poppler) {
-            $popplerBinDir = Get-ChildItem (Resolve-ProjectPath $cfg.paths.poppler) -Recurse -Filter 'pdftoppm.exe' -ErrorAction SilentlyContinue |
-                             Select-Object -First 1
-            if ($popplerBinDir) {
-                $ocrArgs += " --poppler-path `"$($popplerBinDir.DirectoryName)`""
-            }
+        # Poppler bin dir via the shared resolver (SCRUM-332); nothing is passed
+        # when it returns $null, so pdf2image searches PATH itself.
+        $popplerBinDir = Resolve-PopplerBinDir -ConfiguredPath $cfg.paths.poppler
+        if ($popplerBinDir) {
+            $ocrArgs += " --poppler-path `"$popplerBinDir`""
         }
 
         # Pass Calibre path for formats that need it (MOBI, AZW, DJVU)
@@ -1115,13 +1120,10 @@ print(json.dumps(output))
                         }
                     }
 
-                    # Add poppler path from config if available
-                    if ($cfg.paths.poppler) {
-                        $popplerBinDir = Get-ChildItem (Resolve-ProjectPath $cfg.paths.poppler) -Recurse -Filter 'pdftoppm.exe' -ErrorAction SilentlyContinue |
-                                         Select-Object -First 1
-                        if ($popplerBinDir) {
-                            $pyArgs += " --poppler-path `"$($popplerBinDir.DirectoryName)`""
-                        }
+                    # Poppler bin dir via the shared resolver (SCRUM-332).
+                    $popplerBinDir = Resolve-PopplerBinDir -ConfiguredPath $cfg.paths.poppler
+                    if ($popplerBinDir) {
+                        $pyArgs += " --poppler-path `"$popplerBinDir`""
                     }
                 }
                 # Text QA uses llm.text (local by default). Credentials, when
