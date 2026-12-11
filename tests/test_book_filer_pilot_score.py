@@ -137,6 +137,41 @@ def test_the_scoring_version_was_bumped_for_the_title_rule():
     assert pk.SCORING_VERSION not in ("pilot-score-v1", "pilot-score-v2")
 
 
+# --------------------------------------------------------------------------- the author rule (Unit 9 step 2)
+def test_a_translator_beside_the_author_matches_only_when_the_key_names_the_translator():
+    # Joe's rule, 2026-12-11: a card is wrong on the author when it names only the translator or editor
+    # of a book that has an author of its own. Beside the author, a translator the key lists is no error.
+    key, other = ["Ada Quill"], ["Tom Reeve"]
+    assert ps.authors_match(["Ada Quill", "Tom Reeve"], key, other)
+    assert ps.authors_match(["Quill, Ada", "T. Reeve"], key, other)
+    assert not ps.authors_match(["Ada Quill", "Tom Reeve"], key)  # the key does not list him: wrong, as before
+    assert not ps.authors_match(["Ada Quill", "Bob Roe"], key, other)  # a name in neither list
+
+
+def test_a_translator_alone_or_named_first_does_not_match():
+    key, other = ["Ada Quill"], ["Tom Reeve"]
+    assert not ps.authors_match(["Tom Reeve"], key, other)
+    assert not ps.authors_match(["Tom Reeve", "Ada Quill"], key, other)  # the suggested name is built from the first name
+    assert not ps.authors_match([], key, other)
+
+
+def test_a_card_with_the_translator_beside_the_author_is_right_as_shown_and_one_with_the_translator_alone_is_wrong():
+    truth = mk_truth(other_names=["Tom Reeve"])
+    both = ["Jane Q. Author", "Tom Reeve"]
+    beside = mk_row(1, truth=truth, card=mk_card(authors=both, raw={"title": "The Lighthouse Keeper", "authors": both, "year": ""}))
+    alone = mk_row(2, truth=truth, card=mk_card(authors=["Tom Reeve"],
+                                                raw={"title": "The Lighthouse Keeper", "authors": ["Tom Reeve"], "year": ""}))
+    block = decided([beside, alone])["sources"]["review"]
+    assert block["verdicts"][ps.V_RIGHT] == 1 and block["verdicts"][ps.V_WRONG] == 1
+    authors = block["fields"]["authors"]
+    assert (authors["precision_after"]["k"], authors["precision_after"]["n"]) == (1, 2)
+    assert (authors["precision_before"]["k"], authors["precision_before"]["n"]) == (1, 2)
+
+
+def test_the_scoring_version_was_bumped_for_the_author_rule():
+    assert pk.SCORING_VERSION not in ("pilot-score-v1", "pilot-score-v2", "pilot-score-v3")
+
+
 def test_a_blank_field_counts_against_coverage_not_precision_and_a_wrong_filled_field_fails_the_row():
     blank = mk_row(1, card=mk_card(title="", authors=[]))
     wrong = mk_row(2, card=mk_card(title="A Different Book"))

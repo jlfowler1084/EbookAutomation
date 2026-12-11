@@ -48,7 +48,8 @@ from .textprobe import READER_VERSION, Limits, ProbeResult, probe_text
 
 # v2: empty clauses do not pass, skim carries the qualifier, the repeat check is reported
 # v3: a title is not wrong for a leading article or for the mark between title and subtitle
-SCORING_VERSION = "pilot-score-v3"
+# v4: the first name on a card must be an author; a translator or editor the key lists may stand beside it
+SCORING_VERSION = "pilot-score-v4"
 DESIGN_FILE = "design_freeze.json"
 PACKETS_DIR = "packets"
 KEY_DIR = "key"
@@ -481,6 +482,12 @@ def validate_truth(raw: dict, *, row: dict, decision: dict, taxonomy: Taxonomy, 
         errors.append("authors_invalid")
     else:
         authors = [a for a in (_cap(x, errors, "authors_invalid") for x in authors_in) if a]
+    other_in = raw.get("other_names", [])  # a translator or editor a card may name beside the author
+    other_names: list[str] = []
+    if not isinstance(other_in, list) or len(other_in) > _MAX_AUTHORS:
+        errors.append("other_names_invalid")
+    else:
+        other_names = [a for a in (_cap(x, errors, "other_names_invalid") for x in other_in) if a]
     years_in = raw.get("acceptable_years", [])
     years: list[int] = []
     if not isinstance(years_in, list) or len(years_in) > 20:
@@ -529,6 +536,7 @@ def validate_truth(raw: dict, *, row: dict, decision: dict, taxonomy: Taxonomy, 
             "name_quality": name_quality,
             "title": title,
             "authors": authors,
+            "other_names": other_names,
             "series": series,
             "acceptable_years": sorted(set(years)),
             "acceptable_shelves": shelves,
@@ -630,7 +638,7 @@ def _prescreen_truth(row: dict, decision: dict, taxonomy: Taxonomy) -> dict | No
     return {
         "row_id": row["row_id"], "kind": kind, "is_fragment": False,
         "name_quality": "well_formed" if row["name_class"] == pf.NAME_NAMED else "opaque",
-        "title": "", "authors": [], "series": "", "acceptable_years": [],
+        "title": "", "authors": [], "other_names": [], "series": "", "acceptable_years": [],
         "acceptable_shelves": shelves, "best_shelf": best, "referred": False, "written_by": "joe_prescreen",
     }
 

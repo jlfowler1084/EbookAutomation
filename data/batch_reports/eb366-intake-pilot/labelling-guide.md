@@ -30,6 +30,7 @@ One JSON object per row. Fields:
 | `name_quality` | **required in every record.** `well_formed` if the file name reads like a title or author; `opaque` if it does not |
 | `title` | the main title as printed; blank if none is printed |
 | `authors` | the work's own author or authors, as printed (see "Who counts as an author") |
+| `other_names` | the translator or editor of a work that has an author of its own, as printed; leave it out if there is none |
 | `acceptable_years` | every plausible publication year (an edition and its first printing both count) |
 | `series` | the series, if any |
 | `acceptable_shelves` | **every** shelf you would not object to, as `Section | Subcategory` |
@@ -44,14 +45,16 @@ Library material means a work someone would shelve: a book, a paper, an issue of
 Joe's rule, 2026-12-11. A book is shelved and named under its author, so the key lists only the people
 a card may rightly name as the author.
 
-- List the author or authors of the work itself, as printed.
-- When the work has an author of its own, **do not list** a translator, an editor, an illustrator, or
-  the writer of a foreword or introduction. The scorer asks that every name on the card be in this
-  list. So a card that names only the translator is scored wrong on the author, and so is a card that
-  names the translator beside the author.
+- In `authors`, list the author or authors of the work itself, as printed.
+- When the work has an author of its own, its translator or editor goes in `other_names`, **not** in
+  `authors`. An illustrator, or the writer of a foreword or introduction, goes in neither.
+- How the scorer reads the two lists: the **first** name on a card must be one of the `authors`,
+  because a suggested file name is built from it. Any further name must be in `authors` or in
+  `other_names`. So a card that names only the translator is wrong on the author, and so is one that
+  names the translator first. A card that names the author and then the translator is right.
 - When the work has **no single author** of its own (an anthology, an edited collection, a reference
-  work by many hands), list the editor or editors.
-- When the author is printed or known under more than one form of the name (a pen name, a title, a
+  work by many hands), list the editor or editors in `authors`.
+- When a person is printed or known under more than one form of the name (a pen name, a title, a
   fuller form), list each form. Any one of them matches.
 - If you cannot tell whether a named person is the author, **refer the row**.
 
