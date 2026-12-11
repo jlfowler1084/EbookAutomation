@@ -412,6 +412,12 @@ def test_a_truth_record_with_four_acceptable_shelves_is_stored_and_read_back(wor
         ({"title": 7}, "title_invalid"),
         ({"is_fragment": "yes"}, "is_fragment_invalid"),
         ({"name_quality": "pretty"}, "name_quality_invalid"),
+        ({"other_names": "Tom Reeve"}, "other_names_invalid"),
+        ({"other_names": [7]}, "other_names_invalid"),
+        ({"other_names": ["Tom Reeve"] * 11}, "other_names_invalid"),
+        # other names stand beside an author; with no author the scorer cannot judge the field at all,
+        # so a card naming only the translator would pass
+        ({"authors": [], "other_names": ["Tom Reeve"]}, "other_names_without_authors"),
     ],
 )
 def test_invalid_truth_is_rejected_with_a_code_and_stores_nothing(world, capsys, bad, code):
@@ -425,6 +431,26 @@ def test_invalid_truth_is_rejected_with_a_code_and_stores_nothing(world, capsys,
     assert enter(world, rid, rec) == cli.ExitCode.FAIL
     assert code in capsys.readouterr().out
     assert rid not in pk.load_truth(world.work)
+
+
+def test_a_truth_record_keeps_the_names_a_card_may_carry_beside_the_author(world):
+    # Unit 9 step 2 (Joe's rule, 2026-12-11): a translator or editor is listed apart from the authors.
+    stage_to_packets(world)
+    with_translator, without = key_ids(world)[:2]
+    assert enter(world, with_translator, truth_record(authors=["A B"], other_names=["Tom Reeve"])) == 0
+    assert pk.load_truth(world.work)[with_translator]["other_names"] == ["Tom Reeve"]
+    assert enter(world, without, truth_record()) == 0
+    assert pk.load_truth(world.work)[without]["other_names"] == []  # left out means none
+
+
+def test_the_other_names_of_a_truth_record_are_in_the_sealed_key(world):
+    stage_to_packets(world)
+    rid = next(r for r in key_ids(world) if r not in blind_picks(world))
+    assert enter(world, rid, truth_record(title=f"Title {rid}", other_names=["Tom Reeve"])) == 0
+    fill_all_truth(world, skip=(rid,))
+    label_blind(world)
+    assert run(world, "key", "seal", "--report-dir", str(report_dir(world))) == 0
+    assert pk.load_sealed(world.work)["rows"][rid]["other_names"] == ["Tom Reeve"]
 
 
 def test_year_bounds_come_from_the_metadata_constants(world):
@@ -748,6 +774,11 @@ def test_the_labelling_guide_covers_the_rules_the_plan_requires():
     import re
 
     assert not re.search(r"\.(pdf|epub|azw3?|mobi)\b", text, re.IGNORECASE)  # the guide names no file
+
+
+def test_the_labelling_guide_says_who_counts_as_an_author_and_where_a_translator_goes():
+    text = GUIDE.read_text(encoding="utf-8")
+    assert "`other_names`" in text and "translator" in text and "no single author" in text
 
 
 # --------------------------------------------------------------------------- review fixes (units 5-6)

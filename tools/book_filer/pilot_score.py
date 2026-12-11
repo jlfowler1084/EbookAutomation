@@ -15,6 +15,7 @@ import random
 import re
 import unicodedata
 from collections import Counter
+from collections.abc import Sequence
 
 LIBRARY_KINDS = ("book", "paper_or_article", "periodical")
 NON_LIBRARY = "non_library_document"
@@ -121,14 +122,26 @@ def _name_tokens(name: str) -> set[str]:
     return {t for t in re.findall(r"[^\W\d_]+", _fold(name)) if len(t) > 1}  # initials name nobody
 
 
-def authors_match(model: list[str], truth: list[str]) -> bool:
-    """Every author the model gave is one of the key's authors, in any order."""
-    truth_sets = [_name_tokens(t) for t in truth]
-    for m in model:
-        tokens = _name_tokens(m)
-        if not tokens or not any(tokens <= ts for ts in truth_sets):
-            return False
-    return bool(model)
+def authors_match(model: list[str], truth: list[str], other_names: Sequence[str] = ()) -> bool:
+    """The first name the model gave is one of the key's authors, and every further name is one of the
+    key's authors or one of the other names the key lets stand beside them (a translator, an editor).
+
+    The first name is the one a suggested file name is built from, so it has to be an author. With no
+    other names this is the older rule: every name is one of the key's authors, in any order."""
+    author_sets = [_name_tokens(t) for t in truth]
+    allowed_sets = author_sets + [_name_tokens(t) for t in other_names]
+
+    def among(name: str, sets: list[set[str]]) -> bool:
+        tokens = _name_tokens(name)
+        return bool(tokens) and any(tokens <= s for s in sets)
+
+    if not model or not among(model[0], author_sets):
+        return False
+    return all(among(m, allowed_sets) for m in model[1:])
+
+
+def _authors_right(names: list[str], truth: dict) -> bool:
+    return authors_match(names, truth["authors"], truth.get("other_names") or ())
 
 
 def year_right(year, acceptable: list[int]) -> bool:
@@ -157,7 +170,7 @@ def _name_fields_ok(card: dict, truth: dict) -> bool:
     """Every filled name field the key can judge is right. A blank field never fails here."""
     if truth.get("title") and card.get("title") and not titles_match(card["title"], truth["title"]):
         return False
-    if truth.get("authors") and card.get("authors") and not authors_match(card["authors"], truth["authors"]):
+    if truth.get("authors") and card.get("authors") and not _authors_right(card["authors"], truth):
         return False
     if truth.get("acceptable_years") and card.get("year") is not None and not year_right(card["year"], truth["acceptable_years"]):
         return False
@@ -227,7 +240,7 @@ def _field_table(rows: list[dict]) -> dict:
                 if _name == "title":
                     return titles_match(value, _truth["title"])
                 if _name == "authors":
-                    return authors_match(value, _truth["authors"])
+                    return _authors_right(value, _truth)
                 return year_right(value, _truth["acceptable_years"])
 
             after = card.get(name)
