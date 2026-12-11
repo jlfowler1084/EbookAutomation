@@ -1533,8 +1533,19 @@ show how far the model repeats itself.
    - *Limits:* left at the starting values. A garbled text layer passes the 200-letter readable
      test; that is noted for Stage 1 and not changed here.
 6. **Design freeze.** Commit and push `preregistration.md`.
-   - *Waits for, as of 2026-12-11:* the merge of #241, Joe's rule on a translator or editor named
-     as the author (step 2), and Joe's choice of who writes the key (step 7).
+   - *Frozen 2026-12-11,* from the main tree on build `774b2bad9d1d`. Design digest `025bf4c6ea3e`.
+     It fixes prompt `intake-card-v2`, the starting limits, scoring `pilot-score-v3`, the thresholds
+     Joe kept at Gate A and his 10% tolerable misfile rate. The three things it waited for were
+     settled the same day: #241 merged, the author rule (step 2), the reader (step 7).
+   - *The labelling guide is not part of the digest.* The guide with the author rule was committed
+     before the freeze (`26b6574`); that commit is its text of record.
+   - *One line of the rendered text, read exactly:* it says the tolerable misfile rate was recorded
+     "before any model output exists". Joe gave it on 2026-12-10, before any model answer on a
+     library file. The freeze recorded it after the control books and the development-row trial.
+   - *Until the first key-row packet is written* the harness accepts a new freeze, which replaces
+     this one. After that the design is fixed. Two things a new freeze could still take in, each by
+     pull request and a trial first, and only on Joe's word: scoring a card that names the
+     translator beside the author as right, and a prompt line that tells the model the author rule.
 7. **Answer key.** Packets; the second reader writes truth for cleared key rows; Joe labels private
    rows, referred rows and his blind rows. The pre-screen is closed from the first packet on, so these
    labels go in through the key tool. Joe can dictate a row id with its kind and shelf, and the session
