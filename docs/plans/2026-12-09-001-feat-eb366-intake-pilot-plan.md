@@ -1710,8 +1710,69 @@ show how far the model repeats itself.
     the rows that have no answer yet. Then the repeat check and the replay. A run that fails loudly is
     void and is handled as Unit 7 says.
     - *Started 2026-12-11 at 11:28,* from the main working tree, as a background task of the session.
+    - *Finished 2026-12-11 at 12:04,* 36 minutes, on build `774b2bad9d1d`. The opening canary came
+      back as a valid card. 338 rows recorded: 315 assessed, 20 with no readable text, 3 over the
+      reader's limit. None invalid, none unanswered, none missing or changed, none on a second
+      attempt.
+    - *Repeat check:* 20 rows asked again, 0 differ.
+    - *Replay:* identical. 277 cards rebuilt from the stored answers; 38 hold no raw answer by design
+      (a private row or a non-library card).
+    - *Final re-hash:* all 601 files in the manifest still have the hash of the draw
+      (`session_tools/final_rehash.py`).
 11. **Score.** Joe looks at the shelved sample and at shelves outside the key if he has time.
+    - *Scored 2026-12-11.* Not provisional; key check passed. `summary.md` is in the tracked folder.
+
+      | | Downloads | Review pile |
+      |---|---|---|
+      | Key rows | 71 | 50 |
+      | Right as shown | 40 of 42 (95.2%, LB 84.2%) | 31 of 33 (93.9%, LB 80.4%) |
+      | Right over all true library rows | 40 of 47 (85.1%) | 31 of 39 (79.5%) |
+      | True non-library rows shown as library | 0 of 24 | 0 of 11 |
+      | True library rows with a card that was not shown | 1 | 2 |
+      | No card because the file has no readable text | 5 | 6 |
+      | Scorable opaque-named rows | 2 | 3 |
+
+    - *Kind:* on every Downloads row with a card the model's kind is the key's kind (43 books, 23
+      non-library). In the review pile 41 of 44 are (30 books, 9 non-library, 2 papers); the other 3
+      are books the model called a paper, a non-library document, or could not tell.
+    - *Format:* over all true library rows, EPUB is right on 30 of 31 and 10 of 10; PDF on 10 of 16
+      and 21 of 29. Of the 14 PDF rows that are not right, 8 are files with no readable text.
+    - *Grounding* (a title, author or year is kept only if it is found in the text): it removed 26
+      right values (8 titles, 7 authors, 11 years) and caught 3 wrong ones (2 titles, 1 author). After
+      it, 63 of 64 titles and 62 of 63 authors that remain are right.
+    - *Shelved books:* 217 sampled, 2 duplicates, 215 scored. The model's shelf is the present shelf
+      on 119 and another shelf on 81. The other 15 are the misses, 7.0% (4.3 to 11.2%): 11 files that
+      could not be read (8 with no text, 3 over the reader's limit), 3 the model called non-library,
+      and 1 it gave no shelf. Of the 204 it read, it called 187 books, 12 papers, 2 periodicals and 3
+      non-library.
+    - *Joe's part, open:* the sheet of 20 shelved disagreements, two shelves a row in random order, is
+      `adjudication_sheet.csv` in the run folder (`data/book_intake/run/4018c3f78668-774b2bad9d1d/`).
 12. **Report and decisions.** Commit `summary.md`.
+    - *The decisions as the frozen rules give them, 2026-12-11:*
+      - **Show suggestions, Downloads: show.** 95.2% right as shown with LB 84.2% (needs 70% and
+        55%); 0 of 24 true non-library rows shown (at most 15%); shelved miss rate 7.0% (at most 20%).
+      - **Show suggestions, review pile: show.** 93.9% with LB 80.4%; 0 of 11; 7.0%. No further draw.
+      - **A class safe to skim: no.** Downloads has 35 rows in the class, 33 right, LB 81.4% (needs
+        85%). The review pile has 23 rows (needs 30).
+      - **A second read or second model:** not tested.
+      - **Numeric targets (Joe's):** his tolerable misfile rate is 10%. Shown and wrong: 2 of 42 in
+        Downloads (4.8%; the interval allows up to 15.8%) and 2 of 33 in the review pile (6.1%; up to
+        19.6%). Both estimates are under 10%; neither interval rules out a rate above it.
+    - *Qualifiers:* the result does not cover opaque-named files (2 and 3 scorable rows, under the 10
+      needed). It holds for build `774b2bad9d1d`. The key check passed, but it is one reader against
+      another, not a person's check (`deviations.md`, item 1).
+    - *What the session's own calls can change: neither decision.* All 35 non-library rows in the key
+      are the session's call. The model showed none of them, so none is among the rows "right as
+      shown" is measured on. If the 15 study guides were library material, Downloads would still be
+      40 of 42 right as shown, with 0 of 9 non-library rows shown; only the share of all true library
+      rows that get a right suggestion would fall, from 40 of 47 to 40 of 62. At most 4 shown rows
+      rest on a kind or shelf the session chose (1 in Downloads, 3 in the review pile). With every
+      one of them counted wrong the shares are 39 of 42 and 28 of 33 (84.8%, LB 69%), still "show".
+    - *What the pilot does not show:* that a person agrees with the key. 79 of the 121 rows were
+      labelled by a Claude reader and 41 by the session; "right as shown" is the local model's
+      agreement with those labels. The 20-row sheet at step 11 is the only human check built in.
+    - *Waiting for Joe:* the sheet of 20; his numeric targets; whether Stage 1 is planned on these
+      decisions; what to do about opaque-named files, which the pilot does not cover.
 13. **If the design must change after results are seen,** a further draw is labelled and the new design
     is judged on it alone. The first sample's numbers are reported as they were.
 14. **If `sb-chat` serves different weights before Stage 1 planning,** run and score again against the

@@ -74,6 +74,20 @@ fields not checked").
 
 **Effect:** with item 2, the kind of 41 of the 121 key rows is the session's call and no person's.
 
+## What these departures can change in `summary.md` (added after the score, 2026-12-11)
+
+- **Neither "show" decision.** The decision is taken on the rows where a suggestion is shown. The model
+  showed none of the 35 non-library rows, so no call under items 2 and 4 is among them. If the 15 study
+  guides were library material, Downloads would still be 40 of 42 right as shown, with 0 of 9
+  non-library rows shown. At most 4 shown rows rest on a kind or shelf the session chose (1 in
+  Downloads, 3 in the review pile); with all 4 counted wrong the shares are 39 of 42 and 28 of 33, and
+  both sources still pass.
+- **"Right over all true library rows" does move.** With the study guides as library material it
+  falls in Downloads from 40 of 47 to 40 of 62.
+- **What no number here shows:** that a person agrees with the key. "Right as shown" is the local
+  model's agreement with labels written by a Claude reader (79 rows) and by the session (41 rows). The
+  20-row sheet of shelved disagreements is the only human check in the design.
+
 ## The key as sealed (2026-12-11)
 
 Digest begins `2a6b14f366b5`, 121 rows. Blind agree 14 of 15, 1 overridden, key check passed; read item 1
