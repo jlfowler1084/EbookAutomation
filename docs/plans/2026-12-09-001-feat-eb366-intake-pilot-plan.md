@@ -1676,18 +1676,40 @@ show how far the model repeats itself.
      pre-marked ones. The session could not recommend a label without a reader opening them, and
      asked. Joe's answer, 2026-12-11: he labels them himself. They are on their own sheet in the
      working root (`joe_private_rows.csv`). The key cannot be sealed before they are in.
+   - *Joe's second word on those 16, 2026-12-11:* shown the 16-line sheet, he said "fill in the
+     sheets with your recommendations based on the data then proceed." The session labelled them
+     without any Claude session reading them. A script on his machine
+     (`session_tools/private_signals.py`) read each file with the harness's own reader and printed
+     counts and yes/no markers only, and for four rows a filtered list of common words. Result: 14
+     non-library documents and 2 books, entered as Joe's, 16 of 16 accepted. No title or author was
+     entered, so these rows are scored on kind and shelf only. What the method was checked against,
+     and its weakest call, is item 4 of `deviations.md`. The two filled sheets stay in the working
+     root so Joe can go over the labels; a change after the seal is an amendment.
    - *Gate B, given in advance, 2026-12-11:* asked in the same sitting, Joe gave the go for the run
      once the key is sealed. The session starts it only if the seal's key check passes, the
      preflight is ok on the same build, and the pilot code is unchanged since the freeze.
 8. **Seal the key.** Add its digest to `preregistration.md`; commit and push. Purge packets and trial
    output.
+   - *Sealed 2026-12-11.* Key digest begins `2a6b14f366b5`, 121 rows. Blind agree 14 of 15, 1
+     overridden, key check passed. By who wrote the record: 79 the first reader, 1 the second reader
+     (the override, the form of one title), 41 entered as Joe's on his instruction. By kind: 84
+     books, 2 papers, 35 non-library documents. `preregistration.md` with the digest is commit
+     `8d08571`.
+   - *Purged 2026-12-11.* `key purge` removed the packets, the trial folder and the reader log. The
+     readers' working folder was deleted as well; a copy of the fill plan without any title is kept
+     in `session_tools/`.
 9. **Gate B — "frozen + go".** A go given more than 14 days after the draw re-hashes and re-probes. The
    sample is not re-drawn.
+   - *2026-12-11:* Joe's go was on record (step 7). All three of its conditions held: the key check
+     passed; `preflight` was ok on tier flash with the fingerprint `774b2bad9d1d`, the build of the
+     freeze; no commit since `1237e2f` touches the pilot code or the taxonomy. One day after the
+     draw, so no re-hash was due.
 10. **The run,** from the main working tree, in the daytime. It opens with its own canary check and
     refuses to start if the code or the taxonomy no longer match the freeze (Unit 7). If the server
     stops answering, the session stops; `run` is started again when the server is back and asks only
     the rows that have no answer yet. Then the repeat check and the replay. A run that fails loudly is
     void and is handled as Unit 7 says.
+    - *Started 2026-12-11 at 11:28,* from the main working tree, as a background task of the session.
 11. **Score.** Joe looks at the shelved sample and at shelves outside the key if he has time.
 12. **Report and decisions.** Commit `summary.md`.
 13. **If the design must change after results are seen,** a further draw is labelled and the new design
