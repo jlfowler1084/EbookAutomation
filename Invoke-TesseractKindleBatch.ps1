@@ -153,7 +153,8 @@ if (-not $tesseractExe) {
     Write-BatchLog '  WARN: Tesseract.exe not found — Phase 2 OCR will be skipped.' 'WARN'
 } else {
     Write-BatchLog "  Tesseract    : $tesseractExe  [OK]"
-    # Poppler — pdf2image needs pdftoppm.exe; resolve from settings or default tools\poppler
+    # Poppler -- pdf2image needs pdftoppm.exe; resolve from settings, the legacy
+    # tools\poppler folder, then PATH (SCRUM-331: settings.json may leave it empty)
     $popplerSearch = Join-Path $ScriptRoot 'tools\poppler'
     if (Test-Path $SettingsPath -ErrorAction SilentlyContinue) {
         try {
@@ -167,11 +168,16 @@ if (-not $tesseractExe) {
     }
     $pdftoppm = Get-ChildItem -Path $popplerSearch -Filter 'pdftoppm.exe' -Recurse `
                               -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $pdftoppm) {
+        $pdftoppmCmd = Get-Command -Name 'pdftoppm' -CommandType Application -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($pdftoppmCmd) { $pdftoppm = Get-Item -LiteralPath $pdftoppmCmd.Source }
+    }
     if ($pdftoppm) {
         $popplerBinDir = $pdftoppm.DirectoryName
         Write-BatchLog "  Poppler      : $popplerBinDir  [OK]"
     } else {
-        Write-BatchLog "  WARN: pdftoppm.exe not found under '$popplerSearch' — pdf2image may fail if Poppler is not on PATH." 'WARN'
+        Write-BatchLog "  WARN: pdftoppm.exe not found under '$popplerSearch' or on PATH -- pdf2image will fail." 'WARN'
     }
     $pytessOk  = $false
     $pdf2imgOk = $false

@@ -697,9 +697,9 @@ def git_dirty_pipeline_files(cwd: Path | None = None) -> list[str]:
 # Data directories covered by the CLAUDE.md junction hazard: a junction from a
 # worktree into one of these lets a recursive worktree delete wipe the *target*
 # (the SCRUM-301/303 incident). Tool directories are deliberately NOT in scope:
-# the main tree ships tools/poppler as a legitimate junction to the WinGet
-# Poppler install, and flagging it would fail preflight exactly where captures
-# must run (the main working tree).
+# a machine may still keep tools/poppler as a junction to the WinGet Poppler
+# install (the main tree did until SCRUM-331 moved Poppler resolution to PATH),
+# and flagging it would fail preflight exactly where captures must run.
 DATA_HAZARD_DIRS: tuple[str, ...] = (
     "archive", "output", "inbox", "processing", "data", "test-corpus", "logs",
 )
@@ -791,6 +791,23 @@ def _check_tools() -> list[CheckResult]:
         ("calibre", "tool_calibre"), ("poppler", "tool_poppler"), ("tesseract", "tool_tesseract"),
     ):
         raw = paths_cfg.get(key)
+        if not raw and key == "poppler":
+            # SCRUM-331: an empty paths.poppler means "use pdftoppm from PATH"
+            # (the WinGet install puts its bin dir on PATH), so the repo needs
+            # no tools/poppler junction pointing outside the tree.
+            on_path = shutil.which("pdftoppm")
+            if on_path:
+                results.append(CheckResult(
+                    check_name, "PASS", f"poppler found on PATH: {on_path}",
+                    details={"configured_path": None, "resolved_path": on_path},
+                ))
+            else:
+                results.append(CheckResult(
+                    check_name, "FAIL",
+                    "config/settings.json paths.poppler is not set and pdftoppm is not on PATH",
+                    details={"configured_path": None, "resolved_path": None},
+                ))
+            continue
         if not raw:
             results.append(CheckResult(
                 check_name, "FAIL", f"config/settings.json paths.{key} is not set",

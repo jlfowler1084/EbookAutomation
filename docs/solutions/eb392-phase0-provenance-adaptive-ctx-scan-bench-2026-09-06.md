@@ -104,7 +104,10 @@ subprocess-driven harness here.
 - `tools/poppler` in the main tree is a legitimate **junction** to the WinGet Poppler install; a
   junction hazard check must be scoped to the data directories (`archive/`, `output/`, `inbox/`,
   `processing/`, `data/`, `test-corpus/`, `logs/`) or it fails preflight exactly where captures
-  must run.
+  must run. *Update (SCRUM-331, 2026-12-10):* the junction is retired. `paths.poppler` is empty
+  and every consumer resolves `pdftoppm` from PATH, because a link pointing outside the repo makes
+  `qwen-spark-direct` refuse the workspace. Keep the data-dir scoping regardless; other machines
+  may still have the junction.
 - `test-corpus/*` is gitignored except top-level `*.baseline.json`; a manifest cannot live there.
   Raw runs under `data/scan_bench/runs/**` are gitignored; promoted baselines are tracked and
   land via PR (EB-181).

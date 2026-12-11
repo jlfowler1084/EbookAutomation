@@ -804,6 +804,43 @@ def test_missing_calibre_path_fails(hermetic, monkeypatch, tmp_path):
     assert status_of(results, "tool_calibre").status == "FAIL"
 
 
+def test_empty_poppler_path_passes_when_pdftoppm_on_path(hermetic, monkeypatch, tmp_path):
+    """SCRUM-331: an empty paths.poppler means "use pdftoppm from PATH"."""
+    monkeypatch.setattr(scan_bench, "load_settings_json", lambda: {
+        "paths": {"calibre": str(tmp_path), "poppler": "", "tesseract": str(tmp_path)}
+    })
+    fake_pdftoppm = r"C:\fake\poppler\Library\bin\pdftoppm.exe"
+    monkeypatch.setattr(
+        scan_bench.shutil, "which",
+        lambda name: {"pwsh": r"C:\fake\pwsh.exe", "pdftoppm": fake_pdftoppm}.get(name),
+    )
+    manifest = make_manifest([make_book(tmp_path, "A1")])
+    manifest_path = tmp_path / "manifest.json"
+    write_manifest_file(manifest_path, manifest)
+
+    results, _ = run_preflight(manifest, manifest_path, default_args())
+    check = status_of(results, "tool_poppler")
+    assert check.status == "PASS"
+    assert check.details == {"configured_path": None, "resolved_path": fake_pdftoppm}
+
+
+def test_empty_poppler_path_fails_when_pdftoppm_not_on_path(hermetic, monkeypatch, tmp_path):
+    """SCRUM-331: empty paths.poppler with no pdftoppm on PATH is still a FAIL."""
+    monkeypatch.setattr(scan_bench, "load_settings_json", lambda: {
+        "paths": {"calibre": str(tmp_path), "poppler": "", "tesseract": str(tmp_path)}
+    })
+    # The hermetic fixture's shutil.which resolves only pwsh.
+    manifest = make_manifest([make_book(tmp_path, "A1")])
+    manifest_path = tmp_path / "manifest.json"
+    write_manifest_file(manifest_path, manifest)
+
+    results, _ = run_preflight(manifest, manifest_path, default_args())
+    assert scan_bench.compute_exit_code(results) == 2
+    check = status_of(results, "tool_poppler")
+    assert check.status == "FAIL"
+    assert "not on PATH" in check.message
+
+
 # ---------------------------------------------------------------------------
 # Manifest schema
 # ---------------------------------------------------------------------------
