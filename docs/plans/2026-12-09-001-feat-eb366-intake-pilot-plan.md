@@ -1498,6 +1498,9 @@ show how far the model repeats itself.
    - *Joe's second look, decided 2026-12-11:* before any packet is written he looks over the 69
      cleared Downloads rows on the sheet and marks personal ones private. The session then
      re-imports the sheet. No packet is written before that.
+   - *The second look waived, 2026-12-11:* later the same day Joe said to go on with the sheet as it
+     stood. Nothing was re-imported. The 130 cleared rows went forward as they were and the 6
+     pre-marked rows stayed private. What the packet check and the reader then caught is in step 7.
    - *Found the same day, in step 5:* one cleared development row is a personal document that
      carries contact details. Its opening text reached the session when the trial cards were read.
      The name check had not pre-marked it and it trips no packet pattern. The model called it a
@@ -1592,6 +1595,54 @@ show how far the model repeats itself.
      a median of about 45,000. That is about 1.4 million tokens of reading, and at most 2.3 million.
    - *Order:* Joe's second look at the Downloads rows and the re-import (step 4) come first. Then
      packets, the reader, and Joe's 15 blind labels.
+   - *Packets, 2026-12-11,* after Joe waived the second look (step 4). The freeze check printed the
+     same digest, `4018c3f78668`. `key packets` wrote 105 packets; 10 of them hold no readable text.
+     The pattern check sent 11 cleared rows back to private: a date of birth in 7, an identity number
+     in 6, a tax form in 2, an account number in 1 (a row can trip more than one). The check can
+     trip on a book, a biography for one; private only means that Joe labels the row. The pre-screen
+     then stood at 119 cleared and 17 private. From here the design cannot be frozen again.
+   - *The reader, the same day.* Subagents with read tools only (Read, Glob, Grep), on the Sonnet
+     model, one batch each: 19 batches of rows with text and 3 of rows without, where the reader
+     opened the file's own pages. Each read the labelling guide, the shelves list, its batch and a
+     rule sheet, and handed back one record per row. It read the opening of each packet (the first
+     300 lines) and further where it needed to. The session lifted each answer from the subagent's
+     transcript by script and entered it with `key truth --by reader`. 105 records entered; the CLI
+     rejected none. About 1.6 million tokens in 25 reader runs, no call with an API key.
+   - *Calibration before the fan-out:* two separate readers read the same batch of 3 rows. They
+     agreed on kind, best shelf, title, author and years on all 3.
+   - *What the read gave:* 81 firm records (79 books, 2 papers) and 24 rows referred to Joe. The 24:
+     15 course study guides and handouts, where the question is whether they are library material;
+     2 personal documents; 2 one-page forms; and one each of a saved chat transcript, an official
+     report, a provider leaflet, a product manual and a single chapter of an unidentified book.
+   - *Checks on the read.*
+     - Two works stand in the sample twice under different file names and went to different
+       readers. Both pairs came back with the same kind, best shelf, author and year.
+     - By script, each firm record against its own packet. Of the 75 packets with text, the title
+       is found word for word in 66, and all or all but one of its words in 7 more. An author's
+       surname is found in 66 of 74.
+     - That left 8 rows whose packet does not carry the title or the author (6 EPUB, 2 PDF), so the
+       reader had them from the file name or from knowing the work. A reader opened the title page
+       of the one thin PDF: the same record. A fresh reader was given the other 7 packets with no
+       file names. It named the same title and author on 5. One it could not name; kind and shelf
+       matched, and its author rests on the file name, so Joe is asked to confirm that one cell. On
+       the last it agreed on the title but called the work a paper where two readers had called it
+       a book. The guide does not say which a long scholarly work is, so the row is referred to Joe.
+   - *Two personal documents among the cleared rows.* The pattern check had passed both. The reader
+     stopped at each and referred it with nothing copied. The harness has no command that returns a
+     row to private once packets exist, so the session called the function the harness itself uses
+     for pattern-check hits (`revert_to_private`), with the code `reader_flagged_personal`, and
+     deleted the two packets. The three state files were copied aside first. The pre-screen now
+     stands at 117 cleared and 19 private (18 of them key rows).
+   - *The blind picks changed with that.* The harness draws the 15 by seed from the cleared key
+     rows and draws again whenever that pool changes; 13 of the 15 changed. Nobody chooses them and
+     no blind label had been given. Three of the 15 are rows the reader referred. On those the seal
+     compares Joe's blind label with Joe's own truth, which agree by construction, so the reader's
+     label is tested on 12 rows. The seal's count and the count on those 12 are both to be reported.
+   - *Where the key stands:* 80 firm reader records, and 41 rows that wait for Joe: 23 referred (3 of
+     them blind picks) and 18 private. With his 15 blind labels and the one cell to confirm, that is
+     54 lines on a sheet in the working root (`joe_key_sheet.csv`, with a README and short shelf
+     codes beside it). A blind line shows nothing a reader wrote. A script enters the filled sheet
+     through `key blind` and `key truth --by joe`; it was tried in dry-run on made-up values.
 8. **Seal the key.** Add its digest to `preregistration.md`; commit and push. Purge packets and trial
    output.
 9. **Gate B — "frozen + go".** A go given more than 14 days after the draw re-hashes and re-probes. The
