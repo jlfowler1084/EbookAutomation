@@ -4,12 +4,12 @@ Rendered by the harness from the recorded design freeze. It holds rule text, dig
 
 ## Digests
 
-- design freeze: `025bf4c6ea3e63c1a7416326412a7a7a9ea5e540c2a0f65f3f2252834dba819d`
+- design freeze: `4018c3f78668e9754467818b780ae45e0bdbba5925f8f573caa23bf5a40c8c65`
 - manifest: `d6352dc1a18e14ecac1e387b8519e9daae46911a6af5825fcfd1b52220162ca6`
 - taxonomy file: `266529be13a83761f4675a9d1277d2368275cf584b0191057e042a37eff1f3ab` (version 2)
 - prompt version: `intake-card-v2`; template digests: with-name `debfeea2e204e4168386e6ca0c3b1561088b217f31a78f446261bdc29e58dcf6`, text-only `b7c457eb0252190aea59de0e89cb6eb9471bc5c0dc3d67c2982a146512e9dc69`
 - answer schema: `c29f0c78a8b8e66f541afce3f6f24aa45ef4197de08d3825473f20e06aed725e`
-- reader `textprobe-v1`, grounding `grounding-v1`, scoring `pilot-score-v3`
+- reader `textprobe-v1`, grounding `grounding-v1`, scoring `pilot-score-v4`
 - sealed answer key: not yet sealed
 
 ## Counts

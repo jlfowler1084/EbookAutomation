@@ -2,7 +2,7 @@
 # Model: OPUS
 # Justification: The freeze fixes the design before any key row is read and cannot be redone on this sample. Three of its inputs are Joe's decisions, and one of them (who writes the key) may change the plan. Judgment matters more than speed.
 
-> **Done 2026-12-11.** #241 is merged and the design is frozen (digest begins `025bf4c6ea3e`). Do not run this prompt again. The next session is `prompts/EB-366-unit9-answer-key.md`. One correction to the line above: the harness accepts a new freeze until the first key-row packet is written.
+> **Done 2026-12-11.** #241 is merged and the design is frozen (the freeze that stands begins `4018c3f78668`; an earlier one the same day began `025bf4c6ea3e`). Do not run this prompt again. The next session is `prompts/EB-366-unit9-answer-key.md`. One correction to the line above: the harness accepts a new freeze until the first key-row packet is written.
 
 ## Tickets
 

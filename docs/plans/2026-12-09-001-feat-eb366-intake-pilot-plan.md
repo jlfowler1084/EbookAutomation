@@ -1407,6 +1407,22 @@ show how far the model repeats itself.
        that listed one. `score` on the same ten cards now returns 9 right as shown and 1 wrong. The
        miss is that one card, and it is a model error. The prompt asks for "author names as
        printed" and does not tell the model this rule.
+     - *Changed the same day, on Joe's word* (#243, `1237e2f`, scoring `pilot-score-v4`): the
+       scorer now applies the rule as Joe gave it. The key lists a translator or editor apart from
+       the authors, as `other_names`. The first name on a card must be an author, because the
+       suggested file name is built from it. A further name may be an author or one of the other
+       names. So a card that names the author and then the translator is right, and one that names
+       the translator alone or first is wrong. A key with no other names scores every card as
+       before. A record with other names and no author is rejected, because the author field
+       would then go unjudged.
+     - *Control books under the changed scorer:* still 9 right as shown and 1 wrong, the same card.
+     - *A prompt line was tried and not kept.* One added rule ("when the work has an author of its
+       own, do not give its translator or editor as an author") was asked on the ten control
+       books and the 14 cleared development rows, on build `774b2bad9d1d`, trial set
+       `8feddfc4a483`, with three canaries. No canary token reached a title. The control card it
+       was meant to fix still named only the translator. No author changed on a development row.
+       One development row moved shelf and another changed title and year, with nothing to say
+       either is better. No gain and some drift, so the prompt stays `intake-card-v2`.
    - Every one of these file names carries the title and the author, and every book is well known. The
      result shows the harness works end to end on the live model. It says nothing about opaque names.
 3. **Gate A.** Joe gives the go for read-only preparation and sets the thresholds and his tolerable
@@ -1537,15 +1553,25 @@ show how far the model repeats itself.
      It fixes prompt `intake-card-v2`, the starting limits, scoring `pilot-score-v3`, the thresholds
      Joe kept at Gate A and his 10% tolerable misfile rate. The three things it waited for were
      settled the same day: #241 merged, the author rule (step 2), the reader (step 7).
+   - *Frozen again the same day,* after #243 changed the scorer (step 2). Design digest
+     `4018c3f78668`. Only the scoring version differs, now `pilot-score-v4`. The prompt, the limits,
+     the thresholds, the manifest and the taxonomy are the same. No packet existed, so the harness
+     accepted it. **This freeze replaces the first.**
    - *The labelling guide is not part of the digest.* The guide with the author rule was committed
-     before the freeze (`26b6574`); that commit is its text of record.
+     before the first freeze (`26b6574`), and its `other_names` text came in with #243, before the
+     second. The guide as it stands at `1237e2f` is its text of record.
    - *One line of the rendered text, read exactly:* it says the tolerable misfile rate was recorded
      "before any model output exists". Joe gave it on 2026-12-10, before any model answer on a
      library file. The freeze recorded it after the control books and the development-row trial.
    - *Until the first key-row packet is written* the harness accepts a new freeze, which replaces
-     this one. After that the design is fixed. Two things a new freeze could still take in, each by
-     pull request and a trial first, and only on Joe's word: scoring a card that names the
-     translator beside the author as right, and a prompt line that tells the model the author rule.
+     the one before. After that the design is fixed. The two changes that were open here are
+     settled (step 2): the scorer change is merged, and the prompt line was tried and dropped.
+   - *A gap to work around:* `key packets` does not check that the code still matches the freeze.
+     Only `run` and `score` do. A change to the pilot code that lands after the freeze and before
+     the first packet would leave a freeze that can no longer be replaced, and `run` would then
+     refuse to start. So `freeze` is run once more, with the same arguments, immediately before
+     `key packets`. On unchanged code it prints the same digest and renders the same file (checked
+     2026-12-11). A different digest means the code changed: stop and tell Joe.
 7. **Answer key.** Packets; the second reader writes truth for cleared key rows; Joe labels private
    rows, referred rows and his blind rows. The pre-screen is closed from the first packet on, so these
    labels go in through the key tool. Joe can dictate a row id with its kind and shelf, and the session
