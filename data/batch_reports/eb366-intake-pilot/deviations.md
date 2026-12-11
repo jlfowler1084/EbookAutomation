@@ -41,6 +41,43 @@ The harness has no command for this. Two cleared rows that a reader found to be 
 returned to private with the harness's own function, and the 15 blind picks were then drawn again by
 seed, as the harness does whenever the cleared pool changes. No blind label had been given.
 
-## Not a departure
+## 4. The 16 private rows no reader saw were labelled by the session, not by Joe (2026-12-11)
 
-The 16 private rows no reader has seen are labelled by Joe himself, as planned.
+**Planned:** Joe labels every private row himself.
+
+**As run:** Joe first chose to label them, then asked the session to fill them in "based on the data".
+No Claude session read these files. A script on Joe's machine read each one with the harness's own
+reader and printed counts and yes/no markers only: pages, words, how many of a fixed list of marker
+phrases occur (a book's front matter, a paper's apparatus, forms, money, medical, legal, work, manuals,
+letters), and which pattern-check codes hit. For four rows it also printed a filtered list of the row's
+frequent words: lower case only, letters only, and found in at least 5 cleared packets, so it can hold
+no name, no number and no word peculiar to one document.
+
+**The labels:** 14 non-library documents and 2 books, each book with a best shelf and one other. Name
+quality is the draw's name class, which the harness itself uses for a private row labelled at the
+pre-screen. No title and no author, so the scorer checks kind and shelf only on these rows ("name
+fields not checked").
+
+**How far to trust them:**
+
+- *Library or not, from structure.* The rule was written before it was tried, then tried on the 93
+  cleared rows that have text and a kind in the key. It gave a verdict on 81 and was right on all 81
+  (65 library, 16 not), and gave none on 12. The 16 are nearly all the study guides of item 2, so this
+  is thinner than the count suggests.
+- *On the 16 private rows* the rule said not library for 12 and library for 2. It gave no verdict on a
+  40-page row, whose word list is that of a guide to an employer's benefits, and none on a 2-page scan
+  with no text, which was pre-marked private by its name. That scan is the weakest call of the 16.
+- *A shelf from a word list alone.* Tried on 12 cleared books drawn by seed, under aliases: 10 of the 12
+  picks were a shelf the key accepts, 1 had an acceptable shelf only among the others listed, and 1
+  could not be told because its list held no subject words.
+- *Name class for name quality.* The two are the same on 78 of the 80 reader records.
+
+**Effect:** with item 2, the kind of 41 of the 121 key rows is the session's call and no person's.
+
+## The key as sealed (2026-12-11)
+
+Digest begins `2a6b14f366b5`, 121 rows. Blind agree 14 of 15, 1 overridden, key check passed; read item 1
+for what that count is. By who wrote the record: 79 by the first reader, 1 by the second reader where
+the blind check put its label in place of the first reader's (the form of a title), and 41 entered as
+Joe's on his instruction (items 2 and 4). By kind: 84 books, 2 papers, 35 non-library documents. All 35
+non-library rows are the session's call.

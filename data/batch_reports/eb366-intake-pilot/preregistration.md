@@ -10,7 +10,7 @@ Rendered by the harness from the recorded design freeze. It holds rule text, dig
 - prompt version: `intake-card-v2`; template digests: with-name `debfeea2e204e4168386e6ca0c3b1561088b217f31a78f446261bdc29e58dcf6`, text-only `b7c457eb0252190aea59de0e89cb6eb9471bc5c0dc3d67c2982a146512e9dc69`
 - answer schema: `c29f0c78a8b8e66f541afce3f6f24aa45ef4197de08d3825473f20e06aed725e`
 - reader `textprobe-v1`, grounding `grounding-v1`, scoring `pilot-score-v4`
-- sealed answer key: not yet sealed
+- sealed answer key: `2a6b14f366b55800ebe3dc20eae36766311682b134ddd34022976693665992a3`
 
 ## Counts
 
