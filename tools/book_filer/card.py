@@ -27,7 +27,7 @@ from . import metadata
 from .pathsafe import build_base_name, sanitize_component
 from .taxonomy import Taxonomy
 
-PROMPT_VERSION = "intake-card-v1"
+PROMPT_VERSION = "intake-card-v2"  # v2: the quote rules and "a short work is still a book" (Unit 9 step 5)
 GROUNDING_VERSION = "grounding-v1"  # bound into the pilot's design freeze; bump when a grounding rule changes
 NO_FIT = "no fit"
 SHELF_SEP = " | "
@@ -471,10 +471,12 @@ Answer with one JSON object with exactly these fields:
 - series: the series name as printed in the text, or "".
 - shelf: exactly one of the shelves listed below, or "no fit" if none suits.
 - suggested_category: when the shelf is "no fit", a short name for the category that would suit; otherwise "".
-- quote: a short passage copied word for word from the text that shows what the file is, or "".
+- quote: one passage of at most 25 words, copied exactly as it stands in the text, that shows what the file is, or "".
 
 Rules:
 - Use only what the text shows. Leave a field empty rather than guess. A wrong value is worse than an empty one.
+- The quote is one unbroken run of words from the text. Keep its spelling as printed, even where it looks wrong. Never join separate passages, never use an ellipsis, and never take it from the file name. Prefer a sentence over the title line.
+- A short work (a pamphlet, booklet, essay or guide) is still a book.
 - A file that is not library material (a letter, form, statement, court record, manual for a product, receipt) has kind "non_library_document".
 - If you cannot tell what the file is, use kind "cannot_tell".
 - Academic papers belong on the science and academic papers shelf.

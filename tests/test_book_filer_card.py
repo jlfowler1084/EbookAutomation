@@ -415,6 +415,35 @@ def test_one_character_of_text_changes_the_prompt_digest():
     assert a.version == card_mod.PROMPT_VERSION
 
 
+def _rule_lines(system: str) -> list[str]:
+    return [line for line in system.splitlines() if line.startswith("- ")]
+
+
+def test_prompt_asks_for_one_short_unbroken_quote_copied_as_printed():
+    # Unit 9 step 5: quotes failed the word-for-word check when the model joined passages with an
+    # ellipsis, corrected a scan's spelling, ran long, or copied from the file name.
+    system = build_prompt("with_name", PAD, TAX, file_name="x.pdf").system
+    quote_field = next(line for line in _rule_lines(system) if line.startswith("- quote:"))
+    assert "at most 25 words" in quote_field
+    assert "exactly as it stands in the text" in quote_field
+    quote_rule = next(line for line in _rule_lines(system) if line.startswith("- The quote is"))
+    for phrase in ("one unbroken run of words", "spelling as printed", "never use an ellipsis", "never take it from the file name"):
+        assert phrase in quote_rule, phrase
+
+
+def test_prompt_counts_a_short_work_as_a_book_as_the_labelling_guide_does():
+    # Unit 9 step 5: a short practical guide was called a non-library document. The key counts a
+    # pamphlet or an essay as a book, so the prompt has to say so too.
+    system = build_prompt("text_only", PAD, TAX).system
+    rule = next(line for line in _rule_lines(system) if "pamphlet" in line)
+    assert "essay" in rule and "is still a book" in rule
+
+
+def test_both_modes_carry_the_same_rules():
+    with_name = build_prompt("with_name", PAD, TAX, file_name="x.pdf").system
+    assert with_name == build_prompt("text_only", PAD, TAX).system
+
+
 # --------------------------------------------------------------------------- R18
 def test_non_library_card_and_private_card_carry_no_quote():
     text = "The court will now proceed. " + PAD
