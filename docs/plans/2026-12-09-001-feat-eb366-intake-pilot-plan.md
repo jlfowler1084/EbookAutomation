@@ -1490,7 +1490,33 @@ show how far the model repeats itself.
      - *Quotes:* 10 grounded, 3 not. Of the three, one came from the file name, one was on a
        non-library document, and one did not match the scanned text word for word. Five of the
        ten grounded quotes only repeat the title or subtitle line.
+   - *One rewording, 2026-12-11,* in pull request #241: prompt `intake-card-v2`, trial set
+     `1aa98838bbb7`. It was asked on the same 14 development rows and on the ten control books, on
+     the same build. It waits for Joe's word to merge.
+     - *Two rules added.* The quote is one unbroken run of at most 25 words, copied as printed,
+       with no ellipsis and never from the file name. A short work (a pamphlet, booklet, essay or
+       guide) is still a book, as the labelling guide says.
+     - *Control books:* ten of ten right as shown under both prompts. Quotes found word for word
+       went from 7 to 9. The three that failed under v1 are found under v2. One that was found
+       under v1 is not found under v2; it runs to 36 words.
+     - *Development rows:* the short guide is a book under v2, on the same shelf. No shelf
+       changed. Library cards whose quote was found went from 9 of 11 to 10 of 12. Quotes that
+       only repeat a title line went from 5 to 2. Two titles lost their subtitle, which the title
+       rule does not count.
+     - *Not fixed:* the 25-word limit is followed loosely; 6 of the 23 quotes run from 26 to 36
+       words. The file with the garbled text layer still gets a quote from its file name.
+     - *Seen in passing:* two control books moved to a different shelf under v2. Both new shelves
+       are in the key. A wording change elsewhere in the prompt can move a shelf between two
+       acceptable choices; the repeat check (step 10) is where that is measured.
+     - The session made one change and stopped. With 13 development cards, further rounds would
+       fit the wording to these files.
+     - *How it was run:* the branch's code from its worktree, with a settings file outside the
+       repository that names the main tree's working root. No junction was made.
+   - *Limits:* left at the starting values. A garbled text layer passes the 200-letter readable
+     test; that is noted for Stage 1 and not changed here.
 6. **Design freeze.** Commit and push `preregistration.md`.
+   - *Waits for, as of 2026-12-11:* the merge of #241, Joe's rule on a translator or editor named
+     as the author (step 2), and Joe's choice of who writes the key (step 7).
 7. **Answer key.** Packets; the second reader writes truth for cleared key rows; Joe labels private
    rows, referred rows and his blind rows. The pre-screen is closed from the first packet on, so these
    labels go in through the key tool. Joe can dictate a row id with its kind and shelf, and the session
