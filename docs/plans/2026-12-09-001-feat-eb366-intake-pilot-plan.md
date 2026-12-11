@@ -1643,6 +1643,42 @@ show how far the model repeats itself.
      54 lines on a sheet in the working root (`joe_key_sheet.csv`, with a README and short shelf
      codes beside it). A blind line shows nothing a reader wrote. A script enters the filled sheet
      through `key blind` and `key truth --by joe`; it was tried in dry-run on made-up values.
+   - *Joe's word on the sheet, 2026-12-11:* "fill the sheets with your recommendations and then
+     proceed." The session filled 38 of the 54 lines and entered them: 40 records through the
+     harness, none rejected. They are stored as Joe's, on his instruction. What each rests on:
+     - *12 blind lines:* a second, separate reader read each row without the first reader's record.
+       By the seal's rule the two reads agree on 11 of 12. On the twelfth only the form of the title
+       differs: the first reader had added an edition note that is in the file name and nowhere in
+       the text. The title as printed stands.
+     - *The 15 course study guides* (2 of them blind lines): non-library documents. Every one
+       carries the running header of one online course's numbered modules, and they run from 1 to
+       12 pages. They are course handouts, not a work one shelves, and no shelf fits their subject.
+       This is the call that moves the most rows: 15 of the 121 key rows.
+     - *2 one-page forms, a saved chat transcript, a provider leaflet:* non-library documents, as
+       the guide's own list has them.
+     - *An official report of 42 pages, a single chapter, and the 150-page scholarly work:* library
+       material, each a book. A reader read the first two again under that decision for the title
+       and the shelves; the third keeps the record two readers had given it.
+     - *A 344-page documentation set for server software* (the third blind line on a referred
+       row): a book. The guide lists "a manual for a product" as non-library. On the re-reader's
+       description this is a technical reference of book length, not a device manual, so it was
+       taken as library material. It has no readable text, so the model will not be asked about it.
+     - *The two personal documents:* non-library, on the verdict of the reader who stopped at them.
+     - *The one cell to confirm* was left as the reader had it.
+     - These three further reader runs bring the read to about 1.8 million tokens in 28 runs.
+   - **The blind check is not Joe's.** The 15 blind labels are a second Claude reader's, settled
+     by the session where the two reads differed, and entered on Joe's instruction. The seal will
+     count 14 of 15. That number is how often two readers on the same model agree. It is not a
+     person's check of the reader, and it cannot show that Joe would accept the shelves. "Joe's
+     time" lists his blind labels as needed for a final report, so the report (step 12) must say
+     this in its own words. It is also written in `deviations.md` beside the preregistration.
+   - *The 16 private rows no reader has seen:* 11 that the pattern check sent back and the 5
+     pre-marked ones. The session could not recommend a label without a reader opening them, and
+     asked. Joe's answer, 2026-12-11: he labels them himself. They are on their own sheet in the
+     working root (`joe_private_rows.csv`). The key cannot be sealed before they are in.
+   - *Gate B, given in advance, 2026-12-11:* asked in the same sitting, Joe gave the go for the run
+     once the key is sealed. The session starts it only if the seal's key check passes, the
+     preflight is ok on the same build, and the pilot code is unchanged since the freeze.
 8. **Seal the key.** Add its digest to `preregistration.md`; commit and push. Purge packets and trial
    output.
 9. **Gate B — "frozen + go".** A go given more than 14 days after the draw re-hashes and re-probes. The
