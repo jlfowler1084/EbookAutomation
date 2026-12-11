@@ -29,7 +29,7 @@ One JSON object per row. Fields:
 | `is_fragment` | `true` if the file is one part of a split work (a chapter file, `part 2 of 5`) |
 | `name_quality` | **required in every record.** `well_formed` if the file name reads like a title or author; `opaque` if it does not |
 | `title` | the main title as printed; blank if none is printed |
-| `authors` | author names as printed |
+| `authors` | the work's own author or authors, as printed (see "Who counts as an author") |
 | `acceptable_years` | every plausible publication year (an edition and its first printing both count) |
 | `series` | the series, if any |
 | `acceptable_shelves` | **every** shelf you would not object to, as `Section | Subcategory` |
@@ -38,6 +38,22 @@ One JSON object per row. Fields:
 
 Library material means a work someone would shelve: a book, a paper, an issue of a periodical. A row is
 **not complete** while it is `referred`.
+
+## Who counts as an author
+
+Joe's rule, 2026-12-11. A book is shelved and named under its author, so the key lists only the people
+a card may rightly name as the author.
+
+- List the author or authors of the work itself, as printed.
+- When the work has an author of its own, **do not list** a translator, an editor, an illustrator, or
+  the writer of a foreword or introduction. The scorer asks that every name on the card be in this
+  list. So a card that names only the translator is scored wrong on the author, and so is a card that
+  names the translator beside the author.
+- When the work has **no single author** of its own (an anthology, an edited collection, a reference
+  work by many hands), list the editor or editors.
+- When the author is printed or known under more than one form of the name (a pen name, a title, a
+  fuller form), list each form. Any one of them matches.
+- If you cannot tell whether a named person is the author, **refer the row**.
 
 ## What each kind means
 

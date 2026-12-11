@@ -1394,8 +1394,19 @@ show how far the model repeats itself.
        words long; the seven that passed were 9 to 23.
      - *For step 5:* ask for one continuous passage of about 25 words at most, taken from the text
        and never from the file name, with no ellipsis.
-   - The key accepts a translator or an editor in the author field. On one book the model named only
-     the translator. Joe decides whether that is right as shown before the design freeze.
+   - The key accepted a translator or an editor in the author field. On one book the model named only
+     the translator.
+     - *Joe's rule, 2026-12-11:* that is wrong when the book has an author of its own. An editor is
+       accepted where there is no single author, such as an anthology. A book is shelved under its
+       author, so a card that names only the translator would file it under the wrong name.
+     - *How the rule is applied:* in the key, not in the scorer. The labelling guide now says who is
+       listed as an author. The scorer is unchanged: it already asks that every name on the card be
+       one of the key's authors. It follows that a card naming the translator beside the author is
+       also scored wrong on the author.
+     - *Control books under the rule:* the translator was taken out of the key for the two books
+       that listed one. `score` on the same ten cards now returns 9 right as shown and 1 wrong. The
+       miss is that one card, and it is a model error. The prompt asks for "author names as
+       printed" and does not tell the model this rule.
    - Every one of these file names carries the title and the author, and every book is well known. The
      result shows the harness works end to end on the live model. It says nothing about opaque names.
 3. **Gate A.** Joe gives the go for read-only preparation and sets the thresholds and his tolerable
@@ -1464,6 +1475,13 @@ show how far the model repeats itself.
      pending. 15 cleared key rows were picked for Joe's blind labels, 5 of them opaque-named.
    - The pre-screen stays open until the first key-row packet is written, so the 6 rows can still
      be cleared, or labelled by Joe, with a re-import.
+   - *Joe's decision on the 6 rows, 2026-12-11:* they stay private and no session reads them. Five
+     of them need an answer in the key (3 pilot, 2 Downloads). Joe gives each one's kind, and a
+     shelf if it is library material, by row id; he can type them into the sheet's `kind` and
+     `shelf` columns before the re-import.
+   - *Joe's second look, decided 2026-12-11:* before any packet is written he looks over the 69
+     cleared Downloads rows on the sheet and marks personal ones private. The session then
+     re-imports the sheet. No packet is written before that.
    - *Found the same day, in step 5:* one cleared development row is a personal document that
      carries contact details. Its opening text reached the session when the trial cards were read.
      The name check had not pre-marked it and it trips no packet pattern. The model called it a
@@ -1492,7 +1510,7 @@ show how far the model repeats itself.
        ten grounded quotes only repeat the title or subtitle line.
    - *One rewording, 2026-12-11,* in pull request #241: prompt `intake-card-v2`, trial set
      `1aa98838bbb7`. It was asked on the same 14 development rows and on the ten control books, on
-     the same build. It waits for Joe's word to merge.
+     the same build. Merged on Joe's word the same day (`c0ce74d`).
      - *Two rules added.* The quote is one unbroken run of at most 25 words, copied as printed,
        with no ellipsis and never from the file name. A short work (a pamphlet, booklet, essay or
        guide) is still a book, as the labelling guide says.
@@ -1525,11 +1543,18 @@ show how far the model repeats itself.
      work belongs to the local models.
    - *Checked the same day:* the pilot's model client accepts loopback addresses only and reads no
      environment variable, so `trial`, `run` and `repeat-check` cannot reach a paid service.
-   - *Open, and Joe's to settle before this step:* the second reader is a Claude session. It makes
-     no call with an API key, but reading about 116 cleared key-row packets is Claude use on the
-     plan the session runs under. The local model cannot write the key for its own test. The
-     choices are the session as planned, Joe labelling the key rows by hand, or a different local
-     model as reader, which would be a change to this plan made before the freeze.
+   - *Found by that check, outside this pilot:* a nightly ClaudeInfra job had routed two session
+     hooks to the paid Claude tier. Every such call that day failed with no tokens used, so nothing
+     was billed. On Joe's word the generated override file was moved aside, which sends the hooks
+     back to the local model, and INFRA-645 was filed for the lasting fix.
+   - *Joe's choice of reader, 2026-12-11:* a Claude session, as planned, on a smaller Claude model
+     inside the working session. It makes no call with an API key. It is Claude use on the plan
+     the session runs under.
+   - *Size of the read:* 116 cleared key rows (47 pilot, 69 Downloads) before Joe's second look. A
+     packet carries up to 80,000 characters of the file's text; the development rows' packets had
+     a median of about 45,000. That is about 1.4 million tokens of reading, and at most 2.3 million.
+   - *Order:* Joe's second look at the Downloads rows and the re-import (step 4) come first. Then
+     packets, the reader, and Joe's 15 blind labels.
 8. **Seal the key.** Add its digest to `preregistration.md`; commit and push. Purge packets and trial
    output.
 9. **Gate B — "frozen + go".** A go given more than 14 days after the draw re-hashes and re-probes. The
