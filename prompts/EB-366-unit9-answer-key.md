@@ -1,4 +1,6 @@
 # [EB-366] Unit 9, answer-key session: enter Joe's 16 private labels, seal the key, purge, then the run
+# DONE 2026-12-11. The key is sealed and the run is started. Use `prompts/EB-366-unit9-run-and-report.md`.
+# What follows is kept as the record of what this session was asked to do; its "where things stand" is out of date.
 # Model: SONNET
 # Justification: The reader pass is done and checked. What is left is entering Joe's sheet through the harness, sealing, purging and starting the run he has already approved: careful execution with fixed commands, no design.
 
