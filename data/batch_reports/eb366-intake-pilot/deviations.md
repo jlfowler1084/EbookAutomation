@@ -74,6 +74,29 @@ fields not checked").
 
 **Effect:** with item 2, the kind of 41 of the 121 key rows is the session's call and no person's.
 
+## 5. The 20 shelved disagreements were decided by the session, not by Joe (2026-12-11)
+
+**Planned:** Joe looks at 20 shelved books where the model's shelf is not the present shelf and picks
+the better shelf of the two, without knowing which is the model's. It is the one human check in the
+design.
+
+**As run:** after the score Joe asked the session to make the 20 choices ("I can always come back to it
+later if I notice any issues with filing"). No Claude session saw a title, a file name or a passage. A
+script on Joe's machine read each book with the harness's own reader and printed the two shelves and the
+book's most distinctive common words: lower case only, letters only, and found in at least 5 other
+shelved books. The sheet's `joe_choice` column is still blank.
+
+**How far to trust the choices:** ten control items were mixed in under the same aliases, so the session
+could not tell them from the real ones. Each is a shelved book where the model's shelf is the present
+shelf, with a decoy shelf beside it (9 a shelf the run confused with it on another book, 1 a neighbour
+in its section). The session picked the agreed shelf on 10 of 10.
+
+**The choices:** the model's shelf on 15 of the 20, the present shelf on 5 (75%, 53.1 to 88.8%). Five of
+the 15 were marked as near things before the key was read; without them it is 10 to 5.
+
+**Effect:** none on a decision. The shelved rows enter the decisions through the miss rate only, and a
+disagreement is not a miss. The pilot now has no check by a person at all.
+
 ## What these departures can change in `summary.md` (added after the score, 2026-12-11)
 
 - **Neither "show" decision.** The decision is taken on the rows where a suggestion is shown. The model
@@ -86,7 +109,8 @@ fields not checked").
   falls in Downloads from 40 of 47 to 40 of 62.
 - **What no number here shows:** that a person agrees with the key. "Right as shown" is the local
   model's agreement with labels written by a Claude reader (79 rows) and by the session (41 rows). The
-  20-row sheet of shelved disagreements is the only human check in the design.
+  20-row sheet of shelved disagreements was the only human check in the design, and the session filled
+  that too (item 5).
 
 ## The key as sealed (2026-12-11)
 

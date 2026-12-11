@@ -1745,8 +1745,30 @@ show how far the model repeats itself.
       could not be read (8 with no text, 3 over the reader's limit), 3 the model called non-library,
       and 1 it gave no shelf. Of the 204 it read, it called 187 books, 12 papers, 2 periodicals and 3
       non-library.
-    - *Joe's part, open:* the sheet of 20 shelved disagreements, two shelves a row in random order, is
+    - *Joe's part:* the sheet of 20 shelved disagreements, two shelves a row in random order, is
       `adjudication_sheet.csv` in the run folder (`data/book_intake/run/4018c3f78668-774b2bad9d1d/`).
+    - *The 20 were decided by the session, 2026-12-11, on Joe's word* ("make the decision for the 20
+      ... I can always come back to it later if I notice any issues with filing"). It is not a
+      person's check (`deviations.md`, item 5).
+      - *A gap in the sheet:* as the harness writes it, a line holds an item number and two shelves.
+        It does not say which book the item is, so nobody could have filled it as it stood.
+      - *Method:* `session_tools/adjudicate_shelved.py` showed the session, for each item, the two
+        shelves in the sheet's order and the book's most distinctive common words (lower case,
+        letters only, found in at least 5 other shelved books). No title, no file name, no passage.
+        Ten control items were mixed in under the same aliases: shelved books where the model's
+        shelf is the present shelf, each with a decoy shelf (9 a shelf the run confused with it on
+        another book, 1 a neighbour in its section). The session chose before it could tell a
+        control from a real item, or the model's shelf from the present one.
+      - *Controls:* 10 of 10 right.
+      - *The 20:* the model's shelf is the better one on 15 and the present shelf on 5 (75%, 53.1 to
+        88.8%). Five of the 15 were marked as near things before the key was read; without them it
+        is 10 to 5. All 4 pairs inside one section went to the model; the 5 that went to the present
+        shelf are pairs from two sections.
+      - *Read across the 81 disagreements,* the model's shelf agrees with or beats the present shelf
+        on about 180 of the 200 shelved books it gave a shelf (119 plus three quarters of 81; 162 to
+        191 by the interval). An estimate from 20 rows.
+      - The choices are in `adjudication_session_choices.json` in the run folder. The `joe_choice`
+        column of the sheet is still blank, so Joe can do the check himself later.
 12. **Report and decisions.** Commit `summary.md`.
     - *The decisions as the frozen rules give them, 2026-12-11:*
       - **Show suggestions, Downloads: show.** 95.2% right as shown with LB 84.2% (needs 70% and
@@ -1771,8 +1793,23 @@ show how far the model repeats itself.
     - *What the pilot does not show:* that a person agrees with the key. 79 of the 121 rows were
       labelled by a Claude reader and 41 by the session; "right as shown" is the local model's
       agreement with those labels. The 20-row sheet at step 11 is the only human check built in.
-    - *Waiting for Joe:* the sheet of 20; his numeric targets; whether Stage 1 is planned on these
-      decisions; what to do about opaque-named files, which the pilot does not cover.
+    - *Joe's decisions, 2026-12-11* ("make the decision for the 20 ... proceed with the rest of the
+      recommendation and proceed with EB-366"):
+      - **The sheet of 20:** decided by the session (step 11). He comes back to it only if filing
+        shows a problem.
+      - **Numeric target:** the tolerable misfile rate stays 10%. The pilot's estimates are under
+        it and its intervals do not rule out more, so Stage 1 keeps a record of every suggestion
+        that is approved or corrected, and the rate is confirmed from that record.
+      - **Stage 1 is planned on "show" for both sources.** No class is safe to skim, so a person
+        looks at every suggestion.
+      - **Opaque-named files:** Stage 1 shows the file's facts and no suggestion for them, until
+        they have been measured.
+      - **Next:** `ce:compound`, then `ce:plan` for Stage 1.
+    - *Unit 9's checks, 2026-12-11:* the replay is byte-identical and the repeat check differs on 0
+      of 20; the report accounts for all 338 run rows by state; each decision is recorded above with
+      its rule and its numbers; `git status` shows no file from the working root; the final re-hash
+      matches on 601 of 601 files. The canary search and the one control miss are on record under
+      steps 1 and 2.
 13. **If the design must change after results are seen,** a further draw is labelled and the new design
     is judged on it alone. The first sample's numbers are reported as they were.
 14. **If `sb-chat` serves different weights before Stage 1 planning,** run and score again against the

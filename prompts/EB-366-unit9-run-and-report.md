@@ -1,3 +1,5 @@
+# DONE 2026-12-11. The pilot is scored and Joe's decisions are on record (Unit 9, step 12 of the plan). Next is Stage 1 planning.
+
 # [EB-366] Unit 9, run session: finish the run, the repeat check, the replay, the score and the report
 # Model: SONNET
 # Justification: The key is sealed and the run is started. What is left is fixed commands, a careful read of the numbers and a plain report: no design.
@@ -19,7 +21,7 @@ Read Unit 9 of `docs/plans/2026-12-09-001-feat-eb366-intake-pilot-plan.md` first
 - **Gate B:** Joe gave the go in advance; its three conditions were checked and held.
 - **Run:** done 2026-12-11 on build `774b2bad9d1d` (flash tier), 338 rows, none invalid. Repeat check 0 of 20 differing, replay identical, final re-hash 601 of 601.
 - **Score:** done and committed (`a144b0a`). Both sources "show"; no skim class; opaque-named files not covered. The numbers and the rule behind each decision are under steps 11 and 12 of Unit 9.
-- **Steps 1 to 7 below are done.** What is left is step 8: Joe's decisions, and his sheet of 20 shelved disagreements (`adjudication_sheet.csv` in the run folder, `data/book_intake/run/4018c3f78668-774b2bad9d1d/`). When he has filled the `joe_choice` column, count his choices against `adjudication_key.json` beside it and record the counts in the plan. There is no harness command for that count. Do not print the sheet: it holds titles.
+- **All eight steps below are done.** Joe gave his decisions on 2026-12-11: plan Stage 1 on "show" for both sources, keep the 10% tolerable misfile rate, and show file facts only for opaque-named files. He asked the session to decide the 20 shelved disagreements. It chose the model's shelf on 15 and the present shelf on 5, from filtered word lists with 10 hidden controls (10 of 10 right). The choices are in `adjudication_session_choices.json` in the run folder; the `joe_choice` column of `adjudication_sheet.csv` is still blank. That sheet holds an item number and two shelves a line, and no title.
 - **Joe's sheets:** `data/book_intake/joe_key_sheet.csv` and `joe_private_rows.csv` hold the labels the session filled in. They stay so Joe can go over them. Do not open or print them.
 - **Jira:** EB-366 is still To Do. Nobody has touched it.
 
