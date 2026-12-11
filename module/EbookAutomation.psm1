@@ -7538,6 +7538,175 @@ function Set-EbookDefaults {
 
 #endregion
 
+#region -- EB-401 download completion handoff --------------------------------
+
+function Invoke-EbookStagingSweep {
+    <#
+    .SYNOPSIS
+        Gate completed downloads and stage them into the library inbox.
+    .DESCRIPTION
+        EB-401 completion handoff.  Wraps tools\book_staging.py, which sweeps the
+        configured BookStaging watch directories, drops in-progress torrent
+        artefacts (.!qb/.part/.tmp and partial-directory names), confirms each
+        file stopped growing across sweeps, verifies the bytes really are an
+        ebook (magic bytes, not the file extension), skips bytes already staged,
+        and copies the result into the inbox the auto-filer reads.
+
+        Dry run by default: nothing is written until -Apply.  Copy is the default
+        so a seeding torrent keeps its seeds; -Move breaks seeding.
+
+        The watch directory must sit OUTSIDE the inbox tree.  The auto-filer walks
+        _Inbox recursively and would propose unfinished downloads for shelving
+        before this gate ran, so book_staging.py aborts when the paths overlap.
+
+        This is a one-pass sweep, not a daemon.  Schedule it (see
+        Install-EbookScheduledTask) and it converges.
+
+    .PARAMETER WatchDir
+        One or more directories to sweep.  Overrides BookStaging.watch_dirs.
+    .PARAMETER Dest
+        Staging destination.  Overrides BookStaging.dest_dir.
+    .PARAMETER Settings
+        Alternate settings.json.  Defaults to config\settings.json.
+    .PARAMETER MinSize
+        Minimum bytes to accept; smaller files are quarantined.
+    .PARAMETER Sweeps
+        Number of sweeps a file must be unchanged before it is staged.
+    .PARAMETER Apply
+        Actually stage/quarantine.  Without it the sweep only reports.
+    .PARAMETER Move
+        Move instead of copy.  Breaks torrent seeding of the source.
+    .PARAMETER Status
+        Report watch directories and staging state instead of sweeping.
+    .PARAMETER ResetSeen
+        Clear stability baselines so every file is re-measured next sweep.
+    .PARAMETER Json
+        Return the action list as objects instead of only logging it.
+
+    .EXAMPLE
+        PS> Invoke-EbookStagingSweep
+        Dry run - reports what would be staged, writes nothing.
+
+    .EXAMPLE
+        PS> Invoke-EbookStagingSweep -Apply
+        Stages finished books into the inbox.
+
+    .EXAMPLE
+        PS> Invoke-EbookStagingSweep -WatchDir 'F:\Media\Downloads\Books' -Apply
+
+    .EXAMPLE
+        PS> Invoke-EbookStagingSweep -Json | Where-Object Disposition -eq 'stage'
+
+    .NOTES
+        A non-zero Python exit code (overlapping watch/destination paths,
+        unreadable settings) is surfaced as a terminating error.
+    #>
+    # 'Sweep' must be the declared default set. -Settings belongs to no set, so a
+    # bare `Invoke-EbookStagingSweep -Settings x` (or no args at all) cannot resolve
+    # a set on its own and binding fails without this.
+    [CmdletBinding(DefaultParameterSetName = 'Sweep')]
+    param(
+        [Parameter(ParameterSetName = 'Sweep')][string[]]$WatchDir,
+        [Parameter(ParameterSetName = 'Sweep')][string]$Dest,
+        [Parameter(ParameterSetName = 'Sweep')][int]$MinSize,
+        [Parameter(ParameterSetName = 'Sweep')][int]$Sweeps,
+        [Parameter(ParameterSetName = 'Sweep')][switch]$Apply,
+        [Parameter(ParameterSetName = 'Sweep')][switch]$Move,
+        [Parameter(ParameterSetName = 'Sweep')][switch]$Json,
+
+        [Parameter(ParameterSetName = 'Query')][switch]$Status,
+        [Parameter(ParameterSetName = 'Query')][switch]$ResetSeen,
+
+        [string]$Settings
+    )
+
+    $stagingScript = Join-Path $script:ModuleRoot 'tools' 'book_staging.py'
+    if (-not (Test-Path $stagingScript)) {
+        Write-EbookLog "BookStaging: book_staging.py not found at $stagingScript" -Level ERROR
+        throw "book_staging.py not found at $stagingScript"
+    }
+
+    $cfg    = Get-EbookConfig
+    $python = $cfg.paths.python
+
+    $command = if ($Status) { 'status' } elseif ($ResetSeen) { 'reset-seen' } else { 'sweep' }
+    $argsList = @($command)
+    foreach ($w in $WatchDir) { $argsList += @('--watch-dir', $w) }
+    if ($Dest)     { $argsList += @('--dest', $Dest) }
+    if ($Settings) { $argsList += @('--settings', $Settings) }
+    if ($PSBoundParameters.ContainsKey('MinSize')) { $argsList += @('--min-size', $MinSize.ToString()) }
+    if ($PSBoundParameters.ContainsKey('Sweeps'))  { $argsList += @('--sweeps', $Sweeps.ToString()) }
+    if ($Apply) { $argsList += '--apply' }
+    if ($Move)  { $argsList += '--move' }
+    if ($Json)  { $argsList += '--json' }
+    if ($VerbosePreference -ne 'SilentlyContinue') { $argsList += '-v' }
+
+    $modeLabel = switch ($command) {
+        'status'     { 'status report' }
+        'reset-seen' { 'clearing stability baselines' }
+        default      { if ($Apply) { 'APPLY' } else { 'dry run' } }
+    }
+    Write-EbookLog "BookStaging: $modeLabel"
+
+    # book_staging.py logs to stderr and prints --json to stdout.  Redirecting
+    # stderr to a file keeps the JSON parseable and stops PowerShell promoting
+    # every log line to an ErrorRecord.
+    $errFile = Join-Path $script:TempDir ("book_staging_{0}.stderr" -f [guid]::NewGuid().ToString('N'))
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $stdout = & $python $stagingScript @argsList 2>$errFile
+        $exitCode = $LASTEXITCODE
+
+        $lastLine = ''
+        foreach ($line in @(Get-Content $errFile -ErrorAction SilentlyContinue)) {
+            if (-not $line.Trim()) { continue }
+            # Python emits "2026-12-09 16:04:19,163 WARNING book_staging: msg".
+            # Parse the level out of its own field rather than substring-matching the
+            # whole line, so an INFO line that merely mentions "error" stays INFO.
+            # Capture into locals before the switch: `switch -Regex` overwrites $Matches.
+            if ($line -match '^\d{4}-\d{2}-\d{2}[ T][0-9:.,]+\s+([A-Z]+)\s+[\w.]+:\s+(.*)$') {
+                $pythonLevel = $Matches[1]
+                $msg         = $Matches[2]
+            }
+            else {
+                # Unprefixed stderr — a SystemExit reason, or a traceback line.
+                $pythonLevel = 'ERROR'
+                $msg         = $line
+            }
+            $level = switch -Regex ($pythonLevel) {
+                '^(ERROR|CRITICAL|FATAL)$' { 'ERROR' }
+                '^(WARNING|WARN)$'         { 'WARN' }
+                default                    { 'INFO' }
+            }
+            $lastLine = $msg
+            Write-EbookLog "BookStaging: $msg" -Level $level
+        }
+
+        if ($exitCode -ne 0) {
+            Write-EbookLog "BookStaging: book_staging.py exited with code $exitCode" -Level ERROR
+            # Carry the reason, not just the code — the abort reason is the whole
+            # diagnostic for the overlapping-path and bad-settings guards.
+            $detail = if ($lastLine) { " - $lastLine" } else { '' }
+            throw "book_staging.py exited with code $exitCode$detail"
+        }
+
+        if ($Json) {
+            $text = ($stdout -join "`n").Trim()
+            if ($text) {
+                try { return $text | ConvertFrom-Json }
+                catch { Write-EbookLog 'BookStaging: could not parse JSON output' -Level ERROR }
+            }
+        }
+    }
+    finally {
+        $ErrorActionPreference = $prevEAP
+        Remove-Item $errFile -Force -ErrorAction SilentlyContinue
+    }
+}
+
+#endregion
+
 #region -- Module exports ----------------------------------------------------
 
 Export-ModuleMember -Function @(
@@ -7569,6 +7738,7 @@ Export-ModuleMember -Function @(
     'Invoke-EbookBookSearch'
     'Invoke-EbookBookDownload'
     'Invoke-EbookBookDownloadFromList'
+    'Invoke-EbookStagingSweep'
 )
 
 #endregion

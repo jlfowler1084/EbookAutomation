@@ -205,6 +205,16 @@
     "max_retry_backoff_seconds": 300,
     "timeout_seconds": 600
   },
+  "BookStaging": {
+    "_comment": "EB-401 completion handoff. watch_dirs is where the torrent client drops finished files; it MUST sit outside _Inbox because the auto-filer walks _Inbox recursively. The drop dir is the qBittorrent 'books' category save path: qBittorrent's watched folders ingest .torrent files rather than emitting completed ones, and its single run-on-finished slot belongs to Plex (F:\\Projects\\Plex\\scripts\\qbit-finished.ps1), whose cleanup_completed.categories is movies+tv_shows only — a 'books' category is skipped, not quarantined, so nothing contends for these files. mode 'copy' preserves torrent seeding; 'move' breaks it.",
+    "watch_dirs": ["F:\\Media\\Downloads\\Books"],
+    "dest_dir": "F:\\Books\\_Inbox\\BookFinder",
+    "quarantine_dir": "F:\\Books\\_Quarantine",
+    "state_db": "F:\\Projects\\EbookAutomation\\data\\staging_state.db",
+    "min_size_bytes": 20480,
+    "stability_sweeps": 2,
+    "mode": "copy"
+  },
   "library": {
     "library_root": "F:\\Books",
     "calibre_library": "F:\\Library\\Calibre",
@@ -212,7 +222,7 @@
     "documents_root": "F:\\Documents",
     "materialize_mode": "copy",
     "trash_retention_days": 30,
-    "operational_folders": ["_Inbox", "_Needs_Review", "_Quarantine", "_Duplicates_Pending", "_Trash_Pending", "_Migration_Manifests"],
+    "operational_folders": ["_Inbox", "_Needs_Review", "_Quarantine", "_Duplicates_Pending", "_Trash_Pending", "_Migration_Manifests", "_Downloads"],
     "scan_exclude": ["Audio_Books"],
     "max_path_length": 240,
     "intake": {

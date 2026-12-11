@@ -18,6 +18,8 @@
         'Get-EbookTaskStatus'
         'Initialize-EbookAutomation'
         'Invoke-Balabolka'
+        'Invoke-KokoroTTS'
+        'Test-BalabolkaVoices'
         'Send-ToClaudeAPI'
         'Get-ChapterStructure'
         'Invoke-StructureAgent'
@@ -30,6 +32,10 @@
         'Get-EbookDefaults'
         'Set-EbookDefaults'
         'Test-EbookFile'
+        'Invoke-EbookBookSearch'
+        'Invoke-EbookBookDownload'
+        'Invoke-EbookBookDownloadFromList'
+        'Invoke-EbookStagingSweep'
     )
     PrivateData = @{
         PSData = @{
