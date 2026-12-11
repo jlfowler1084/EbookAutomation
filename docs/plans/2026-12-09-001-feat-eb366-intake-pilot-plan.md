@@ -1385,6 +1385,15 @@ show how far the model repeats itself.
    - Grounding removed no title and no author.
    - Three of the ten quotes were not found word for word in the text and were dropped. That is a
      point for prompt shaping (step 5).
+     - *Why, looked at 2026-12-10 and recorded 2026-12-11:* all three are the model's doing, so the
+       harness needs no fix before the freeze. One stitched separate passages together with an
+       ellipsis. One copied the subtitle from the file name, not the text. One skipped a label word
+       between two fields on a catalogue page.
+     - The quote check already ignores case, punctuation and line-break hyphens, and asks only that
+       the quote be one unbroken run of words in the text. The three that failed were 17, 34 and 44
+       words long; the seven that passed were 9 to 23.
+     - *For step 5:* ask for one continuous passage of about 25 words at most, taken from the text
+       and never from the file name, with no ellipsis.
    - The key accepts a translator or an editor in the author field. On one book the model named only
      the translator. Joe decides whether that is right as shown before the design freeze.
    - Every one of these file names carries the title and the author, and every book is well known. The
@@ -1444,12 +1453,57 @@ show how far the model repeats itself.
 4. **Joe's first sitting:** the pre-screen sheet.
    - *Handed to Joe 2026-12-10:* 136 rows. He marks each row cleared or private; then
      `python tools/book_intake_pilot.py prescreen` imports it.
+   - *Joe's decision, 2026-12-11:* he reviewed the sheet and said no row raises a privacy concern, and
+     told the session to do what was needed. He had typed nothing into the sheet. On his word the
+     session filled in `cleared` on the 130 rows that had no decision, by script, without opening
+     the sheet or printing a name. The copy as drawn is kept beside it in the working root.
+   - *Left as they were:* the 6 rows the name check had pre-marked private (3 pilot, 2 key, 1
+     development). The sheet sets those aside for Joe to confirm one by one, and his answer on them
+     has been asked for. Until then they are private and pending, and no session reads them.
+   - *Imported 2026-12-11* on the same build (`774b2bad9d1d`): 136 rows, 130 cleared, 6 private and
+     pending. 15 cleared key rows were picked for Joe's blind labels, 5 of them opaque-named.
+   - The pre-screen stays open until the first key-row packet is written, so the 6 rows can still
+     be cleared, or labelled by Joe, with a re-import.
+   - *Found the same day, in step 5:* one cleared development row is a personal document that
+     carries contact details. Its opening text reached the session when the trial cards were read.
+     The name check had not pre-marked it and it trips no packet pattern. The model called it a
+     non-library document. Joe was told. No session has read any key row; the 69 cleared Downloads
+     key rows are where more such files are likeliest.
 5. **Prompt shaping** with `trial` on cleared development rows only.
+   - *Baseline, 2026-12-11:* prompt `intake-card-v1`, the starting limits, build `774b2bad9d1d`,
+     trial set `981ae63d44b5`. Of the 14 cleared development rows, 13 were answered with valid
+     cards, in 156 seconds in all, and 1 had no readable text (a scan) and was not asked. No row
+     tripped a packet pattern.
+   - *What the 13 cards showed,* read by the session against each file's opening text. This is a
+     reading, not a key.
+     - *Kind:* 12 looked right. One short practical guide was called a non-library document and
+       was still given a shelf. The labelling guide counts a pamphlet as a book; the prompt does
+       not say so.
+     - *Shelf:* none of the 11 library cards had a shelf that looked wrong.
+     - *Title and author:* 9 of the 11 library cards kept both. Two lost both to grounding because
+       the model took them from the file name. In one the text layer is garbled symbols, which
+       the 200-character readable test lets through. In the other the text opens at chapter 1
+       with no title page. Both shelves, also taken from the name, looked right.
+     - On one row the title printed in the text is a different book from the one the file name
+       gives, and the card followed the text.
+     - *Year:* one was dropped by grounding where the scan reads a digit of the year as a letter.
+     - *Quotes:* 10 grounded, 3 not. Of the three, one came from the file name, one was on a
+       non-library document, and one did not match the scanned text word for word. Five of the
+       ten grounded quotes only repeat the title or subtitle line.
 6. **Design freeze.** Commit and push `preregistration.md`.
 7. **Answer key.** Packets; the second reader writes truth for cleared key rows; Joe labels private
    rows, referred rows and his blind rows. The pre-screen is closed from the first packet on, so these
    labels go in through the key tool. Joe can dictate a row id with its kind and shelf, and the session
    enters it without seeing the file.
+   - *Joe's cost rule, 2026-12-11:* no automation may make Claude API calls that add charges. That
+     work belongs to the local models.
+   - *Checked the same day:* the pilot's model client accepts loopback addresses only and reads no
+     environment variable, so `trial`, `run` and `repeat-check` cannot reach a paid service.
+   - *Open, and Joe's to settle before this step:* the second reader is a Claude session. It makes
+     no call with an API key, but reading about 116 cleared key-row packets is Claude use on the
+     plan the session runs under. The local model cannot write the key for its own test. The
+     choices are the session as planned, Joe labelling the key rows by hand, or a different local
+     model as reader, which would be a change to this plan made before the freeze.
 8. **Seal the key.** Add its digest to `preregistration.md`; commit and push. Purge packets and trial
    output.
 9. **Gate B — "frozen + go".** A go given more than 14 days after the draw re-hashes and re-probes. The
