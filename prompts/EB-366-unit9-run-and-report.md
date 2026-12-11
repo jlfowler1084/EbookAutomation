@@ -17,7 +17,9 @@ Read Unit 9 of `docs/plans/2026-12-09-001-feat-eb366-intake-pilot-plan.md` first
 - **Key:** sealed, digest begins `2a6b14f366b5`, 121 rows, no amendment. Blind agree 14 of 15, key check passed. Packets, the trial folder and the readers' working folder are gone.
 - **Who labelled what:** 79 rows a Claude reader, 1 row a second reader, 41 rows the session on Joe's instruction. All 35 non-library rows are the session's call. The blind labels are a second reader's, not Joe's. `deviations.md` has the detail.
 - **Gate B:** Joe gave the go in advance; its three conditions were checked and held.
-- **Run:** started 2026-12-11 at 11:28 on build `774b2bad9d1d` (flash tier). It asks 338 rows: 121 key rows and 217 shelved books. It may have finished; see step 2.
+- **Run:** done 2026-12-11 on build `774b2bad9d1d` (flash tier), 338 rows, none invalid. Repeat check 0 of 20 differing, replay identical, final re-hash 601 of 601.
+- **Score:** done and committed (`a144b0a`). Both sources "show"; no skim class; opaque-named files not covered. The numbers and the rule behind each decision are under steps 11 and 12 of Unit 9.
+- **Steps 1 to 7 below are done.** What is left is step 8: Joe's decisions, and his sheet of 20 shelved disagreements (`adjudication_sheet.csv` in the run folder, `data/book_intake/run/4018c3f78668-774b2bad9d1d/`). When he has filled the `joe_choice` column, count his choices against `adjudication_key.json` beside it and record the counts in the plan. There is no harness command for that count. Do not print the sheet: it holds titles.
 - **Joe's sheets:** `data/book_intake/joe_key_sheet.csv` and `joe_private_rows.csv` hold the labels the session filled in. They stay so Joe can go over them. Do not open or print them.
 - **Jira:** EB-366 is still To Do. Nobody has touched it.
 
