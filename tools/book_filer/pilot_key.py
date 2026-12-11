@@ -488,6 +488,10 @@ def validate_truth(raw: dict, *, row: dict, decision: dict, taxonomy: Taxonomy, 
         errors.append("other_names_invalid")
     else:
         other_names = [a for a in (_cap(x, errors, "other_names_invalid") for x in other_in) if a]
+    if other_names and not authors:
+        # the scorer judges the author field only when the key names an author; other names alone
+        # would leave a card that names just the translator unjudged
+        errors.append("other_names_without_authors")
     years_in = raw.get("acceptable_years", [])
     years: list[int] = []
     if not isinstance(years_in, list) or len(years_in) > 20:

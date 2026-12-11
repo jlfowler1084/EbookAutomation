@@ -415,6 +415,9 @@ def test_a_truth_record_with_four_acceptable_shelves_is_stored_and_read_back(wor
         ({"other_names": "Tom Reeve"}, "other_names_invalid"),
         ({"other_names": [7]}, "other_names_invalid"),
         ({"other_names": ["Tom Reeve"] * 11}, "other_names_invalid"),
+        # other names stand beside an author; with no author the scorer cannot judge the field at all,
+        # so a card naming only the translator would pass
+        ({"authors": [], "other_names": ["Tom Reeve"]}, "other_names_without_authors"),
     ],
 )
 def test_invalid_truth_is_rejected_with_a_code_and_stores_nothing(world, capsys, bad, code):
@@ -438,6 +441,16 @@ def test_a_truth_record_keeps_the_names_a_card_may_carry_beside_the_author(world
     assert pk.load_truth(world.work)[with_translator]["other_names"] == ["Tom Reeve"]
     assert enter(world, without, truth_record()) == 0
     assert pk.load_truth(world.work)[without]["other_names"] == []  # left out means none
+
+
+def test_the_other_names_of_a_truth_record_are_in_the_sealed_key(world):
+    stage_to_packets(world)
+    rid = next(r for r in key_ids(world) if r not in blind_picks(world))
+    assert enter(world, rid, truth_record(title=f"Title {rid}", other_names=["Tom Reeve"])) == 0
+    fill_all_truth(world, skip=(rid,))
+    label_blind(world)
+    assert run(world, "key", "seal", "--report-dir", str(report_dir(world))) == 0
+    assert pk.load_sealed(world.work)["rows"][rid]["other_names"] == ["Tom Reeve"]
 
 
 def test_year_bounds_come_from_the_metadata_constants(world):

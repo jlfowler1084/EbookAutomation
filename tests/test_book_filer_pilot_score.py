@@ -148,6 +148,25 @@ def test_a_translator_beside_the_author_matches_only_when_the_key_names_the_tran
     assert not ps.authors_match(["Ada Quill", "Bob Roe"], key, other)  # a name in neither list
 
 
+@pytest.mark.parametrize(
+    "model,key,expected",
+    [
+        (["Jane Smith"], ["Jane Smith"], True),
+        (["Doe, John", "Jane Smith"], ["Jane Smith", "John Doe"], True),  # any order
+        (["J. Smith"], ["Jane Smith"], True),  # an initial is not compared
+        (["Jane Smith", "Jane Smith"], ["Jane Smith"], True),
+        (["J. S."], ["Jane Smith"], False),  # initials name nobody
+        ([], ["Jane Smith"], False),
+        (["Jane Smith"], [], False),
+        (["Jane Smith", "Bob Roe"], ["Jane Smith"], False),
+        (["Bob Roe", "Jane Smith"], ["Jane Smith"], False),
+    ],
+)
+def test_with_no_other_names_every_name_on_the_card_must_be_one_of_the_keys_authors(model, key, expected):
+    # the rule as it stood before the author rule; a key without other names scores exactly as it did
+    assert ps.authors_match(model, key) is expected
+
+
 def test_a_translator_alone_or_named_first_does_not_match():
     key, other = ["Ada Quill"], ["Tom Reeve"]
     assert not ps.authors_match(["Tom Reeve"], key, other)

@@ -48,6 +48,8 @@ a card may rightly name as the author.
 - In `authors`, list the author or authors of the work itself, as printed.
 - When the work has an author of its own, its translator or editor goes in `other_names`, **not** in
   `authors`. An illustrator, or the writer of a foreword or introduction, goes in neither.
+- `other_names` is only for a work whose author you have listed. The tool rejects a record that has
+  `other_names` and no `authors`.
 - How the scorer reads the two lists: the **first** name on a card must be one of the `authors`,
   because a suggested file name is built from it. Any further name must be in `authors` or in
   `other_names`. So a card that names only the translator is wrong on the author, and so is one that
