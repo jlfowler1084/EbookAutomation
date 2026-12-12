@@ -221,3 +221,124 @@ def test_known_recorded_identity_with_unreadable_current_one_warns() -> None:
     current["reason"] = "models_unreachable"
     warnings = text_identity.compare_text_identity(_rec(), current)
     assert len(warnings) == 1 and "models_unreachable" in warnings[0]
+
+
+# --------------------------------------------------------------------------- harness subprocess environments
+import subprocess  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+from unittest.mock import MagicMock  # noqa: E402
+
+import batch_qa  # noqa: E402
+import test_pipeline  # noqa: E402
+
+ALL_PINNED = (*pins.TEXT_PIN_VARS, *pins.VISION_PIN_VARS, *pins.CLOUD_PIN_VARS)
+
+
+@pytest.fixture
+def spark_parent_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ALL_PINNED:
+        monkeypatch.setenv(name, SPARK_URL)
+    monkeypatch.setenv("UNRELATED_SETTING", "kept")
+
+
+def _assert_pinned(env: dict) -> None:
+    for name in ALL_PINNED:
+        assert env[name] == "", name
+    assert env["UNRELATED_SETTING"] == "kept"
+
+
+def _completed(stdout: str = "", stderr: str = "") -> MagicMock:
+    result = MagicMock(spec=subprocess.CompletedProcess)
+    result.stdout, result.stderr, result.returncode = stdout, stderr, 0
+    return result
+
+
+def test_test_pipeline_subprocess_env_is_pinned(spark_parent_env, monkeypatch, tmp_path) -> None:
+    pdf = tmp_path / "book.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    seen = []
+
+    def fake_run(*args, **kwargs):
+        seen.append(kwargs.get("env"))
+        return _completed()
+
+    monkeypatch.setattr(test_pipeline.subprocess, "run", fake_run)
+    monkeypatch.setattr(test_pipeline, "OUTPUT_DIR", tmp_path)
+    test_pipeline.run_extraction(str(pdf), test_name="pins")
+    test_pipeline.run_kfx_conversion(str(pdf))
+    assert len(seen) == 2
+    for env in seen:
+        assert env is not None
+        _assert_pinned(env)
+
+
+def test_batch_qa_subprocess_env_is_pinned(spark_parent_env, monkeypatch, tmp_path) -> None:
+    pdf = tmp_path / "book.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    kfx = tmp_path / "book.kfx"
+    kfx.write_bytes(b"x")
+    seen = []
+
+    def fake_run(*args, **kwargs):
+        seen.append(kwargs.get("env"))
+        return _completed(stdout=f"done -> {kfx}")
+
+    monkeypatch.setattr(batch_qa.subprocess, "run", fake_run)
+    batch_qa.run_extraction_for_book(pdf, tmp_path, quick=True, is_scan=False)
+    batch_qa.run_kfx_conversion_for_book(pdf)
+    batch_qa.run_visual_qa_for_book(kfx)
+    assert len(seen) == 3
+    for env in seen:
+        assert env is not None
+        _assert_pinned(env)
+
+
+# --------------------------------------------------------------------------- baseline validation and recapture
+sys.path.insert(0, str(ROOT / "tests"))
+import recapture_baselines  # noqa: E402
+import validate_against_baseline as vab  # noqa: E402
+
+
+def test_validate_warns_without_failing_when_the_recorded_text_identity_differs() -> None:
+    baselines = {"__metadata__": {"text_identity": _rec(sha="b" * 64, weights="old.gguf")}}
+    warnings = vab.text_identity_warnings(baselines, current=_rec(sha="c" * 64, weights="new.gguf"))
+    assert len(warnings) == 1 and "weights_file" in warnings[0]
+
+
+def test_validate_is_quiet_when_the_identity_matches() -> None:
+    baselines = {"__metadata__": {"text_identity": _rec()}}
+    assert vab.text_identity_warnings(baselines, current=_rec()) == []
+
+
+def test_validate_treats_a_baseline_with_no_recorded_identity_as_unknown() -> None:
+    notes = vab.text_identity_warnings({"__metadata__": {"git_head_sha": "abc"}}, current=_rec())
+    assert len(notes) == 1 and notes[0].startswith("note:")
+    assert len(vab.text_identity_warnings({}, current=_rec())) == 1
+
+
+def test_validate_comparison_never_raises(monkeypatch) -> None:
+    def boom(env):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(vab, "text_identity_record", boom)
+    result = vab.text_identity_warnings({"__metadata__": {"text_identity": _rec()}})
+    assert len(result) == 1 and result[0].startswith("note:")
+
+
+def test_recapture_metadata_gains_the_text_identity(monkeypatch, tmp_path) -> None:
+    pdf = tmp_path / "Book.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    html = tmp_path / "out.html"
+    html.write_text("<html><body><h1>One</h1><p>text</p></body></html>", encoding="utf-8")
+    target = tmp_path / "expected_baselines.json"
+    monkeypatch.setattr(recapture_baselines, "BASELINES_FILE", target)
+    monkeypatch.setattr(recapture_baselines, "BOOK_PATTERNS", {"Book": ("*Book*", None)})
+    monkeypatch.setattr(recapture_baselines._tp, "find_pdf", lambda pattern, exclude=None: str(pdf))
+    monkeypatch.setattr(recapture_baselines._tp, "run_extraction",
+                        lambda *a, **k: (str(html), "", ""))
+    monkeypatch.setattr(recapture_baselines, "text_identity_record", lambda env: _rec())
+    monkeypatch.setattr(recapture_baselines, "_git_head_sha", lambda: "abc1234")
+    assert recapture_baselines.recapture() == 0
+    meta = json.loads(target.read_text(encoding="utf-8"))["__metadata__"]
+    assert meta["text_identity"]["identity_sha"] == "b" * 64
+    assert meta["git_head_sha"] == "abc1234"

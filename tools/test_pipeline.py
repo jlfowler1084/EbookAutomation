@@ -39,6 +39,22 @@ if sys.platform == 'win32':
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = SCRIPT_DIR.parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+from llm_targets.pins import pinned_env  # noqa: E402
+
+
+def harness_env():
+    """EB-406: the environment every subprocess of this harness (and of validate_against_baseline and
+    recapture_baselines, which call it) runs in.
+
+    The text, vision, cloud-key and paid-switch variables are set to empty strings (never deleted), so a
+    regression diff cannot come from whichever model the shell pointed at; each child resolves its target
+    from config/settings.json.
+    """
+    return pinned_env(os.environ)
+
+
 # Allow env-override so worktree sessions can point at the main repo's data dirs
 # without creating filesystem junctions (CLAUDE.md 2026-04-22 incident).
 ARCHIVE_DIR = Path(os.environ.get("ARCHIVE_DIR", PROJECT_ROOT / "archive"))
@@ -585,7 +601,8 @@ def run_extraction(pdf_path, use_pdfminer=True, test_name="test"):
 
     try:
         result = subprocess.run(cmd, capture_output=True, text=True,
-                                encoding='utf-8', errors='replace', timeout=timeout)
+                                encoding='utf-8', errors='replace', timeout=timeout,
+                                env=harness_env())
     except subprocess.TimeoutExpired:
         return None, "", f"TIMEOUT: extraction exceeded {timeout}s for {Path(pdf_path).name}"
 
@@ -635,7 +652,8 @@ def run_kfx_conversion(pdf_path):
         result = subprocess.run(
             ["pwsh", "-Command", ps_cmd],
             capture_output=True, text=True,
-            encoding='utf-8', errors='replace', timeout=timeout
+            encoding='utf-8', errors='replace', timeout=timeout,
+            env=harness_env(),
         )
     except subprocess.TimeoutExpired:
         return "", f"TIMEOUT: KFX conversion exceeded {timeout}s for {Path(pdf_path).name}"

@@ -45,6 +45,7 @@ BASELINES_FILE = TESTS_DIR / "expected_baselines.json"
 # Add tools/ to path so we can import test_pipeline helpers
 sys.path.insert(0, str(TOOLS_DIR))
 import test_pipeline as _tp  # noqa: E402
+from llm_targets.text_identity import compare_text_identity, text_identity_record  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -56,6 +57,25 @@ def load_baselines() -> dict:
         raise FileNotFoundError(f"Baseline file not found: {BASELINES_FILE}")
     with open(BASELINES_FILE, "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+def text_identity_warnings(baselines: dict, current: Optional[dict] = None) -> List[str]:
+    """EB-406: warnings (never failures) when the text identity recorded at capture differs from now.
+
+    ``__metadata__.text_identity`` is absent from older baseline files; that is treated as unknown and
+    gives a one-line note, not a warning. ``current`` is the identity to compare against (default: read
+    it now, through the same pinned environment the harness runs in).
+    """
+    meta = baselines.get("__metadata__") if isinstance(baselines, dict) else None
+    recorded = meta.get("text_identity") if isinstance(meta, dict) else None
+    if not isinstance(recorded, dict):
+        return ["note: the baseline file records no text identity, so a text-target change cannot be detected"]
+    try:
+        if current is None:
+            current = text_identity_record(_tp.harness_env())
+        return compare_text_identity(recorded, current)
+    except Exception as exc:  # noqa: BLE001 - a warning path must never fail the run
+        return [f"note: could not compare the text identity ({type(exc).__name__})"]
 
 
 # ---------------------------------------------------------------------------
@@ -294,6 +314,9 @@ def _run_standalone(books_filter: Optional[List[str]] = None) -> int:
     except FileNotFoundError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
+
+    for message in text_identity_warnings(baselines):
+        print(f"  WARNING (text identity): {message}")
 
     if books_filter:
         # case-insensitive substring match

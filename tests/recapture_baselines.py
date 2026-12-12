@@ -29,6 +29,7 @@ BASELINES_FILE = TESTS_DIR / "expected_baselines.json"
 
 sys.path.insert(0, str(TOOLS_DIR))
 import test_pipeline as _tp  # noqa: E402
+from llm_targets.text_identity import text_identity_record  # noqa: E402
 
 
 # Books to recapture (pdf_pattern matches archive/ glob).
@@ -238,6 +239,9 @@ def recapture(books_filter: list[str] | None = None) -> int:
     new_baselines["__metadata__"] = {
         "captured_at": datetime.now(timezone.utc).isoformat(),
         "git_head_sha": _git_head_sha(),
+        # EB-406: which text target the harness resolved (it runs pinned, so this is the config target)
+        # and, where cheap, the build behind it. validate_against_baseline warns when this differs.
+        "text_identity": text_identity_record(_tp.harness_env()),
         "corpus_policy": (
             "Full CLAUDE.md 6-book regression corpus (Oil Kings, Mexico, "
             "Return of the Gods, Python in Easy Steps, Atomic Habits, "
