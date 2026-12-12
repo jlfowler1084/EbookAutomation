@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import socket
 import sys
 from pathlib import Path
@@ -633,6 +634,20 @@ def test_preflight_spark_fails_once_a_key_row_has_moved(staged, capsys):
     out = capsys.readouterr().out
     assert "key_rows_moved" in out and victim in out and "not run" in out
     assert SENTINEL not in out and by_id[victim]["path"] not in out
+
+
+def test_a_spark_command_marks_its_model_calls_as_measurement_and_restores_the_environment(staged, monkeypatch):
+    w, _ = staged
+    monkeypatch.setenv("EBOOK_LLM_JOB_KIND", "production")
+    seen: list[str | None] = []
+    reader = Reader(on_call=lambda r: seen.append(os.environ.get("EBOOK_LLM_JOB_KIND")))
+    write_probe_record(w.root / "spark", reader.sha)
+    assert sgo(w, "preflight", "--machine", "spark", spark=spark_client(reader)) == 0
+    assert seen and set(seen) == {"measurement"}
+    assert os.environ["EBOOK_LLM_JOB_KIND"] == "production"
+    monkeypatch.delenv("EBOOK_LLM_JOB_KIND")
+    assert sgo(w, "preflight", "--machine", "spark", spark=spark_client(reader)) == 0
+    assert "EBOOK_LLM_JOB_KIND" not in os.environ
 
 
 def test_preflight_spark_names_the_reason_when_the_spark_is_not_available(staged, capsys):

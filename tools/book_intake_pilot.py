@@ -48,6 +48,7 @@ from book_filer.cli_common import out as _out  # noqa: E402
 from book_filer.config import IntakeConfig, load_intake_config, load_library_config  # noqa: E402
 from book_filer.local_model import Identity, LocalModelClient  # noqa: E402
 from book_filer.taxonomy import Taxonomy, load_taxonomy  # noqa: E402
+from llm_calllog import ENV_JOB_KIND  # noqa: E402
 from llm_calllog import recorder as call_recorder  # noqa: E402
 from book_filer.textprobe import Limits, probe_text  # noqa: E402
 
@@ -1313,7 +1314,19 @@ def main(
     def command() -> int:
         ctx = Context(args, client_factory=client_factory, ignore_check=ignore_check, now=now, pages_fn=pages_fn,
                       probe=probe, token_fn=token_fn, spark_client_factory=spark_client_factory)
-        return COMMANDS[args.command](ctx)
+        if ctx.machine != pr.MACHINE_SPARK:
+            return COMMANDS[args.command](ctx)
+        # Every model call a --machine spark command makes is a measurement call in the EB-403 call log.
+        # Set (never deleted) and restored afterwards, so an in-process caller's environment is unchanged.
+        saved = os.environ.get(ENV_JOB_KIND)
+        os.environ[ENV_JOB_KIND] = "measurement"
+        try:
+            return COMMANDS[args.command](ctx)
+        finally:
+            if saved is None:
+                os.environ.pop(ENV_JOB_KIND, None)
+            else:
+                os.environ[ENV_JOB_KIND] = saved
 
     return run_guarded(command)
 
