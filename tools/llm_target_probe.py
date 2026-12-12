@@ -459,6 +459,13 @@ def send_request(session: requests.Session, url: str, prep: Prepared, repeat: in
     row["sb_tier"] = _header_value(resp, "X-SB-Tier", lower=True)
     row["sb_selection_id"] = _header_value(resp, "X-SB-Selection-Id")
     row["sb_backend_model"] = _header_value(resp, "X-SB-Backend-Model")
+    # The raw values, compared in memory by run_probe exactly as LocalModelClient._headers_match does, then
+    # dropped before the row is stored: only the sanitised copies above ever reach the record.
+    raw: dict[str, str] = {}
+    for name, header, lower in _HEADER_FIELDS:
+        text = str(resp.headers.get(header) or "").strip()
+        raw[name] = text.lower() if lower else text
+    row["_raw_headers"] = raw
     if resp.status_code != 200:
         return row
     try:
@@ -532,10 +539,12 @@ def header_mismatches(expected: TargetIdentity, row: dict) -> list[str]:
     a gateway error page may carry no routing headers, and that must stay a shape failure, not a mismatch."""
     if row.get("http_status") != 200:
         return []
+    raw = row.get("_raw_headers") or {}
     out = []
     for name, _header, _lower in _HEADER_FIELDS:
         want = expected.fields.get(name)
-        if isinstance(want, str) and want and row.get(f"sb_{name}", "") != want:
+        got = raw.get(name, row.get(f"sb_{name}", ""))
+        if isinstance(want, str) and want and got != want:
             out.append(name)
     return out
 
@@ -692,6 +701,7 @@ def run_probe(
             if after.age_s is not None:
                 ages.append(after.age_s)
             mismatched = header_mismatches(last, row)
+            row.pop("_raw_headers", None)  # raw server text never reaches the record
             if not same_build(last, after) or mismatched:
                 if not same_build(last, after):
                     field_name, names = changed_field(last, after)
@@ -814,7 +824,8 @@ def _epilog() -> str:
         "stdout: exactly one JSON line when the run ends, "
         '{"event": "probe_finished", "target", "probe_id", "overall", "exit_code", "reason", '
         '"json_path", "md_path"}; with --identity-only, {"event": "identity", "target", "available", '
-        '"reason", "identity"}. Logging goes to stderr.\n'
+        '"reason", "identity"} (a settings-file error gives the probe_finished line with overall '
+        '"config_error" in either mode). Logging goes to stderr.\n'
         "\n"
         "example:\n"
         "  python tools/llm_target_probe.py --target blackwell --shapes text_json_object --repeats 1\n"

@@ -626,6 +626,24 @@ def test_an_unrecognized_header_value_is_a_mismatch_not_a_copy(tmp_path, taxonom
     assert 'bad"value' not in result.json_path.read_text(encoding="utf-8")
 
 
+def test_headers_are_compared_raw_but_stored_sanitised(tmp_path, taxonomy):
+    # A backend name outside the stored charset (spaces, parentheses) must still match itself, as in
+    # LocalModelClient; only the sanitised copy is recorded, and the raw value never reaches the record.
+    odd = "Qwen 3.8 Flash (Q4_K_M)"
+    fields = {"tier": "flash", "backend_model": odd, "n_ctx": 131072}
+
+    def handler(kind, body, n):
+        resp = chat_response(good_answer(kind, 0))
+        resp.headers["X-SB-Backend-Model"] = odd
+        return resp
+
+    result, _, _ = run(tmp_path, taxonomy, handler=handler, reader=Reader(ident("blackwell", fields=fields)))
+    assert result.exit_code == 0 and result.record["could_not_assess"] is None
+    assert all(r["sb_backend_model"] == "unrecognized" for r in result.record["requests"])
+    assert all("_raw_headers" not in r for r in result.record["requests"])
+    assert all(odd not in json.dumps(r) for r in result.record["requests"])  # never in a request row
+
+
 def test_an_error_answer_without_routing_headers_is_a_shape_failure_not_a_mismatch(tmp_path, taxonomy):
     # A gateway error page may carry no X-SB headers; as in LocalModelClient, only a 200 is header-checked.
     def handler(kind, body, n):
