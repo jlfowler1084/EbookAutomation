@@ -39,8 +39,10 @@ REGISTRY_PATH = Path(__file__).resolve().parent.parent / "config" / "book-intake
 
 
 class Context:
-    def __init__(self, args: argparse.Namespace, *, client_factory, ignore_check, console, now, probe=None,
-                 token_fn=None, ask=None) -> None:
+    def __init__(self, args: argparse.Namespace, *, client_factory: Callable | None,
+                 ignore_check: Callable[[Path], bool] | None, console: Callable[[], bool] | None,
+                 now: Callable[[], float] | None, probe: Callable | None = None,
+                 token_fn: Callable[[], str] | None = None, ask: Callable[[str], str] | None = None) -> None:
         self.args = args
         self.ask = ask or input
         self.probe = probe or probe_text
@@ -110,12 +112,17 @@ def cmd_status(ctx: Context) -> int:
     return ExitCode.OK
 
 
-def print_set(ctx: Context, entries, prefix: str) -> intake_registry.Standing | None:
+def print_set(ctx: Context, entries: list[intake_registry.Entry], prefix: str) -> None:
     """Say which set a card made now would belong to, and what differs when it was not measured."""
     ident = ctx.identity()
     if not ident.known:
         out(f"{prefix}: set=unknown (the served build cannot be identified)")
-        return None
+        return
+    print_standing(ctx, entries, ident, prefix)
+
+
+def print_standing(ctx: Context, entries: list[intake_registry.Entry], ident: Identity,
+                   prefix: str) -> intake_registry.Standing:
     standing = intake_registry.set_standing(entries, ctx.surface(), ident.fingerprint)
     out(f"{prefix}: build={ident.fingerprint[:12]}")
     out(f"{prefix}: set={standing.status}" + (f" differs={','.join(standing.differs)}" if standing.differs else ""))
@@ -130,9 +137,7 @@ def cmd_assess(ctx: Context) -> int:
         out("assess: FAIL the served build cannot be identified; nothing was asked")
         return ExitCode.FAIL
     surface = ctx.surface()
-    standing = intake_registry.set_standing(entries, surface, ident.fingerprint)
-    out(f"assess: build={ident.fingerprint[:12]}")
-    out(f"assess: set={standing.status}" + (f" differs={','.join(standing.differs)}" if standing.differs else ""))
+    standing = print_standing(ctx, entries, ident, "assess")
     if standing.status == intake_registry.DO_NOT_SHOW:
         out("assess: this set is registered do not show; nothing was asked")
         return ExitCode.WARN
@@ -253,12 +258,12 @@ def build_parser() -> argparse.ArgumentParser:
 def main(
     argv: list[str] | None = None,
     *,
-    client_factory=None,
-    ignore_check=None,
+    client_factory: Callable | None = None,
+    ignore_check: Callable[[Path], bool] | None = None,
     console: Callable[[], bool] | None = None,
     now: Callable[[], float] | None = None,
-    probe=None,
-    token_fn=None,
+    probe: Callable | None = None,
+    token_fn: Callable[[], str] | None = None,
     ask: Callable[[str], str] | None = None,
 ) -> int:
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr, format="%(levelname)s %(name)s: %(message)s")

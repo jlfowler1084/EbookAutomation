@@ -567,8 +567,9 @@ def opening_canary(root: Path, client, ident: Identity, taxonomy: Taxonomy, limi
 
 def run_after_opening(
     rows: list[RunRow], *, opening_root: Path, store: CardStore, client, ident: Identity, taxonomy: Taxonomy,
-    limits: Limits, state_dir: Path, error_log: Path | None, probe: Callable[..., ProbeResult], token_fn,
-    ignore_check, forbidden_roots, announce: Callable[[dict], None], invalid_over_session: bool = False,
+    limits: Limits, state_dir: Path, error_log: Path | None, probe: Callable[..., ProbeResult],
+    token_fn: Callable[[], str], ignore_check: Callable[[Path], bool] | None, forbidden_roots: list[Path] | tuple,
+    announce: Callable[[dict], None], invalid_over_session: bool = False,
 ) -> RunReport | None:
     """The opening check on the server, then the rows with the early stop. None: the check failed and no
     row was asked. ``announce`` is called with a check that passed, before the first row."""

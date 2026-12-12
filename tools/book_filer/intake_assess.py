@@ -16,6 +16,7 @@ import json
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from . import intake_registry as reg
 from . import pilot_frame as pf
@@ -119,13 +120,13 @@ def assess(
     entries: list[reg.Entry],
     surface: dict,
     ident: Identity,
-    client,
+    client: object,
     taxonomy: Taxonomy,
     limits: Limits,
-    probe=probe_text,
-    token_fn=lambda: secrets.token_hex(4),
-    ignore_check=None,
-    forbidden_roots=(),
+    probe: Callable = probe_text,
+    token_fn: Callable[[], str] = lambda: secrets.token_hex(4),
+    ignore_check: Callable[[Path], bool] | None = None,
+    forbidden_roots: list[Path] | tuple = (),
 ) -> AssessResult:
     current = set_for(review_dir, surface, ident.fingerprint)
     store = CardStore(current.folder, ignore_check=ignore_check, forbidden_roots=forbidden_roots)

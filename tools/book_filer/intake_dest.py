@@ -137,7 +137,8 @@ def _fit(folder: Path, stem: str, tail: str, suffix: str, limit: int, may_shorte
     return f"{short}{tail}{suffix}", True
 
 
-def _named_from_fields(roots, shelf, author, title, year, mark, ext, taken) -> Destination:
+def _named_from_fields(roots: Roots, shelf: tuple[str, str], author: str, title: str, year: int | None,
+                       mark: str, ext: str, taken: Callable[[Path, str], bool]) -> Destination:
     section, sub = clean(shelf[0]), clean(shelf[1])
 
     def build(disambiguator: str | None) -> tuple[Path, bool]:
