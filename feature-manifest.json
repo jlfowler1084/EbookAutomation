@@ -113,6 +113,12 @@
       "key_parameters": []
     },
     {
+      "name": "Write-EbookLlmCall",
+      "file": "module/EbookAutomation.psm1",
+      "description": "Append one counts-only line to the EA model call log (never throws)",
+      "key_parameters": ["Task", "Endpoint", "Outcome", "Seconds", "PromptTokens", "CompletionTokens", "Status"]
+    },
+    {
       "name": "Get-EbookConfig",
       "file": "module/EbookAutomation.psm1",
       "description": "Load and cache settings.json",

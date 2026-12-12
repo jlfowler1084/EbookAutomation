@@ -55,6 +55,18 @@ def _phase2_env_defaults(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_llm_call_log(monkeypatch, tmp_path):
+    """EB-405 Unit 3: no test run may write to the real EA call log.
+
+    Every test gets its own log file under tmp_path; tests that read the log
+    use the same variable.
+    """
+    monkeypatch.setenv("EBOOK_LLM_CALL_LOG", str(tmp_path / "llm-calls.jsonl"))
+    monkeypatch.delenv("EBOOK_LLM_JOB_KIND", raising=False)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _disable_rate_limiter():
     """EB-324 Unit 8: disable slowapi rate limiting by default in tests.
 

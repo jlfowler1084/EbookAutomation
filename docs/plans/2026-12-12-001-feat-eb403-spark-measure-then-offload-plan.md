@@ -467,7 +467,7 @@ flowchart LR
 
 ### Stage A: Foundation
 
-- [ ] **Unit 1: Identity readers and target config**
+- [x] **Unit 1: Identity readers and target config**
 
 **Goal:** One neutral module that says whether each machine is available and which build it serves.
 
@@ -538,7 +538,7 @@ flowchart LR
 - A read-only check against the live tier reports `available` and SB's pinned hash. Joe runs it, or a
   session with his approval, and the record says which.
 
-- [ ] **Unit 2: Request-shape probe (R1)**
+- [x] **Unit 2: Request-shape probe (R1)**
 
 **Goal:** Learn whether each EA request shape works on a target before any real content is sent, and
 time prefill and decode.
@@ -593,7 +593,7 @@ monkeypatching.
 **Verification:** Probe records exist for `blackwell` (all pass), `r9700` (OCR passes) and `spark`. Each
 Spark shape has a stated pass or fail, and the 8,192-token result and the prefill timings are recorded.
 
-- [ ] **Unit 3: EA call log and report (R5)**
+- [x] **Unit 3: EA call log and report (R5)**
 
 **Goal:** Record every EA model call so Joe can decide on Phase 3 from evidence.
 

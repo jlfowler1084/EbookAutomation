@@ -28,6 +28,7 @@
         'Invoke-BatchQA'
         'Invoke-ConvergeLoop'
         'Write-EbookLog'
+        'Write-EbookLlmCall'
         'Get-EbookConfig'
         'Get-EbookDefaults'
         'Set-EbookDefaults'

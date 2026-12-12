@@ -42,6 +42,7 @@ from book_filer.cli_common import out as _out  # noqa: E402
 from book_filer.config import IntakeConfig, load_intake_config, load_library_config  # noqa: E402
 from book_filer.local_model import Identity, LocalModelClient  # noqa: E402
 from book_filer.taxonomy import Taxonomy, load_taxonomy  # noqa: E402
+from llm_calllog import recorder as call_recorder  # noqa: E402
 from book_filer.textprobe import Limits, probe_text  # noqa: E402
 
 log = logging.getLogger("book_intake_pilot")
@@ -81,7 +82,7 @@ class Context:
         self.library = load_library_config(settings)
         self.intake: IntakeConfig = load_intake_config(settings)
         self.taxonomy: Taxonomy = load_taxonomy(Path(args.taxonomy) if args.taxonomy else None)
-        self.client_factory: Callable[[IntakeConfig], object] = client_factory or (lambda cfg: LocalModelClient(cfg))
+        self.client_factory: Callable[[IntakeConfig], object] = client_factory or (lambda cfg: LocalModelClient(cfg, call_recorder=call_recorder("intake")))
         self.ignore_check = ignore_check
         self.now = now or time.time
         self.pages_fn = pages_fn or default_pages

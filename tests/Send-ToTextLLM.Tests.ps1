@@ -3,7 +3,20 @@ Import-Module (Join-Path $PSScriptRoot '..\module\EbookAutomation.psm1') -Force
 
 Describe 'Local-first text routing' {
     InModuleScope EbookAutomation {
+        BeforeAll {
+            $script:priorCallLog = [Environment]::GetEnvironmentVariable('EBOOK_LLM_CALL_LOG')
+            $script:priorJobKind = [Environment]::GetEnvironmentVariable('EBOOK_LLM_JOB_KIND')
+            $script:callLog = Join-Path $TestDrive 'calls.jsonl'
+            $env:EBOOK_LLM_CALL_LOG = $script:callLog
+            [Environment]::SetEnvironmentVariable('EBOOK_LLM_JOB_KIND', $null)
+        }
+        AfterAll {
+            [Environment]::SetEnvironmentVariable('EBOOK_LLM_CALL_LOG', $script:priorCallLog)
+            [Environment]::SetEnvironmentVariable('EBOOK_LLM_JOB_KIND', $script:priorJobKind)
+        }
         BeforeEach {
+            Remove-Item -LiteralPath $script:callLog -Force -ErrorAction SilentlyContinue
+            $env:EBOOK_LLM_CALL_LOG = $script:callLog
             $script:TextLLMProbes = @{}
             $script:savedTextEnv = @{}
             foreach ($key in @('EBOOK_TEXT_PROVIDER', 'LOCAL_LLM_TEXT_BASE_URL', 'LOCAL_LLM_TEXT_MODEL', 'ANTHROPIC_API_KEY', 'EBOOK_OCR_PROVIDER')) {
@@ -79,6 +92,85 @@ Describe 'Local-first text routing' {
             $logPath = Join-Path $TestDrive 'ordinary.log'
             '{"html_path":"book.html","size":300}' | Set-Content -LiteralPath $logPath
             Get-OcrRemediationFromLog -LogPath $logPath | Should -BeNullOrEmpty
+        }
+
+        # EB-405 Unit 3: the EA call log
+        It 'writes one ok line with token counts and no prompt text' {
+            Mock Invoke-RestMethod { @{ choices = @(@{ finish_reason = 'stop'; message = @{ content = 'local' } }); usage = @{ prompt_tokens = 12; completion_tokens = 3 } } }
+            Send-ToTextLLM -SystemPrompt 'Classify.' -UserMessage 'ZQX-SENTINEL-PS-9917' | Should -Be 'local'
+            $raw = [IO.File]::ReadAllText($script:callLog)
+            $raw | Should -Not -Match 'ZQX-SENTINEL-PS-9917'
+            $raw | Should -Not -Match "`r"
+            $lines = @($raw.TrimEnd("`n") -split "`n")
+            $lines.Count | Should -Be 1
+            $rec = $lines[0] | ConvertFrom-Json
+            $rec.schema | Should -Be 1
+            $rec.task | Should -Be 'chapter_structure'
+            $rec.endpoint | Should -Be 'localhost:8000'
+            $rec.outcome | Should -Be 'ok'
+            $rec.prompt_tokens | Should -Be 12
+            $rec.completion_tokens | Should -Be 3
+            $rec.status | Should -BeNullOrEmpty
+            $rec.job_kind | Should -Be 'production'
+            $raw | Should -Match '"ts":"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"'
+            @($rec.PSObject.Properties.Name | Sort-Object) | Should -Be @('completion_tokens', 'endpoint', 'job_kind', 'outcome', 'prompt_tokens', 'schema', 'seconds', 'status', 'task', 'ts')
+        }
+        It 'writes one failed line with the exception class name and no message text' {
+            Mock Invoke-RestMethod { throw 'local offline ZQX-SENTINEL-PS-9917' }
+            Send-ToTextLLM -SystemPrompt 'Classify.' -UserMessage 'Book' | Should -BeNullOrEmpty
+            $raw = [IO.File]::ReadAllText($script:callLog)
+            $raw | Should -Not -Match 'ZQX-SENTINEL-PS-9917'
+            $rec = @($raw.TrimEnd("`n") -split "`n")[0] | ConvertFrom-Json
+            $rec.outcome | Should -Be 'failed'
+            $rec.status | Should -Be 'RuntimeException'
+            @($raw.TrimEnd("`n") -split "`n").Count | Should -Be 1
+        }
+        It 'writes nothing when the request never started' {
+            Mock Get-EbookConfig { [pscustomobject]@{ llm = @{ text = @{ provider = 'bogus' } } } }
+            Send-ToTextLLM -SystemPrompt 'Classify.' -UserMessage 'Book' | Should -BeNullOrEmpty
+            Test-Path -LiteralPath $script:callLog | Should -BeFalse
+        }
+        It 'keeps the result unchanged when the log path is unwritable' {
+            $blocker = Join-Path $TestDrive 'blocker'
+            Set-Content -LiteralPath $blocker -Value 'x'
+            $env:EBOOK_LLM_CALL_LOG = Join-Path $blocker 'sub\log.jsonl'
+            Send-ToTextLLM -SystemPrompt 'Classify.' -UserMessage 'Book' | Should -Be 'local'
+        }
+        It 'Write-EbookLlmCall never throws and cleans invalid fields' {
+            { Write-EbookLlmCall -Task 'Bad Task' -Endpoint 'x:1' -Outcome 'ok' } | Should -Not -Throw
+            Test-Path -LiteralPath $script:callLog | Should -BeFalse
+            $env:EBOOK_LLM_JOB_KIND = 'bogus'
+            Write-EbookLlmCall -Task 'text' -Endpoint 'https://api.example.test/v1/x' -Outcome 'failed' -Seconds -3 -Status 'Boom: text'
+            $rec = ([IO.File]::ReadAllText($script:callLog).TrimEnd("`n")) | ConvertFrom-Json
+            $rec.endpoint | Should -Be 'api.example.test:443'
+            $rec.status | Should -BeNullOrEmpty
+            $rec.seconds | Should -Be 0
+            $rec.job_kind | Should -Be 'production'
+            [Environment]::SetEnvironmentVariable('EBOOK_LLM_JOB_KIND', $null)
+        }
+        It 'treats a status or task ending in a newline as invalid' {
+            Write-EbookLlmCall -Task 'text' -Endpoint 'x.test:80' -Outcome 'failed' -Status "TypeError`n"
+            $rec = ([IO.File]::ReadAllText($script:callLog).TrimEnd("`n")) | ConvertFrom-Json
+            $rec.status | Should -BeNullOrEmpty
+            Remove-Item -LiteralPath $script:callLog
+            Write-EbookLlmCall -Task "text`n" -Endpoint 'x.test:80' -Outcome 'ok'
+            Test-Path -LiteralPath $script:callLog | Should -BeFalse
+        }
+        It 'appends while another handle holds the file open with FileShare.ReadWrite' {
+            $dir = Split-Path -Parent $script:callLog
+            if ($dir -and -not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) }
+            $holder = New-Object System.IO.FileStream($script:callLog, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+            try {
+                Write-EbookLlmCall -Task 'text' -Endpoint 'x.test:80' -Outcome 'ok' -Seconds 1
+            } finally { $holder.Dispose() }
+            $lines = @([IO.File]::ReadAllText($script:callLog).TrimEnd("`n") -split "`n")
+            $lines.Count | Should -Be 1
+            ($lines[0] | ConvertFrom-Json).endpoint | Should -Be 'x.test:80'
+        }
+        It 'honors llm.call_log.enabled = false' {
+            Mock Get-EbookConfig { [pscustomobject]@{ llm = [pscustomobject]@{ text = @{}; call_log = [pscustomobject]@{ enabled = $false } } } }
+            Send-ToTextLLM -SystemPrompt 'Classify.' -UserMessage 'Book' | Should -Be 'local'
+            Test-Path -LiteralPath $script:callLog | Should -BeFalse
         }
     }
 }
