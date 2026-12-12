@@ -1,0 +1,418 @@
+{
+  "books": [
+    {
+      "book": "Oil Kings",
+      "eligible_pages": 392,
+      "exclusions": {
+        "cid_text": 0,
+        "image_under_text": 0,
+        "invisible_text": 0,
+        "multi_column": 2,
+        "ocr_producer": 0,
+        "replacement_char": 0,
+        "short_text": 12
+      },
+      "file": "Cooper, Andrew Scott - The Oil Kings_ How the U (2011, Simon & Schuster) - libgen.li.pdf",
+      "pages": [
+        {
+          "page": 116,
+          "reference_chars": 4410,
+          "reference_sha256": "7312ab5efde3d626a5ee15a76d9dd087ed4309f6d4240bcee1ae383dbff600e2"
+        },
+        {
+          "page": 166,
+          "reference_chars": 3749,
+          "reference_sha256": "2f66d2fb9966aeb155187e5fdbb254ffde561d2cb46a5c269eb5d615629bf5ef"
+        },
+        {
+          "page": 243,
+          "reference_chars": 3727,
+          "reference_sha256": "0174edd7dd60604559682c5dcaa9b199b468498ce77ae733acc1c6ffbb937607"
+        },
+        {
+          "page": 247,
+          "reference_chars": 3996,
+          "reference_sha256": "4ea3e114d912cca4a581f0d0092bae3ec5becde5a54493a0ea6f8a39c6966913"
+        }
+      ],
+      "pdf_pages": 406,
+      "sha256": "e3a6b0eff26b641c1da1afc6cfa6357e7a5440ea307a56d5d1b983241a37ec0b",
+      "slug": "oil-kings"
+    },
+    {
+      "book": "Mexico",
+      "eligible_pages": 190,
+      "exclusions": {
+        "cid_text": 0,
+        "image_under_text": 0,
+        "invisible_text": 0,
+        "multi_column": 4,
+        "ocr_producer": 0,
+        "replacement_char": 0,
+        "short_text": 15
+      },
+      "file": "Nathan P. Jones - Mexico's Illicit Drug Networks and the State Reaction (2016, Georgetown University Press) - libgen.li.pdf",
+      "pages": [
+        {
+          "page": 37,
+          "reference_chars": 3192,
+          "reference_sha256": "8475a2397c72bb51f26cca88afc8b5b4e399c0968ba1544dd40154e4ac7b19a9"
+        },
+        {
+          "page": 109,
+          "reference_chars": 2522,
+          "reference_sha256": "3a21dd5c0004f887f5865de9e53c9f600361700a403db2e35bf3309880204acb"
+        },
+        {
+          "page": 126,
+          "reference_chars": 2934,
+          "reference_sha256": "d515640b7a600f7e5f7cb357160e253eaec06f89aa36181622465333447eb679"
+        },
+        {
+          "page": 191,
+          "reference_chars": 2559,
+          "reference_sha256": "ef623b41f888cdb462bda19089eec264e8ec19c022a91b18bf229ca0439a0d7a"
+        }
+      ],
+      "pdf_pages": 209,
+      "sha256": "e5c6615c064ee036699da46959b2229a684fa17b792d2eb5151e5d5b5af70dbf",
+      "slug": "mexico"
+    },
+    {
+      "book": "Return of the Gods",
+      "eligible_pages": 248,
+      "exclusions": {
+        "cid_text": 0,
+        "image_under_text": 0,
+        "invisible_text": 0,
+        "multi_column": 1,
+        "ocr_producer": 0,
+        "replacement_char": 0,
+        "short_text": 40
+      },
+      "file": "The Return of the Gods{Jonathan Cahn}(2022, Charisma Media){114011094} libgen.li.pdf",
+      "pages": [
+        {
+          "page": 51,
+          "reference_chars": 1139,
+          "reference_sha256": "001e424a699bca9554548da51e1532d75b5ada09e4cecb716777323c256c830e"
+        },
+        {
+          "page": 59,
+          "reference_chars": 2131,
+          "reference_sha256": "1809a4205ddf33065aea964032267b3920897d8a5347a7af39391a3fdb5b4fd4"
+        },
+        {
+          "page": 71,
+          "reference_chars": 1161,
+          "reference_sha256": "35f71e65db9a8527c650cdaac28f8b9e768444acfde7bee5dd2ebd29c23186d4"
+        },
+        {
+          "page": 80,
+          "reference_chars": 847,
+          "reference_sha256": "e7c9876d725d65743ea6fb6ab0d5e5eb97c6fc356838332fa66cf8dd5120d99b"
+        }
+      ],
+      "pdf_pages": 289,
+      "sha256": "5fdbc3b8e23990c77ed8e5c731b592815fa3c0aeb714626d17363710960a9e46",
+      "slug": "return-of-the-gods"
+    },
+    {
+      "book": "Python in Easy Steps",
+      "eligible_pages": 208,
+      "exclusions": {
+        "cid_text": 0,
+        "image_under_text": 0,
+        "invisible_text": 0,
+        "multi_column": 4,
+        "ocr_producer": 0,
+        "replacement_char": 0,
+        "short_text": 85
+      },
+      "file": "(In easy steps) Mike McGrath - Python in easy steps-In Easy Steps Limited (2018).pdf",
+      "pages": [
+        {
+          "page": 37,
+          "reference_chars": 905,
+          "reference_sha256": "cc2314deef24dd7396a6970befa9710c069c8b20d0a48180ce8a573d6e6c5add"
+        },
+        {
+          "page": 46,
+          "reference_chars": 1571,
+          "reference_sha256": "3616eaf90c27d42c1cb2035246570ca8cc0d239fc3ad5d901fd9f3e5c98c98e1"
+        },
+        {
+          "page": 119,
+          "reference_chars": 1410,
+          "reference_sha256": "6bbf7ea806c4f410360830103ee46c395dd5e7f4d769f6884c29e2e304088a7e"
+        },
+        {
+          "page": 222,
+          "reference_chars": 1114,
+          "reference_sha256": "f9b2a5e3a0ae4a5bbe9780faeec3a75afb135390548306f9ae329d845177ea69"
+        }
+      ],
+      "pdf_pages": 297,
+      "sha256": "40ae13f7472e27ca39a8abcdf23c7a4a11b67a9b3cc6cd044cffa2a0364fc8cc",
+      "slug": "python-in-easy-steps"
+    },
+    {
+      "book": "Atomic Habits",
+      "eligible_pages": 220,
+      "exclusions": {
+        "cid_text": 0,
+        "image_under_text": 0,
+        "invisible_text": 0,
+        "multi_column": 1,
+        "ocr_producer": 0,
+        "replacement_char": 0,
+        "short_text": 45
+      },
+      "file": "Atomic Habits Tiny Changes, Remarkable Results An Easy & Proven Way to Build Good Habits & Break Bad Ones - James Clear.pdf",
+      "pages": [
+        {
+          "page": 19,
+          "reference_chars": 2816,
+          "reference_sha256": "546884b6aabedcc2b7ad6a06eadf212fa7d9a2febbee6faf76f7f95f57a5f12c"
+        },
+        {
+          "page": 56,
+          "reference_chars": 1788,
+          "reference_sha256": "541e19a2f43da7391ea3db92ddf24055c833f9da17453724d54129905972a4eb"
+        },
+        {
+          "page": 115,
+          "reference_chars": 2895,
+          "reference_sha256": "269c492b7d344dae998d95b854b7511b0da7ed961f3508cf1cddd8eede9a6799"
+        },
+        {
+          "page": 170,
+          "reference_chars": 2732,
+          "reference_sha256": "b3be14b7e13f005efaff8ffe169be094bddad27fd955e49fea22f8c6e0815efa"
+        }
+      ],
+      "pdf_pages": 266,
+      "sha256": "8145fb1a55a3b8fbb20a405d2767f9568b64804f846af59b7a3f8f1af2d71091",
+      "slug": "atomic-habits"
+    },
+    {
+      "book": "Decline of the West",
+      "eligible_pages": 1015,
+      "exclusions": {
+        "cid_text": 0,
+        "image_under_text": 0,
+        "invisible_text": 0,
+        "multi_column": 82,
+        "ocr_producer": 0,
+        "replacement_char": 0,
+        "short_text": 56
+      },
+      "file": "Oswald Spengler - Decline of the West 1 & 2 (2016, Random Shack) - libgen.li.pdf",
+      "pages": [
+        {
+          "page": 368,
+          "reference_chars": 2739,
+          "reference_sha256": "4b1f5556c5c5f3afb4d66a0437e9050db4a07c4dc37dea5242406cf8a20cf785"
+        },
+        {
+          "page": 564,
+          "reference_chars": 2703,
+          "reference_sha256": "4b678ee1c0a864a886e68b4936c4465252d2020b9e61034b244b086e1d61f842"
+        },
+        {
+          "page": 808,
+          "reference_chars": 2810,
+          "reference_sha256": "d766e9e37b29fdc8929b1091b4ea82486ed8c9f78410b7020fb619813bed10b6"
+        },
+        {
+          "page": 1094,
+          "reference_chars": 1718,
+          "reference_sha256": "6826b25c219cc8841afe94c52f8cac786e9bc2929ef8afbe4dda238f77a04f9b"
+        }
+      ],
+      "pdf_pages": 1153,
+      "sha256": "ebef9274988afcf440b52d408873862776ecef7fd8edc19a84043c1b0edb5d11",
+      "slug": "decline-of-the-west"
+    },
+    {
+      "book": "Dionysius",
+      "eligible_pages": 143,
+      "exclusions": {
+        "cid_text": 0,
+        "image_under_text": 0,
+        "invisible_text": 0,
+        "multi_column": 2,
+        "ocr_producer": 0,
+        "replacement_char": 0,
+        "short_text": 3
+      },
+      "file": "C. E. Rolt - Dionysius the Areopagite, On the Divine Names and the Mystical Theology (1992) - libgen.li.pdf",
+      "pages": [
+        {
+          "page": 11,
+          "reference_chars": 3663,
+          "reference_sha256": "5e307b6034c95967499dda5136d71469a8c2be648c4f2754dc64ad946609e56c"
+        },
+        {
+          "page": 20,
+          "reference_chars": 2892,
+          "reference_sha256": "538129c05c73cd02104e66eb6bdb1a5d539b3c114500d6e2e8719f779bc14387"
+        },
+        {
+          "page": 78,
+          "reference_chars": 3861,
+          "reference_sha256": "df00a10cbdab8b1acf34f372cc40752952865d7f2af730affb7928d017cd48e9"
+        },
+        {
+          "page": 99,
+          "reference_chars": 3423,
+          "reference_sha256": "6b83e6fc61a1104c3671f11429996b4702487fd14723df8c43aa20f88a38f68c"
+        }
+      ],
+      "pdf_pages": 148,
+      "sha256": "819cdadae079dacd5b0ef8b71a7abad64b44e61c9882850a3fcd6b411c28aa87",
+      "slug": "dionysius"
+    },
+    {
+      "book": "Genesis (Barton)",
+      "eligible_pages": 0,
+      "exclusions": {
+        "cid_text": 0,
+        "image_under_text": 0,
+        "invisible_text": 246,
+        "multi_column": 0,
+        "ocr_producer": 0,
+        "replacement_char": 0,
+        "short_text": 24
+      },
+      "file": "Reading Genesis After Darwin -- Barton, Stephen C_ & David Wilkinson -- Oxford University Press USA, Oxford, 2009 -- IRL Press at Oxford University -- 9780195383355 -- d9527abd3a58183720fb59f2ee766b6a -- Anna\u2019s Archive_20260317-115726.pdf",
+      "pages": [],
+      "pdf_pages": 270,
+      "sha256": "3cc342abbe2bd5bf780e132406ae9a5167a26a1d98e7795a31dba825e247a00a",
+      "slug": "genesis-barton"
+    },
+    {
+      "book": "Fate of Empires (Glubb)",
+      "eligible_pages": 42,
+      "exclusions": {
+        "cid_text": 0,
+        "image_under_text": 0,
+        "invisible_text": 0,
+        "multi_column": 0,
+        "ocr_producer": 0,
+        "replacement_char": 0,
+        "short_text": 1
+      },
+      "file": "John Glubb - The Fate of Empires and Search for Survival (1976) - libgen.li.pdf",
+      "pages": [
+        {
+          "page": 29,
+          "reference_chars": 3119,
+          "reference_sha256": "a85abf5f0aea97e35eed4d2ae42944b337b0f633271b5895454717377cc22b07"
+        },
+        {
+          "page": 33,
+          "reference_chars": 3013,
+          "reference_sha256": "2e8739a427725606b6445cee97a1107774c2eee745607bb5003e8ccae48ccd7c"
+        },
+        {
+          "page": 40,
+          "reference_chars": 3013,
+          "reference_sha256": "282ceb4d6374563dd2531fac11743edf2ef1c039b96d4dc94377a612c8d90d0e"
+        },
+        {
+          "page": 41,
+          "reference_chars": 3103,
+          "reference_sha256": "3ffafd2516cead68162895389e310345642a1ae80844892a19c0c01d8163a325"
+        }
+      ],
+      "pdf_pages": 43,
+      "sha256": "29669116215243c55a8812ff2a63ea0494af6bc0f8fc5bea129416d6037fa78f",
+      "slug": "fate-of-empires-glubb"
+    }
+  ],
+  "books_excluded": [
+    {
+      "book": "Sherlock Holmes (Doyle)",
+      "reason": "source_not_pdf"
+    }
+  ],
+  "books_missing": [],
+  "degradation": {
+    "blur_radius_px": 1.8,
+    "ink_level": 70,
+    "jpeg_quality": 30,
+    "library": "Pillow (no numpy)",
+    "name": "simulated_scan_v2",
+    "noise_blend": 0.55,
+    "noise_sd_grey_levels_approx": 20,
+    "paper_level": 200,
+    "render_dpi": 300,
+    "rng": "random.Random(f'{seed}|{book_slug}|{page}'); angle first, then noise planes via randbytes",
+    "scan_dpi": 150,
+    "seed": 406004,
+    "skew_max_degrees": 1.5,
+    "status": "frozen 2026-12-12 after the 2-page raw sample (plan: Execution note). v1 (scan_dpi 200, blur 1.2, noise_blend 0.3, JPEG 55, no contrast step) left degraded pages almost clean; v2 was checked by eye (grey paper, faded ink, grain, still legible) and on the R9700 and Spark samples loses superscript note numbers and punctuation first while body words stay readable",
+    "steps": [
+      "render the page at render_dpi, grey",
+      "skew: rotate by a seeded uniform angle within +/- skew_max_degrees (bicubic, white fill, no expand)",
+      "blur: Gaussian, blur_radius_px at render_dpi",
+      "downsample to scan_dpi (Lanczos)",
+      "contrast: grey levels mapped linearly from 0..255 to ink_level..paper_level (grey paper, faded ink)",
+      "noise: seeded, approximately Gaussian (mean of four uniform planes) blended into mid-grey at noise_blend and added to the page",
+      "JPEG at jpeg_quality, embedded unchanged in a one-page image-only PDF of the original page size"
+    ]
+  },
+  "eligibility": [
+    "text layer of at least 400 characters after normalisation",
+    "no '(cid:' and no U+FFFD in the text layer",
+    "born digital: no image of 1% of the page or more under any text line, no invisible-mode text, and a producer/creator that is not an OCR tool",
+    "text lines fall in a single column band",
+    "a page failing several rules is counted once, under the first of: ocr_producer, cid_text, replacement_char, short_text, invisible_text, image_under_text, multi_column",
+    "per book, up to 4 pages drawn with random.Random(f'{seed}|{book}').sample over the eligible pages"
+  ],
+  "exclusions_total": {
+    "cid_text": 0,
+    "image_under_text": 0,
+    "invisible_text": 246,
+    "multi_column": 96,
+    "ocr_producer": 0,
+    "replacement_char": 0,
+    "short_text": 281
+  },
+  "normalisation": {
+    "rules": [
+      "NFKC (this expands ligatures such as U+FB01 to 'fi')",
+      "the markup the production OCR prompt asks for is removed, in both texts: footnote markers [^N] become N; '*' runs touching a word (italic, bold) are dropped; a line-leading '#'..'######' heading marker or '>' quote marker is dropped. Other markup (links, other footnote forms) is kept and counts as error",
+      "soft hyphens (U+00AD) removed (after the line-end join)",
+      "line-end hyphenation joined: letter or digit, hyphen (or U+2010 or a soft hyphen), line break, letter or digit",
+      "curly quotes folded to ASCII quotes; en and em dashes, minus and other dash forms folded to '-'",
+      "all whitespace runs collapsed to one space; ends stripped",
+      "case kept",
+      "CER = edit distance / reference length, capped at 1.0"
+    ],
+    "version": 2
+  },
+  "page_count": 32,
+  "pages_per_book": 4,
+  "purpose": "EB-403 R3 OCR bench page set (frozen before any arm runs)",
+  "r3_margin": {
+    "bootstrap_resamples": 10000,
+    "bootstrap_seed": 406006,
+    "failure_slack": 1,
+    "mean_diff_upper_bound_pp": 0.5,
+    "tail_max_pages": 2,
+    "tail_points": 5.0,
+    "text": "R3 margin: each pair of runs (Spark run 1 against R9700 run 1, run 2 against run 2) must satisfy all of the following on the degraded pages: (1) the mean paired CER difference (Spark minus R9700) has a one-sided 95% upper bound of at most +0.5 percentage points (cluster bootstrap over books, then pages; 10,000 resamples; seed frozen); (2) at most 2 pages where the Spark's CER exceeds the R9700's by more than 5 points; (3) the Spark's failed pages (refusals, truncations, timeouts, and any other request error) are at most the R9700's plus one. The verdict is 'no worse' if both pairs pass, 'worse' if both fail, and 'could not tell' otherwise, including when any run could not be assessed or an arm's served build changed between its two runs.",
+    "upper_bound_quantile": 0.95
+  },
+  "reference": {
+    "extractor": "PyMuPDF page.get_text('blocks', sort=True), text blocks joined in that order, running headers, running footers and page numbers removed, then the normalisation above",
+    "headers_and_footers": "removed: a text block wholly in the top or bottom 12% of the page, at most 100 characters, that is a bare page number or whose text without digits also appears at the same edge within 2 pages. The production prompt tells the model to leave these out (v1 kept them; changed after the 2-page raw sample)",
+    "pymupdf_version": "1.27.2.2",
+    "stored": "digests only; page text is never written to the repo"
+  },
+  "schema": "eb403-ocr-page-set-v1",
+  "seed": 406005,
+  "ticket": "EB-406"
+}
