@@ -19,7 +19,7 @@ Describe 'Local-first text routing' {
             $env:EBOOK_LLM_CALL_LOG = $script:callLog
             $script:TextLLMProbes = @{}
             $script:savedTextEnv = @{}
-            foreach ($key in @('EBOOK_TEXT_PROVIDER', 'LOCAL_LLM_TEXT_BASE_URL', 'LOCAL_LLM_TEXT_MODEL', 'ANTHROPIC_API_KEY', 'EBOOK_OCR_PROVIDER')) {
+            foreach ($key in @('EBOOK_TEXT_PROVIDER', 'LOCAL_LLM_TEXT_BASE_URL', 'LOCAL_LLM_TEXT_MODEL', 'LOCAL_LLM_TEXT_TIMEOUT_S', 'ANTHROPIC_API_KEY', 'EBOOK_OCR_PROVIDER')) {
                 $script:savedTextEnv[$key] = [Environment]::GetEnvironmentVariable($key)
                 [Environment]::SetEnvironmentVariable($key, $null)
             }
@@ -37,6 +37,38 @@ Describe 'Local-first text routing' {
             $env:ANTHROPIC_API_KEY = 'must-not-select-cloud'
             Send-ToTextLLM -SystemPrompt 'Classify.' -UserMessage 'Book' | Should -Be 'local'
             Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Uri -eq 'http://localhost:8000/v1/chat/completions' }
+            Should -Invoke Send-ToClaudeAPI -Times 0
+        }
+        It 'characterization: default target, model and timeout with an empty text config' {
+            Send-ToTextLLM -SystemPrompt 'Classify.' -UserMessage 'Book' | Should -Be 'local'
+            Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+                $Uri -eq 'http://localhost:8000/v1/chat/completions' -and $TimeoutSec -eq 120 -and
+                ([System.Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json).model -eq 'sb-chat'
+            }
+        }
+        It 'characterization: config timeout_seconds is honoured' {
+            Mock Get-EbookConfig { [pscustomobject]@{ llm = @{ text = @{ timeout_seconds = 200 } } } }
+            Send-ToTextLLM -SystemPrompt 'Classify.' -UserMessage 'Book' | Should -Be 'local'
+            Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $TimeoutSec -eq 200 }
+        }
+        It 'EB-406: LOCAL_LLM_TEXT_TIMEOUT_S overrides the config timeout' {
+            Mock Get-EbookConfig { [pscustomobject]@{ llm = @{ text = @{ timeout_seconds = 120 } } } }
+            $env:LOCAL_LLM_TEXT_TIMEOUT_S = '300'
+            Send-ToTextLLM -SystemPrompt 'Classify.' -UserMessage 'Book' | Should -Be 'local'
+            Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $TimeoutSec -eq 300 }
+        }
+        It 'EB-406: a blank LOCAL_LLM_TEXT_TIMEOUT_S means the config value' {
+            Mock Get-EbookConfig { [pscustomobject]@{ llm = @{ text = @{ timeout_seconds = 120 } } } }
+            $env:LOCAL_LLM_TEXT_TIMEOUT_S = ''
+            Send-ToTextLLM -SystemPrompt 'Classify.' -UserMessage 'Book' | Should -Be 'local'
+            Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $TimeoutSec -eq 120 }
+        }
+        It 'EB-406: LOCAL_LLM_TEXT_TIMEOUT_S "<value>" is an error and sends nothing' -ForEach @(
+            @{ value = '0' }, @{ value = '-5' }, @{ value = 'abc' }, @{ value = 'NaN' }, @{ value = 'Infinity' }
+        ) {
+            $env:LOCAL_LLM_TEXT_TIMEOUT_S = $value
+            Send-ToTextLLM -SystemPrompt 'Classify.' -UserMessage 'Book' | Should -BeNullOrEmpty
+            Should -Invoke Invoke-RestMethod -Times 0
             Should -Invoke Send-ToClaudeAPI -Times 0
         }
         It 'does not fall back to cloud when local is unavailable' {

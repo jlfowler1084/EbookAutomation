@@ -57,6 +57,19 @@ if _settings_path.exists():
 
 # Import project modules
 sys.path.insert(0, str(SCRIPT_DIR))
+
+from llm_targets.pins import pinned_env  # noqa: E402
+
+
+def harness_env() -> dict:
+    """EB-406: the environment every child of this harness runs in.
+
+    The text, vision, cloud-key and paid-switch variables are set to empty strings (never deleted), so a
+    regression diff cannot come from whichever model the shell happened to point at. Each child resolves
+    its target from config/settings.json.
+    """
+    return pinned_env(os.environ)
+
 try:
     from pattern_db import (
         get_db, get_or_create_book, add_conversion, add_issue,
@@ -652,7 +665,8 @@ def run_extraction_for_book(pdf_path, output_dir, quick=True, is_scan=None):
     try:
         result = subprocess.run(
             cmd, capture_output=True, text=True,
-            encoding='utf-8', errors='replace', timeout=timeout
+            encoding='utf-8', errors='replace', timeout=timeout,
+            env=harness_env(),
         )
     except subprocess.TimeoutExpired:
         return None, None, "", f"TIMEOUT: extraction exceeded {timeout}s", -1
@@ -698,7 +712,8 @@ def run_kfx_conversion_for_book(pdf_path):
         result = subprocess.run(
             ["pwsh", "-Command", ps_cmd],
             capture_output=True, text=True,
-            encoding='utf-8', errors='replace', timeout=timeout
+            encoding='utf-8', errors='replace', timeout=timeout,
+            env=harness_env(),
         )
         duration = time.time() - t0
 
@@ -746,6 +761,7 @@ def run_visual_qa_for_book(kfx_path):
             result = subprocess.run(
                 argv, capture_output=True, text=True,
                 encoding="utf-8", errors="replace", timeout=900,  # 20pg two-pass
+                env=harness_env(),
             )
         duration = time.time() - t0
 
