@@ -504,6 +504,24 @@ _PROBE_RESULT_KEYS = (
 )
 
 
+def _record_vision_call(base_url: str, outcome: str, seconds: float, response=None, exc=None) -> None:
+    """EB-405 Unit 3: one call-log line per vision request attempt. Counts only; never raises."""
+    try:
+        try:
+            from llm_calllog import record
+        except ImportError:
+            from tools.llm_calllog import record
+        usage = getattr(response, "usage", None)
+        status = None
+        if exc is not None:
+            code = getattr(exc, "status_code", None)
+            status = str(code) if isinstance(code, int) else type(exc).__name__
+        record("vision", base_url, outcome, seconds,
+               getattr(usage, "prompt_tokens", None), getattr(usage, "completion_tokens", None), status)
+    except Exception:  # noqa: BLE001 - the log must never break a model call
+        pass
+
+
 def _is_positive_int(value: Any) -> bool:
     """True for real positive ints -- excludes bool (a bool is an int subclass)."""
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
@@ -1170,6 +1188,7 @@ class LocalVisionProvider:
         last_exc: Exception | None = None
 
         for attempt in range(max_retries + 1):
+            started = time.monotonic()
             try:
                 # Extract extra_body before passing to the SDK — the openai
                 # client accepts it as a keyword argument, not inside the dict.
@@ -1182,8 +1201,10 @@ class LocalVisionProvider:
                 # callers that inspect it after the call.
                 if extra_body is not None:
                     payload["extra_body"] = extra_body
+                _record_vision_call(self._base_url, "ok", time.monotonic() - started, response)
                 break
             except openai.BadRequestError as exc:
+                _record_vision_call(self._base_url, "failed", time.monotonic() - started, None, exc)
                 # Restore extra_body so callers can inspect the payload.
                 if "extra_body" not in payload and extra_body is not None:
                     payload["extra_body"] = extra_body
@@ -1196,7 +1217,11 @@ class LocalVisionProvider:
                     raise ContextWindowOverflowError(error_body) from exc
                 # Unrelated 400s (schema violations, invalid model IDs, etc.) — re-raise
                 raise
+            except openai.APIStatusError as exc:
+                _record_vision_call(self._base_url, "failed", time.monotonic() - started, None, exc)
+                raise
             except (openai.APIConnectionError, openai.APITimeoutError) as exc:
+                _record_vision_call(self._base_url, "failed", time.monotonic() - started, None, exc)
                 # Restore extra_body in case of retry
                 if "extra_body" not in payload and extra_body is not None:
                     payload["extra_body"] = extra_body

@@ -151,8 +151,10 @@ class LocalModelClient:
         max_attempts: int = DEFAULT_MAX_ATTEMPTS,
         max_503_wait_s: int = 300,
         seed: int | None = None,
+        call_recorder=None,
     ) -> None:
         self._config = config
+        self._call_recorder = call_recorder  # optional callable(dict); counts only, never part of a request
         self._base = _connect_url(validate_loopback_url(config.model_base_url, "model_base_url")).rstrip("/")
         self._props_url = _connect_url(validate_loopback_url(config.props_url, "props_url"))
         self._alias = config.model_alias
@@ -167,6 +169,24 @@ class LocalModelClient:
         session.max_redirects = 0
         session.mount("http://", transport if transport is not None else HTTPAdapter(max_retries=0))
         self._session = session
+
+    def _record_call(self, outcome: str, seconds: float, status=None, prompt_tokens=None, completion_tokens=None) -> None:
+        """Hand one call's counts to the optional recorder. It can never break a request."""
+        recorder = self._call_recorder
+        if recorder is None:
+            return
+        try:
+            parts = urlsplit(self._base)
+            recorder({
+                "endpoint": f"{parts.hostname}:{parts.port or 80}",
+                "outcome": outcome,
+                "seconds": seconds,
+                "status": status,
+                "prompt_tokens": prompt_tokens or None,
+                "completion_tokens": completion_tokens or None,
+            })
+        except Exception:  # noqa: BLE001 - a recorder fault is dropped
+            pass
 
     # ------------------------------------------------------------------ probe
     def _get_json(self, url: str) -> tuple[dict | None, str]:
@@ -282,16 +302,19 @@ class LocalModelClient:
         attempts_used = 0
         waited = 0
         while True:
+            started = time.monotonic()
             try:
                 resp = self._session.post(
                     url, json=body, timeout=(CONNECT_TIMEOUT_S, READ_TIMEOUT_S), allow_redirects=False
                 )
-            except requests.exceptions.TooManyRedirects:
+            except requests.exceptions.TooManyRedirects as exc:
+                self._record_call("failed", time.monotonic() - started, type(exc).__name__)
                 raise HarnessFault("redirect refused") from None  # session.max_redirects is 0
             except requests.exceptions.RequestException as exc:
                 attempts_used += 1
                 logger.debug("intake model request failed: %s", type(exc).__name__)
                 if attempts_used >= self._max_attempts:
+                    self._record_call("failed", time.monotonic() - started, type(exc).__name__)
                     return ModelAnswer(
                         STATUS_NOT_ASSESSED, reason=f"transport: {type(exc).__name__}", attempts_used=attempts_used
                     )
@@ -302,17 +325,22 @@ class LocalModelClient:
             if status == 503:  # leased, restarting or faulted: waiting, not an attempt
                 wait = self._retry_after(resp)
                 if waited + wait > self._max_503_wait_s:
+                    self._record_call("skipped", waited, status)
                     return ModelAnswer(STATUS_NOT_ASSESSED, reason="gateway busy", attempts_used=attempts_used)
+                self._record_call("waited", wait, status)
                 self._sleep(wait)
                 waited += wait
                 continue
             if 300 <= status < 400:
+                self._record_call("failed", time.monotonic() - started, status)
                 raise HarnessFault(f"redirect refused (HTTP {status})")
             if 400 <= status < 500 and status not in (408, 429):
+                self._record_call("failed", time.monotonic() - started, status)
                 raise HarnessFault(f"request rejected (HTTP {status})")
             if status >= 400:  # 408, 429, 5xx
                 attempts_used += 1
                 if attempts_used >= self._max_attempts:
+                    self._record_call("failed", time.monotonic() - started, status)
                     return ModelAnswer(STATUS_NOT_ASSESSED, reason=f"HTTP {status}", attempts_used=attempts_used)
                 self._sleep(min(2 * attempts_used, 10))
                 continue
@@ -321,7 +349,9 @@ class LocalModelClient:
             tier = resp.headers.get("X-SB-Tier", "").strip().lower()
             selection_id = resp.headers.get("X-SB-Selection-Id", "").strip()
             backend_model = resp.headers.get("X-SB-Backend-Model", "").strip()
+            elapsed = time.monotonic() - started
             if not self._headers_match(expected_identity, resp):
+                self._record_call("ok", elapsed)
                 return ModelAnswer(
                     STATUS_IDENTITY_CHANGED,
                     reason="response headers differ from the probed identity",
@@ -330,7 +360,9 @@ class LocalModelClient:
                     selection_id=selection_id,
                     backend_model=backend_model,
                 )
-            return self._parse(resp, attempts_used, tier, selection_id, backend_model)
+            answer = self._parse(resp, attempts_used, tier, selection_id, backend_model)
+            self._record_call("ok", elapsed, None, answer.prompt_tokens, answer.completion_tokens)
+            return answer
 
     @staticmethod
     def _parse(resp: requests.Response, attempts_used: int, tier: str, selection_id: str, backend_model: str) -> ModelAnswer:

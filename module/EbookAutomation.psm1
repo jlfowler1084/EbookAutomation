@@ -5235,6 +5235,103 @@ function Get-EbookOCRProvider {
     return $provider
 }
 
+function Write-EbookLlmCall {
+    <#
+    .SYNOPSIS
+        Append one line to the EA model call log (counts only). Never throws.
+    .DESCRIPTION
+        Writes one JSON line in the same fixed format as tools/llm_calllog.py: schema, ts, task,
+        endpoint (host:port only), outcome, seconds, prompt_tokens, completion_tokens, status and
+        job_kind. No prompt text, file name, URL path or server text is ever written.
+        Path precedence: $env:EBOOK_LLM_CALL_LOG, then llm.call_log.path in config/settings.json,
+        then %LOCALAPPDATA%\EbookAutomation\llm-calls.jsonl. llm.call_log.enabled = false disables it.
+        $env:EBOOK_LLM_JOB_KIND selects production (default) or measurement.
+        Any failure is reported with Write-Verbose and dropped.
+    .PARAMETER Task
+        Lower-case task name, letters and underscores only (for example chapter_structure).
+    .PARAMETER Endpoint
+        The request URL or host:port. Only host:port is kept (default port by scheme).
+    .PARAMETER Outcome
+        ok, waited, skipped or failed.
+    .PARAMETER Seconds
+        Elapsed seconds for the call.
+    .PARAMETER Status
+        An HTTP status code or an exception class name; anything else is recorded as null.
+    .EXAMPLE
+        PS> Write-EbookLlmCall -Task chapter_structure -Endpoint 'http://localhost:8000/v1' -Outcome ok -Seconds 2.5
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string]$Task,
+        [string]$Endpoint,
+        [Parameter(Mandatory)] [string]$Outcome,
+        [double]$Seconds = 0,
+        [object]$PromptTokens = $null,
+        [object]$CompletionTokens = $null,
+        [object]$Status = $null
+    )
+    try {
+        $cfgBlock = $null
+        try { $cfgBlock = (Get-EbookConfig).llm.call_log } catch { $cfgBlock = $null }
+        if ($cfgBlock -and $cfgBlock.enabled -eq $false) { return }
+
+        if ($Task -cnotmatch '^[a-z_]{1,32}$') { return }
+        if ($Outcome -cnotin @('ok', 'waited', 'skipped', 'failed')) { return }
+
+        $hostPort = $null
+        if ($Endpoint -match '://') {
+            $uri = $null
+            if ([Uri]::TryCreate($Endpoint, [UriKind]::Absolute, [ref]$uri) -and $uri.Host) {
+                $hostPort = '{0}:{1}' -f $uri.Host.ToLowerInvariant(), $uri.Port
+            }
+        } elseif ($Endpoint -match '^([A-Za-z0-9._-]+):([0-9]{1,5})$') {
+            $hostPort = '{0}:{1}' -f $Matches[1].ToLowerInvariant(), [int]$Matches[2]
+        } elseif ($Endpoint -match '^[A-Za-z0-9._-]+$') {
+            $hostPort = '{0}:80' -f $Endpoint.ToLowerInvariant()
+        }
+        if (-not $hostPort -or $hostPort -notmatch '^[A-Za-z0-9._-]{1,253}:[0-9]{1,5}$') { return }
+
+        $secs = if ([double]::IsNaN($Seconds) -or [double]::IsInfinity($Seconds) -or $Seconds -lt 0) { 0.0 } else { [Math]::Round($Seconds, 3) }
+        $secText = $secs.ToString('0.0##', [Globalization.CultureInfo]::InvariantCulture)
+
+        $toCount = {
+            param($v)
+            $n = 0
+            if ($null -ne $v -and $v -isnot [bool] -and [int]::TryParse([string]$v, [ref]$n) -and $n -ge 0) { return [string]$n }
+            return 'null'
+        }
+        $promptText = & $toCount $PromptTokens
+        $completionText = & $toCount $CompletionTokens
+
+        $statusText = 'null'
+        if ($null -ne $Status) {
+            $s = [string]$Status
+            if ($s -cmatch '^[0-9]{3}$' -or $s -cmatch '^[A-Za-z_][A-Za-z0-9_.]{0,63}$') { $statusText = '"' + $s + '"' }
+        }
+
+        $kind = ([string]$env:EBOOK_LLM_JOB_KIND).Trim().ToLowerInvariant()
+        if ($kind -ne 'measurement') { $kind = 'production' }
+
+        $ts = [DateTime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
+
+        # Keys in sorted order, compact: byte-for-byte what the Python writer produces.
+        $line = '{{"completion_tokens":{0},"endpoint":"{1}","job_kind":"{2}","outcome":"{3}","prompt_tokens":{4},"schema":1,"seconds":{5},"status":{6},"task":"{7}","ts":"{8}"}}' -f `
+            $completionText, $hostPort, $kind, $Outcome, $promptText, $secText, $statusText, $Task, $ts
+
+        $path = [Environment]::GetEnvironmentVariable('EBOOK_LLM_CALL_LOG')
+        if ([string]::IsNullOrWhiteSpace($path) -and $cfgBlock -and $cfgBlock.path) { $path = [Environment]::ExpandEnvironmentVariables([string]$cfgBlock.path) }
+        if ([string]::IsNullOrWhiteSpace($path)) {
+            $root = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $HOME 'AppData\Local' }
+            $path = Join-Path $root 'EbookAutomation\llm-calls.jsonl'
+        }
+        $dir = Split-Path -Parent $path
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) }
+        [IO.File]::AppendAllText($path, $line + "`n", (New-Object Text.UTF8Encoding($false)))
+    } catch {
+        Write-Verbose "Write-EbookLlmCall: call log write dropped ($($_.Exception.GetType().Name))"
+    }
+}
+
 function Send-ToTextLLM {
     <#
     .SYNOPSIS
@@ -5251,6 +5348,8 @@ function Send-ToTextLLM {
         [int]$MaxTokens = 4096
     )
 
+    $llmCallClock = $null   # set once a request to the local gateway starts; used for the call log
+    $llmCallEndpoint = $null
     try {
         $cfg = Get-EbookConfig
         $textCfg = $cfg.llm.text
@@ -5294,6 +5393,8 @@ function Send-ToTextLLM {
                 Write-EbookLog "Text LLM backend probe unavailable: $_" -Level WARN
             }
         }
+        $llmCallEndpoint = $baseUrl
+        $llmCallClock = [System.Diagnostics.Stopwatch]::StartNew()
         $response = Invoke-RestMethod -Uri ($baseUrl.TrimEnd('/') + '/chat/completions') `
             -Method POST -ContentType 'application/json; charset=utf-8' `
             -Body ([System.Text.Encoding]::UTF8.GetBytes($body)) `
@@ -5303,8 +5404,19 @@ function Send-ToTextLLM {
         }
         $content = $response.choices[0].message.content
         if (-not $content) { throw 'Local text provider returned no content' }
+        Write-EbookLlmCall -Task 'chapter_structure' -Endpoint $llmCallEndpoint -Outcome 'ok' `
+            -Seconds $llmCallClock.Elapsed.TotalSeconds `
+            -PromptTokens $response.usage.prompt_tokens -CompletionTokens $response.usage.completion_tokens
         return $content
     } catch {
+        if ($llmCallClock) {
+            # Counts only: an HTTP code when the server answered, otherwise the exception class name.
+            $failStatus = $null
+            try { $failStatus = [int]$_.Exception.Response.StatusCode } catch { $failStatus = $null }
+            if (-not $failStatus) { $failStatus = $_.Exception.GetType().Name }
+            Write-EbookLlmCall -Task 'chapter_structure' -Endpoint $llmCallEndpoint -Outcome 'failed' `
+                -Seconds $llmCallClock.Elapsed.TotalSeconds -Status $failStatus
+        }
         Write-EbookLog "Text LLM: request failed -- $_" -Level ERROR
         return $null
     }
@@ -7731,6 +7843,7 @@ Export-ModuleMember -Function @(
     'Invoke-BatchQA'
     'Invoke-ConvergeLoop'
     'Write-EbookLog'
+    'Write-EbookLlmCall'
     'Get-EbookConfig'
     'Get-EbookDefaults'
     'Set-EbookDefaults'

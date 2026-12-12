@@ -447,3 +447,74 @@ def test_probe_never_follows_a_redirect(tmp_path, gw, sleeps):
     ident = client.probe_identity()
     assert not ident.known
     assert all("other-host" not in r.url for r, _ in gw.calls)
+
+
+# --------------------------------------------------------------------------- EB-405 Unit 3: call recorder
+def recorded_client(tmp_path, gw, sleeps, calls, **kw):
+    return make_client(tmp_path, gw, sleeps, call_recorder=calls.append, **kw)
+
+
+def test_recorder_sees_a_503_wait_then_an_ok_with_token_counts(tmp_path, gw, sleeps):
+    calls: list[dict] = []
+    client = recorded_client(tmp_path, gw, sleeps, calls)
+    ident = known_identity(gw, client)
+    gw.queue("POST", CHAT_PATH, make_response(503, {"error": {"message": SENTINEL}}, {"Retry-After": "5"}),
+             chat_ok(usage=(21, 8)))
+    assert ask(client, ident).status == "completed"
+    assert [c["outcome"] for c in calls] == ["waited", "ok"]
+    assert calls[0]["seconds"] == 5 and calls[0]["status"] == 503
+    assert calls[1]["prompt_tokens"] == 21 and calls[1]["completion_tokens"] == 8
+    assert all(c["endpoint"] == "127.0.0.1:8000" for c in calls)
+    assert SENTINEL not in json.dumps(calls)
+
+
+def test_recorder_sees_skipped_when_the_503_budget_runs_out(tmp_path, gw, sleeps):
+    calls: list[dict] = []
+    client = recorded_client(tmp_path, gw, sleeps, calls, max_503_wait_s=12)
+    ident = known_identity(gw, client)
+    gw.queue("POST", CHAT_PATH, make_response(503, {}, {"Retry-After": "5"}))
+    assert ask(client, ident).status == "not_assessed"
+    assert [c["outcome"] for c in calls] == ["waited", "waited", "skipped"]
+    assert calls[-1]["seconds"] == 10
+
+
+def test_recorder_sees_one_failed_line_when_attempts_run_out_and_on_a_400(tmp_path, gw, sleeps):
+    calls: list[dict] = []
+    client = recorded_client(tmp_path, gw, sleeps, calls, max_attempts=3)
+    ident = known_identity(gw, client)
+    gw.queue("POST", CHAT_PATH, requests.exceptions.ConnectionError(f"down {SENTINEL}"))
+    assert ask(client, ident).status == "not_assessed"
+    assert [(c["outcome"], c["status"]) for c in calls] == [("failed", "ConnectionError")]
+
+    calls.clear()
+    gw.queues[("POST", CHAT_PATH)] = [make_response(400, {"error": {"message": SENTINEL}})]
+    with pytest.raises(HarnessFault):
+        ask(client, ident)
+    assert [(c["outcome"], c["status"]) for c in calls] == [("failed", 400)]
+    assert SENTINEL not in json.dumps(calls)
+
+
+def test_a_recorder_that_raises_cannot_break_the_request(tmp_path, gw, sleeps):
+    def boom(fields):
+        raise RuntimeError("recorder fault")
+
+    client = make_client(tmp_path, gw, sleeps, call_recorder=boom)
+    ident = known_identity(gw, client)
+    gw.queue("POST", CHAT_PATH, make_response(503, {}, {"Retry-After": "5"}), chat_ok())
+    assert ask(client, ident).status == "completed"
+
+
+def test_the_recorder_changes_no_request_field(tmp_path, gw, sleeps):
+    plain_gw = FakeGateway()
+    plain = make_client(tmp_path, plain_gw, [])
+    plain_gw.queue("GET", MODELS_PATH, models_ok())
+    plain_gw.queue("GET", PROPS_PATH, props_ok())
+    plain_ident = plain.probe_identity()
+    plain_gw.queue("POST", CHAT_PATH, chat_ok())
+    ask(plain, plain_ident)
+
+    client = recorded_client(tmp_path, gw, sleeps, [])
+    ident = known_identity(gw, client)
+    gw.queue("POST", CHAT_PATH, chat_ok())
+    ask(client, ident)
+    assert plain_gw.requests_to(CHAT_PATH)[0].body == gw.requests_to(CHAT_PATH)[0].body

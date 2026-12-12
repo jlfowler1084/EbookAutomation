@@ -274,6 +274,11 @@ reached only through Joe's operator SSH tunnel on `127.0.0.1:13000`. EA runs onl
 or unparks a machine; `tests/test_eb403_guards.py` enforces this. Spark identity is SecondBrain's sha256 over
 eight fields, and `/tier-status` must be under 30 s old, serving and provenance-verified. Per-job Spark
 targets exist only for task types that passed measurement (later stages).
+`tools/llm_target_probe.py --target blackwell|r9700|spark` sends synthetic requests in each EA request
+shape and writes a pass/fail record to `data/batch_reports/eb403-spark/` (run the known-good machines first).
+Every EA model call (intake, text, chapter structure, vision) appends one counts-only line to
+`%LOCALAPPDATA%\EbookAutomation\llm-calls.jsonl` (`EBOOK_LLM_CALL_LOG` overrides; `llm.call_log.enabled`);
+`tools/llm_call_report.py` summarises it. Tests redirect it through `tests/conftest.py`.
 Plan: `docs/plans/2026-12-12-001-feat-eb403-spark-measure-then-offload-plan.md`.
 
 ## Scan-Bench Harness (EB-392)

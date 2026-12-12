@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from collections.abc import Callable, Mapping
 from functools import lru_cache
 from pathlib import Path
@@ -120,24 +121,61 @@ def request_text(
         headers.update({"x-api-key": key, "anthropic-version": "2023-06-01"})
         payload["system"] = system_prompt
         endpoint = "/messages"
-    response = requests.post(
-        target["base_url"] + endpoint,
-        headers=headers,
-        json=payload,
-        timeout=target["timeout"],
-        allow_redirects=False,
-    )
-    response.raise_for_status()
-    body = response.json()
-    if local:
-        choice = body["choices"][0]
-        if choice.get("finish_reason") == "length":
-            raise ValueError("Local text response was truncated; analysis was not applied")
-        content = choice["message"].get("content")
-    else:
-        if body.get("stop_reason") == "max_tokens":
-            raise ValueError("Claude text response was truncated; analysis was not applied")
-        content = "".join(block["text"] for block in body["content"] if block.get("type") == "text")
-    if not isinstance(content, str) or not content.strip():
-        raise ValueError(f"{target['provider']} text provider returned no content")
+    started = time.monotonic()
+    prompt_tokens = completion_tokens = None
+    try:
+        response = requests.post(
+            target["base_url"] + endpoint,
+            headers=headers,
+            json=payload,
+            timeout=target["timeout"],
+            allow_redirects=False,
+        )
+        response.raise_for_status()
+        body = response.json()
+        prompt_tokens, completion_tokens = _usage_counts(body, local)
+        if local:
+            choice = body["choices"][0]
+            if choice.get("finish_reason") == "length":
+                raise ValueError("Local text response was truncated; analysis was not applied")
+            content = choice["message"].get("content")
+        else:
+            if body.get("stop_reason") == "max_tokens":
+                raise ValueError("Claude text response was truncated; analysis was not applied")
+            content = "".join(block["text"] for block in body["content"] if block.get("type") == "text")
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError(f"{target['provider']} text provider returned no content")
+    except Exception as exc:
+        _record_call(target["base_url"], "failed", time.monotonic() - started,
+                     prompt_tokens, completion_tokens, _failure_status(exc))
+        raise
+    _record_call(target["base_url"], "ok", time.monotonic() - started, prompt_tokens, completion_tokens)
     return content.strip()
+
+
+# EB-405 Unit 3: the call log. Counts only; every failure here is dropped, never raised.
+def _usage_counts(body, local: bool) -> tuple[int | None, int | None]:
+    try:
+        usage = body.get("usage") or {}
+        pair = ("prompt_tokens", "completion_tokens") if local else ("input_tokens", "output_tokens")
+        return usage.get(pair[0]), usage.get(pair[1])
+    except Exception:  # noqa: BLE001
+        return None, None
+
+
+def _failure_status(exc: BaseException) -> str:
+    """An HTTP code when the server answered with one, otherwise the exception class name."""
+    code = getattr(getattr(exc, "response", None), "status_code", None)
+    return str(code) if isinstance(code, int) and 100 <= code <= 599 else type(exc).__name__
+
+
+def _record_call(base_url: str, outcome: str, seconds: float, prompt_tokens=None, completion_tokens=None,
+                 status: str | None = None) -> None:
+    try:
+        try:
+            from llm_calllog import record
+        except ImportError:
+            from tools.llm_calllog import record
+        record("text", base_url, outcome, seconds, prompt_tokens, completion_tokens, status)
+    except Exception:  # noqa: BLE001
+        pass

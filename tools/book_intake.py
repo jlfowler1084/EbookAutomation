@@ -32,6 +32,7 @@ from book_filer.cli_common import ExitCode, ExitCodeParser, has_console, out, ru
 from book_filer.config import load_intake_config, load_library_config  # noqa: E402
 from book_filer.local_model import Identity, LocalModelClient  # noqa: E402
 from book_filer.taxonomy import load_taxonomy  # noqa: E402
+from llm_calllog import recorder as call_recorder  # noqa: E402
 from book_filer.textprobe import Limits, probe_text  # noqa: E402
 
 PROG = "book_intake"
@@ -52,7 +53,7 @@ class Context:
         self.intake = load_intake_config(settings)
         self.taxonomy_path = Path(args.taxonomy) if args.taxonomy else None
         self.taxonomy = load_taxonomy(self.taxonomy_path)
-        self.client_factory = client_factory or (lambda cfg: LocalModelClient(cfg))
+        self.client_factory = client_factory or (lambda cfg: LocalModelClient(cfg, call_recorder=call_recorder("intake")))
         self.registry_path = Path(args.registry) if args.registry else REGISTRY_PATH
         self.ignore_check = ignore_check
         self.console = console or has_console  # commands that need a person receive the test from here
