@@ -114,3 +114,76 @@ def test_the_two_clis_share_the_parser_and_the_handler():
 
     assert pilot.ExitCode is cli.ExitCode is cli_common.ExitCode
     assert pilot._ExitCodeParser is cli_common.ExitCodeParser
+
+
+# --------------------------------------------------------------------------- EB-406: the registry refuses a Spark run
+def test_register_build_refuses_a_run_whose_summary_says_spark(tmp_path, capsys):
+    import json
+
+    world = make_intake_world(tmp_path)
+    run = tmp_path / "run" / "d" / "f"
+    run.mkdir(parents=True)
+    (run / "run_summary.json").write_text(json.dumps({"machine": "spark", "population": "private_withheld"}), encoding="utf-8")
+    assert go(world, "register-build", "--design", str(tmp_path / "design_freeze.json"), "--run", str(run)) == cli.ExitCode.FAIL
+    assert "another machine than the Blackwell" in capsys.readouterr().out
+    assert not (world.work / "review" / "proposed_set.json").exists() and not list(world.work.rglob("proposed*"))
+
+
+def test_register_build_does_not_read_a_summary_without_a_machine_as_spark(tmp_path, capsys):
+    """An old summary (no machine field) is a Blackwell run, so the next refusal is the ordinary one."""
+    import json
+
+    world = make_intake_world(tmp_path)
+    run = tmp_path / "run" / "d" / "f"
+    run.mkdir(parents=True)
+    (run / "run_summary.json").write_text(json.dumps({"void": True}), encoding="utf-8")
+    assert go(world, "register-build", "--design", str(tmp_path / "missing.json"), "--run", str(run)) == cli.ExitCode.FAIL
+    assert "another machine" not in capsys.readouterr().out
+
+
+def test_the_import_scan_proves_book_intake_never_reaches_the_spark_measurement_module():
+    """Reachability guard: ``tools/book_intake.py`` and every module it imports, transitively, never import
+    ``book_filer.spark_measurement`` (or ``llm_targets``, which only the measurement path reads)."""
+    import ast
+
+    tools = TOOLS
+
+    def resolve(module: str) -> Path | None:
+        rel = Path(*module.split("."))
+        for candidate in (tools / rel.with_suffix(".py"), tools / rel / "__init__.py"):
+            if candidate.is_file():
+                return candidate
+        return None
+
+    def imports_of(path: Path, package: str) -> set[str]:
+        found: set[str] = set()
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                found.update(a.name for a in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    base = package.split(".")[: len(package.split(".")) - (node.level - 1)]
+                    prefix = ".".join(base + ([node.module] if node.module else []))
+                else:
+                    prefix = node.module or ""
+                found.add(prefix)
+                found.update(f"{prefix}.{a.name}" for a in node.names)
+        return {f for f in found if f}
+
+    seen: dict[str, Path] = {}
+    queue = ["book_intake"]
+    while queue:
+        name = queue.pop()
+        if name in seen:
+            continue
+        path = resolve(name)
+        if path is None:
+            continue  # standard library or third party
+        seen[name] = path
+        package = name if path.name == "__init__.py" else name.rpartition(".")[0]
+        queue.extend(imports_of(path, package))
+    assert "book_filer.pilot_run" in seen and "book_filer.local_model" in seen  # the scan really walked the package
+    assert "book_filer.spark_measurement" not in seen
+    assert not [n for n in seen if n == "llm_targets" or n.startswith("llm_targets.")]
+    for name, path in seen.items():
+        assert "spark_measurement" not in path.read_text(encoding="utf-8"), name
