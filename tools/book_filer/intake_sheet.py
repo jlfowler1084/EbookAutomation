@@ -17,17 +17,19 @@ import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from . import intake_dest as dest
 from . import intake_registry as reg
 from . import intake_rows as ir
+from . import intake_sources as src
 from . import intake_state as st
 from . import pilot_key as pk
 from . import pilot_run as pr
 from .card import KIND_NON_LIBRARY, NO_FIT, SHELF_SEP, _author_sort, shelf_values
 from .cardstore import CardStore
 from .classify import classify_name
-from .intake_assess import CardSet, card_sets, is_askable
+from .intake_assess import CardSet, card_sets, is_askable, shelf_gone
 from .pilot_score import is_shown
 from .taxonomy import Taxonomy
 
@@ -70,6 +72,12 @@ _BLOCKING = frozenset({
     F_TITLE, F_AUTHOR, F_NO_AUTHOR, F_QUOTE, F_DISAGREE, F_SAME_WORK, F_UNMEASURED, reg.SOURCE_NOT_MEASURED,
     ir.FLAG_SAME_BYTES, dest.FLAG_IN_USE, dest.FLAG_SHORTENED,
 })
+
+_BLOCKS = {
+    dest.ROUTE_BOOK: _BLOCKING,
+    dest.ROUTE_DOCUMENT: frozenset({F_UNMEASURED, reg.SOURCE_NOT_MEASURED, ir.FLAG_SAME_BYTES, dest.FLAG_IN_USE}),
+    dest.ROUTE_DUPLICATE: frozenset({ir.FLAG_SAME_BYTES, dest.FLAG_IN_USE}),  # and every legacy row, below
+}
 
 _INERT_LEAD = ("=", "+", "-", "@", "\t", "\r", "\n")
 
@@ -125,9 +133,10 @@ def shelf_codes(taxonomy: Taxonomy) -> dict[str, str]:
 
 
 # =========================================================================== cards
-def _find_card(row: ir.Row, sets, entries, ignore_check, forbidden_roots) -> _Card:
+def _find_card(row: ir.Row, sets: list[tuple[CardSet, dict]], entries: list[reg.Entry], taxonomy: Taxonomy,
+               store_for: Callable[[CardSet], CardStore]) -> _Card:
     """The card to show for a row: a measured one before one that was not measured, never a withheld one."""
-    shown: list[tuple[int, str, CardSet, dict, reg.Standing]] = []
+    shown: list[tuple[int, str, dict, reg.Standing]] = []
     other_state, withheld = "", False
     for card_set, states in sets:
         record = states.get(row.row_id)
@@ -139,15 +148,14 @@ def _find_card(row: ir.Row, sets, entries, ignore_check, forbidden_roots) -> _Ca
         elif standing.status == reg.DO_NOT_SHOW:
             withheld = True
         else:
+            stored = pr._record_by_id(store_for(card_set), record["key"])  # noqa: SLF001 - same package
+            if stored is None or shelf_gone(stored["card"], taxonomy):
+                continue  # as if never asked: assess asks again
             rank = 0 if standing.status == reg.SHOW else 1
-            shown.append((rank, card_set.folder.name, card_set, record, standing))
+            shown.append((rank, card_set.folder.name, stored, standing))
     if not shown:
         return _Card(state=other_state, withheld=withheld)
-    _, _, card_set, record, standing = min(shown, key=lambda s: s[:2])
-    store = CardStore(card_set.folder, ignore_check=ignore_check, forbidden_roots=forbidden_roots)
-    stored = pr._record_by_id(store, record["key"])  # noqa: SLF001 - same package
-    if stored is None:
-        return _Card(state="", withheld=withheld)
+    _, _, stored, standing = min(shown, key=lambda s: s[:2])
     flags = list(standing.flags)
     if standing.status == reg.NOT_MEASURED:
         flags.append(F_UNMEASURED)
@@ -234,16 +242,19 @@ def _claim(folder: Path | str, name: str) -> tuple[str, str]:
 
 # =========================================================================== lines
 def _route_of(row: ir.Row, found: _Card) -> str:
+    if row.state != ir.STATE_LISTED or ir.FLAG_FRAGMENT in row.flags:
+        return ""  # a part of a split work takes no decision but skip, even when it is also a copy
     if ir.FLAG_SHELVED_COPY in row.flags:
         return dest.ROUTE_DUPLICATE
-    if ir.FLAG_FRAGMENT in row.flags or row.state != ir.STATE_LISTED or found.card is None:
+    if found.card is None:
         return ""
     if found.card.get("kind") == KIND_NON_LIBRARY:
         return dest.ROUTE_DOCUMENT
     return dest.ROUTE_BOOK if is_shown(found.card) else ""
 
 
-def _destination(row: ir.Row, route: str, card: dict | None, roots: dest.Roots, taken) -> dest.Destination:
+def _destination(row: ir.Row, route: str, card: dict | None, roots: dest.Roots,
+                 taken: Callable[[Path, str], bool]) -> dest.Destination:
     common = {"roots": roots, "content_hash": row.content_hash, "ext": row.path.suffix, "taken": taken}
     if route == dest.ROUTE_DUPLICATE:
         return dest.destination(route, relative=row.path.relative_to(row.source_root).as_posix(), **common)
@@ -259,12 +270,12 @@ def _destination(row: ir.Row, route: str, card: dict | None, roots: dest.Roots, 
 def _group(row: ir.Row, found: _Card, state: st.RowState) -> str:
     if state.status == st.SKIPPED:
         return GROUP_SKIPPED
-    if ir.FLAG_SHELVED_COPY in row.flags:
-        return GROUP_DUPLICATES
+    if row.state != ir.STATE_LISTED:
+        return GROUP_UNREADABLE if row.state == ir.STATE_UNREADABLE else GROUP_NO_SUGGESTION
     if ir.FLAG_FRAGMENT in row.flags:
         return GROUP_FRAGMENTS
-    if row.state != ir.STATE_LISTED:
-        return GROUP_NO_SUGGESTION
+    if ir.FLAG_SHELVED_COPY in row.flags:
+        return GROUP_DUPLICATES
     card = found.card
     if card is not None:
         if card.get("kind") == KIND_NON_LIBRARY:
@@ -279,15 +290,23 @@ def _group(row: ir.Row, found: _Card, state: st.RowState) -> str:
     return GROUP_NOT_ASSESSED
 
 
-def build(rows: ir.RowSet, *, taxonomy: Taxonomy, roots: dest.Roots, review_dir: Path, entries,
-          ignore_check=None, forbidden_roots=()) -> Built:
+def build(rows: ir.RowSet, *, taxonomy: Taxonomy, roots: dest.Roots, review_dir: Path, entries: list[reg.Entry],
+          ignore_check: Callable[[Path], bool] | None = None, forbidden_roots: list[Path] | tuple = ()) -> Built:
     states = st.row_states(review_dir)
     sets = [(s, pr.all_states(s.state_dir)) for s in card_sets(review_dir)]
     folders = _Folders()
     shelved_works = {w for f in rows.shelved if (w := _work_of_shelved(f.path.stem))}
 
     listed = [r for r in rows.rows if states.get(r.row_id, st.RowState()).status != st.MOVED]
-    found = {r.row_id: _find_card(r, sets, entries, ignore_check, forbidden_roots) for r in listed}
+    stores: dict[Path, CardStore] = {}
+
+    def store_for(card_set: CardSet) -> CardStore:
+        if card_set.folder not in stores:  # opening one runs a git check
+            stores[card_set.folder] = CardStore(card_set.folder, ignore_check=ignore_check,
+                                                forbidden_roots=forbidden_roots)
+        return stores[card_set.folder]
+
+    found = {r.row_id: _find_card(r, sets, entries, taxonomy, store_for) for r in listed}
     routes = {r.row_id: _route_of(r, found[r.row_id]) for r in listed}
 
     # Names: first where each row would go with only today's files in the way, then the rows that would
@@ -297,7 +316,8 @@ def build(rows: ir.RowSet, *, taxonomy: Taxonomy, roots: dest.Roots, review_dir:
     claimed = {_claim(e["folder"], e["name"]) for e in decided.values()}
     wanted: dict[tuple[str, str], set[str]] = {}
     for row in listed:
-        if routes[row.row_id] and row.row_id not in decided:
+        skipped = states.get(row.row_id, st.RowState()).status == st.SKIPPED
+        if routes[row.row_id] and row.row_id not in decided and not skipped:
             first = _destination(row, routes[row.row_id], found[row.row_id].card, roots, folders.holds)
             if not first.refusal:
                 wanted.setdefault(_claim(first.folder, first.name), set()).add(row.content_hash)
@@ -333,12 +353,13 @@ def _digest(obj: object) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True).encode("ascii")).hexdigest()
 
 
-def _line(row, found, route, state, taxonomy, roots, taken, shelved_works) -> dict:
+def _line(row: ir.Row, found: _Card, route: str, state: st.RowState, taxonomy: Taxonomy, roots: dest.Roots,
+          taken: Callable[[Path, str], bool], shelved_works: set[tuple[str, str]]) -> dict:
     card = found.card if ir.FLAG_SHELVED_COPY not in row.flags and ir.FLAG_FRAGMENT not in row.flags else None
     group = _group(row, found, state)
     entry = state.decision if state.status == st.DECIDED else None
 
-    flags = list(row.flags)
+    flags = list(row.flags) + ([row.state] if row.state != ir.STATE_LISTED else [])
     values = dict.fromkeys(("kind", "suggested_shelf", "name_on_disk", "quote", "unverified_title",
                             "unverified_author", "unverified_year"), "")
     if card is not None:
@@ -388,14 +409,9 @@ def _line(row, found, route, state, taxonomy, roots, taken, shelved_works) -> di
         flags.append(f"void: {state.void_reason}")
 
     # "no" means only that a group approval will take the row
-    by_group = route in (dest.ROUTE_DOCUMENT, dest.ROUTE_DUPLICATE) or (route == dest.ROUTE_BOOK)
-    if route == dest.ROUTE_DUPLICATE:
-        blocked = row.source == "legacy" or ir.FLAG_SAME_BYTES in flags or dest.FLAG_IN_USE in flags
-    elif route == dest.ROUTE_DOCUMENT:
-        blocked = bool({F_UNMEASURED, reg.SOURCE_NOT_MEASURED, ir.FLAG_SAME_BYTES, dest.FLAG_IN_USE} & set(flags))
-    else:
-        blocked = bool(_BLOCKING & set(flags))
-    needs_own = not by_group or blocked or bool(refusal) or bool(state.void_reason) or state.status == st.SKIPPED
+    blocked = bool(route) and (bool(_BLOCKS[route] & set(flags))
+                               or (route == dest.ROUTE_DUPLICATE and row.source == src.ROLE_LEGACY))
+    needs_own = not route or blocked or bool(refusal) or bool(state.void_reason) or state.status == st.SKIPPED
 
     joe = _recorded_cells(state)
     line = {
@@ -407,7 +423,7 @@ def _line(row, found, route, state, taxonomy, roots, taken, shelved_works) -> di
     line = {key: safe_cell(value) for key, value in line.items()}
     line["token"] = "T-" + _digest([row.content_hash, line])[:12]
     line.update(joe)
-    line["_source"] = ("inbox", "review", "legacy").index(row.source)
+    line["_source"] = src.SOURCE_ROLES.index(row.source)
     return line
 
 
@@ -454,9 +470,17 @@ def read_sheet(path: Path) -> list[dict]:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = data.decode("cp1252", errors="replace")
-    reader = csv.DictReader(io.StringIO(text, newline=""))
     wanted = ("row_id", "token", *JOE_COLUMNS)
-    return [{column: (row.get(column) or "").strip() for column in wanted} for row in reader]
+    unreadable = SheetError("the sheet on disk cannot be read back (saved with another separator or encoding, "
+                            "or a heading changed); move it aside and run sheet again")
+    try:
+        reader = csv.DictReader(io.StringIO(text, newline=""))
+        # with a heading missing every cell under it would read as blank, and the typing would be lost
+        if text.strip() and not set(wanted) <= set(reader.fieldnames or ()):
+            raise unreadable
+        return [{column: (row.get(column) or "").strip() for column in wanted} for row in reader]
+    except csv.Error:
+        raise unreadable from None
 
 
 def unimported_rows(review_dir: Path, built: Built) -> tuple[str, ...]:
@@ -481,7 +505,7 @@ def unimported_rows(review_dir: Path, built: Built) -> tuple[str, ...]:
     return tuple(out)
 
 
-def _csv_bytes(columns, rows) -> bytes:
+def _csv_bytes(columns: tuple[str, ...], rows: tuple[dict, ...]) -> bytes:
     buf = io.StringIO(newline="")
     writer = csv.DictWriter(buf, fieldnames=columns, extrasaction="ignore")
     writer.writeheader()
@@ -489,7 +513,7 @@ def _csv_bytes(columns, rows) -> bytes:
     return buf.getvalue().encode("utf-8-sig")
 
 
-def _replace(path: Path, data: bytes) -> None:
+def _replace(path: Path, data: bytes, what: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes(data)
@@ -497,7 +521,7 @@ def _replace(path: Path, data: bytes) -> None:
         os.replace(tmp, path)
     except PermissionError:
         tmp.unlink(missing_ok=True)
-        raise SheetError("the sheet is open in another program") from None
+        raise SheetError(f"{what} is open in another program") from None
 
 
 def legend_text(built: Built, taxonomy: Taxonomy) -> str:
@@ -522,13 +546,14 @@ def legend_text(built: Built, taxonomy: Taxonomy) -> str:
 
 
 def write(review_dir: Path, built: Built, taxonomy: Taxonomy) -> None:
-    """The sheet first: when it cannot be replaced, nothing else changes."""
+    """The sheet first: when it cannot be replaced, nothing else changes. What it holds in the typed
+    columns is recorded straight after it, so a companion file that is open cannot leave the two apart."""
     review_dir = Path(review_dir)
-    _replace(review_dir / SHEET_FILE, _csv_bytes(COLUMNS, built.lines))
-    _replace(review_dir / LEGEND_FILE, legend_text(built, taxonomy).encode("utf-8-sig"))
-    _replace(review_dir / MOVED_FILE, _csv_bytes(MOVED_COLUMNS, built.moved))
+    _replace(review_dir / SHEET_FILE, _csv_bytes(COLUMNS, built.lines), "the sheet")
     pk.write_json(review_dir / WRITTEN_FILE,
                   {x["row_id"]: [x[c] for c in JOE_COLUMNS] for x in built.lines if any(x[c] for c in JOE_COLUMNS)})
+    _replace(review_dir / LEGEND_FILE, legend_text(built, taxonomy).encode("utf-8-sig"), "the legend")
+    _replace(review_dir / MOVED_FILE, _csv_bytes(MOVED_COLUMNS, built.moved), "the moved rows list")
 
 
 def counts(built: Built) -> Counter:

@@ -63,8 +63,11 @@ def row_states(review_dir: Path) -> dict[str, RowState]:
     """{row id: state} for every row a decision or a journal speaks of."""
     review_dir = Path(review_dir)
     latest: dict[str, dict] = {}
+    undone: dict[str, int] = {}  # row id -> number of its last "undone" entry
     for entry in sorted(read_jsonl(review_dir / DECISIONS_FILE), key=lambda e: e["n"]):
         latest[entry["row_id"]] = entry
+        if entry["action"] == ACTION_UNDONE:
+            undone[entry["row_id"]] = entry["n"]
 
     moved: dict[str, tuple[str, str, str, int]] = {}  # row id -> batch, src, dst, decision
     voided: dict[str, tuple[int, str]] = {}
@@ -85,7 +88,7 @@ def row_states(review_dir: Path) -> dict[str, RowState]:
         entry = latest.get(row_id)
         action = entry["action"] if entry else None
         move = moved.get(row_id)
-        if move and not (action == ACTION_UNDONE and entry["n"] > move[3]):
+        if move and not undone.get(row_id, 0) > move[3]:
             out[row_id] = RowState(MOVED, entry, batch=move[0], src=move[1], dst=move[2])
         elif action in (ACTION_APPROVE, ACTION_DOCUMENT):
             void = voided.get(row_id)

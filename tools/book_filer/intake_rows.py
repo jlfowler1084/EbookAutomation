@@ -10,6 +10,8 @@ file and may be printed on a console.
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,7 +32,8 @@ FLAG_SHELVED_COPY = "copy of a shelved file"
 FLAG_SAME_BYTES = "same bytes as another unsorted file"
 FLAG_FORMAT_NOT_READ = "format not read"
 FLAG_OPAQUE = "opaque name"
-FILE_FLAGS = (FLAG_FRAGMENT, FLAG_SHELVED_COPY, FLAG_SAME_BYTES, FLAG_FORMAT_NOT_READ, FLAG_OPAQUE)
+FLAG_BAD_NAME = "name cannot be encoded"
+FILE_FLAGS = (FLAG_FRAGMENT, FLAG_SHELVED_COPY, FLAG_SAME_BYTES, FLAG_FORMAT_NOT_READ, FLAG_OPAQUE, FLAG_BAD_NAME)
 
 STATE_LISTED = "listed"
 STATE_MISSING = "source missing"
@@ -85,15 +88,29 @@ class _Hashes:
     def of(self, entry: pf.Entry) -> str:
         key = str(entry.path)
         hit = self.old.get(key)
-        if hit and hit[:2] == [entry.size, entry.mtime_ns]:
+        # no modified time (a file the shelf listing does not stat for it): the size alone cannot vouch
+        if hit and entry.mtime_ns and hit[:2] == [entry.size, entry.mtime_ns]:
             digest = hit[2]
         else:
             digest = self.hasher(entry.path)
         self.new[key] = [entry.size, entry.mtime_ns, digest]
         return digest
 
+    def last_known(self, entry: pf.Entry) -> str:
+        """For a file that cannot be read now: its hash from the last build, which is kept. A file in
+        use for a moment keeps its row id, and so its card."""
+        hit = self.old.get(str(entry.path))
+        if not hit:
+            return ""
+        self.new[str(entry.path)] = hit
+        return hit[2]
+
     def save(self) -> None:
-        pk.write_json(self.path, self.new)
+        # ASCII: a Windows name may hold a lone surrogate, which UTF-8 cannot write
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        tmp.write_text(json.dumps(self.new, sort_keys=True), encoding="ascii")
+        os.replace(tmp, self.path)
 
 
 def _shelved_files(library: LibraryConfig, taxonomy: Taxonomy, hashes: _Hashes) -> tuple[ShelvedFile, ...]:
@@ -104,7 +121,7 @@ def _shelved_files(library: LibraryConfig, taxonomy: Taxonomy, hashes: _Hashes) 
         try:
             digest = hashes.of(entry)
         except OSError:
-            digest = ""  # its name still counts as taken; its bytes cannot be compared
+            digest = hashes.last_known(entry)  # its name still counts as taken
         out.append(ShelvedFile(entry.path, digest))
     return tuple(out)
 
@@ -140,7 +157,7 @@ def build_rows(
             except FileNotFoundError:
                 state = STATE_MISSING
             except OSError:
-                state = STATE_UNREADABLE
+                state, content_hash = STATE_UNREADABLE, hashes.last_known(entry)
             except Exception as exc:
                 raise RowFault(row_id_for("", relative), exc) from exc
             name_class = pf.classify_name(entry.path.stem)
@@ -153,6 +170,8 @@ def build_rows(
                 flags.append(FLAG_FORMAT_NOT_READ)
             if name_class == pf.NAME_OPAQUE:
                 flags.append(FLAG_OPAQUE)
+            if not _encodable(entry.path.name):
+                flags.append(FLAG_BAD_NAME)
             rows.append(Row(
                 row_id=row_id_for(content_hash, relative), source=source.role, source_root=source.root,
                 path=entry.path, content_hash=content_hash, format=entry.path.suffix.lower().lstrip("."),
@@ -169,6 +188,14 @@ def build_rows(
     return RowSet(tuple(rows), shelved, other, skipped)
 
 
+def _encodable(name: str) -> bool:
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _with_flag(row: Row, flag: str) -> Row:
     flags = tuple(f for f in FILE_FLAGS if f in row.flags or f == flag)
     return Row(**{**row.__dict__, "flags": flags})
@@ -176,6 +203,6 @@ def _with_flag(row: Row, flag: str) -> Row:
 
 def _record_first_seen(path: Path, rows: list[Row], now: float) -> None:
     ledger = pk.read_json(path) or {"first_build": now, "rows": {}}
-    for row in rows:
+    for row in (r for r in rows if r.content_hash):  # a file never read yet has no lasting id
         ledger["rows"].setdefault(row.row_id, {"source": row.source, "first_seen": now})
     pk.write_json(path, ledger)

@@ -5,6 +5,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -17,6 +18,9 @@ from intake_fixtures import LEGACY, SENTINEL, make_intake_world, put  # noqa: E4
 import book_intake as cli  # noqa: E402
 from book_filer import intake_dest as dest  # noqa: E402
 from book_filer import intake_registry as reg  # noqa: E402
+from book_filer import intake_rows  # noqa: E402
+from book_filer import pilot_frame as pf  # noqa: E402
+from book_filer.move import sha256_file  # noqa: E402
 from book_filer import intake_sheet as sheet  # noqa: E402
 from book_filer import intake_state as st  # noqa: E402
 from book_filer import pilot_key as pk  # noqa: E402
@@ -444,3 +448,149 @@ def test_the_console_shows_counts_only_and_the_library_is_unchanged(lib, capsys)
     assert SENTINEL not in seen.out + seen.err and "sea was calm" not in seen.out + seen.err
     assert "sheet: rows=2 needs_own_decision=1 moved=0" in seen.out
     assert snapshot(lib.w.lib) == before
+
+
+# --------------------------------------------------------------------------- review findings
+@pytest.mark.parametrize("resave", [
+    lambda text: text.replace(",", ";").encode("utf-8-sig"),
+    lambda text: text.replace(",", "\t").encode("utf-16"),
+    lambda text: text.replace("decision,shelf", "Verdict,shelf").encode("utf-8-sig"),
+])
+def test_a_sheet_that_cannot_be_read_back_is_never_overwritten(lib, capsys, resave):
+    lib.file("_Needs_Review/Winter Tale Here.pdf", answer("Winter Tale"))
+    lib.build()
+    lib.edit("Winter Tale Here.pdf", decision="approve")
+    path = lib.review / sheet.SHEET_FILE
+    path.write_bytes(resave(path.read_bytes().decode("utf-8-sig")))
+    before = path.read_bytes()
+    capsys.readouterr()
+    assert lib.go("sheet") == 2
+    assert "cannot be read" in capsys.readouterr().out and path.read_bytes() == before
+
+
+@pytest.mark.parametrize("part", ["section", "subcategory"])
+def test_a_card_whose_shelf_was_renamed_is_dropped_and_asked_again(lib, tmp_path, part):
+    lib.file("_Needs_Review/Winter Tale Here.pdf", answer("Winter Tale"))
+    lib.build()
+    text = (Path(cli.__file__).resolve().parent.parent / "config" / "books-taxonomy.json").read_text(encoding="utf-8")
+    old = SECTION if part == "section" else SUB
+    renamed = tmp_path / "taxonomy.json"
+    renamed.write_text(text.replace(json.dumps(old), json.dumps(old + " Renamed")), encoding="utf-8")
+    assert lib.go("--taxonomy", str(renamed), "sheet") == 0
+    line = lib.lines()["Winter Tale Here.pdf"]
+    assert (line["group"], line["suggested_shelf"], line["needs_its_own_decision"]) == ("not yet assessed", "", "yes")
+
+
+def test_a_fragment_that_is_also_a_shelved_copy_is_only_a_fragment(lib):
+    lib.file(f"{SECTION}/{SUB.replace('/', ' - ')}/A/Shelved Already.pdf", content=b"twin")
+    lib.file("_Needs_Review/Split Work (1).pdf", answer("Split Work"), content=b"twin")
+    for i in (2, 3):
+        lib.file(f"_Needs_Review/Split Work ({i}).pdf", answer("Split Work"))
+    line = lib.build()["Split Work (1).pdf"]
+    assert (line["group"], line["needs_its_own_decision"]) == ("fragments", "yes")
+    assert "only skip" in line["a_decision_would"]
+
+
+def test_a_skipped_row_leaves_its_name_to_the_other(lib):
+    lib.file("_Needs_Review/Summer Story One.pdf", answer("Summer Story"))
+    lib.file("_Inbox/Summer Story Two.pdf", answer("Summer Story"))
+    got = lib.build()
+    lib.decide(got["Summer Story One.pdf"]["row_id"], st.ACTION_SKIP)
+    assert lib.go("sheet") == 0
+    assert lib.lines()["Summer Story Two.pdf"]["name_on_disk"] == "Writer, Ann - Summer Story.pdf"
+
+
+def test_a_companion_file_held_open_is_named_and_the_written_cells_stay_in_step(lib, capsys):
+    lib.file("_Needs_Review/Winter Tale Here.pdf", answer("Winter Tale"))
+    row_id = lib.build()["Winter Tale Here.pdf"]["row_id"]
+    lib.decide(row_id, st.ACTION_SKIP)
+    capsys.readouterr()
+    with open(lib.review / sheet.MOVED_FILE, "rb"):
+        assert lib.go("sheet") == 2
+    assert "moved rows list is open" in capsys.readouterr().out
+    written = json.loads((lib.review / sheet.WRITTEN_FILE).read_text(encoding="utf-8"))
+    assert written[row_id][0] == "skip"
+
+
+def test_a_name_that_cannot_be_encoded_stops_nothing(lib, capsys):
+    lib.file("_Needs_Review/Broken \udce9 Name By Somebody.pdf", content=b"broken")
+    lib.file("_Needs_Review/Winter Tale Here.pdf", answer("Winter Tale"))
+    assert lib.go("status") == 0
+    assert lib.go("assess") == 0
+    assert lib.go("sheet") == 0
+    broken = next(v for k, v in lib.lines().items() if k.startswith("Broken"))
+    assert broken["group"] == "no suggestion" and "name cannot be encoded" in flags(broken)
+
+
+def test_a_file_that_is_locked_for_one_build_keeps_its_id(lib, monkeypatch):
+    path = lib.file("_Needs_Review/Winter Tale Here.pdf", answer("Winter Tale"))
+    first = lib.build()["Winter Tale Here.pdf"]
+    os.utime(path, (NOW, NOW))  # the cached hash no longer matches, so the file has to be read
+
+    def locked(p):
+        if Path(p).name == path.name:
+            raise PermissionError("locked")
+        return sha256_file(p)
+
+    monkeypatch.setattr(intake_rows, "sha256_file", locked)
+    assert lib.go("sheet") == 0
+    line = lib.lines()["Winter Tale Here.pdf"]
+    assert line["row_id"] == first["row_id"] and line["group"] == "unreadable"
+    assert "source cannot be read" in flags(line)
+
+
+def test_a_hash_is_not_cached_without_a_modified_time(tmp_path):
+    hashes = intake_rows._Hashes(tmp_path / "cache.json", sha256_file)  # noqa: SLF001
+    path = put(tmp_path / "loose.pdf", b"one")
+    entry = pf.Entry(pf.SRC_SHELF, path, size=3)
+    first = hashes.of(entry)
+    hashes.old = dict(hashes.new)
+    path.write_bytes(b"two")
+    assert hashes.of(entry) != first
+
+
+def test_a_second_assess_has_nothing_to_ask_and_runs_no_opening_check(lib, capsys):
+    lib.file("_Needs_Review/Winter Tale Here.pdf", answer("Winter Tale"))
+    assert lib.go("assess") == 0
+    capsys.readouterr()
+
+    class Silent(Model):
+        def complete(self, *a, **k):
+            raise AssertionError("asked")
+
+    assert cli.main(
+        ["--settings", str(lib.w.settings), "--registry", str(lib.registry), "assess"],
+        client_factory=lambda cfg: Silent(lib.script), ignore_check=lambda p: True, now=lambda: NOW,
+        probe=lib.script.probe) == 0
+    assert "to_ask=0 asked=0 cached=0 finished_before=1" in capsys.readouterr().out
+
+
+def test_a_review_folder_inside_the_library_is_refused(lib):
+    settings = json.loads(Path(lib.w.settings).read_text(encoding="utf-8"))
+    settings["library"]["intake"]["review_dir"] = str(lib.w.lib / "_Needs_Review" / "rv")
+    Path(lib.w.settings).write_text(json.dumps(settings), encoding="utf-8")
+    assert lib.go("status") == 2
+    assert not (lib.w.lib / "_Needs_Review" / "rv").exists()
+
+
+def test_each_card_set_is_opened_once(lib, monkeypatch):
+    for n in ("Winter Tale", "Summer Story", "Autumn Note"):
+        lib.file(f"_Needs_Review/{n} Here.pdf", answer(n))
+    lib.build()
+    opened = []
+    real = sheet.CardStore
+    monkeypatch.setattr(sheet, "CardStore", lambda *a, **k: opened.append(1) or real(*a, **k))
+    assert lib.go("sheet") == 0
+    assert len(opened) == 1
+
+
+def test_a_row_whose_shelf_was_renamed_is_asked_again(lib, tmp_path, capsys):
+    other = shelf_values(TAX)[1].split(" | ")[1]  # not the shelf the opening check answers with
+    lib.file("_Needs_Review/Winter Tale Here.pdf", answer("Winter Tale", shelf=shelf_values(TAX)[1]))
+    assert lib.go("assess") == 0
+    text = (Path(cli.__file__).resolve().parent.parent / "config" / "books-taxonomy.json").read_text(encoding="utf-8")
+    renamed = tmp_path / "taxonomy.json"
+    renamed.write_text(text.replace(json.dumps(other), json.dumps(other + " Renamed")), encoding="utf-8")
+    capsys.readouterr()
+    lib.go("--taxonomy", str(renamed), "assess", "--ask-unmeasured")
+    assert "to_ask=1 asked=1" in capsys.readouterr().out

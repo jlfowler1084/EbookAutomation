@@ -82,7 +82,7 @@ def destination(
     """
     if typed and _climbs_or_empty(name):
         return Destination(refusal=REFUSED_BAD_NAME)
-    if name and ext and name.lower().endswith(ext.lower()):
+    if typed and ext and name.lower().endswith(ext.lower()):  # every other caller passes a stem
         name = name[: -len(ext)]
     mark = mark_for(content_hash)
 

@@ -70,3 +70,10 @@ def test_a_void_of_an_earlier_decision_does_not_cancel_a_later_one(tmp_path):
     decisions(tmp_path, entry(1), entry(2))
     journal(tmp_path, "b1", record("skip", decision=1, outcome="void", reason="source changed"))
     assert st.row_states(tmp_path)["U-a"].status == st.DECIDED
+
+
+@pytest.mark.parametrize("action, status", [(st.ACTION_APPROVE, st.DECIDED), (st.ACTION_SKIP, st.SKIPPED)])
+def test_a_decision_made_after_an_undo_is_not_read_as_moved(tmp_path, action, status):
+    decisions(tmp_path, entry(1), entry(2, action=st.ACTION_UNDONE), entry(3, action=action))
+    journal(tmp_path, "b1", record("intent", src="from.pdf", dst="to.pdf"), record("commit"))
+    assert st.row_states(tmp_path)["U-a"].status == status

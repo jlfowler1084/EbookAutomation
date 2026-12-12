@@ -70,9 +70,9 @@ class Context:
         except Exception:  # noqa: BLE001 - a gateway that is down is an answer, not a crash
             return Identity.unknown("probe failed")
 
-    def rows(self) -> intake_rows.RowSet:
+    def rows(self, layout: intake_sources.Layout | None = None) -> intake_rows.RowSet:
         """The row list, rebuilt from disk."""
-        return intake_rows.build_rows(self.layout(), library=self.library, taxonomy=self.taxonomy,
+        return intake_rows.build_rows(layout or self.layout(), library=self.library, taxonomy=self.taxonomy,
                                       review_dir=self.intake.review_dir, now=self.now())
 
     def layout(self) -> intake_sources.Layout:
@@ -80,12 +80,14 @@ class Context:
 
 
 def preflight(ctx: Context) -> int | None:
-    """The working root must be git-ignored and outside the library and the documents folder."""
-    try:
-        CardStore(ctx.root, ignore_check=ctx.ignore_check, forbidden_roots=ctx.forbidden_roots())
-    except RootRefused:
-        out("preflight: FAIL working_root")
-        return ExitCode.FAIL
+    """The working root, and the review folder that will hold file names, must be git-ignored and outside
+    the library and the documents folder."""
+    for name, folder in (("working_root", ctx.root), ("review_dir", ctx.intake.review_dir)):
+        try:
+            CardStore(folder, ignore_check=ctx.ignore_check, forbidden_roots=ctx.forbidden_roots())
+        except RootRefused:
+            out(f"preflight: FAIL {name}")
+            return ExitCode.FAIL
     return None
 
 
@@ -97,8 +99,7 @@ def cmd_status(ctx: Context) -> int:
     out("status: sources " + " ".join(f"{r}={c[r]}" for r in intake_sources.SOURCE_ROLES))
     out(f"status: top_level section={c['section']} operational={c['operational']} excluded={c['excluded']} "
         f"other={c['other']}")
-    listed = intake_rows.build_rows(layout, library=ctx.library, taxonomy=ctx.taxonomy,
-                                    review_dir=ctx.intake.review_dir, now=ctx.now())
+    listed = ctx.rows(layout)
     out(f"status: rows={len(listed.rows)} " + " ".join(
         f"{role}={sum(1 for r in listed.rows if r.source == role)}" for role in intake_sources.SOURCE_ROLES))
     out("status: flags " + " ".join(
@@ -150,10 +151,13 @@ def cmd_assess(ctx: Context) -> int:
         out("assess: FAIL the opening check did not come back as a valid card with a grounded title; no row was asked")
         return ExitCode.FAIL
     out(f"assess: rows={len(listed.rows)} to_ask={result.to_ask} asked={report.asked} cached={report.cached} "
-        f"finished_before={report.skipped_finished}")
+        f"finished_before={result.finished_before + report.skipped_finished}")
     out("assess: " + " ".join(f"{state}={report.counts.get(state, 0)}" for state in pr.RUN_STATES))
     if report.stopped or report.loud:
-        out(f"assess: STOPPED {report.stopped or report.loud}; run it again and it asks only the rows with no answer")
+        if report.stopped == "unreadable_record":  # running again would stop at the same row
+            out(f"assess: STOPPED unreadable_record on row {report.stop_row}; its stored card must be removed first")
+        else:
+            out(f"assess: STOPPED {report.stopped or report.loud}; run it again and it asks only the rows with no answer")
         return ExitCode.FAIL
     return ExitCode.WARN if report.incomplete else ExitCode.OK
 

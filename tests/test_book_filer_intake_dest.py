@@ -96,3 +96,9 @@ def test_a_duplicate_path_that_climbs_stays_inside(tmp_path):
     got = dest.destination(dest.ROUTE_DUPLICATE, roots=roots(tmp_path), content_hash=HASH, ext=".pdf",
                            taken=lambda f, n: False, relative="../../up.pdf")
     assert (got.folder, got.name) == (tmp_path / "Books" / "_Duplicates_Pending", "up.pdf")
+
+
+def test_a_document_named_twice_over_with_its_extension_keeps_its_own_name(tmp_path):
+    got = dest.destination(dest.ROUTE_DOCUMENT, roots=roots(tmp_path), content_hash=HASH, ext=".pdf",
+                           taken=lambda f, n: False, name="report.pdf")
+    assert got.name == "report.pdf.pdf"

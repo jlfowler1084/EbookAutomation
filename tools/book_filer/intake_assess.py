@@ -22,7 +22,7 @@ from . import pilot_frame as pf
 from . import pilot_key as pk
 from . import pilot_run as pr
 from .cardstore import CardStore
-from .intake_rows import STATE_LISTED, Row
+from .intake_rows import FLAG_BAD_NAME, STATE_LISTED, Row
 from .local_model import Identity
 from .taxonomy import Taxonomy
 from .textprobe import SUPPORTED_EXTS, Limits, probe_text
@@ -48,6 +48,7 @@ class AssessResult:
     card_set: CardSet
     to_ask: int
     report: pr.RunReport | None  # None: the opening check failed and no row was asked
+    finished_before: int = 0  # askable rows this set had already finished with
 
 
 def set_for(review_dir: Path, surface: dict, fingerprint: str) -> CardSet:
@@ -67,10 +68,30 @@ def card_sets(review_dir: Path) -> list[CardSet]:
 
 def is_askable(row: Row) -> bool:
     return (row.state == STATE_LISTED and row.name_class == pf.NAME_NAMED
-            and row.path.suffix.lower() in SUPPORTED_EXTS)
+            and row.path.suffix.lower() in SUPPORTED_EXTS and FLAG_BAD_NAME not in row.flags)
 
 
-def rows_to_ask(rows, *, sets: list[CardSet], current: CardSet, entries) -> list[Row]:
+def shelf_gone(card: dict, taxonomy: Taxonomy) -> bool:
+    """The card names a shelf that the taxonomy in use no longer has."""
+    shelf = card.get("shelf")
+    return bool(shelf) and shelf[1] not in taxonomy.sections.get(shelf[0], ())
+
+
+def finished(state: dict) -> bool:
+    """The engine will not ask this row again in the set that holds this state."""
+    return bool(state) and state.get("state") not in pr._INCOMPLETE  # noqa: SLF001 - same package
+
+
+def _still_has_shelf(card_set: CardSet, state: dict, current: CardSet, taxonomy: Taxonomy) -> bool:
+    if card_set.surface.get("taxonomy_digest") == current.surface.get("taxonomy_digest"):
+        return True
+    key = state.get("key", "")
+    record = pk.read_json(card_set.folder / "answers" / key[:2] / f"{key}.json")
+    return record is not None and not shelf_gone(record["card"], taxonomy)
+
+
+def rows_to_ask(rows: list[Row], *, sets: list[CardSet], current: CardSet, entries: list[reg.Entry],
+                taxonomy: Taxonomy) -> list[Row]:
     """Named, readable rows with no card outside a "do not show" set, in the listing's order (inbox
     first). A row whose card would be withheld from the current set is not asked either."""
     held: list[tuple[CardSet, dict]] = [(s, pr.all_states(s.state_dir)) for s in sets]
@@ -83,6 +104,7 @@ def rows_to_ask(rows, *, sets: list[CardSet], current: CardSet, entries) -> list
         has_card = any(
             states.get(row.row_id, {}).get("state") == pr.ST_ASSESSED
             and reg.standing_for(entries, s.surface, s.fingerprint, row.source).status != reg.DO_NOT_SHOW
+            and _still_has_shelf(s, states[row.row_id], current, taxonomy)
             for s, states in held if s.folder != current.folder
         )
         if not has_card:
@@ -91,10 +113,10 @@ def rows_to_ask(rows, *, sets: list[CardSet], current: CardSet, entries) -> list
 
 
 def assess(
-    rows,
+    rows: list[Row],
     *,
     review_dir: Path,
-    entries,
+    entries: list[reg.Entry],
     surface: dict,
     ident: Identity,
     client,
@@ -108,9 +130,12 @@ def assess(
     current = set_for(review_dir, surface, ident.fingerprint)
     store = CardStore(current.folder, ignore_check=ignore_check, forbidden_roots=forbidden_roots)
     pk.write_json(current.folder / SET_FILE, {"surface": surface, "fingerprint": ident.fingerprint})
-    wanted = rows_to_ask(rows, sets=card_sets(review_dir), current=current, entries=entries)
+    listed = rows_to_ask(rows, sets=card_sets(review_dir), current=current, entries=entries, taxonomy=taxonomy)
+    done = pr.all_states(current.state_dir)
+    wanted = [r for r in listed if not finished(done.get(r.row_id, {}))]
+    before = len(listed) - len(wanted)
     if not wanted:
-        return AssessResult(current, 0, pr.RunReport())
+        return AssessResult(current, 0, pr.RunReport(), before)
     report = pr.run_after_opening(
         [pr.RunRow(r.row_id, r.path, r.content_hash, "with_name", False) for r in wanted],
         opening_root=Path(review_dir), store=store, client=client, ident=ident, taxonomy=taxonomy, limits=limits,
@@ -118,4 +143,4 @@ def assess(
         ignore_check=ignore_check, forbidden_roots=forbidden_roots, announce=lambda opening: None,
         invalid_over_session=True,
     )
-    return AssessResult(current, len(wanted), report)
+    return AssessResult(current, len(wanted), report, before)
