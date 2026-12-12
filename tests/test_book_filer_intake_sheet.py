@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from intake_fixtures import LEGACY, SENTINEL, make_intake_world, put  # noqa: E402
 
 import book_intake as cli  # noqa: E402
+from book_filer import intake_assess  # noqa: E402
 from book_filer import intake_dest as dest  # noqa: E402
 from book_filer import intake_registry as reg  # noqa: E402
 from book_filer import intake_rows  # noqa: E402
@@ -24,6 +25,7 @@ from book_filer.move import sha256_file  # noqa: E402
 from book_filer import intake_sheet as sheet  # noqa: E402
 from book_filer import intake_state as st  # noqa: E402
 from book_filer import pilot_key as pk  # noqa: E402
+from book_filer import pilot_run as pr  # noqa: E402
 from book_filer.card import NO_FIT, shelf_values  # noqa: E402
 from book_filer.local_model import STATUS_COMPLETED, STATUS_INVALID, ModelAnswer  # noqa: E402
 from book_filer.taxonomy import load_taxonomy  # noqa: E402
@@ -594,3 +596,115 @@ def test_a_row_whose_shelf_was_renamed_is_asked_again(lib, tmp_path, capsys):
     capsys.readouterr()
     lib.go("--taxonomy", str(renamed), "assess", "--ask-unmeasured")
     assert "to_ask=1 asked=1" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------- what would otherwise go unnoticed
+SHELF_DIR = f"{SECTION}/{SUB.replace('/', ' - ')}"
+
+
+def taken_by(lib, group):
+    """(count, row ids) the legend says the group's code would take."""
+    found = re.search(rf"^  {re.escape(group)}: code G-[0-9a-f]+ ; (\d+) rows:(.*)$", lib.legend(), re.M)
+    return int(found[1]), found[2].split()
+
+
+def test_a_token_and_its_groups_code_change_when_the_line_shows_something_else(lib):
+    lib.file("_Needs_Review/Winter Tale Here.pdf", answer("Winter Tale"))
+    lib.file("_Needs_Review/Summer Story Here.pdf", answer("Summer Story"))
+    first, codes = lib.build(), lib.codes()
+    lib.file(f"{SHELF_DIR}/Writer, Ann/Writer, Ann - Winter Tale (1990).epub")  # the same work arrives on the shelf
+    assert lib.go("sheet") == 0
+    second = lib.lines()
+    assert second["Winter Tale Here.pdf"]["token"] != first["Winter Tale Here.pdf"]["token"]
+    assert second["Summer Story Here.pdf"]["token"] == first["Summer Story Here.pdf"]["token"]
+    assert lib.codes()[SECTION] != codes[SECTION]
+
+
+def test_a_groups_code_takes_only_rows_that_need_no_decision_and_have_none(lib):
+    lib.file("_Needs_Review/Winter Tale Here.pdf", answer("Winter Tale"))
+    lib.file("_Needs_Review/Summer Story Here.pdf", answer("Summer Story"))
+    lib.file("_Needs_Review/Some Source File.pdf", answer("Real Heading", quote="words that are not there"))
+    got = lib.build()
+    lib.decide(got["Summer Story Here.pdf"]["row_id"], folder=str(lib.w.lib), name="x.pdf", route="book")
+    assert lib.go("sheet") == 0
+    assert taken_by(lib, SECTION) == (1, [got["Winter Tale Here.pdf"]["row_id"]])
+
+
+def assert_left_to_its_own_decision(lib, line, group):
+    assert (line["group"], line["needs_its_own_decision"]) == (group, "yes"), line["flags"]
+    assert line["row_id"] not in taken_by(lib, group)[1]
+
+
+@pytest.mark.parametrize("case", ["legacy", "not measured", "twin", "name in use"])
+def test_a_document_that_is_not_clean_is_left_out_of_the_group(lib, case):
+    folder = LEGACY[0] if case == "legacy" else "_Needs_Review"
+    body = answer("Private Letter", kind="non_library_document")
+    lib.file(f"{folder}/Private Letter Here.pdf", body, content=b"letter")
+    if case == "twin":
+        lib.file("_Inbox/Private Letter Again.pdf", body, content=b"letter")
+    if case == "name in use":
+        put(lib.w.lib.parent / "docs" / "From_Book_Library" / "Private Letter Here.pdf")
+    if case == "not measured":
+        assert lib.go("assess", "--ask-unmeasured", ident=identity("Weights-B.gguf")) == 0
+        assert lib.go("sheet") == 0
+        line = lib.lines()["Private Letter Here.pdf"]
+    else:
+        line = lib.build()["Private Letter Here.pdf"]
+    assert_left_to_its_own_decision(lib, line, "non-library documents")
+
+
+@pytest.mark.parametrize("case", ["legacy", "twin", "name in use"])
+def test_a_duplicate_that_is_not_clean_is_left_out_of_the_group(lib, case):
+    folder = LEGACY[0] if case == "legacy" else "_Needs_Review"
+    lib.file(f"{SHELF_DIR}/A/Shelved Already.pdf", content=b"twin")
+    lib.file(f"{folder}/Copy Held Here.pdf", content=b"twin")
+    if case == "twin":
+        lib.file("_Inbox/Copy Held Again.pdf", content=b"twin")
+    if case == "name in use":
+        lib.file(f"_Duplicates_Pending/Copy Held Here.pdf", content=b"other")
+    assert lib.go("sheet") == 0
+    assert_left_to_its_own_decision(lib, lib.lines()["Copy Held Here.pdf"], "duplicates")
+
+
+def set_path_limit(lib, limit):
+    settings = json.loads(Path(lib.w.settings).read_text(encoding="utf-8"))
+    settings["library"]["max_path_length"] = limit
+    Path(lib.w.settings).write_text(json.dumps(settings), encoding="utf-8")
+
+
+def test_a_shortened_name_and_a_refused_destination_need_their_own_decision(lib):
+    title = "Very " * 30 + "Long Winter"
+    lib.file("_Needs_Review/Winter Tale Here.pdf", answer(title))
+    lib.file("_Needs_Review/A Private Letter With A Very Long Name Indeed Here.pdf",
+             answer("Private Letter", kind="non_library_document"))
+    set_path_limit(lib, len(str(lib.w.lib)) + len(SHELF_DIR) + 70)
+    got = lib.build()
+    book = got["Winter Tale Here.pdf"]
+    assert dest.FLAG_SHORTENED in flags(book) and book["needs_its_own_decision"] == "yes"
+    set_path_limit(lib, len(str(lib.w.lib.parent / "docs")) + 20)
+    assert lib.go("sheet") == 0
+    letter = lib.lines()["A Private Letter With A Very Long Name Indeed Here.pdf"]
+    assert letter["a_decision_would"] == f"nothing: {dest.REFUSED_TOO_LONG}"
+    assert letter["needs_its_own_decision"] == "yes"
+
+
+def test_a_new_row_gets_a_mark_against_a_name_already_decided(lib):
+    lib.file("_Needs_Review/Summer Story One.pdf", answer("Summer Story"))
+    first = lib.build()["Summer Story One.pdf"]
+    shelf_folder = lib.w.lib / SECTION / SUB.replace("/", " - ") / "Writer, Ann"
+    lib.decide(first["row_id"], folder=str(shelf_folder), name=first["name_on_disk"], route="book")
+    lib.file("_Inbox/Summer Story Two.pdf", answer("Summer Story"))
+    second = lib.build()["Summer Story Two.pdf"]
+    assert "[sha " in second["name_on_disk"] and dest.FLAG_IN_USE in flags(second)
+
+
+def test_assess_stops_a_faulty_server_at_twenty_rows_after_a_large_backlog(lib, capsys):
+    for i in range(25):
+        lib.file(f"_Needs_Review/Winter Tale Number {i:02d} Here.pdf", "invalid")
+    backlog = intake_assess.set_for(lib.review, pk.build_surface(TAX, taxonomy_path=None, limits=Limits()),
+                                    identity().fingerprint).state_dir
+    for i in range(100):
+        pk.write_json(backlog / "rows" / f"old{i:03d}.json",
+                      {"row_id": f"old{i:03d}", "state": pr.ST_ASSESSED, "attempts": 1})
+    assert lib.go("assess") == 2
+    assert f"asked={pr.LOUD_MIN_ROWS} " in capsys.readouterr().out

@@ -194,3 +194,35 @@ def test_register_build_refuses_a_run_that_was_not_scored(world, capsys):
     (folder / "report.json").unlink()
     code, seen = register(world, world.work / pk.DESIGN_FILE, folder, capsys)
     assert code == 2 and "scored" in seen.out
+
+
+@pytest.mark.parametrize("said, written", [
+    ("show", reg.SHOW), ("do not show", reg.DO_NOT_SHOW), ("inconclusive: too few", reg.DO_NOT_SHOW),
+])
+def test_register_build_writes_the_scorers_decision(world, capsys, said, written):
+    folder = scored(world)
+    report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    report["result"].update(provisional=False, key_check_passed=True)
+    report["result"]["decisions"] = {"review": {"show": said}, "downloads": {"show": "show"}}
+    (folder / "report.json").write_text(json.dumps(report), encoding="utf-8")
+    assert register(world, world.work / pk.DESIGN_FILE, folder, capsys)[0] == 0
+    (made,) = reg.load_registry(world.work / "review" / reg.PROPOSED_FILE)
+    assert made.decisions == {"review": written, "downloads": reg.SHOW}
+
+
+@pytest.mark.parametrize("field, value", [("provisional", True), ("key_check_passed", False)])
+def test_register_build_refuses_a_score_that_cannot_be_trusted(world, capsys, field, value):
+    folder = scored(world)
+    report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    report["result"].update({"provisional": False, "key_check_passed": True, field: value})
+    (folder / "report.json").write_text(json.dumps(report), encoding="utf-8")
+    code, seen = register(world, world.work / pk.DESIGN_FILE, folder, capsys)
+    assert code == 2 and "provisional" in seen.out
+    assert not (world.work / "review" / reg.PROPOSED_FILE).exists()
+
+
+def test_the_tracked_entry_still_gives_show_for_the_code_in_this_tree():
+    """A change to the prompt, the limits, the request settings or the taxonomy makes every card "not
+    measured". That has to be a decision, so it fails here first."""
+    entries = reg.load_registry(cli.REGISTRY_PATH)
+    assert reg.set_standing(entries, surface(), entries[0].fingerprint).status == reg.SHOW
