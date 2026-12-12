@@ -23,6 +23,15 @@ gave, in counts:
   files of 0.6 MB or less except one set of three at 3.8 MB each. No set mixes formats. The rule that
   a fragment takes only "skip" stays as written.
 - The served build is the one the pilot measured, and the set is registered "show".
+- `assess` then ran on the pile: 385 rows to ask, 361 with a card, 23 with no readable text, 1 over
+  the reader's limit, none invalid. No card is withheld and none is "not measured".
+- `sheet` then gave: 237 rows under the sections, 58 non-library documents, 16 duplicates, 57
+  fragments, 24 with no suggestion, 17 unreadable.
+- 201 rows can be taken by a group code. 208 need their own decision, more than the "roughly 130"
+  this plan expected: 110 have a suggestion and a blocking flag, and 98 have no suggestion (the 57
+  fragments, 24 with no suggestion, 17 unreadable). The commonest blocking flags on the 110 are "same
+  bytes as another unsorted file" (51 rows), "no author" (32), "author not found in the text" (23)
+  and "title not found in the text" (22).
 
 Units 6 to 11 have two handoff prompts: `prompts/EB-402-stage1-phase2a-decisions.md` (Units 6 and 7)
 and `prompts/EB-402-stage1-phase2b-move-undo-check.md` (Units 8 to 11).
