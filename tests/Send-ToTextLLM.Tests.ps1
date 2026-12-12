@@ -39,6 +39,18 @@ Describe 'Local-first text routing' {
             Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Uri -eq 'http://localhost:8000/v1/chat/completions' }
             Should -Invoke Send-ToClaudeAPI -Times 0
         }
+        It 'characterization: default target, model and timeout with an empty text config' {
+            Send-ToTextLLM -SystemPrompt 'Classify.' -UserMessage 'Book' | Should -Be 'local'
+            Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+                $Uri -eq 'http://localhost:8000/v1/chat/completions' -and $TimeoutSec -eq 120 -and
+                ([System.Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json).model -eq 'sb-chat'
+            }
+        }
+        It 'characterization: config timeout_seconds is honoured' {
+            Mock Get-EbookConfig { [pscustomobject]@{ llm = @{ text = @{ timeout_seconds = 200 } } } }
+            Send-ToTextLLM -SystemPrompt 'Classify.' -UserMessage 'Book' | Should -Be 'local'
+            Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $TimeoutSec -eq 200 }
+        }
         It 'does not fall back to cloud when local is unavailable' {
             Mock Invoke-RestMethod { throw 'local offline' }
             Send-ToTextLLM -SystemPrompt 'Classify.' -UserMessage 'Book' | Should -BeNullOrEmpty
