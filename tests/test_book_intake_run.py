@@ -977,3 +977,32 @@ def test_freeze_is_refused_once_the_key_is_sealed(world, capsys):
     assert go(world, *freeze_args(world)) == cli.ExitCode.FAIL
     assert "sealed" in capsys.readouterr().out
     assert (world.work / pk.DESIGN_FILE).read_bytes() == before
+
+
+# --------------------------------------------------------------------------- EB-402: the invalid stop over a session
+def _engine_after_backlog(tmp_path, **kwargs):
+    """A state folder that already holds 100 assessed rows, then 20 rows that all come back invalid."""
+    state_dir = tmp_path / "state"
+    for i in range(100):
+        pk.write_json(state_dir / "rows" / f"old{i:03d}.json", {"row_id": f"old{i:03d}", "state": pr.ST_ASSESSED, "attempts": 1})
+    rows = []
+    for i in range(25):
+        path = put(tmp_path / "files" / f"row {i:02d}.pdf")
+        rows.append(pr.RunRow(f"N-{i:02d}", path, pr.sha256_file(path), "with_name"))
+    taxonomy = cli.load_taxonomy()
+    store = cli.CardStore(tmp_path / "store", ignore_check=lambda p: True)
+    client = ModelClient(mode="invalid")
+    report = pr.process_rows(rows, store=store, client=client, ident=identity(), taxonomy=taxonomy,
+                             taxonomy_version=taxonomy.version, limits=cli.Limits(), state_dir=state_dir,
+                             probe=TextProbe(), early_stop=True, **kwargs)
+    return report, client
+
+
+def test_counted_over_the_session_a_faulty_server_stops_the_run_at_20_rows(tmp_path):
+    report, client = _engine_after_backlog(tmp_path, invalid_over_session=True)
+    assert report.loud == "invalid_or_unassessed" and len(client.calls) == pr.LOUD_MIN_ROWS
+
+
+def test_with_the_argument_left_out_the_whole_folder_is_counted_as_before(tmp_path):
+    report, client = _engine_after_backlog(tmp_path)
+    assert report.loud is None and len(client.calls) == 25

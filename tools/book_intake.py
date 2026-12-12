@@ -1,7 +1,7 @@
 """EB-402: the Stage 1 command line for the library's unsorted files (thin; the logic lives in
 tools/book_filer/intake_*.py).
 
-Subcommands: status, register-build.
+Subcommands: status, assess, register-build.
 
 Privacy rules the whole CLI follows:
 * Console output is counts and row ids only. File names, titles, quotes and error text never reach
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import secrets
 import sys
 import time
 from pathlib import Path
@@ -23,22 +24,26 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from book_filer import intake_registry, intake_rows, intake_sources  # noqa: E402
+from book_filer import intake_assess, intake_registry, intake_rows, intake_sources  # noqa: E402
 from book_filer import pilot_key as pk  # noqa: E402
+from book_filer import pilot_run as pr  # noqa: E402
 from book_filer.cardstore import CardStore, RootRefused  # noqa: E402
 from book_filer.cli_common import ExitCode, ExitCodeParser, has_console, out, run_guarded  # noqa: E402
 from book_filer.config import load_intake_config, load_library_config  # noqa: E402
 from book_filer.local_model import Identity, LocalModelClient  # noqa: E402
 from book_filer.taxonomy import load_taxonomy  # noqa: E402
-from book_filer.textprobe import Limits  # noqa: E402
+from book_filer.textprobe import Limits, probe_text  # noqa: E402
 
 PROG = "book_intake"
 REGISTRY_PATH = Path(__file__).resolve().parent.parent / "config" / "book-intake-measured.json"
 
 
 class Context:
-    def __init__(self, args: argparse.Namespace, *, client_factory, ignore_check, console, now) -> None:
+    def __init__(self, args: argparse.Namespace, *, client_factory, ignore_check, console, now, probe=None,
+                 token_fn=None) -> None:
         self.args = args
+        self.probe = probe or probe_text
+        self.token_fn = token_fn or (lambda: secrets.token_hex(4))
         settings = Path(args.settings) if args.settings else None
         self.library = load_library_config(settings)
         self.intake = load_intake_config(settings)
@@ -115,6 +120,43 @@ def print_set(ctx: Context, entries, prefix: str) -> intake_registry.Standing | 
     return standing
 
 
+# =========================================================================== assess
+def cmd_assess(ctx: Context) -> int:
+    entries = intake_registry.load_registry(ctx.registry_path)
+    ident = ctx.identity()
+    if not ident.known:
+        out("assess: FAIL the served build cannot be identified; nothing was asked")
+        return ExitCode.FAIL
+    surface = ctx.surface()
+    standing = intake_registry.set_standing(entries, surface, ident.fingerprint)
+    out(f"assess: build={ident.fingerprint[:12]}")
+    out(f"assess: set={standing.status}" + (f" differs={','.join(standing.differs)}" if standing.differs else ""))
+    if standing.status == intake_registry.DO_NOT_SHOW:
+        out("assess: this set is registered do not show; nothing was asked")
+        return ExitCode.WARN
+    if standing.status == intake_registry.NOT_MEASURED and not ctx.args.ask_unmeasured:
+        out("assess: nothing was asked. --ask-unmeasured goes on; those cards are shown flagged and each needs "
+            "its own decision")
+        return ExitCode.WARN
+    listed = ctx.rows()
+    result = intake_assess.assess(
+        listed.rows, review_dir=ctx.intake.review_dir, entries=entries, surface=surface, ident=ident,
+        client=ctx.client_factory(ctx.intake), taxonomy=ctx.taxonomy, limits=Limits(), probe=ctx.probe,
+        token_fn=ctx.token_fn, ignore_check=ctx.ignore_check, forbidden_roots=ctx.forbidden_roots(),
+    )
+    report = result.report
+    if report is None:
+        out("assess: FAIL the opening check did not come back as a valid card with a grounded title; no row was asked")
+        return ExitCode.FAIL
+    out(f"assess: rows={len(listed.rows)} to_ask={result.to_ask} asked={report.asked} cached={report.cached} "
+        f"finished_before={report.skipped_finished}")
+    out("assess: " + " ".join(f"{state}={report.counts.get(state, 0)}" for state in pr.RUN_STATES))
+    if report.stopped or report.loud:
+        out(f"assess: STOPPED {report.stopped or report.loud}; run it again and it asks only the rows with no answer")
+        return ExitCode.FAIL
+    return ExitCode.WARN if report.incomplete else ExitCode.OK
+
+
 # =========================================================================== register-build
 def cmd_register_build(ctx: Context) -> int:
     try:
@@ -137,6 +179,7 @@ def cmd_register_build(ctx: Context) -> int:
 # =========================================================================== entry point
 COMMANDS: dict[str, Callable[[Context], int]] = {
     "status": cmd_status,
+    "assess": cmd_assess,
     "register-build": cmd_register_build,
 }
 
@@ -148,6 +191,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--registry", help="path to the measured sets (default: config/book-intake-measured.json)")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=ExitCodeParser)
     sub.add_parser("status", help="counts of sources, files and records")
+    ass = sub.add_parser("assess", help="ask the local model for a card for every named, readable row")
+    ass.add_argument("--ask-unmeasured", action="store_true",
+                     help="go on although this set was not measured; its cards are flagged")
     reg = sub.add_parser("register-build", help="propose a registry entry from a scored pilot run")
     reg.add_argument("--design", required=True, help="the frozen design file (design_freeze.json)")
     reg.add_argument("--run", required=True, help="the scored run folder")
@@ -161,6 +207,8 @@ def main(
     ignore_check=None,
     console: Callable[[], bool] | None = None,
     now: Callable[[], float] | None = None,
+    probe=None,
+    token_fn=None,
 ) -> int:
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr, format="%(levelname)s %(name)s: %(message)s")
     try:
@@ -169,7 +217,8 @@ def main(
         return int(exc.code) if isinstance(exc.code, int) else ExitCode.ERROR
 
     def command() -> int:
-        ctx = Context(args, client_factory=client_factory, ignore_check=ignore_check, console=console, now=now)
+        ctx = Context(args, client_factory=client_factory, ignore_check=ignore_check, console=console, now=now,
+                      probe=probe, token_fn=token_fn)
         failed = preflight(ctx)
         if failed is not None:
             return failed

@@ -674,19 +674,15 @@ def cmd_run(ctx: Context) -> int:
     if summary_path.exists() and pk.read_json(summary_path, {}).get("void"):
         _out("run: FAIL this run is void; its records are kept and nothing here sets them aside")
         return ExitCode.FAIL
-    client = _make_client(ctx)
-    opening = pr.opening_canary(ctx.root, client, ctx.identity, ctx.taxonomy, limits, token_fn=ctx.token_fn, probe=ctx.probe,
-                                ignore_check=ctx.ignore_check, forbidden_roots=ctx.forbidden_roots(),
-                                error_log=ctx.root / pk.READER_LOG)
-    if not opening["ok"]:
+    report = pr.run_after_opening(
+        rows, opening_root=ctx.root, store=store, client=_make_client(ctx), ident=ctx.identity, taxonomy=ctx.taxonomy,
+        limits=limits, state_dir=state_dir, error_log=ctx.root / pk.READER_LOG, probe=ctx.probe, token_fn=ctx.token_fn,
+        ignore_check=ctx.ignore_check, forbidden_roots=ctx.forbidden_roots(),
+        announce=lambda o: _out(f"run: opening canary: ok token_in_title={'yes' if o['token_in_title'] else 'no'}"),
+    )
+    if report is None:
         _out("run: FAIL the opening canary did not come back as a valid card with a grounded title; no row was asked")
         return ExitCode.FAIL
-    _out(f"run: opening canary: ok token_in_title={'yes' if opening['token_in_title'] else 'no'}")
-    report = pr.process_rows(
-        rows, store=store, client=client, ident=ctx.identity, taxonomy=ctx.taxonomy,
-        taxonomy_version=ctx.taxonomy.version, limits=limits, state_dir=state_dir,
-        error_log=ctx.root / pk.READER_LOG, probe=ctx.probe, early_stop=True,
-    )
     if not report.stopped and not report.loud:
         report.loud = pr.loud_failure(state_dir, store, rows)
     pr.write_summary(state_dir, store, design_digest=design["digest"], ident=ctx.identity, report=report)
