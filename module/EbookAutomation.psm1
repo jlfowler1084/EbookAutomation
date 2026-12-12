@@ -5354,7 +5354,8 @@ function Send-ToTextLLM {
         Analyze text with the local gateway, or an explicitly selected cloud provider.
     .DESCRIPTION
         Uses llm.text configuration. EBOOK_TEXT_PROVIDER overrides local/claude;
-        LOCAL_LLM_TEXT_BASE_URL and LOCAL_LLM_TEXT_MODEL override the local target.
+        LOCAL_LLM_TEXT_BASE_URL and LOCAL_LLM_TEXT_MODEL override the local target;
+        LOCAL_LLM_TEXT_TIMEOUT_S (positive seconds, blank = config) overrides the timeout.
         A local failure returns null and never retries through a paid provider.
     #>
     [CmdletBinding()]
@@ -5384,6 +5385,18 @@ function Send-ToTextLLM {
         $model = if ($env:LOCAL_LLM_TEXT_MODEL) { $env:LOCAL_LLM_TEXT_MODEL }
                  elseif ($textCfg.model) { $textCfg.model } else { 'sb-chat' }
         $timeout = if ($textCfg.timeout_seconds) { [int]$textCfg.timeout_seconds } else { 120 }
+        # EB-406: optional LOCAL_LLM_TEXT_TIMEOUT_S, same precedence as the URL override. Unset or blank
+        # means the config value; anything other than a positive finite number is an error.
+        $timeoutOverride = if ($env:LOCAL_LLM_TEXT_TIMEOUT_S) { $env:LOCAL_LLM_TEXT_TIMEOUT_S.Trim() } else { '' }
+        if ($timeoutOverride) {
+            $parsedTimeout = 0.0
+            if (-not [double]::TryParse($timeoutOverride, [System.Globalization.NumberStyles]::Float,
+                    [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsedTimeout) -or
+                [double]::IsNaN($parsedTimeout) -or [double]::IsInfinity($parsedTimeout) -or $parsedTimeout -le 0) {
+                throw 'LOCAL_LLM_TEXT_TIMEOUT_S must be a positive number of seconds'
+            }
+            $timeout = [int][math]::Ceiling($parsedTimeout)
+        }
         $body = @{
             model = $model
             max_tokens = $MaxTokens

@@ -8,6 +8,7 @@ selection enables paid requests. Local failures never trigger a cloud retry.
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from collections.abc import Callable, Mapping
@@ -31,6 +32,17 @@ def load_text_config() -> dict:
 def text_llm_enabled() -> bool:
     """Return whether optional text analysis is enabled, independently of keys."""
     return load_text_config().get("enabled", True) is not False
+
+
+def _parse_timeout_override(raw: str) -> float:
+    """A positive, finite number of seconds. Anything else is an error, never a silent fallback."""
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError("LOCAL_LLM_TEXT_TIMEOUT_S must be a positive number of seconds") from None
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError("LOCAL_LLM_TEXT_TIMEOUT_S must be a positive number of seconds")
+    return value
 
 
 def resolve_text_target(
@@ -57,6 +69,11 @@ def resolve_text_target(
     timeout = float(cfg.get("timeout_seconds", 120))
     if timeout <= 0:
         raise ValueError("llm.text.timeout_seconds must be positive")
+    if provider == "local":
+        # EB-406: optional override, same precedence as the URL override. Unset or blank means the config value.
+        raw = (environment.get("LOCAL_LLM_TEXT_TIMEOUT_S") or "").strip()
+        if raw:
+            timeout = _parse_timeout_override(raw)
     return {"provider": provider, "base_url": base_url.rstrip("/"), "model": model, "timeout": timeout}
 
 

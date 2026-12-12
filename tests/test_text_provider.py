@@ -20,7 +20,7 @@ def local_config(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(text_provider, "load_text_config", lambda: {})
     monkeypatch.setattr(text_provider.requests, "get", Mock(side_effect=requests.ConnectionError("test probe disabled")))
     text_provider.probe_text_endpoint.cache_clear()
-    for name in ("EBOOK_TEXT_PROVIDER", "LOCAL_LLM_TEXT_BASE_URL", "LOCAL_LLM_TEXT_MODEL", "ANTHROPIC_API_KEY"):
+    for name in ("EBOOK_TEXT_PROVIDER", "LOCAL_LLM_TEXT_BASE_URL", "LOCAL_LLM_TEXT_MODEL", "LOCAL_LLM_TEXT_TIMEOUT_S", "ANTHROPIC_API_KEY"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -156,3 +156,50 @@ def test_probe_caches_actual_gateway_backend(monkeypatch: pytest.MonkeyPatch) ->
     assert first == second
     assert first == {"probe_ok": True, "model_served": "sb-flash", "n_ctx": 131072, "quantization": "Q4_K - Medium"}
     get.assert_called_once()
+
+
+# EB-406 Unit 6: LOCAL_LLM_TEXT_TIMEOUT_S, same precedence as the URL override.
+def test_timeout_is_the_config_value_when_the_override_is_unset() -> None:
+    assert text_provider.resolve_text_target({"timeout_seconds": 120}, {})["timeout"] == 120.0
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_blank_timeout_override_means_config(blank: str) -> None:
+    target = text_provider.resolve_text_target({"timeout_seconds": 120}, {"LOCAL_LLM_TEXT_TIMEOUT_S": blank})
+    assert target["timeout"] == 120.0
+
+
+def test_timeout_override_wins_over_config() -> None:
+    target = text_provider.resolve_text_target({"timeout_seconds": 120}, {"LOCAL_LLM_TEXT_TIMEOUT_S": "300"})
+    assert target["timeout"] == 300.0
+
+
+@pytest.mark.parametrize("bad", ["0", "-1", "abc", "nan", "inf", "-inf", "1e999"])
+def test_bad_timeout_override_is_an_error(bad: str) -> None:
+    with pytest.raises(ValueError, match="LOCAL_LLM_TEXT_TIMEOUT_S"):
+        text_provider.resolve_text_target({"timeout_seconds": 120}, {"LOCAL_LLM_TEXT_TIMEOUT_S": bad})
+
+
+def test_timeout_override_does_not_touch_the_explicit_cloud_provider() -> None:
+    target = text_provider.resolve_text_target(
+        {"provider": "claude", "timeout_seconds": 120},
+        {"LOCAL_LLM_TEXT_TIMEOUT_S": "300"},
+    )
+    assert target["timeout"] == 120.0
+
+
+def test_request_text_sends_the_override_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LOCAL_LLM_TEXT_TIMEOUT_S", "300")
+    post = Mock(return_value=response())
+    monkeypatch.setattr(text_provider.requests, "post", post)
+    text_provider.request_text(system_prompt="s", user_message="u", max_tokens=10)
+    assert post.call_args.kwargs["timeout"] == 300.0
+
+
+def test_request_text_with_a_bad_override_sends_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LOCAL_LLM_TEXT_TIMEOUT_S", "0")
+    post = Mock(return_value=response())
+    monkeypatch.setattr(text_provider.requests, "post", post)
+    with pytest.raises(ValueError):
+        text_provider.request_text(system_prompt="s", user_message="u", max_tokens=10)
+    post.assert_not_called()
