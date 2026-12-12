@@ -230,7 +230,14 @@
       "model_alias": "sb-chat",
       "props_url": "http://localhost:8082/props",
       "download_source": null,
-      "working_root": "data/book_intake"
+      "working_root": "data/book_intake",
+      "review_dir": "review",
+      "documents_subfolder": "From_Book_Library",
+      "sweep_lock_path": "data/batch_reports/book_inbox_sweep/inbox-sweep.lock",
+      "bulk_threshold": 10,
+      "misfile_target": 0.10,
+      "warmup_checked_rows": 30,
+      "warmup_batch_rows": 20
     }
   }
 }

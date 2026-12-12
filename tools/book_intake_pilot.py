@@ -37,6 +37,8 @@ from book_filer import pilot_key as pk  # noqa: E402
 from book_filer import pilot_run as pr  # noqa: E402
 from book_filer import pilot_score as ps  # noqa: E402
 from book_filer.cardstore import CardStore, RootRefused  # noqa: E402
+from book_filer.cli_common import ExitCode, ExitCodeParser as _ExitCodeParser, RowFault, run_guarded  # noqa: E402,F401 - RowFault is part of this module's surface
+from book_filer.cli_common import out as _out  # noqa: E402
 from book_filer.config import IntakeConfig, load_intake_config, load_library_config  # noqa: E402
 from book_filer.local_model import Identity, LocalModelClient  # noqa: E402
 from book_filer.taxonomy import Taxonomy, load_taxonomy  # noqa: E402
@@ -50,39 +52,6 @@ PRESCREEN_FILE = "prescreen.json"
 CLEARED_FILE = "cleared_rows.json"
 BLIND_FILE = "blind_labels.json"
 DEFAULT_SEED = 366
-
-
-class ExitCode:
-    OK = 0
-    WARN = 1
-    FAIL = 2
-    ERROR = 3
-
-
-class _ExitCodeParser(argparse.ArgumentParser):
-    """A usage error exits 3 (infrastructure/usage), not argparse's default 2, which is reserved
-    for a failed guardrail."""
-
-    def error(self, message: str) -> None:
-        self.print_usage(sys.stderr)
-        self.exit(ExitCode.ERROR, f"{self.prog}: error: {message}\n")
-
-
-class RowFault(RuntimeError):
-    """Wraps a failure with the row id it happened on. Only the cause's class name is ever printed."""
-
-    def __init__(self, row_id: str, cause: BaseException) -> None:
-        super().__init__(row_id)
-        self.row_id = row_id
-        self.cause = cause
-
-
-def _out(line: str) -> None:
-    sys.stdout.write(line + "\n")
-
-
-def _err(line: str) -> None:
-    sys.stderr.write(line + "\n")
 
 
 def _atomic_write(path: Path, text: str) -> None:
@@ -1005,18 +974,13 @@ def main(
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return int(exc.code) if isinstance(exc.code, int) else ExitCode.ERROR
-    try:
-        ctx = Context(args, client_factory=client_factory, ignore_check=ignore_check, now=now, pages_fn=pages_fn, probe=probe, token_fn=token_fn)
+
+    def command() -> int:
+        ctx = Context(args, client_factory=client_factory, ignore_check=ignore_check, now=now, pages_fn=pages_fn,
+                      probe=probe, token_fn=token_fn)
         return COMMANDS[args.command](ctx)
-    except pf.SourceError as exc:
-        _err(f"error: source {exc.source}: {exc.reason}")
-        return ExitCode.ERROR
-    except RowFault as exc:
-        _err(f"error: {type(exc.cause).__name__} on row {exc.row_id}")
-        return ExitCode.ERROR
-    except Exception as exc:  # noqa: BLE001 - the handler must never print file-derived text
-        _err(f"error: {type(exc).__name__}")
-        return ExitCode.ERROR
+
+    return run_guarded(command)
 
 
 if __name__ == "__main__":
