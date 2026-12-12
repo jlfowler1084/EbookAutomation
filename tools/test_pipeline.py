@@ -55,6 +55,52 @@ def harness_env():
     return pinned_env(os.environ)
 
 
+# After a timeout, how long to wait for a killed child's pipes to drain before giving up on them.
+DRAIN_TIMEOUT_S = 30
+_IS_WINDOWS = sys.platform == "win32"
+
+
+def _kill_process_tree(pid):
+    """Kill ``pid`` and every descendant. Best effort: never raises."""
+    if not _IS_WINDOWS:
+        return
+    try:
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                       capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def run_captured(cmd, timeout, env=None):
+    """``subprocess.run(capture_output=True, text=True, timeout=...)`` that kills the whole process tree.
+
+    ``subprocess.run`` kills only the direct child when the timeout fires, then calls ``communicate()``
+    with no timeout. On Windows a grandchild (``ebook-convert``, Kindle Previewer) that inherited the
+    pipes keeps them open, so the harness waited forever (2+ hours on 2026-12-12). Here the tree is
+    killed first, and the final read of the pipes is bounded. Raises ``subprocess.TimeoutExpired``, as
+    ``subprocess.run`` does, so callers keep their existing handling.
+    """
+    proc = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, encoding='utf-8', errors='replace', env=env,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_process_tree(proc.pid)
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        try:
+            proc.communicate(timeout=DRAIN_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            print(f"WARNING: pid {proc.pid} did not release its pipes within {DRAIN_TIMEOUT_S}s "
+                  f"of the tree-kill; moving on", file=sys.stderr)
+        raise subprocess.TimeoutExpired(cmd, timeout)
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+
+
 # Allow env-override so worktree sessions can point at the main repo's data dirs
 # without creating filesystem junctions (CLAUDE.md 2026-04-22 incident).
 ARCHIVE_DIR = Path(os.environ.get("ARCHIVE_DIR", PROJECT_ROOT / "archive"))
@@ -600,9 +646,7 @@ def run_extraction(pdf_path, use_pdfminer=True, test_name="test"):
     timeout = max(900, 900 + int((file_size_mb - 20) * 15)) if file_size_mb > 20 else 900
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True,
-                                encoding='utf-8', errors='replace', timeout=timeout,
-                                env=harness_env())
+        result = run_captured(cmd, timeout, env=harness_env())
     except subprocess.TimeoutExpired:
         return None, "", f"TIMEOUT: extraction exceeded {timeout}s for {Path(pdf_path).name}"
 
@@ -649,12 +693,7 @@ def run_kfx_conversion(pdf_path):
 
     try:
         # pwsh (PS 7): PS 5.1 default execution policy blocks Import-Module
-        result = subprocess.run(
-            ["pwsh", "-Command", ps_cmd],
-            capture_output=True, text=True,
-            encoding='utf-8', errors='replace', timeout=timeout,
-            env=harness_env(),
-        )
+        result = run_captured(["pwsh", "-Command", ps_cmd], timeout, env=harness_env())
     except subprocess.TimeoutExpired:
         return "", f"TIMEOUT: KFX conversion exceeded {timeout}s for {Path(pdf_path).name}"
 

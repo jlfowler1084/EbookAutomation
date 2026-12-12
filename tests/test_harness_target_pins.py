@@ -253,23 +253,114 @@ def _completed(stdout: str = "", stderr: str = "") -> MagicMock:
     return result
 
 
-def test_test_pipeline_subprocess_env_is_pinned(spark_parent_env, monkeypatch, tmp_path) -> None:
+class FakePopen:
+    """Stands in for subprocess.Popen: records its arguments, never starts anything."""
+
+    instances: list = []
+    script: list = []  # per instance: a list of communicate() outcomes (a value or an exception to raise)
+
+    def __init__(self, cmd, **kwargs):
+        self.cmd, self.kwargs = cmd, kwargs
+        self.pid, self.returncode, self.killed = 4242, 0, False
+        self.communicate_timeouts: list = []
+        self._outcomes = list(FakePopen.script) if FakePopen.script else [("", "")]
+        FakePopen.instances.append(self)
+
+    def communicate(self, timeout=None):
+        self.communicate_timeouts.append(timeout)
+        outcome = self._outcomes.pop(0) if self._outcomes else ("", "")
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    def kill(self):
+        self.killed = True
+
+
+@pytest.fixture
+def fake_popen(monkeypatch):
+    FakePopen.instances, FakePopen.script = [], []
+    monkeypatch.setattr(test_pipeline.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(test_pipeline.subprocess, "run",
+                        lambda *a, **k: pytest.fail("subprocess.run must not be used for the harness children"))
+    return FakePopen
+
+
+def test_test_pipeline_subprocess_env_is_pinned(spark_parent_env, fake_popen, monkeypatch, tmp_path) -> None:
     pdf = tmp_path / "book.pdf"
     pdf.write_bytes(b"%PDF-1.4")
-    seen = []
-
-    def fake_run(*args, **kwargs):
-        seen.append(kwargs.get("env"))
-        return _completed()
-
-    monkeypatch.setattr(test_pipeline.subprocess, "run", fake_run)
     monkeypatch.setattr(test_pipeline, "OUTPUT_DIR", tmp_path)
     test_pipeline.run_extraction(str(pdf), test_name="pins")
     test_pipeline.run_kfx_conversion(str(pdf))
-    assert len(seen) == 2
-    for env in seen:
-        assert env is not None
-        _assert_pinned(env)
+    assert len(fake_popen.instances) == 2
+    for proc in fake_popen.instances:
+        assert proc.kwargs.get("env") is not None
+        _assert_pinned(proc.kwargs["env"])
+
+
+# --------------------------------------------------------------------------- timeout kills the whole tree
+def _timeout() -> subprocess.TimeoutExpired:
+    return subprocess.TimeoutExpired("cmd", 1)
+
+
+@pytest.fixture
+def taskkill_calls(monkeypatch):
+    calls = []
+    monkeypatch.setattr(test_pipeline, "_IS_WINDOWS", True)
+    monkeypatch.setattr(test_pipeline.subprocess, "run", lambda args, **kw: calls.append(args))
+    return calls
+
+
+def test_extraction_timeout_kills_the_tree_and_keeps_the_message(fake_popen, taskkill_calls, tmp_path) -> None:
+    pdf = tmp_path / "book.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    fake_popen.script = [_timeout(), ("partial", "")]
+    assert test_pipeline.run_extraction(str(pdf), test_name="t") == (
+        None, "", "TIMEOUT: extraction exceeded 900s for book.pdf")
+    proc = fake_popen.instances[0]
+    assert taskkill_calls == [["taskkill", "/PID", "4242", "/T", "/F"]]
+    assert proc.killed
+    assert proc.communicate_timeouts == [900, test_pipeline.DRAIN_TIMEOUT_S]  # the drain is bounded
+
+
+def test_kfx_timeout_kills_the_tree_and_keeps_the_message(fake_popen, taskkill_calls, tmp_path) -> None:
+    pdf = tmp_path / "book.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    fake_popen.script = [_timeout(), ("", "")]
+    assert test_pipeline.run_kfx_conversion(str(pdf)) == (
+        "", "TIMEOUT: KFX conversion exceeded 900s for book.pdf")
+    assert taskkill_calls == [["taskkill", "/PID", "4242", "/T", "/F"]]
+
+
+def test_a_grandchild_holding_the_pipes_cannot_wedge_the_harness(fake_popen, taskkill_calls, tmp_path) -> None:
+    pdf = tmp_path / "book.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    fake_popen.script = [_timeout(), _timeout()]  # the drain also times out
+    out = test_pipeline.run_kfx_conversion(str(pdf))
+    assert out[1].startswith("TIMEOUT: KFX conversion exceeded 900s")
+    assert fake_popen.instances[0].communicate_timeouts == [900, test_pipeline.DRAIN_TIMEOUT_S]  # no third, unbounded read
+
+
+def test_a_failing_taskkill_does_not_stop_the_cleanup(fake_popen, monkeypatch, tmp_path) -> None:
+    pdf = tmp_path / "book.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    monkeypatch.setattr(test_pipeline, "_IS_WINDOWS", True)
+
+    def broken(*args, **kwargs):
+        raise OSError("taskkill missing")
+
+    monkeypatch.setattr(test_pipeline.subprocess, "run", broken)
+    fake_popen.script = [_timeout(), ("", "")]
+    assert test_pipeline.run_kfx_conversion(str(pdf))[1].startswith("TIMEOUT")
+    assert fake_popen.instances[0].killed
+
+
+def test_a_normal_run_returns_the_output_and_never_kills(fake_popen, taskkill_calls, tmp_path) -> None:
+    pdf = tmp_path / "book.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    fake_popen.script = [("converted", "warn")]
+    assert test_pipeline.run_kfx_conversion(str(pdf)) == ("converted", "warn")
+    assert taskkill_calls == [] and not fake_popen.instances[0].killed
 
 
 def test_batch_qa_subprocess_env_is_pinned(spark_parent_env, monkeypatch, tmp_path) -> None:
