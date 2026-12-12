@@ -9,6 +9,8 @@ origin: docs/brainstorms/2026-12-09-eb366-model-classified-book-intake-requireme
 
 # feat: EB-366 Stage 1 — review sheet, approval and mover for the library's unsorted files
 
+**2026-12-12:** Joe gave his go on this plan as written, before Units 1 to 5 were built.
+
 ## Overview
 
 Stage 0 measured the local model on these files and the answer was "show its suggestions"
@@ -575,7 +577,7 @@ flowchart LR
 
 ### Phase 1 — Read-only: rows, cards, sheet
 
-- [ ] **Unit 1: Settings, sources and the CLI's frame**
+- [x] **Unit 1: Settings, sources and the CLI's frame**
 
 **Goal:** Know which folders are sources, and have a CLI that prints counts only and can tell a
 console from a job.
@@ -638,7 +640,7 @@ console from a job.
 **Verification:**
 - On fixtures, the sources match the origin's definition and every refusal is a non-zero exit.
 
-- [ ] **Unit 2: Measured sets — the registry**
+- [x] **Unit 2: Measured sets — the registry**
 
 **Goal:** Know, for any card, whether it is measured, withheld or not measured.
 
@@ -691,7 +693,7 @@ console from a job.
 - The frozen pilot design still passes its own gate, and the registry's first entry gives "show" for a
   card made under the pilot's design and build.
 
-- [ ] **Unit 3: Rows**
+- [x] **Unit 3: Rows**
 
 **Goal:** One row per source file, with its file facts, without changing a file.
 
@@ -741,7 +743,7 @@ console from a job.
 - Every recognised file in a fixture source is exactly one row, and the snapshot of the tree is
   unchanged.
 
-- [ ] **Unit 4: Assess**
+- [x] **Unit 4: Assess**
 
 **Goal:** A card for every named, readable row, made by the local model with the measured prompt.
 
@@ -810,7 +812,7 @@ model), `tests/test_book_filer_local_model.py` (the socket guard).
 **Verification:**
 - A run on fixtures can be stopped and started again and ends with every row in one final state.
 
-- [ ] **Unit 5: The review sheet, the destination function and the decision record's format**
+- [x] **Unit 5: The review sheet, the destination function and the decision record's format**
 
 **Goal:** A sheet Joe can read and act on, the same every time it is built over the same files, with
 each name shown exactly as it will be on disk.
