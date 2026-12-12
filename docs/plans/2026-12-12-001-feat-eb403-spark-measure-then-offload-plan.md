@@ -344,6 +344,14 @@ origin document carries a "Revised by the plan review" note listing the changes 
     - NFKC; ligatures expanded; soft hyphens removed;
     - line-end hyphenation joined; whitespace collapsed;
     - curly quotes and dashes folded to ASCII; case kept.
+    - *Added before the first run (EB-406, after the 2-page raw sample; a departure from the list above,
+      made under Joe's standing instruction):* the markup the production OCR prompt asks for (`[^N]`
+      footnote markers, `*`/`**` emphasis, line-leading `#` headings and `>` quotes) is folded out of both
+      texts, and the reference leaves out running headers, running footers and page numbers, which the
+      same prompt tells the model to omit. Without these, a prompt-compliant transcription was charged up
+      to about 4 CER points on a page with a long running header, several times the R3 margin. Other
+      markup, such as invented links, still counts as error. The scan recipe was also strengthened (v2:
+      150 DPI, more blur, grey paper and faded ink, JPEG 30), because v1 left degraded pages almost clean.
   - CER is the only measure. Word F1 and the DPI-150 control arm are dropped.
 - **Call log:** every call, outside the repo, kept until Joe's Phase 3 call. A "wait" is any 503 or
   429, a `Retry-After` sleep, a connection failure or a timeout.
@@ -372,6 +380,23 @@ origin document carries a "Revised by the plan review" note listing the changes 
       max(2, 20%).
     - Clearing `conversion_text` needs every flagged book read by Joe and judged no worse, and at most
       3 flagged books of 10. More than 3 flagged books close conversion text for that build.
+  - *Amended before the first run (EB-406 code review; departures from the margins above, made under
+    Joe's standing instruction; each makes a gate stricter or more honest, none makes one easier to pass):*
+    - **R4:** where the two Blackwell runs disagree on a feature, the Spark is still flagged when it is
+      farther from each Blackwell run than the Blackwell runs are from each other (differing items for
+      the heading and chapter lists, the absolute difference for counts). As written, one heading that
+      wobbled between the Blackwell runs exempted the whole heading sequence, however different the
+      Spark's was. Where the Blackwell runs agree, the rule is unchanged.
+    - **R4:** every arm extracts with `--no-cache`. The extraction cache is keyed on the source file
+      only, so later arms were served the first arm's HTML and their AI passes never reached the arm's
+      target; it would also have stored a Spark arm's output in the production cache. A `--book` subset,
+      or a book whose served build differs from the run's first reading of that machine, is incomplete,
+      never a clearing run.
+    - **R2:** a clause that could not be tested is not a pass. A failed clause still fails the gate;
+      otherwise a source with key rows of which none was paired, or non-library key rows of which none
+      was compared, makes the gate "could not assess". (A source with no key rows is not a gap.)
+    - **R3:** with no page paired in a pair, the failures clause is still applied: failing it fails the
+      pair (a Spark that fails every degraded page is worse, not unknown).
 
 ### Deferred to Implementation
 

@@ -269,3 +269,99 @@ def test_targeted_ocr_preserves_neighbor_text_through_real_cross_page_rejoin(tmp
     assert remediate.call_count == 1
     pipeline.extract_text_ocr.assert_not_called()
     ocr.extract_text_ocr.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# EB-406 Unit 5: per-page failure_class, additive beside failed_pages
+# ---------------------------------------------------------------------------
+
+class _HttpError(Exception):
+    def __init__(self, status_code):
+        super().__init__("server said no")
+        self.status_code = status_code
+
+
+def _wrapped_timeout():
+    try:
+        raise TimeoutError("read timed out")
+    except TimeoutError as inner:
+        wrapper = RuntimeError("Local provider unreachable after 3 retries")
+        wrapper.__cause__ = inner
+        return wrapper
+
+
+def _openai_timeout():
+    import httpx
+    import openai
+
+    return openai.APITimeoutError(request=httpx.Request("POST", "http://vision:8080/v1/chat/completions"))
+
+
+def _requests_timeout():
+    import requests
+
+    return requests.exceptions.Timeout("slow")
+
+
+@pytest.mark.parametrize("failure, expected", [
+    (_requests_timeout, "timeout"),
+    (_openai_timeout, "timeout"),
+    (_wrapped_timeout, "timeout"),
+    (lambda: OutputTruncatedError("length", 8192, 8192), "truncated"),
+    (lambda: _HttpError(503), "http_503"),
+    (lambda: ocr.EmptyOCRResponse("blank"), "empty"),
+    (lambda: KeyError("x"), "KeyError"),
+])
+def test_failure_class_is_recorded_beside_failed_pages(local, failure, expected):
+    provider, _, _, _, cloud = local
+    provider.call.side_effect = [
+        VisionResponse("<<PAGE:2>>\nRecovered body.", 100, 20),
+        failure(),
+        VisionResponse("<<PAGE:5>>", 100, 1),
+    ]
+    result = ocr._local_pages("book.pdf", [2, 4, 5], quiet, None, 200, False)
+    # production text and failed_pages are exactly what they were before the class was added
+    assert result["pages"] == {2: "Recovered body.", 5: ""}
+    assert result["failed_pages"] == [4]
+    assert result["pages_processed"] == 2
+    assert result["failure_class"] == {4: expected}
+    cloud.assert_not_called()
+
+
+def test_failure_class_is_empty_when_every_page_succeeds(local):
+    result = ocr._local_pages("book.pdf", [1], quiet, None, 200, False)
+    assert result["failed_pages"] == [] and result["failure_class"] == {}
+
+
+def test_blank_reply_gets_class_empty_through_the_real_page_parser(local):
+    provider, *_ = local
+    provider.call.side_effect = [VisionResponse("", 100, 20), VisionResponse("<<PAGE:7>>\nWrong.", 100, 20)]
+    sink = {}
+    provider.call.side_effect = [VisionResponse("", 100, 20), VisionResponse("<<PAGE:7>>\nWrong.", 100, 20)]
+    assert ocr._local_pages("book.pdf", [1, 2], quiet, None, 200, False, failure_sink=sink) is None
+    assert sink["failure_class"] == {1: "empty", 2: "ValueError"}
+    assert sink["provider_resolved"]["dpi_effective"] == 200
+
+
+def test_failure_sink_is_filled_on_success_too(local):
+    sink = {}
+    result = ocr._local_pages("book.pdf", [1], quiet, None, 200, False, failure_sink=sink)
+    assert result["pages"] == {1: "The complete first page."}
+    assert sink["failure_class"] == {} and sink["provider_resolved"]["model_served"] == "sb-vision"
+
+
+def test_full_book_path_still_rejects_partial_coverage_with_classes_recorded(local, monkeypatch):
+    provider, _, _, _, cloud = local
+    monkeypatch.setattr(ocr, "_get_page_count", lambda path: 3)
+    provider.call.side_effect = [VisionResponse("<<PAGE:1>>\nFirst page.", 100, 20), _requests_timeout()]
+    assert ocr.extract_text_ocr("book.pdf", quiet) is None
+    cloud.assert_not_called()
+
+
+def test_large_window_keeps_the_requested_dpi(local):
+    _, _, renderer, _, _ = local
+    provider = local[0]
+    provider.describe.return_value["n_ctx"] = 131072
+    result = ocr._local_pages("book.pdf", [1], quiet, None, 200, False)
+    assert result["provider_resolved"]["dpi_effective"] == 200
+    assert renderer.call_args.kwargs["dpi"] == 200

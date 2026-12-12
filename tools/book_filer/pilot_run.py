@@ -117,6 +117,28 @@ def rows_for_run(manifest: dict, decisions: dict[str, dict]) -> list[RunRow]:
     return out
 
 
+# EB-406: which machine a run folder was made on, and which rows it was asked. A run summary written before
+# these fields existed carries none of them: it is a full-population Blackwell run.
+MACHINE_BLACKWELL = "blackwell"
+MACHINE_SPARK = "spark"
+POPULATION_FULL = "full"
+POPULATION_PRIVATE_WITHHELD = "private_withheld"
+
+
+def summary_machine(summary: dict | None) -> str:
+    return (summary or {}).get("machine") or MACHINE_BLACKWELL
+
+
+def summary_population(summary: dict | None) -> str:
+    return (summary or {}).get("population") or POPULATION_FULL
+
+
+def split_withheld(rows: list[RunRow]) -> tuple[list[RunRow], list[RunRow]]:
+    """(rows to ask, rows withheld). A row is withheld when its pre-screen decision is not "cleared": a key or pilot
+    row Joe marked private (or left blank, which counts as private). Shelved library books are never withheld."""
+    return [r for r in rows if not r.private], [r for r in rows if r.private]
+
+
 # =========================================================================== the engine
 @dataclass
 class RunReport:
@@ -307,7 +329,10 @@ def _record_by_id(store: CardStore, key_id: str) -> dict | None:
 
 
 # =========================================================================== summary and replay
-def write_summary(state_dir: Path, store: CardStore, *, design_digest: str, ident: Identity, report: RunReport) -> dict:
+def write_summary(state_dir: Path, store: CardStore, *, design_digest: str, ident: Identity, report: RunReport,
+                  extra: dict | None = None) -> dict:
+    """``extra`` (EB-406: machine, population, withheld ids, identity snapshot) is added only when given, so the
+    summary of an ordinary Blackwell run is the same bytes as before."""
     states = all_states(state_dir)
     projection = store.projection(ident.fingerprint)  # this build's records only
     (state_dir).mkdir(parents=True, exist_ok=True)
@@ -322,6 +347,8 @@ def write_summary(state_dir: Path, store: CardStore, *, design_digest: str, iden
         "loud": report.loud,
         "void": bool(report.loud),  # a void run is never scored and nothing here un-voids it
     }
+    if extra:
+        summary.update(extra)
     pk.write_json(state_dir / "run_summary.json", summary)
     return summary
 

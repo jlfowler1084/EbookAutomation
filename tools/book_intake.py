@@ -211,6 +211,11 @@ def cmd_sheet(ctx: Context) -> int:
 
 # =========================================================================== register-build
 def cmd_register_build(ctx: Context) -> int:
+    # EB-406: a run made on another machine than the Blackwell (the Spark measurement) is never a registered set
+    summary = pk.read_json(Path(ctx.args.run) / "run_summary.json", {})
+    if isinstance(summary, dict) and pr.summary_machine(summary) != pr.MACHINE_BLACKWELL:
+        out("register-build: FAIL that run was made on another machine than the Blackwell; only a Blackwell run is registered")
+        return ExitCode.FAIL
     try:
         entry = intake_registry.propose_entry(
             Path(ctx.args.design), Path(ctx.args.run), date=time.strftime("%Y-%m-%d", time.localtime(ctx.now())))

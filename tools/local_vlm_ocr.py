@@ -21,7 +21,7 @@ from gemini_ocr import (
     _get_page_count,
     _render_pages,
 )
-from llm_providers.local_provider import LocalVisionProvider
+from llm_providers.local_provider import LocalVisionProvider, OutputTruncatedError
 from visual_qa import (
     default_n_ctx_from_env,
     load_settings_json,
@@ -43,16 +43,53 @@ def get_ocr_provider(settings: Mapping[str, Any] | None = None) -> str:
     return provider
 
 
+class EmptyOCRResponse(ValueError):
+    """The model answered with no text at all (a ValueError, as before)."""
+
+
+_TIMEOUT_CLASS_NAMES = frozenset({
+    "Timeout", "ReadTimeout", "ConnectTimeout", "APITimeoutError", "TimeoutError", "TimeoutExpired",
+})
+
+
+def classify_page_failure(exc: BaseException) -> str:
+    """EB-406: a short, fixed-vocabulary class for one failed OCR page.
+
+    ``truncated`` (``finish_reason: length``), ``timeout``, ``http_<code>``, ``empty`` (a blank
+    reply), or else the exception class name. The ``__cause__`` chain is followed because the
+    provider wraps connection and timeout errors in a ``RuntimeError``. Only a class name or a
+    status code is returned, never message text.
+    """
+    chain: list[BaseException] = []
+    seen: set[int] = set()
+    cursor: BaseException | None = exc
+    while cursor is not None and id(cursor) not in seen:
+        chain.append(cursor)
+        seen.add(id(cursor))
+        cursor = cursor.__cause__
+    if any(isinstance(e, OutputTruncatedError) for e in chain):
+        return "truncated"
+    if any(isinstance(e, TimeoutError) or type(e).__name__ in _TIMEOUT_CLASS_NAMES for e in chain):
+        return "timeout"
+    for e in chain:
+        code = getattr(e, "status_code", None)
+        if isinstance(code, int) and not isinstance(code, bool) and 100 <= code <= 599:
+            return f"http_{code}"
+    if isinstance(exc, EmptyOCRResponse):
+        return "empty"
+    return type(exc).__name__
+
+
 def _page_text(raw_text: str, page_number: int) -> str:
     """Normalize one page while rejecting wrong or repeated page markers."""
     text = raw_text.strip()
     if not text:
-        raise ValueError(f"Empty OCR response for page {page_number}")
+        raise EmptyOCRResponse(f"Empty OCR response for page {page_number}")
     if text.startswith("```") and text.endswith("```"):
         text = re.sub(r"^```[^\n]*\n", "", text)
         text = text[:-3].strip()
     if not text:
-        raise ValueError(f"Empty OCR response for page {page_number}")
+        raise EmptyOCRResponse(f"Empty OCR response for page {page_number}")
     markers = re.findall(r"<<PAGE:(\d+)>>", text)
     if markers and markers != [str(page_number)]:
         raise ValueError(f"OCR page markers {markers} do not match page {page_number}")
@@ -71,8 +108,15 @@ def _local_pages(
     poppler_path: str | None,
     dpi: int,
     require_complete: bool,
+    failure_sink: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    """Transcribe pages serially, preserving coverage and resolved identity."""
+    """Transcribe pages serially, preserving coverage and resolved identity.
+
+    EB-406: each failed page also gets a ``failure_class`` (see ``classify_page_failure``), returned
+    as ``result["failure_class"]`` (``{page: class}``). A caller that needs the classes even when no
+    page succeeded (the result is then ``None``) passes ``failure_sink``; it is filled with
+    ``failure_class`` and, once resolved, ``provider_resolved``. Nothing else changes.
+    """
     if dpi <= 0:
         raise ValueError("OCR DPI must be positive")
     requested_pages = list(dict.fromkeys(page_numbers))
@@ -103,6 +147,10 @@ def _local_pages(
 
     pages: dict[int, str] = {}
     failed_pages: list[int] = []
+    failure_class: dict[int, str] = {}
+    if failure_sink is not None:
+        failure_sink["failure_class"] = failure_class
+        failure_sink["provider_resolved"] = dict(resolved, dpi_effective=effective_dpi)
     input_tokens = output_tokens = 0
     safe_pdf, temporary_dir = _ensure_safe_path(str(pdf_path))
     try:
@@ -147,6 +195,7 @@ def _local_pages(
                 # never replace a book with only a successful subset.
                 log(f"  Local OCR: page {page_number} failed: {exc}")
                 failed_pages.append(page_number)
+                failure_class[page_number] = classify_page_failure(exc)
                 if require_complete:
                     log("  Local OCR: incomplete transcription rejected; paid fallback disabled")
                     return None
@@ -158,10 +207,13 @@ def _local_pages(
         return None
     resolved = provider.describe()
     resolved["dpi_effective"] = effective_dpi
+    if failure_sink is not None:
+        failure_sink["provider_resolved"] = resolved
     return {
         "pages": pages,
         "pages_processed": len(pages),
         "failed_pages": failed_pages,
+        "failure_class": failure_class,
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
         "cost_usd": 0.0,
