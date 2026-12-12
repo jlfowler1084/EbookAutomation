@@ -11,6 +11,22 @@ origin: docs/brainstorms/2026-12-09-eb366-model-classified-book-intake-requireme
 
 **2026-12-12:** Joe gave his go on this plan as written, before Units 1 to 5 were built.
 
+**2026-12-12, later:** Units 1 to 5 are on `master` (pull request #244). The first real `status` run
+gave, in counts:
+
+- 409 rows, all in the review pile (339 PDF, 69 EPUB, 1 AZW3). The inbox is empty.
+- The 26 legacy folders hold no book file. 21 are empty and 5 hold 31 files of other formats, so
+  there are no legacy rows today. Where this plan speaks of legacy rows, none exists yet.
+- Flags: fragment 57, copy of a shelved file 19, same bytes as another unsorted file 80, opaque name
+  23, format not read 1.
+- The 57 fragment rows are seven sets of PDFs, each an unbroken run of numbers in one folder, with
+  files of 0.6 MB or less except one set of three at 3.8 MB each. No set mixes formats. The rule that
+  a fragment takes only "skip" stays as written.
+- The served build is the one the pilot measured, and the set is registered "show".
+
+Units 6 to 11 have two handoff prompts: `prompts/EB-402-stage1-phase2a-decisions.md` (Units 6 and 7)
+and `prompts/EB-402-stage1-phase2b-move-undo-check.md` (Units 8 to 11).
+
 ## Overview
 
 Stage 0 measured the local model on these files and the answer was "show its suggestions"
