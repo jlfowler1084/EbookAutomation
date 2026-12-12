@@ -6,6 +6,21 @@ ticket: EB-403
 
 # EB-403: Use the DGX Spark pair for EbookAutomation LLM work
 
+> **Revised by the plan review (2026-12-12).** Joe's decisions on the plan
+> (`docs/plans/2026-12-12-001-feat-eb403-spark-measure-then-offload-plan.md`) change these requirements.
+> Where they conflict with the text below, the plan wins:
+> - **Build order.** Measurements go through the existing `LOCAL_LLM_*` overrides with identity read
+>   before and after. Per-job targets are built only for task types whose evidence passed.
+> - **R2.** It gates conversion text on the Spark by a paired margin, frozen in advance, against the
+>   Blackwell on identical rows. It is opportunistic: it does not hold EB-402, and it writes no
+>   intake-registry entry.
+> - **R3.** Scan-simulated renders of the same pages decide, by paired per-page differences.
+>   Born-digital renders are for reference only. VQA stays closed and unwired, so R7's vision knob
+>   covers OCR only.
+> - **R5.** The log records every model call (counts only), not just waits.
+> - **R8 and R10 in production.** Jobs check identity at start and end. A mismatch fails the job and
+>   nothing is published.
+
 ## Problem Frame
 
 EbookAutomation (EA) sends all of its local text-model work to one machine: the Blackwell (RTX PRO 6000)
