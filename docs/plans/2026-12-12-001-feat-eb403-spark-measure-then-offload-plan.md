@@ -380,6 +380,23 @@ origin document carries a "Revised by the plan review" note listing the changes 
       max(2, 20%).
     - Clearing `conversion_text` needs every flagged book read by Joe and judged no worse, and at most
       3 flagged books of 10. More than 3 flagged books close conversion text for that build.
+  - *Amended before the first run (EB-406 code review; departures from the margins above, made under
+    Joe's standing instruction; each makes a gate stricter or more honest, none makes one easier to pass):*
+    - **R4:** where the two Blackwell runs disagree on a feature, the Spark is still flagged when it is
+      farther from each Blackwell run than the Blackwell runs are from each other (differing items for
+      the heading and chapter lists, the absolute difference for counts). As written, one heading that
+      wobbled between the Blackwell runs exempted the whole heading sequence, however different the
+      Spark's was. Where the Blackwell runs agree, the rule is unchanged.
+    - **R4:** every arm extracts with `--no-cache`. The extraction cache is keyed on the source file
+      only, so later arms were served the first arm's HTML and their AI passes never reached the arm's
+      target; it would also have stored a Spark arm's output in the production cache. A `--book` subset,
+      or a book whose served build differs from the run's first reading of that machine, is incomplete,
+      never a clearing run.
+    - **R2:** a clause that could not be tested is not a pass. A failed clause still fails the gate;
+      otherwise a source with key rows of which none was paired, or non-library key rows of which none
+      was compared, makes the gate "could not assess". (A source with no key rows is not a gap.)
+    - **R3:** with no page paired in a pair, the failures clause is still applied: failing it fails the
+      pair (a Spark that fails every degraded page is worse, not unknown).
 
 ### Deferred to Implementation
 

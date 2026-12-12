@@ -153,7 +153,10 @@ def sgo(w, *argv, spark=None, client=None, probe=None, spark_dir=None, now=NOW):
 
 def stage(w, *, n_downloads=1, n_review=3) -> set[str]:
     """Draw, pre-screen (the first ``n`` downloads and review key rows private, the rest of the key cleared),
-    freeze, packets, truth, blind labels and the seal. Returns the private row ids."""
+    freeze, packets, truth, blind labels and the seal. Returns the private row ids.
+
+    One cleared review row is a non-library document, so the comparison has a non-library row to test (as
+    the real population does: it keeps 19 of the key's 35)."""
     assert go(w, "draw", "--pilot-size", "20", "--dev-size", "3") == 0
     m = manifest(w)
     key = pf.key_rows(m)
@@ -171,8 +174,10 @@ def stage(w, *, n_downloads=1, n_review=3) -> set[str]:
     assert key_run(w, "prescreen") in (0, 1)
     assert key_run(w, *freeze_args(w)) == 0
     assert key_run(w, "key", "packets") in (0, 1)
+    blind = set(blind_picks(w))
+    cleared_non_library = next(r for r in rv[n_review:] if r not in blind)
     for rid in key_ids(w):
-        if rid in private:
+        if rid in private or rid == cleared_non_library:
             assert enter(w, rid, {"kind": "non_library_document", "name_quality": "opaque"}, by="joe") == 0
         else:
             assert enter(w, rid, truth_record(title="The Lighthouse Keeper")) == 0
@@ -329,6 +334,13 @@ def lib_rows(source, prefix, cards):
     return [mk(f"{prefix}{i}", source, LIB_TRUTH, c) for i, c in enumerate(cards)]
 
 
+def cover(*sources):
+    """Rows, the same on both sides, that make the named sources tested and put one non-library row in the
+    comparison, so a test of one clause is not left unassessed by the coverage rule."""
+    rows = [mk(f"cov-{src}", src, LIB_TRUTH, RIGHT) for src in sources]
+    return rows + [mk("cov-nl", "review", NON_TRUTH, NOT_SHOWN)]
+
+
 def compare(b_rows, s_rows, withheld=()):
     ids_b, ids_s = {r["row_id"] for r in b_rows}, {r["row_id"] for r in s_rows}
     return sm.compare_builds(b_rows, s_rows, asked_blackwell=ids_b, asked_spark=ids_s - set(withheld), withheld=set(withheld))
@@ -336,8 +348,8 @@ def compare(b_rows, s_rows, withheld=()):
 
 @pytest.mark.parametrize("spark_right, ok", [(6, True), (5, True), (4, True), (3, False), (0, False)])
 def test_per_source_the_spark_may_get_two_fewer_right_but_not_three(spark_right, ok):
-    b = lib_rows("downloads", "d", [RIGHT] * 6)
-    s = lib_rows("downloads", "d", [RIGHT] * spark_right + [WRONG] * (6 - spark_right))
+    b = lib_rows("downloads", "d", [RIGHT] * 6) + cover("review", "shelf")
+    s = lib_rows("downloads", "d", [RIGHT] * spark_right + [WRONG] * (6 - spark_right)) + cover("review", "shelf")
     got = compare(b, s)
     block = got["sources"]["downloads"]
     assert (block["blackwell"]["right_as_shown"], block["spark"]["right_as_shown"]) == (6, spark_right)
@@ -355,9 +367,14 @@ def test_in_total_the_spark_may_show_one_more_non_library_row_as_library_but_not
         s_cards[1 + i] = RIGHT
     s = (lib_rows("downloads", "d", [RIGHT] * 4) + [mk("n1", "review", NON_TRUTH, s_cards[1]), mk("n2", "review", NON_TRUTH, s_cards[2]),
                                                   mk("n3", "downloads", NON_TRUTH, RIGHT)])
-    got = compare(b, s)["total"]
+    b, s = b + cover("shelf"), s + cover("shelf")
+    whole = compare(b, s)
+    got = whole["total"]
     assert (got["blackwell_non_library_shown_as_library"], got["spark_non_library_shown_as_library"]) == (1, 1 + extra)
     assert got["non_library_clause_ok"] is ok
+    # the clause decides the gate on its own: every source passes its right-as-shown clause here
+    assert all(v["right_clause_ok"] for v in whole["sources"].values())
+    assert whole["gate"] == (sm.GATE_PASS if ok else sm.GATE_FAIL)
 
 
 def test_each_source_is_judged_alone_and_one_failing_source_fails_the_gate():
@@ -370,11 +387,12 @@ def test_each_source_is_judged_alone_and_one_failing_source_fails_the_gate():
 
 
 def test_a_row_left_out_in_the_spark_run_only_is_excluded_from_both_sides():
-    b = lib_rows("downloads", "d", [RIGHT] * 4)
-    s = lib_rows("downloads", "d", [RIGHT] * 3) + [mk("d3", "downloads", LIB_TRUTH, None, state="source_missing")]
+    b = lib_rows("downloads", "d", [RIGHT] * 4) + cover("review", "shelf")
+    s = (lib_rows("downloads", "d", [RIGHT] * 3) + [mk("d3", "downloads", LIB_TRUTH, None, state="source_missing")]
+         + cover("review", "shelf"))
     got = compare(b, s)
     block = got["sources"]["downloads"]
-    assert got["excluded"]["left_out"] == 1 and got["paired"] == 3
+    assert got["excluded"]["left_out"] == 1 and got["paired"] == 3 + 3
     assert (block["blackwell"]["right_as_shown"], block["spark"]["right_as_shown"]) == (3, 3)  # the Blackwell's 4th is out too
     assert block["blackwell"]["paired_key_rows"] == block["spark"]["paired_key_rows"] == 3
     assert got["gate"] == sm.GATE_PASS
@@ -408,6 +426,42 @@ def test_the_same_content_twice_is_scored_once_on_both_sides():
 def test_with_no_paired_row_the_comparison_could_not_assess():
     got = compare(lib_rows("downloads", "d", [RIGHT]), lib_rows("downloads", "d", [RIGHT]), withheld={"d0"})
     assert got["paired"] == 0 and got["gate"] == sm.GATE_COULD_NOT_ASSESS
+
+
+def test_a_source_whose_key_rows_were_all_withheld_leaves_a_passing_gate_unassessed():
+    # review has key rows, but every one was withheld from the Spark: its clause was never tested
+    b = (lib_rows("downloads", "d", [RIGHT] * 5) + [mk("n1", "downloads", NON_TRUTH, NOT_SHOWN)]
+         + lib_rows("review", "r", [RIGHT] * 2))
+    got = compare(b, [dict(r) for r in b], withheld={"r0", "r1"})
+    assert got["untested_sources"] == ["review"]  # shelf has no key rows at all: not a gap
+    assert got["gate"] == sm.GATE_COULD_NOT_ASSESS
+    assert got["could_not_assess_reasons"] == ["review: no paired key row, so its right-as-shown clause was not tested"]
+
+
+def test_a_source_with_no_key_rows_is_not_a_gap():
+    b = lib_rows("downloads", "d", [RIGHT] * 5) + [mk("n1", "downloads", NON_TRUTH, NOT_SHOWN)]
+    got = compare(b, [dict(r) for r in b])
+    assert got["untested_sources"] == [] and got["gate"] == sm.GATE_PASS
+
+
+def test_non_library_rows_all_withheld_leaves_a_passing_gate_unassessed():
+    b = lib_rows("downloads", "d", [RIGHT] * 3) + [mk("n1", "downloads", NON_TRUTH, NOT_SHOWN)]
+    got = compare(b, [dict(r) for r in b], withheld={"n1"})
+    assert got["total"]["non_library_clause_ok"] is True  # vacuously: nothing was compared
+    assert got["gate"] == sm.GATE_COULD_NOT_ASSESS
+    assert got["could_not_assess_reasons"] == [
+        "no non-library key row was compared, so the non-library clause was not tested"]
+    # with no non-library key row in the population at all there is nothing to test, and no gap
+    plain = lib_rows("downloads", "d", [RIGHT] * 3)
+    assert compare(plain, [dict(r) for r in plain])["gate"] == sm.GATE_PASS
+
+
+def test_a_failed_clause_still_fails_the_gate_when_coverage_is_thin():
+    b = lib_rows("downloads", "d", [RIGHT] * 5) + lib_rows("review", "r", [RIGHT] * 2)
+    s = lib_rows("downloads", "d", [WRONG] * 5) + lib_rows("review", "r", [RIGHT] * 2)
+    got = compare(b, s, withheld={"r0", "r1"})
+    assert got["untested_sources"] == ["review"] and got["gate"] == sm.GATE_FAIL
+    assert got["could_not_assess_reasons"] == []
 
 
 def test_the_frozen_margin_constants_are_the_planned_ones():
@@ -761,13 +815,14 @@ def test_compare_writes_counts_only_with_both_identities_the_departure_and_the_p
     assert SENTINEL not in blob and "Tester" not in blob and str(w.root) not in blob
     assert not any(Path(r["path"]).name in blob for r in manifest(w)["rows"])
     assert f"compare: gate=pass paired={record['population']['paired']}" in out and "spark run_id unchanged" in out
-    assert "non_library_shown_as_library blackwell=0 spark=0" in out
+    # the one cleared non-library row is shown as a library book by both builds' stand-in models
+    assert "non_library_shown_as_library blackwell=1 spark=1" in out
     # the clause arithmetic in the record is the margin applied to the record's own counts
     for source, v in record["sources"].items():
         if v["tested"]:
             assert v["right_clause_ok"] == (v["spark"]["right_as_shown"] >= v["blackwell"]["right_as_shown"] - 2)
-    assert record["non_library_coverage"]["review"]["non_library_key_rows"] == 3
-    assert record["non_library_coverage"]["review"]["non_library_compared"] == 0  # every non-library row here was withheld
+    assert record["non_library_coverage"]["review"]["non_library_key_rows"] == 4
+    assert record["non_library_coverage"]["review"]["non_library_compared"] == 1  # the three private ones were withheld
 
 
 def test_compare_applies_the_margin_to_the_real_runs_and_fails_when_the_spark_does_worse(staged, capsys):

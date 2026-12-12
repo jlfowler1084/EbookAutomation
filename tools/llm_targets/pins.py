@@ -27,9 +27,10 @@ TEXT_PIN_VARS: tuple[str, ...] = (
 VISION_PIN_VARS: tuple[str, ...] = (
     "LOCAL_LLM_BASE_URL", "LOCAL_LLM_VISION_MODEL", "LOCAL_LLM_N_CTX",
 )
-# Cloud keys (scan_bench's existing list, which now imports it from here).
+# Cloud keys (scan_bench's existing list, which now imports it from here). EA reads only GEMINI_API_KEY for
+# Gemini, but the google-genai SDK falls back to GOOGLE_API_KEY, so that one is blanked too.
 CLOUD_KEY_VARS: tuple[str, ...] = (
-    "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
+    "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENROUTER_API_KEY",
 )
 # Switches that select a paid provider. Blank means "the configured provider", which is local.
 PAID_SWITCH_VARS: tuple[str, ...] = (

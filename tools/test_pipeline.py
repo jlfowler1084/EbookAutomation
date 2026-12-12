@@ -96,7 +96,13 @@ def run_captured(cmd, timeout, env=None):
             proc.communicate(timeout=DRAIN_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             print(f"WARNING: pid {proc.pid} did not release its pipes within {DRAIN_TIMEOUT_S}s "
-                  f"of the tree-kill; moving on", file=sys.stderr)
+                  f"of the tree-kill; moving on (an orphan may remain)", file=sys.stderr)
+            for stream in (getattr(proc, "stdout", None), getattr(proc, "stderr", None)):
+                try:  # release our ends of the pipes so the reader threads and handles are not leaked
+                    if stream is not None:
+                        stream.close()
+                except OSError:
+                    pass
         raise subprocess.TimeoutExpired(cmd, timeout)
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 

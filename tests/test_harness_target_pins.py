@@ -92,7 +92,7 @@ def test_pinned_env_blanks_every_pinned_variable_even_when_the_parent_points_at_
 def test_pinned_variable_set_is_the_agreed_one() -> None:
     assert set(pins.TEXT_PIN_VARS) == {"LOCAL_LLM_TEXT_BASE_URL", "LOCAL_LLM_TEXT_MODEL", "LOCAL_LLM_TEXT_TIMEOUT_S"}
     assert set(pins.VISION_PIN_VARS) == {"LOCAL_LLM_BASE_URL", "LOCAL_LLM_VISION_MODEL", "LOCAL_LLM_N_CTX"}
-    assert {"ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
+    assert {"ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENROUTER_API_KEY",
             "EBOOK_TEXT_PROVIDER", "EBOOK_OCR_PROVIDER"} <= set(pins.CLOUD_PIN_VARS)
 
 
@@ -154,6 +154,22 @@ def test_record_for_the_blackwell_reads_its_identity() -> None:
     assert (record["base_url"], record["model"], record["timeout_s"]) == ("http://localhost:8000/v1", "sb-chat", 120.0)
     assert record["identity_known"] and record["identity_sha"] == "b" * 64
     assert record["backend"]["weights_file"] == "w.gguf"
+
+
+def test_record_reads_the_repo_settings_when_none_are_passed() -> None:
+    # The default path must be this repo's config, not a folder above it: a wrong path reads as "no
+    # config", so the record would silently lose the Blackwell identity (review finding, EB-406).
+    assert text_identity.SETTINGS_PATH == ROOT / "config" / "settings.json"
+    assert text_identity.SETTINGS_PATH.is_file()
+    calls = []
+
+    def reader(name, targets):
+        calls.append(name)
+        return _blackwell_identity()
+
+    record = text_identity.text_identity_record(pins.pinned_env({}), reader=reader)
+    assert calls == ["blackwell"]
+    assert record["identity_known"]
 
 
 def test_record_for_another_target_reads_nothing() -> None:
@@ -253,6 +269,14 @@ def _completed(stdout: str = "", stderr: str = "") -> MagicMock:
     return result
 
 
+class _FakeStream:
+    def __init__(self) -> None:
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
 class FakePopen:
     """Stands in for subprocess.Popen: records its arguments, never starts anything."""
 
@@ -263,6 +287,7 @@ class FakePopen:
         self.cmd, self.kwargs = cmd, kwargs
         self.pid, self.returncode, self.killed = 4242, 0, False
         self.communicate_timeouts: list = []
+        self.stdout, self.stderr = _FakeStream(), _FakeStream()
         self._outcomes = list(FakePopen.script) if FakePopen.script else [("", "")]
         FakePopen.instances.append(self)
 
@@ -339,6 +364,7 @@ def test_a_grandchild_holding_the_pipes_cannot_wedge_the_harness(fake_popen, tas
     out = test_pipeline.run_kfx_conversion(str(pdf))
     assert out[1].startswith("TIMEOUT: KFX conversion exceeded 900s")
     assert fake_popen.instances[0].communicate_timeouts == [900, test_pipeline.DRAIN_TIMEOUT_S]  # no third, unbounded read
+    assert fake_popen.instances[0].stdout.closed and fake_popen.instances[0].stderr.closed  # our pipe ends released
 
 
 def test_a_failing_taskkill_does_not_stop_the_cleanup(fake_popen, monkeypatch, tmp_path) -> None:

@@ -60,6 +60,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from llm_targets import pins as _pins  # noqa: E402
 from llm_targets.identity import (  # noqa: E402
     TargetConfig,
     TargetConfigError,
@@ -176,7 +177,7 @@ R3_MARGIN = {
     ),
 }
 
-CLOUD_ENV_KEYS = ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENROUTER_API_KEY")
+CLOUD_ENV_KEYS = _pins.CLOUD_KEY_VARS  # one shared list (tools/llm_targets/pins.py)
 
 _OCR_PRODUCER_RE = re.compile(
     r"ocr|abbyy|finereader|tesseract|readiris|omnipage|paper\s*capture|clearscan|scansoft|nuance|cuneiform|kofax",
@@ -342,13 +343,20 @@ def pair_condition(spark: dict, r9700: dict, condition: str, margin: dict) -> di
 
 
 def judge_pair(stats: dict, margin: dict) -> dict:
-    """Apply the frozen margin to the degraded-condition stats of one pair."""
+    """Apply the frozen margin to the degraded-condition stats of one pair.
+
+    Every clause must hold. With no page paired, the mean and tail clauses cannot be computed, but the
+    failures clause still can: failing it fails the pair (a Spark that fails every page is worse, not
+    unknown); otherwise the pair could not be assessed."""
+    failures_ok = stats["spark_failures"]["total"] <= stats["r9700_failures"]["total"] + margin["failure_slack"]
     if stats["pages_paired"] == 0 or stats["upper_bound_pp"] is None:
-        return {"status": "could_not_assess", "reason": "no_paired_pages", "checks": {}}
+        if not failures_ok:
+            return {"status": "fail", "reason": "no_paired_pages", "checks": {"failures": False}}
+        return {"status": "could_not_assess", "reason": "no_paired_pages", "checks": {"failures": True}}
     checks = {
         "mean_upper_bound": stats["upper_bound_pp"] <= margin["mean_diff_upper_bound_pp"] + 1e-9,
         "tail_pages": stats["tail_pages"] <= margin["tail_max_pages"],
-        "failures": stats["spark_failures"]["total"] <= stats["r9700_failures"]["total"] + margin["failure_slack"],
+        "failures": failures_ok,
     }
     return {"status": "pass" if all(checks.values()) else "fail", "reason": "", "checks": checks}
 
@@ -883,20 +891,20 @@ OcrFn = Callable[[Path, int, TargetConfig, int], OcrOutcome]
 
 
 @contextmanager
-def pinned_env(cfg: TargetConfig, n_ctx: int) -> Iterator[None]:
-    """Pin every model-routing variable to this arm's explicit values and blank every cloud key.
+def arm_env(cfg: TargetConfig, n_ctx: int) -> Iterator[None]:
+    """Set this process's environment for one arm's OCR call, then restore it.
 
-    Values are set (never deleted): an existing environment value, even an empty one, beats ``.env`` under
-    ``load_dotenv(override=False)``. The previous environment is restored afterwards.
+    The OCR runs in-process (``local_vlm_ocr``), so the shared pins (``pins.pinned_env``) are applied to
+    ``os.environ`` for the duration: the vision routing is set to this arm's explicit values, every cloud key
+    and paid switch is blanked (``EBOOK_OCR_PROVIDER`` is set to ``local``), and the call log's job kind is
+    ``measurement``. Values are set, never deleted: an existing value, even an empty one, beats ``.env`` under
+    ``load_dotenv(override=False)``.
     """
-    pins = {
-        "LOCAL_LLM_BASE_URL": cfg.base_url,
-        "LOCAL_LLM_VISION_MODEL": cfg.model,
-        "LOCAL_LLM_N_CTX": str(n_ctx),
-        "EBOOK_OCR_PROVIDER": "local",
-        "EBOOK_LLM_JOB_KIND": JOB_KIND,  # the call log marks every bench call as measurement
-        **{k: "" for k in CLOUD_ENV_KEYS},
-    }
+    pins = _pins.pinned_env(
+        {}, text=False, vision=True, cloud=True, job_kind=JOB_KIND,
+        overrides={"LOCAL_LLM_BASE_URL": cfg.base_url, "LOCAL_LLM_VISION_MODEL": cfg.model,
+                   "LOCAL_LLM_N_CTX": str(n_ctx), "EBOOK_OCR_PROVIDER": "local"},
+    )
     saved = {k: os.environ.get(k) for k in pins}
     os.environ.update(pins)
     try:
@@ -911,7 +919,7 @@ def pinned_env(cfg: TargetConfig, n_ctx: int) -> Iterator[None]:
 
 def production_ocr(pdf: Path, page: int, cfg: TargetConfig, n_ctx: int) -> OcrOutcome:
     """One page through ``local_vlm_ocr._local_pages`` (the production path) at the production DPI."""
-    with pinned_env(cfg, n_ctx):
+    with arm_env(cfg, n_ctx):
         import local_vlm_ocr
 
         sink: dict[str, Any] = {}
@@ -1043,59 +1051,74 @@ def run_arm(
     last = before
     could_not_assess: dict | None = None
 
-    for item in items:
-        t0 = time.monotonic()
-        try:
-            outcome = ocr_fn(item.pdf, item.pdf_page, cfg, n_ctx)
-        except Exception as exc:  # noqa: BLE001 - a page-level fault is a failed page, by class name
-            from local_vlm_ocr import classify_page_failure
+    def make_record(finished_at: datetime, status: str) -> dict:
+        counts = {c: {"ok": 0, "refusal": 0, "truncated": 0, "timeout": 0, "failed": 0} for c in CONDITIONS}
+        for row in rows:
+            counts[row["condition"]][row["status"]] += 1
+        return {
+            "schema": RUN_SCHEMA, "run_id": run_id, "arm": arm, "job_kind": JOB_KIND, "status": status,
+            "run_index": _next_run_index(runs_dir, arm, page_set_sha) if record else None,
+            "started_utc": _iso(started), "finished_utc": _iso(finished_at),
+            "page_set_sha256": page_set_sha, "pages_expected": len(items),
+            "target": {"name": arm, "base_url": cfg.base_url, "model": cfg.model, "n_ctx_from_identity": n_ctx,
+                       "production_dpi_requested": PRODUCTION_DPI},
+            "provider_resolved": resolved_last,
+            "identity_before": _identity_view(before), "identity_last": _identity_view(last),
+            "quiet_attested": ({"by": attested_by, "utc": _iso(started)} if attested_by else None),
+            "could_not_assess": could_not_assess,
+            "counts": counts,
+            "pages": rows,
+        }
 
-            outcome = OcrOutcome(None, classify_page_failure(exc), {})
-        seconds = time.monotonic() - t0
-        after = identity_reader()
-        attempts = 0
-        while not after.available and attempts < identity_retries:
-            attempts += 1
-            sleep(3.0)
+    try:
+        for item in items:
+            t0 = time.monotonic()
+            try:
+                outcome = ocr_fn(item.pdf, item.pdf_page, cfg, n_ctx)
+            except Exception as exc:  # noqa: BLE001 - a page-level fault is a failed page, by class name
+                from local_vlm_ocr import classify_page_failure
+
+                outcome = OcrOutcome(None, classify_page_failure(exc), {})
+            seconds = time.monotonic() - t0
             after = identity_reader()
-        if not same_build(last, after):
-            if not after.available:
-                field_name = f"unavailable:{after.reason}"
-            elif last.identity_sha != after.identity_sha:
-                field_name = "identity_sha"
-            else:
-                field_name = "run_id"
-            could_not_assess = {"field": field_name, "after_page": item.key, "after_condition": item.condition}
-            logger.error("identity changed during the run (%s); stopping", field_name)
-            break
-        row, hypothesis = score_page(item, outcome, seconds)
-        rows.append(row)
-        if outcome.provider_resolved:
-            resolved_last = _safe_resolved(outcome.provider_resolved)
-        (transcripts / f"{item.name}.txt").write_text(hypothesis, encoding="utf-8")
-        logger.info("%s %s %s status=%s cer=%s", arm, item.key, item.condition, row["status"], row["cer"])
-        last = after
+            attempts = 0
+            while not after.available and attempts < identity_retries:
+                attempts += 1
+                sleep(3.0)
+                after = identity_reader()
+            if not same_build(last, after):
+                if not after.available:
+                    field_name = f"unavailable:{after.reason}"
+                elif last.identity_sha != after.identity_sha:
+                    field_name = "identity_sha"
+                else:
+                    field_name = "run_id"
+                could_not_assess = {"field": field_name, "after_page": item.key, "after_condition": item.condition}
+                logger.error("identity changed during the run (%s); stopping", field_name)
+                break
+            row, hypothesis = score_page(item, outcome, seconds)
+            rows.append(row)
+            if outcome.provider_resolved:
+                resolved_last = _safe_resolved(outcome.provider_resolved)
+            (transcripts / f"{item.name}.txt").write_text(hypothesis, encoding="utf-8")
+            logger.info("%s %s %s status=%s cer=%s", arm, item.key, item.condition, row["status"], row["cer"])
+            last = after
+    except BaseException as exc:
+        # A crash or Ctrl-C still leaves evidence: the attempt is recorded as "interrupted". It counts as an
+        # attempt, and ``report`` treats it as not complete, so a failed run cannot be silently re-run.
+        if record:
+            partial = make_record(clock(), "interrupted")
+            partial["interrupted_by"] = type(exc).__name__
+            try:
+                write_json(runs_dir / f"{run_id}.json", partial)
+            except OSError:
+                logger.error("could not write the interrupted run record for %s", run_id)
+        raise
 
     finished = clock()
-    counts = {c: {"ok": 0, "refusal": 0, "truncated": 0, "timeout": 0, "failed": 0} for c in CONDITIONS}
-    for row in rows:
-        counts[row["condition"]][row["status"]] += 1
     status = "could_not_assess" if could_not_assess else (
         "complete" if len(rows) == len(items) else "incomplete")
-    run_record = {
-        "schema": RUN_SCHEMA, "run_id": run_id, "arm": arm, "job_kind": JOB_KIND, "status": status,
-        "run_index": _next_run_index(runs_dir, arm, page_set_sha) if record else None,
-        "started_utc": _iso(started), "finished_utc": _iso(finished),
-        "page_set_sha256": page_set_sha, "pages_expected": len(items),
-        "target": {"name": arm, "base_url": cfg.base_url, "model": cfg.model, "n_ctx_from_identity": n_ctx,
-                   "production_dpi_requested": PRODUCTION_DPI},
-        "provider_resolved": resolved_last,
-        "identity_before": _identity_view(before), "identity_last": _identity_view(last),
-        "quiet_attested": ({"by": attested_by, "utc": _iso(started)} if attested_by else None),
-        "could_not_assess": could_not_assess,
-        "counts": counts,
-        "pages": rows,
-    }
+    run_record = make_record(finished, status)
     path = None
     if record:
         path = runs_dir / f"{run_id}.json"
@@ -1179,6 +1202,12 @@ def build_report(page_set: dict, page_set_sha: str, runs: dict[str, list[dict]],
     problems: list[str] = []
     if len(r_runs) != 2 or len(s_runs) != 2:
         problems.append("need_two_runs_per_arm")
+    for arm, arm_runs in (("r9700", r_runs), ("spark", s_runs)):
+        for rec in arm_runs:
+            if rec.get("arm") != arm:  # a record given under the wrong arm (``--r9700``/``--spark`` swapped)
+                problems.append(f"wrong_arm:{rec['run_id']}")
+    run_ids = [rec["run_id"] for rec in r_runs + s_runs]
+    problems += [f"duplicate_run:{rid}" for rid in sorted({r for r in run_ids if run_ids.count(r) > 1})]
     for rec in r_runs + s_runs:
         if rec["page_set_sha256"] != page_set_sha:
             problems.append(f"page_set_mismatch:{rec['run_id']}")
@@ -1383,6 +1412,7 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--seed", type=int, default=DRAW_SEED)
     d.add_argument("--pages-per-book", type=int, default=PAGES_PER_BOOK)
     d.add_argument("--allow-missing", action="store_true", help="draw even if a baseline PDF is not in the archive")
+    d.add_argument("--force", action="store_true", help="overwrite an existing page set (it is the freeze)")
 
     b = sub.add_parser("build", help="render and degrade the drawn pages into one-page image-only PDFs")
     common(b)
@@ -1435,9 +1465,11 @@ def _cmd_draw(args) -> int:
     archive = Path(args.archive_dir) if args.archive_dir else default_archive_dir()
     if not archive.is_dir():
         return _refuse("draw", "archive_missing")
+    out = _resolve(args.page_set)
+    if out.exists() and not args.force:  # the drawn page set is the freeze; redrawing it is deliberate
+        return _refuse("draw", "page_set_exists", f"{out} exists; pass --force to redraw it")
     page_set = draw_page_set(_resolve(args.baselines), archive, seed=args.seed,
                              pages_per_book=args.pages_per_book, allow_missing=args.allow_missing)
-    out = _resolve(args.page_set)
     write_json(out, page_set)
     return _finish("draw", EXIT_OK, page_set=str(out), books=len(page_set["books"]),
                    pages=page_set["page_count"], exclusions=page_set["exclusions_total"],

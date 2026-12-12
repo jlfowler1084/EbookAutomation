@@ -347,11 +347,29 @@ def compare_builds(
         kept_non = [r for r in b_paired if r["source"] == source and not r["dup"] and not r.get("shelved")
                     and r["truth"]["kind"] == ps.NON_LIBRARY]
         coverage[source] = {"key_rows": len(universe), "non_library_key_rows": len(non), "non_library_compared": len(kept_non)}
+    # A clause that could not be tested is not a pass. A failed clause fails the gate; otherwise a source that
+    # has key rows but none paired, or non-library key rows of which none was compared, leaves it unassessed.
+    # (A source with no key rows at all is not a gap: there was nothing to test.)
+    untested = [source for source in sources if coverage[source]["key_rows"] and not per_source[source]["tested"]]
+    non_library_untested = (sum(c["non_library_key_rows"] for c in coverage.values()) > 0
+                            and not sum(c["non_library_compared"] for c in coverage.values()))
+    could_not: list[str] = []
+    if not paired_key_rows:
+        could_not.append("no row was paired")
+    elif clauses_ok:
+        could_not += [f"{source}: no paired key row, so its right-as-shown clause was not tested" for source in untested]
+        if non_library_untested:
+            could_not.append("no non-library key row was compared, so the non-library clause was not tested")
+    if could_not:
+        gate = GATE_COULD_NOT_ASSESS
+    else:
+        gate = GATE_PASS if clauses_ok else GATE_FAIL
     return {
         "universe": len(set(b) & set(s)), "paired": len(keep), "paired_key_rows": paired_key_rows,
         "excluded": {k: excluded[k] for k in ("withheld", "left_out", "not_asked")},
         "sources": per_source, "total": total, "non_library_coverage": coverage,
-        "gate": (GATE_PASS if clauses_ok else GATE_FAIL) if paired_key_rows else GATE_COULD_NOT_ASSESS,
+        "untested_sources": untested, "could_not_assess_reasons": could_not,
+        "gate": gate,
     }
 
 

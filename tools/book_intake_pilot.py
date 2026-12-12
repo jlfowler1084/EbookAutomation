@@ -1120,8 +1120,8 @@ def cmd_compare(ctx: Context) -> int:
         could_not.append("a run stopped before it finished")
     if len(snap.get("identity_shas_seen") or []) > 1 or s_sum.get("stop_reason") == "identity_changed":
         could_not.append("the Spark's served build changed during the run")
-    if result["gate"] == sm.GATE_COULD_NOT_ASSESS and not could_not:
-        could_not.append("no row was paired")
+    if result["gate"] == sm.GATE_COULD_NOT_ASSESS:
+        could_not += result["could_not_assess_reasons"] or ["no row was paired"]
     gate = sm.GATE_COULD_NOT_ASSESS if could_not else result["gate"]
     if gate == sm.GATE_COULD_NOT_ASSESS:
         reasons += could_not

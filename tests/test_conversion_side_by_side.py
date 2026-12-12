@@ -146,15 +146,38 @@ def test_a_level_change_is_reported_as_a_level_difference():
     assert d["what"] == "level"
 
 
-def test_a_difference_in_both_blackwell_runs_is_noise_not_cross_machine():
+def test_a_difference_within_the_blackwells_own_run_to_run_difference_is_noise():
     b1 = sig(BASE_HEADINGS)
     b2 = sig([(1, "Part One"), (2, "Chapter A"), (2, "Chapter B"), (2, "Chapter C")])  # Blackwell disagrees with itself
-    s = sig([(1, "Part One"), (2, SECRET)])
+    s = sig([(1, "Part One"), (2, "Chapter A"), (2, "Chapter B"), (2, SECRET)])  # one item off each: within it
     cmp = sbs.compare_book(runs_of(b1, b2, s, s))
     assert not cmp["flagged"]
     assert sbs.HEADING_FEATURE in cmp["within_blackwell_noise"]
     assert cmp["heading_differences"] == []
     assert sbs.HEADING_FEATURE in cmp["noise_floor"]["blackwell"]
+
+
+def test_a_spark_difference_beyond_the_blackwells_own_wobble_still_flags():
+    # One Blackwell heading wobbles between runs; the Spark loses two headings and renames one. That is
+    # farther from each Blackwell run than they are from each other, so it is not noise (review finding).
+    b1 = sig(BASE_HEADINGS)
+    b2 = sig([(1, "Part One"), (2, "Chapter A"), (2, "Chapter B"), (2, "Chapter C")])
+    s = sig([(1, "Part One"), (2, SECRET)])
+    cmp = sbs.compare_book(runs_of(b1, b2, s, s))
+    assert cmp["flagged"] and sbs.HEADING_FEATURE in cmp["flag_reasons"]
+    assert cmp["cross_machine"][sbs.HEADING_FEATURE]["blackwell_runs_agree"] is False
+    assert sbs.HEADING_FEATURE not in cmp["within_blackwell_noise"]
+    assert cmp["heading_differences"]
+
+
+def test_a_chapter_list_the_spark_drops_flags_even_when_the_blackwell_lists_differ():
+    b1 = sig(BASE_HEADINGS, chapters=[[1, "P"], [2, "C"]])
+    b2 = sig(BASE_HEADINGS, chapters=[[1, "P"], [2, "C"], [2, "D"]])
+    s = sig(BASE_HEADINGS, chapters=None)
+    assert sbs.compare_book(runs_of(b1, b2, s, s))["flag_reasons"] == [sbs.CHAPTER_FEATURE]
+    # but a Blackwell that itself sometimes returns no list makes the list noise
+    b3 = sig(BASE_HEADINGS, chapters=None)
+    assert not sbs.compare_book(runs_of(b1, b3, s, s))["flagged"]
 
 
 def test_a_spark_run_must_differ_from_both_blackwell_runs():
@@ -207,11 +230,15 @@ def test_a_pass_present_on_one_machine_only_flags():
     assert sbs.compare_book(runs_of(b, b, s, s))["flag_reasons"] == ["ai_subheadings"]
 
 
-def test_blackwell_counts_that_disagree_are_noise():
+def test_blackwell_counts_that_disagree_set_the_noise_for_that_pass():
     b1, b2 = sig(BASE_HEADINGS, rejoin=10), sig(BASE_HEADINGS, rejoin=20)
-    s = sig(BASE_HEADINGS, rejoin=40)
-    cmp = sbs.compare_book(runs_of(b1, b2, s, s))
+    within = sig(BASE_HEADINGS, rejoin=25)  # 5 from the nearer Blackwell run; they are 10 apart
+    cmp = sbs.compare_book(runs_of(b1, b2, within, within))
     assert not cmp["flagged"] and "ai_rejoin" in cmp["within_blackwell_noise"]
+    beyond = sig(BASE_HEADINGS, rejoin=40)  # 20 from the nearer one: beyond the Blackwell's own difference
+    cmp = sbs.compare_book(runs_of(b1, b2, beyond, beyond))
+    assert cmp["flag_reasons"] == ["ai_rejoin"]
+    assert cmp["count_differences"]["ai_rejoin"] == {"blackwell": [10, 20], "spark": [40, 40]}
 
 
 # --------------------------------------------------------------------------- environment and commands
@@ -248,7 +275,8 @@ def test_extraction_command_matches_test_pipeline_run_extraction(tmp_path, monke
         src.write_bytes(b"x" * 10)
         tp.run_extraction(str(src), True, "t")
         mine = sbs.build_extraction_cmd(src, tmp_path / "out", "_test_t.txt")
-        assert mine == seen["cmd"]
+        # the regression harness's command, plus --no-cache: every arm extracts fresh and stores nothing
+        assert mine[:-1] == seen["cmd"] and mine[-1] == "--no-cache"
         assert sbs.extraction_timeout(src) == seen["timeout"]
     big = tmp_path / "big.pdf"
     with open(big, "wb") as fh:
@@ -355,7 +383,8 @@ def do_run(world: FakeWorld, tmp_path: Path, **kw):
 def test_run_order_and_child_environments(tmp_path):
     world = FakeWorld(tmp_path)
     result, events = do_run(world, tmp_path, books=["Alpha Book"])
-    assert result.exit_code == 0
+    assert result.exit_code == sbs.EXIT_INCOMPLETE  # one book of two: a subset is never a clearing run
+    assert result.tracked["totals"]["assessed"] == 1 and result.tracked["totals"]["could_not_assess"] == 0
     order = [(kind, machine) for kind, machine, _ in world.calls]
     expected = []
     for m in ("blackwell", "spark", "blackwell", "spark"):
@@ -406,8 +435,9 @@ def test_clean_run_is_not_flagged_and_reports_both_identities(tmp_path):
 def test_a_renamed_heading_flags_the_book_and_the_detail_report_has_both_texts(tmp_path):
     world = FakeWorld(tmp_path)
     world.headings["spark"] = [(1, "Part One"), (2, SECRET), (2, "Chapter B")]
-    result, _ = do_run(world, tmp_path, books=["Alpha Book"])
-    assert result.tracked["totals"]["flagged"] == 1 and result.exit_code == 0
+    result, _ = do_run(world, tmp_path)
+    assert result.tracked["totals"]["flagged"] == 2 and result.exit_code == sbs.EXIT_OK
+    assert result.tracked["totals"]["clearing"].startswith("open:")
     detail = result.detail_path.read_text(encoding="utf-8")
     assert SECRET in detail and "Chapter A" in detail
     assert str(result.detail_path).startswith(str(tmp_path / "local"))
@@ -437,6 +467,31 @@ def test_a_failed_run_makes_that_book_could_not_assess_and_the_others_continue(t
     assert beta["status"] == "assessed"
     assert result.exit_code == sbs.EXIT_INCOMPLETE
     assert "incomplete" in result.tracked["totals"]["clearing"]
+
+
+def test_every_arm_extracts_fresh_and_a_cached_extraction_cannot_count(tmp_path):
+    world = FakeWorld(tmp_path)
+    seen_cmds: list[list[str]] = []
+    plain = world.run_child
+
+    def run_child(cmd, timeout, env):
+        result = plain(cmd, timeout, env)
+        if cmd[0] != "pwsh":
+            seen_cmds.append(list(cmd))
+            if world.machine_of(env) == "spark" and world.book_of(cmd) == "Alpha Book":
+                # as if the cache had served this arm: its AI passes never reached the Spark
+                result = subprocess.CompletedProcess(
+                    cmd, 0, result.stdout, "EXTRACTION CACHE HIT: tier 1, method pdfminer\n" + result.stderr)
+        return result
+
+    world.run_child = run_child
+    result, _ = do_run(world, tmp_path)
+    assert seen_cmds and all("--no-cache" in cmd for cmd in seen_cmds)
+    alpha, beta = result.tracked["books"]
+    assert alpha["status"] == "could_not_assess"
+    assert any("extraction_cache_hit" in r for r in alpha["reasons"])
+    assert beta["status"] == "assessed"
+    assert result.exit_code == sbs.EXIT_INCOMPLETE
 
 
 def test_a_failed_chapter_stage_fails_the_run(tmp_path):
@@ -488,6 +543,45 @@ def test_more_than_three_flagged_closes_conversion_text(tmp_path):
     assert result.exit_code == sbs.EXIT_CLOSED and "closed" in result.tracked["totals"]["clearing"]
 
 
+def _assessed_book(name: str, flagged: bool) -> dict:
+    b = sig(BASE_HEADINGS)
+    s = sig([(1, "Part One")]) if flagged else b
+    return {"result": {"name": name, "slug": sbs.book_slug(name), "status": "assessed", "reasons": [],
+                       "readings": [], "runs": {}}, "signals": runs_of(b, b, s, s)}
+
+
+@pytest.mark.parametrize("n_flagged, closed", [(3, False), (4, True)])
+def test_three_flagged_books_of_ten_stay_open_and_four_close(n_flagged, closed):
+    books = [_assessed_book(f"Book {i}", i < n_flagged) for i in range(10)]
+    tracked, _ = sbs.build_report({"stamp": "20261212T200000Z", "corpus_books": 10}, books)
+    totals = tracked["totals"]
+    assert totals["flagged"] == n_flagged and totals["assessed"] == 10
+    assert totals["clearing"].startswith("closed:" if closed else "open:")
+
+
+def test_a_subset_run_is_incomplete_even_with_nothing_flagged(tmp_path):
+    world = FakeWorld(tmp_path)
+    result, events = do_run(world, tmp_path, books=["Beta Book"])
+    totals = result.tracked["totals"]
+    assert (totals["books"], totals["corpus_books"], totals["flagged"]) == (1, 2, 0)
+    assert totals["clearing"].startswith("incomplete:") and "subset" in totals["clearing"]
+    assert result.exit_code == sbs.EXIT_INCOMPLETE
+    assert events[-1]["exit_code"] == sbs.EXIT_INCOMPLETE
+
+
+def test_a_build_change_between_books_makes_the_later_book_could_not_assess(tmp_path):
+    world = FakeWorld(tmp_path)
+    # Each book reads the Spark four times. From the 5th read (the second book) the Spark serves another
+    # build, consistently: the second book agrees with itself, but not with the run's first book.
+    world.change_on_read["spark"] = (5, ("otherhash", RUN_ID))
+    result, _ = do_run(world, tmp_path)
+    alpha, beta = result.tracked["books"]
+    assert alpha["status"] == "assessed"
+    assert beta["status"] == "could_not_assess"
+    assert "identity_changed_between_books:spark" in beta["reasons"]
+    assert result.exit_code == sbs.EXIT_INCOMPLETE
+
+
 def test_run_refuses_spark_arms_without_attestation(tmp_path):
     world = FakeWorld(tmp_path)
     for value in (None, "", "   ", "x\ny"):
@@ -524,18 +618,45 @@ def test_unknown_book_is_a_config_error(tmp_path):
 
 
 # --------------------------------------------------------------------------- report and clean
-def test_report_is_rebuilt_from_the_local_folder_and_clean_deletes_it(tmp_path):
+def _events(capsys) -> list[dict]:
+    return [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+
+
+def test_report_is_rebuilt_from_the_local_folder_and_clean_deletes_it(tmp_path, capsys):
     world = FakeWorld(tmp_path)
     result, _ = do_run(world, tmp_path)
     root = tmp_path / "local"
     again = tmp_path / "again"
+    capsys.readouterr()
     assert sbs.main(["report", "--out-dir", str(again)], root=root) == 0
+    (event,) = _events(capsys)
+    assert event["event"] == "report_finished" and event["exit_code"] == 0 and event["stamp"] == result.stamp
     rebuilt = json.loads((again / f"side-by-side-{result.stamp}.json").read_text(encoding="utf-8"))
     assert rebuilt == json.loads(result.json_path.read_text(encoding="utf-8"))
+    assert sbs.main(["report", "--stamp", "20000101T000000Z", "--out-dir", str(again)], root=root) == sbs.EXIT_CONFIG
+    assert _events(capsys) == [{"event": "report_finished", "exit_code": sbs.EXIT_CONFIG, "reason": "no_such_run"}]
     assert sbs.main(["clean", "--stamp", "../x"], root=root) == sbs.EXIT_CONFIG
+    assert _events(capsys) == [{"event": "clean_finished", "exit_code": sbs.EXIT_CONFIG, "reason": "bad_stamp"}]
     assert sbs.main(["clean", "--stamp", result.stamp], root=root) == 0
+    assert _events(capsys) == [{"event": "clean_finished", "exit_code": 0, "stamp": result.stamp}]
     assert not (root / result.stamp).exists()
     assert sbs.main(["clean", "--stamp", result.stamp], root=root) == sbs.EXIT_CONFIG
+    assert _events(capsys)[0]["exit_code"] == sbs.EXIT_CONFIG
+
+
+def test_an_unexpected_error_exits_3_not_the_closed_verdict(tmp_path, capsys, monkeypatch):
+    world = FakeWorld(tmp_path)
+
+    def boom(**kwargs):
+        raise RuntimeError(SECRET)  # the message must never reach the console
+
+    monkeypatch.setattr(sbs, "run_side_by_side", boom)
+    code = sbs.main(["run", "--quiet-attested-by", "J"], deps=world.deps(), root=tmp_path / "l")
+    captured = capsys.readouterr()
+    assert code == sbs.EXIT_CONFIG != sbs.EXIT_CLOSED
+    events = [json.loads(line) for line in captured.out.splitlines() if line.startswith("{")]
+    assert events == [{"event": "run_finished", "exit_code": sbs.EXIT_CONFIG, "reason": "exception:runtimeerror"}]
+    assert SECRET not in captured.out and SECRET not in captured.err
 
 
 def test_the_report_names_the_noise_floor_per_machine(tmp_path):

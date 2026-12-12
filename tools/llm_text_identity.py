@@ -28,7 +28,7 @@ except ImportError:  # pragma: no cover
 
 logger = logging.getLogger(__name__)
 
-SETTINGS_PATH = Path(__file__).resolve().parents[2] / "config" / "settings.json"
+SETTINGS_PATH = Path(__file__).resolve().parent.parent / "config" / "settings.json"  # tools/ -> repo root
 BACKEND_FIELDS = ("weights_file", "quantisation", "build", "n_ctx", "backend_model", "tier")
 
 Reader = Callable[[str, dict], "identity.TargetIdentity"]

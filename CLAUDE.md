@@ -287,6 +287,25 @@ the answer was valid. Not yet logged: the dialogue speaker-attribution call in `
 and the paid cloud providers. `tools/llm_call_report.py` summarises it (exit 0, or 3 for an unreadable
 `--log`/`--config`; `--json` carries `schema` and `log_exists`). Tests redirect the log through
 `tests/conftest.py`.
+Stage B (EB-406) measurement tools. All run from the main working tree. Each Spark run needs
+`--quiet-attested-by NAME`, because `/tier-status` has no running-request field. Raw outputs stay under
+`%LOCALAPPDATA%\EbookAutomation\eb403\`. Tracked records go to `data/batch_reports/eb403-spark/` and hold
+counts, hashes and fixed codes only.
+- **Pins.** `tools/llm_targets/pins.py` is the one pinned child environment for every harness: routing
+  variables and cloud keys are set to `""`, never deleted.
+- **Text identity.** `tools/llm_text_identity.py` records the resolved text target in scan-bench
+  `run-meta.json` and baseline metadata.
+- **R2.** `tools/book_intake_pilot.py --machine spark` runs the EB-366 key on the Spark with private rows
+  withheld (`preflight`, `trial`, `run`, `repeat-check`, `score`). `compare --blackwell <fp> --spark <fp>`
+  gives the gate. A clause it could not test gives "could not assess", not "pass".
+- **R3.** `tools/ocr_bench.py` runs `draw`, `build`, `sample`, `run --arm r9700|spark`, `report` and
+  `clean`. `draw` refuses to overwrite the frozen page set without `--force`. An interrupted run still
+  writes a record, and `report` will not pair it.
+- **R4.** `tools/conversion_side_by_side.py` runs `run`, `report` and `clean`. Every arm extracts with
+  `--no-cache`. A `--book` subset exits 2 and never clears.
+- Exit codes are 0/1/2/3, as for scan-bench. `ocr_bench` and `conversion_side_by_side` print one JSON
+  `*_finished` line per command and turn an unexpected error into exit 3, so 1 is always a verdict
+  ("worse" or "closed"), never a crash. The pilot prints no JSON line yet.
 Plan: `docs/plans/2026-12-12-001-feat-eb403-spark-measure-then-offload-plan.md`.
 
 ## Scan-Bench Harness (EB-392)

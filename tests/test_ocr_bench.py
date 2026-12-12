@@ -19,6 +19,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import ocr_bench as ob  # noqa: E402
+from llm_targets import pins  # noqa: E402
 from llm_targets.identity import TargetConfig, TargetIdentity  # noqa: E402
 
 
@@ -555,6 +556,35 @@ def test_run_scores_every_page_clean_and_degraded(env):
     assert do_run(env, "r9700", minute=1).record["run_index"] == 2
 
 
+def test_an_interrupted_run_still_leaves_a_record_the_report_will_not_pair(env):
+    seen = {"n": 0}
+    good = make_fake_ocr(env)
+
+    def stops_on_the_fourth_page(pdf, page, cfg, n_ctx):
+        seen["n"] += 1
+        if seen["n"] == 4:
+            raise KeyboardInterrupt  # Ctrl-C: not a page failure, the whole run stops
+        return good(pdf, page, cfg, n_ctx)
+
+    with pytest.raises(KeyboardInterrupt):
+        do_run(env, "r9700", ocr_fn=stops_on_the_fourth_page, minute=0)
+    records = sorted((env["work"] / "runs").glob("ocr-r9700-*.json"))
+    assert len(records) == 1
+    rec = json.loads(records[0].read_text(encoding="utf-8"))
+    assert rec["status"] == "interrupted" and rec["interrupted_by"] == "KeyboardInterrupt"
+    assert len(rec["pages"]) == 3 and rec["pages_expected"] == 16
+    # it counts as an attempt, and the next run knows it
+    assert do_run(env, "r9700", minute=1).record["run_index"] == 2
+    # the report refuses to pair an interrupted run
+    for minute in (2, 3):
+        do_run(env, "spark", minute=minute, attested_by="tester")
+    runs = {"r9700": [ob.load_run(p) for p in ob.latest_two_runs(env["work"] / "runs", "r9700", env["sha"])],
+            "spark": [ob.load_run(p) for p in ob.latest_two_runs(env["work"] / "runs", "spark", env["sha"])]}
+    report = ob.build_report(env["page_set"], env["sha"], runs, "20261212T120000Z")
+    assert any(p.startswith("interrupted:") for p in report["problems"])
+    assert report["verdict"] == "could not tell"
+
+
 def test_n_ctx_comes_from_the_spark_identity(env):
     calls: list = []
     do_run(env, "spark", ocr_fn=make_fake_ocr(env, calls=calls), attested_by="Joe")
@@ -656,20 +686,24 @@ def test_a_transient_unavailable_reading_is_retried_but_not_hidden(env):
 
 
 # =========================================================================== production wiring
-def test_pinned_env_sets_explicit_values_and_restores(monkeypatch):
+def test_arm_env_sets_explicit_values_and_restores(monkeypatch):
     monkeypatch.delenv("LOCAL_LLM_BASE_URL", raising=False)
     monkeypatch.setenv("LOCAL_LLM_N_CTX", "999")
     monkeypatch.setenv("GEMINI_API_KEY", "secret-not-for-use")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setenv("EBOOK_LLM_JOB_KIND", "production")
     cfg = cfg_for("spark")
-    with ob.pinned_env(cfg, 131072):
+    with ob.arm_env(cfg, 131072):
         assert os.environ["LOCAL_LLM_BASE_URL"] == cfg.base_url
         assert os.environ["LOCAL_LLM_VISION_MODEL"] == cfg.model
         assert os.environ["LOCAL_LLM_N_CTX"] == "131072"
         assert os.environ["EBOOK_OCR_PROVIDER"] == "local"
         assert os.environ["EBOOK_LLM_JOB_KIND"] == "measurement"
         assert all(os.environ[k] == "" for k in ob.CLOUD_ENV_KEYS)
+        # the shared pin list, so the bench cannot drift from the other harnesses
+        assert all(os.environ[k] == "" for k in pins.CLOUD_KEY_VARS)
+        assert "GOOGLE_API_KEY" in pins.CLOUD_KEY_VARS
+        assert os.environ["EBOOK_TEXT_PROVIDER"] == ""
     assert os.environ["EBOOK_LLM_JOB_KIND"] == "production"
     assert "LOCAL_LLM_BASE_URL" not in os.environ
     assert os.environ["LOCAL_LLM_N_CTX"] == "999"
@@ -773,6 +807,12 @@ def test_run_refuses_when_a_reference_digest_changed(env, capsys):
     ob.write_json(altered, ps)
     problems, _ = ob.verify_page_set(ps, ob.load_page_set(altered)[1], env["archive"], env["work"])
     assert any(p.startswith("reference_digest:") for p in problems)
+    calls: list = []
+    args = [a if a != str(env["page_set_path"]) else str(altered) for a in _cli_args(env)]
+    assert str(altered) in args
+    code = ob.main(["run", "--arm", "r9700", *args], ocr_fn=make_fake_ocr(env, calls=calls),
+                   identity_reader=fixed(ident("r9700")), targets={"r9700": cfg_for("r9700")})
+    assert code == ob.EXIT_CONFIG and _last_json(capsys)["reason"] == "page_set_mismatch" and calls == []
 
 
 def test_run_refuses_when_a_degraded_page_changed_or_is_missing(env, capsys):
@@ -812,6 +852,19 @@ def test_draw_build_clean_commands(bench, tmp_path, capsys):
                     "--page-set", str(ps)]) == ob.EXIT_OK
     drawn = _last_json(capsys)
     assert drawn["event"] == "draw_finished" and drawn["pages"] == 8 and ps.read_bytes() == bench["page_set_path"].read_bytes()
+    # the page set is the freeze: a second draw refuses unless --force says so
+    frozen = ps.read_bytes()
+    redraw = ["draw", "--archive-dir", str(bench["archive"]), "--baselines", str(bench["baselines"]),
+              "--page-set", str(ps), "--seed", "7"]
+    assert ob.main(redraw) == ob.EXIT_CONFIG
+    refused = _last_json(capsys)
+    assert refused["reason"] == "page_set_exists" and ps.read_bytes() == frozen
+    assert ob.main([*redraw, "--force"]) == ob.EXIT_OK
+    capsys.readouterr()
+    assert ob.main(["draw", "--archive-dir", str(bench["archive"]), "--baselines", str(bench["baselines"]),
+                    "--page-set", str(ps), "--force"]) == ob.EXIT_OK
+    capsys.readouterr()
+    assert ps.read_bytes() == frozen  # the default seed draws the same pages again
     assert ob.main(["build", "--page-set", str(ps), "--work-dir", str(work),
                     "--archive-dir", str(bench["archive"])]) == ob.EXIT_OK
     assert _last_json(capsys)["pages"] == 8
@@ -912,6 +965,39 @@ def test_report_could_not_tell_when_the_served_build_changed_between_runs(env):
     assert "served_build_changed_between_runs:spark" in report["problems"]
 
 
+def test_report_refuses_a_run_under_the_wrong_arm_or_the_same_run_twice(env):
+    runs = _four_runs(env)
+    swapped = {"r9700": [runs["spark"][0], runs["r9700"][1]], "spark": [runs["r9700"][0], runs["spark"][1]]}
+    report = ob.build_report(env["page_set"], env["sha"], swapped, "s")
+    assert report["verdict"] == "could not tell"
+    assert f"wrong_arm:{runs['spark'][0]['run_id']}" in report["problems"]
+    assert f"wrong_arm:{runs['r9700'][0]['run_id']}" in report["problems"]
+    doubled = {"r9700": [runs["r9700"][0], runs["r9700"][0]], "spark": runs["spark"]}
+    report = ob.build_report(env["page_set"], env["sha"], doubled, "s")
+    assert report["verdict"] == "could not tell"
+    assert report["problems"] == [f"duplicate_run:{runs['r9700'][0]['run_id']}"]
+
+
+def test_a_spark_that_fails_every_degraded_page_is_worse_not_unknown(env):
+    def fails(arm, cond, key, text):
+        return ob.OcrOutcome(None, "timeout", {}) if cond == "degraded" else text
+
+    report = ob.build_report(env["page_set"], env["sha"], _four_runs(env, spark_damage=fails), "s")
+    assert [p["degraded"]["pages_paired"] for p in report["pairs"]] == [0, 0]
+    assert [p["judgement"]["status"] for p in report["pairs"]] == ["fail", "fail"]
+    assert report["verdict"] == "worse"
+
+
+def test_no_paired_page_with_failures_within_the_slack_could_not_tell():
+    margin = {"mean_diff_upper_bound_pp": 0.5, "tail_max_pages": 2, "failure_slack": 1}
+    stats = {"pages_paired": 0, "upper_bound_pp": None, "tail_pages": 0,
+             "spark_failures": {"total": 4}, "r9700_failures": {"total": 4}}
+    judged = ob.judge_pair(stats, margin)
+    assert judged["status"] == "could_not_assess" and judged["reason"] == "no_paired_pages"
+    assert ob.overall_verdict([judged, judged], True) == "could not tell"
+    assert ob.overall_verdict([{"status": "pass"}], True) == "could not tell"  # one pair is not two
+
+
 def test_report_needs_two_runs_per_arm(env):
     runs = {"r9700": [do_run(env, "r9700").record], "spark": []}
     report = ob.build_report(env["page_set"], env["sha"], runs, "s")
@@ -956,7 +1042,8 @@ def test_nothing_written_to_the_repo_holds_transcription_text(env, capsys):
     out_dir = env["tmp"] / "reports"
     ob.main(["report", "--page-set", str(env["page_set_path"]), "--work-dir", str(env["work"]),
              "--out-dir", str(out_dir)])
-    capsys.readouterr()
+    console = capsys.readouterr()
+    assert secret not in console.out + console.err and SENTINEL not in console.out + console.err
     blobs = [p.read_text(encoding="utf-8") for p in list(out_dir.iterdir()) + list((env["work"] / "runs").iterdir())]
     blobs.append(env["page_set_path"].read_text(encoding="utf-8"))
     assert len(blobs) >= 7

@@ -39,6 +39,7 @@ import argparse
 import difflib
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -89,11 +90,13 @@ COUNT_FEATURES = ("ai_subheadings", "ai_rejoin", "ai_quality_issues", "ai_sample
 FEATURES = (HEADING_FEATURE, TOC_FEATURE, CHAPTER_FEATURE, *COUNT_FEATURES)
 
 MARGIN_TEXT = (
-    "Frozen R4 criterion: a book is flagged when a Spark run differs from BOTH Blackwell runs on something "
-    "the two Blackwell runs agree on: the heading sequence (text or level), the TOC entry count, the chapter "
-    "list from Get-ChapterStructure, or an AI pass's applied count off by more than max(2, 20%) of the "
-    "Blackwell value. A difference present between the two Blackwell runs is noise, not a cross-machine "
-    "difference."
+    "Frozen R4 criterion (amended before the first run): a book is flagged when a Spark run differs from BOTH "
+    "Blackwell runs on the heading sequence (text or level), the TOC entry count, the chapter list from "
+    "Get-ChapterStructure, or an AI pass's applied count (off by more than max(2, 20%) of the Blackwell "
+    "value). Where the two Blackwell runs agree on a feature, any such difference flags. Where they disagree, "
+    "the Spark run must also be farther from each Blackwell run than the Blackwell runs are from each other "
+    "(items that differ, for the heading and chapter lists; the absolute difference, for counts); a "
+    "difference within the Blackwell's own run-to-run difference is noise."
 )
 CLEARING_RULE = (
     "Clearing conversion_text needs every flagged book read by Joe and judged no worse, and at most 3 flagged "
@@ -234,6 +237,17 @@ def sequence_diff(blackwell: list[list], spark: list[list]) -> list[dict]:
     return out
 
 
+def feature_distance(feature: str, a: Any, b: Any) -> float:
+    """How far apart two values of one feature are: the number of differing items for the heading and
+    chapter lists, the absolute difference for counts. A value on one side only (an absent chapter list or
+    AI pass) is infinitely far; two absent values are equal."""
+    if a is None or b is None:
+        return 0.0 if a is b else math.inf
+    if feature in (HEADING_FEATURE, CHAPTER_FEATURE):
+        return float(len(sequence_diff(a, b)))
+    return float(abs(a - b))
+
+
 def noise_floor(first: Mapping, second: Mapping) -> list[str]:
     """Features on which a machine's run 2 differs from its run 1 (run 1 is the base)."""
     return [f for f in FEATURES if feature_differs(f, feature_value(second, f), feature_value(first, f))]
@@ -248,13 +262,19 @@ def compare_book(runs: Mapping[str, Mapping]) -> dict[str, Any]:
     within_noise: list[str] = []
     for f in FEATURES:
         v1, v2 = feature_value(b1, f), feature_value(b2, f)
-        if not features_agree(f, v1, v2):
-            within_noise.append(f)  # the Blackwell runs disagree: any Spark difference here is noise
-            continue
-        differing = [n for n, s in s_runs.items()
-                     if feature_differs(f, feature_value(s, f), v1) and feature_differs(f, feature_value(s, f), v2)]
+        agree = features_agree(f, v1, v2)
+        floor = 0.0 if agree else feature_distance(f, v1, v2)  # the Blackwell's own run-to-run distance
+        differing = []
+        for n, s in s_runs.items():
+            sv = feature_value(s, f)
+            if not (feature_differs(f, sv, v1) and feature_differs(f, sv, v2)):
+                continue
+            if agree or min(feature_distance(f, sv, v1), feature_distance(f, sv, v2)) > floor:
+                differing.append(n)
         if differing:
-            flagged.append({"feature": f, "spark_runs": differing})
+            flagged.append({"feature": f, "spark_runs": differing, "blackwell_runs_agree": agree})
+        elif not agree:
+            within_noise.append(f)  # the Blackwell runs disagree and the Spark stays within that
     result: dict[str, Any] = {
         "noise_floor": noise, "within_blackwell_noise": within_noise,
         "flagged": bool(flagged), "flag_reasons": [x["feature"] for x in flagged],
@@ -263,7 +283,8 @@ def compare_book(runs: Mapping[str, Mapping]) -> dict[str, Any]:
     for item in flagged:
         f, n = item["feature"], item["spark_runs"][0]
         s = s_runs[n]
-        result["cross_machine"][f] = {"spark_runs": item["spark_runs"]}
+        result["cross_machine"][f] = {"spark_runs": item["spark_runs"],
+                                      "blackwell_runs_agree": item["blackwell_runs_agree"]}
         if f == HEADING_FEATURE:
             result["heading_differences"] = sequence_diff(feature_value(b1, f), feature_value(s, f))
         elif f == CHAPTER_FEATURE:
@@ -298,7 +319,13 @@ def extraction_timeout(source: Path) -> int:
 
 
 def build_extraction_cmd(source: Path | str, out_dir: Path | str, suffix: str = "_sbs.txt") -> list[str]:
-    """The ``test_pipeline.run_extraction`` command, with this run's own output directory."""
+    """The ``test_pipeline.run_extraction`` command, with this run's own output directory, plus ``--no-cache``.
+
+    ``--no-cache`` matters twice. The extraction cache is keyed on the source file and pipeline version only,
+    so without it every arm after the first is served the cached HTML and its AI passes never reach the arm's
+    text target (the comparison would pass with nothing compared). And a cache miss would store a Spark arm's
+    output in the production cache. With it, every arm extracts fresh and nothing is stored.
+    """
     is_epub = Path(source).suffix.lower() == ".epub"
     cmd = [sys.executable, str(TOOLS_DIR / "extract_tts_text.py"), "--input", str(source),
            "--mode", "kindle", "--output-dir", str(out_dir), "--suffix", suffix]
@@ -306,6 +333,7 @@ def build_extraction_cmd(source: Path | str, out_dir: Path | str, suffix: str = 
         cmd.append("--html-extraction")
     else:
         cmd.append("--epub-html")
+    cmd.append("--no-cache")
     return cmd
 
 
@@ -443,6 +471,9 @@ def worktree_refusal(root: Path = REPO_ROOT) -> str | None:
 
 
 # --------------------------------------------------------------------------- one run
+CACHE_HIT_MARKER = "EXTRACTION CACHE HIT"  # extract_tts_text.py's log line when it serves cached HTML
+
+
 class RunFailed(Exception):
     """A stage did not produce a usable result. ``code`` is a fixed reason code."""
 
@@ -463,6 +494,8 @@ def _run_extraction(source: Path, run_dir: Path, env: dict, deps: Deps) -> tuple
     (run_dir / "extraction.log").write_text(log, encoding="utf-8")
     if result.returncode != 0:
         raise RunFailed("extraction_exit_nonzero")
+    if CACHE_HIT_MARKER in log:  # belt and braces: a cached extraction never asked this arm's target
+        raise RunFailed("extraction_cache_hit")
     html_path: Path | None = None
     for line in (result.stdout or "").splitlines():
         line = line.strip()
@@ -669,13 +702,50 @@ def _machine_identities(readings: list[dict]) -> dict[str, dict | None]:
     return out
 
 
+def _same_build_view(a: Mapping, b: Mapping) -> bool:
+    """``identity.same_build`` on two recorded identity views (the ``readings`` of a book result)."""
+    if not (a.get("available") and b.get("available")) or a.get("machine") != b.get("machine"):
+        return False
+    if not a.get("identity_sha") or a.get("identity_sha") != b.get("identity_sha"):
+        return False
+    if a["machine"] == "spark":
+        return a.get("run_id") is not None and a.get("run_id") == b.get("run_id")
+    if a["machine"] == "blackwell":
+        fa, fb = a.get("fields") or {}, b.get("fields") or {}
+        return all(fa.get(k) == fb.get(k) for k in ("tier", "backend_model"))
+    return True
+
+
+def _run_baselines(books: list[dict]) -> dict[str, dict]:
+    """Each machine's first available reading in the run, in book order: the build every book must match."""
+    base: dict[str, dict] = {}
+    for b in books:
+        for r in b["result"].get("readings", []):
+            ident = r["identity"]
+            if ident.get("available") and ident.get("machine") not in base:
+                base[ident["machine"]] = ident
+    return base
+
+
 def build_report(meta: dict, books: list[dict]) -> tuple[dict, dict]:
-    """``(tracked, detail)``. ``tracked`` has no heading or chapter text; ``detail`` is the local twin that does."""
+    """``(tracked, detail)``. ``tracked`` has no heading or chapter text; ``detail`` is the local twin that does.
+
+    A book is checked within itself (``process_book``) and here against the whole run: a book whose readings
+    show a different build from the run's first reading of that machine could not be assessed, so one report
+    never mixes two builds."""
     tracked_books: list[dict] = []
     detail_books: list[dict] = []
     flagged = assessed = 0
+    run_base = _run_baselines(books)
     for b in books:
         res = b["result"]
+        if res["status"] == "assessed":
+            moved = sorted({r["identity"]["machine"] for r in res.get("readings", [])
+                            if r["identity"].get("machine") in run_base
+                            and not _same_build_view(run_base[r["identity"]["machine"]], r["identity"])})
+            if moved:
+                res = {**res, "status": "could_not_assess",
+                       "reasons": [*res.get("reasons", []), *(f"identity_changed_between_books:{m}" for m in moved)]}
         entry: dict[str, Any] = {
             "book": res["name"], "status": res["status"], "reasons": list(res.get("reasons", [])),
             "identities": _machine_identities(res.get("readings", [])),
@@ -705,10 +775,14 @@ def build_report(meta: dict, books: list[dict]) -> tuple[dict, dict]:
         detail_books.append(detail)
     total = len(books)
     could_not = total - assessed
+    corpus = meta.get("corpus_books") or total
     if flagged > MAX_FLAGGED:
         clearing = "closed: more than 3 books flagged, conversion text is closed for this build"
     elif could_not:
         clearing = f"incomplete: {could_not} book(s) could not be assessed; re-run them before any decision"
+    elif total < corpus:
+        clearing = (f"incomplete: {total} of {corpus} books were run (a --book subset); clearing needs the "
+                    "whole corpus")
     else:
         clearing = "open: Joe must read each flagged book and judge it no worse (record who read them)"
     tracked = {
@@ -717,8 +791,8 @@ def build_report(meta: dict, books: list[dict]) -> tuple[dict, dict]:
         "arms": meta.get("arms"), "order": [arm_label(m, n) for m, n in ARM_ORDER],
         "quiet_attested_by": meta.get("quiet_attested_by"), "quiet_attested_at": meta.get("quiet_attested_at"),
         "margin": MARGIN_TEXT, "clearing_rule": CLEARING_RULE, "confound": CONFOUND_TEXT,
-        "totals": {"books": total, "assessed": assessed, "could_not_assess": could_not, "flagged": flagged,
-                   "max_flagged": MAX_FLAGGED, "clearing": clearing},
+        "totals": {"books": total, "corpus_books": corpus, "assessed": assessed, "could_not_assess": could_not,
+                   "flagged": flagged, "max_flagged": MAX_FLAGGED, "clearing": clearing},
         "books": tracked_books,
     }
     return tracked, {"stamp": meta["stamp"], "books": detail_books}
@@ -894,6 +968,7 @@ def run_side_by_side(
                  for m in MACHINES},
         "quiet_attested_by": attested, "quiet_attested_at": now.astimezone(timezone.utc).isoformat(timespec="seconds"),
         "books": [{"name": n, "slug": book_slug(n)} for n, _ in chosen],
+        "corpus_books": len(select_books(baselines, None)[0]),
     }
     _write_json(stamp_dir / "run-meta.json", meta)
     emit({"event": "run_started", "stamp": stamp, "run_dir": str(stamp_dir), "books": len(chosen)})
@@ -915,8 +990,8 @@ def run_side_by_side(
     code = EXIT_OK
     if t["flagged"] > MAX_FLAGGED:
         code = EXIT_CLOSED
-    elif t["could_not_assess"]:
-        code = EXIT_INCOMPLETE
+    elif t["could_not_assess"] or t["books"] < t["corpus_books"]:
+        code = EXIT_INCOMPLETE  # a --book subset is never a clearing run
     emit({"event": "run_finished", "stamp": stamp, "exit_code": code,
           "status_counts": {"assessed": t["assessed"], "could_not_assess": t["could_not_assess"]},
           "flagged": t["flagged"], "json_path": str(json_path), "md_path": str(md_path),
@@ -950,11 +1025,13 @@ def build_parser() -> argparse.ArgumentParser:
         description="EB-403 R4: run the corpus through the Blackwell and the Spark (two runs each) and report "
                     "where the Spark's conversion text analysis differs beyond each machine's own noise.",
         epilog=("exit codes (run):\n"
-                "  0  every book assessed, at most 3 flagged\n"
+                "  0  every book of the corpus assessed, at most 3 flagged\n"
                 "  1  more than 3 books flagged: conversion text is closed for this build\n"
-                "  2  at least one book could not be assessed (run failed, target unavailable, identity changed)\n"
-                "  3  configuration, argument or refusal (worktree, missing attestation)\n\n"
-                "stdout: JSON lines {\"event\": \"run_started\", ...} and {\"event\": \"run_finished\", ...}. "
+                "  2  incomplete: a book could not be assessed (run failed, target unavailable, identity changed "
+                "within or between books), or a --book subset was run\n"
+                "  3  configuration, argument, refusal (worktree, missing attestation) or an unexpected error\n\n"
+                "stdout: JSON lines. run: {\"event\": \"run_started\", ...} and {\"event\": \"run_finished\", ...}; "
+                "report and clean: one {\"event\": \"report_finished\"|\"clean_finished\", \"exit_code\": ...} line. "
                 "Launch `run` in the background and poll the local run folder's run-meta.json.\n"),
         formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="command", required=True, parser_class=_Parser)
@@ -987,20 +1064,34 @@ def main(argv: list[str] | None = None, *, deps: Deps | None = None, root: Path 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
     args = build_parser().parse_args(argv)
     base = root or local_root()
+    try:
+        return _dispatch(args, base, deps)
+    except Exception as exc:  # noqa: BLE001 - exit 3 with the class name, never 1 (1 is the "closed" verdict)
+        logger.error("%s failed unexpectedly (%s)", args.command, type(exc).__name__)
+        _emit({"event": f"{args.command}_finished", "exit_code": EXIT_CONFIG,
+               "reason": _code(f"exception:{type(exc).__name__}")})
+        return EXIT_CONFIG
+
+
+def _dispatch(args: argparse.Namespace, base: Path, deps: Deps | None) -> int:
     if args.command == "clean":
         ok, why = clean_stamp(base, args.stamp)
         if not ok:
             logger.error("clean refused: %s", why)
+            _emit({"event": "clean_finished", "exit_code": EXIT_CONFIG, "reason": why})
             return EXIT_CONFIG
         logger.info("deleted %s", base / args.stamp)
+        _emit({"event": "clean_finished", "exit_code": EXIT_OK, "stamp": args.stamp})
         return EXIT_OK
     if args.command == "report":
         stamp = args.stamp or latest_stamp(base)
         if not stamp or not STAMP_RE.match(stamp) or not (base / stamp / "run-meta.json").is_file():
             logger.error("no such run to report on")
+            _emit({"event": "report_finished", "exit_code": EXIT_CONFIG, "reason": "no_such_run"})
             return EXIT_CONFIG
         tracked, json_path, md_path, detail_path = write_reports(base / stamp, _resolve(args.out_dir))
-        _emit({"event": "report_written", "stamp": stamp, "flagged": tracked["totals"]["flagged"],
+        _emit({"event": "report_finished", "exit_code": EXIT_OK, "stamp": stamp,
+               "flagged": tracked["totals"]["flagged"], "clearing": tracked["totals"]["clearing"],
                "json_path": str(json_path), "md_path": str(md_path), "detail_path": str(detail_path)})
         return EXIT_OK
     # run
