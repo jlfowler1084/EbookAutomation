@@ -56,6 +56,10 @@ DEFAULT_MODEL_BASE_URL = "http://localhost:8000/v1"
 DEFAULT_MODEL_ALIAS = "sb-chat"
 DEFAULT_PROPS_URL = "http://localhost:8082/props"
 DEFAULT_WORKING_ROOT = Path("data") / "book_intake"
+DEFAULT_REVIEW_DIR = "review"  # under the working root: sheet, cards, decisions, batches, journals
+DEFAULT_DOCUMENTS_SUBFOLDER = "From_Book_Library"
+# the wrapper's default run folder joined to the lock name inbox.py uses
+DEFAULT_SWEEP_LOCK = Path("data") / "batch_reports" / "book_inbox_sweep" / "inbox-sweep.lock"
 
 
 def validate_loopback_url(url: str, what: str = "url") -> str:
@@ -97,6 +101,15 @@ class IntakeConfig:
     props_url: str
     download_source: str | None
     working_root: Path
+    # EB-402 Stage 1
+    review_dir: Path | None = None
+    documents_subfolder: str = DEFAULT_DOCUMENTS_SUBFOLDER
+    sweep_lock_path: Path = _REPO_ROOT / DEFAULT_SWEEP_LOCK
+    bulk_threshold: int = 10
+    misfile_target: float = 0.10
+    warmup_checked_rows: int = 30
+    warmup_batch_rows: int = 20
+    legacy_folders: tuple[str, ...] | None = None  # None: the rule in intake_sources decides
 
     def __post_init__(self) -> None:
         validate_loopback_url(self.model_base_url, "model_base_url")
@@ -119,10 +132,24 @@ def load_intake_config(settings_path: Path | None = None) -> IntakeConfig:
     working = Path(block.get("working_root") or DEFAULT_WORKING_ROOT)
     if not working.is_absolute():
         working = _REPO_ROOT / working
+    lock = Path(block.get("sweep_lock_path") or DEFAULT_SWEEP_LOCK)
+    if not lock.is_absolute():
+        lock = _REPO_ROOT / lock
+    legacy = block.get("legacy_folders")
+    if legacy is not None and not (isinstance(legacy, list) and all(isinstance(n, str) and n for n in legacy)):
+        raise ValueError("legacy_folders must be a list of folder names")
     return IntakeConfig(
         model_base_url=block.get("model_base_url", DEFAULT_MODEL_BASE_URL),
         model_alias=block.get("model_alias", DEFAULT_MODEL_ALIAS),
         props_url=block.get("props_url", DEFAULT_PROPS_URL),
         download_source=block.get("download_source") or None,
         working_root=working,
+        review_dir=working / (block.get("review_dir") or DEFAULT_REVIEW_DIR),
+        documents_subfolder=block.get("documents_subfolder") or DEFAULT_DOCUMENTS_SUBFOLDER,
+        sweep_lock_path=lock,
+        bulk_threshold=int(block.get("bulk_threshold", 10)),
+        misfile_target=float(block.get("misfile_target", 0.10)),
+        warmup_checked_rows=int(block.get("warmup_checked_rows", 30)),
+        warmup_batch_rows=int(block.get("warmup_batch_rows", 20)),
+        legacy_folders=None if legacy is None else tuple(legacy),
     )

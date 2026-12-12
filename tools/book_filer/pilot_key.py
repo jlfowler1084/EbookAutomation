@@ -174,10 +174,17 @@ def prompt_template_digests(taxonomy: Taxonomy) -> dict[str, str]:
     return {"with_name": prompt_digest(with_name), "text_only": prompt_digest(text_only)}
 
 
-def build_design(manifest: dict, taxonomy: Taxonomy, *, taxonomy_path: Path | None, limits: Limits, rules: Rules) -> dict:
+# the parts of a frozen design that decide what a card can say: all of it but the files, the scoring and the rules
+SURFACE_KEYS = (
+    "schema", "prompt_version", "prompt_template_digests", "limits", "request", "schema_digest", "reader_version",
+    "grounding_version", "taxonomy_digest", "taxonomy_version",
+)
+
+
+def build_surface(taxonomy: Taxonomy, *, taxonomy_path: Path | None, limits: Limits) -> dict:
+    """The design surface from the values in use. The pilot's design and Stage 1 both come from here."""
     return {
         "schema": 1,
-        "manifest_digest": pf.manifest_digest(manifest),
         "prompt_version": PROMPT_VERSION,
         "prompt_template_digests": prompt_template_digests(taxonomy),
         "limits": asdict(limits),
@@ -185,9 +192,21 @@ def build_design(manifest: dict, taxonomy: Taxonomy, *, taxonomy_path: Path | No
         "schema_digest": _digest(build_schema(taxonomy)),
         "reader_version": READER_VERSION,
         "grounding_version": GROUNDING_VERSION,
-        "scoring_version": SCORING_VERSION,
         "taxonomy_digest": taxonomy_file_digest(taxonomy_path),
         "taxonomy_version": taxonomy.version,
+    }
+
+
+def surface_of(design: dict) -> dict:
+    """The surface a frozen design was made with."""
+    return {k: design[k] for k in SURFACE_KEYS}
+
+
+def build_design(manifest: dict, taxonomy: Taxonomy, *, taxonomy_path: Path | None, limits: Limits, rules: Rules) -> dict:
+    return {
+        **build_surface(taxonomy, taxonomy_path=taxonomy_path, limits=limits),
+        "manifest_digest": pf.manifest_digest(manifest),
+        "scoring_version": SCORING_VERSION,
         "rules": asdict(rules),
     }
 

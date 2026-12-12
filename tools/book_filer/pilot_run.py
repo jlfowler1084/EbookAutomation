@@ -164,12 +164,18 @@ def process_rows(
     probe: Callable[..., ProbeResult] = probe_text,
     hasher: Callable[[Path], str] = sha256_file,
     early_stop: bool = False,
+    invalid_over_session: bool = False,
 ) -> RunReport:
-    """Ask for each row once. Raises nothing for a bad row; a build change ends the loop (``stopped``)."""
+    """Ask for each row once. Raises nothing for a bad row; a build change ends the loop (``stopped``).
+
+    ``invalid_over_session``: the early stop on invalid answers counts only the rows asked in this
+    session, not every answered row in ``state_dir``. Over a folder that already holds many good rows
+    the whole-folder count can never reach the share that stops."""
     report = RunReport()
     schema = build_schema(taxonomy)
     current = ident  # the probe taken before the next request
     streak = 0  # rows in a row, this session, that ended "not assessed"; any answered row resets it
+    answered: list[str] = []  # the state of each row asked and answered in this session
     for row in rows:
         prior = load_state(state_dir, row.row_id)
         if prior is not None and prior["state"] not in _INCOMPLETE:
@@ -255,7 +261,9 @@ def process_rows(
         _write_state(state_dir, row.row_id, state=state, attempts=attempts, key=store.key_id(key),
                      text_digest=result.text_digest, mode=pair.mode, private=row.private)
         report.counts[state] += 1
-        if early_stop and invalid_clause(state_dir):  # stop as soon as it is clear, from the 20th asked row on
+        answered.append(state)
+        # stop as soon as it is clear, from the 20th asked row on
+        if early_stop and (_mostly_invalid(answered) if invalid_over_session else invalid_clause(state_dir)):
             report.loud = "invalid_or_unassessed"
             return report
     return report
@@ -265,10 +273,13 @@ def process_rows(
 def invalid_clause(state_dir: Path) -> bool:
     """Nearly every row that got an answer got an invalid one, over 20 or more answered rows. A row with no answer says
     nothing about the model (it is asked again), so it is not counted."""
-    answered = [x for x in all_states(state_dir).values() if x["state"] in (ST_ASSESSED, ST_INVALID)]
+    return _mostly_invalid([x["state"] for x in all_states(state_dir).values() if x["state"] in (ST_ASSESSED, ST_INVALID)])
+
+
+def _mostly_invalid(answered: list[str]) -> bool:
     if len(answered) < LOUD_MIN_ROWS:
         return False
-    return sum(1 for x in answered if x["state"] == ST_INVALID) / len(answered) >= LOUD_SHARE
+    return sum(1 for state in answered if state == ST_INVALID) / len(answered) >= LOUD_SHARE
 
 
 def loud_failure(state_dir: Path, store: CardStore, rows: list[RunRow]) -> str | None:
@@ -552,6 +563,26 @@ def opening_canary(root: Path, client, ident: Identity, taxonomy: Taxonomy, limi
     ok = not report.stopped and state.get("state") == ST_ASSESSED and bool(card.get("valid")) and bool(card.get("title"))
     return {"ok": ok, "token_in_title": bool(card.get("title")) and item["token"].lower() in card["title"].lower(),
             "stopped": report.stopped}
+
+
+def run_after_opening(
+    rows: list[RunRow], *, opening_root: Path, store: CardStore, client, ident: Identity, taxonomy: Taxonomy,
+    limits: Limits, state_dir: Path, error_log: Path | None, probe: Callable[..., ProbeResult],
+    token_fn: Callable[[], str], ignore_check: Callable[[Path], bool] | None, forbidden_roots: list[Path] | tuple,
+    announce: Callable[[dict], None], invalid_over_session: bool = False,
+) -> RunReport | None:
+    """The opening check on the server, then the rows with the early stop. None: the check failed and no
+    row was asked. ``announce`` is called with a check that passed, before the first row."""
+    opening = opening_canary(opening_root, client, ident, taxonomy, limits, token_fn=token_fn, probe=probe,
+                             ignore_check=ignore_check, forbidden_roots=forbidden_roots, error_log=error_log)
+    if not opening["ok"]:
+        return None
+    announce(opening)
+    return process_rows(
+        rows, store=store, client=client, ident=ident, taxonomy=taxonomy, taxonomy_version=taxonomy.version,
+        limits=limits, state_dir=state_dir, error_log=error_log, probe=probe, early_stop=True,
+        invalid_over_session=invalid_over_session,
+    )
 
 
 def pattern_trip_counts(rows: list[dict], limits: Limits, *, error_log: Path | None, probe: Callable[..., ProbeResult] = probe_text) -> dict[str, int]:
