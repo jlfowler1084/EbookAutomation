@@ -84,6 +84,30 @@
     },
     "ocr": {
       "provider": "local"
+    },
+    "targets": {
+      "blackwell": {
+        "base_url": "http://localhost:8000/v1",
+        "model": "sb-chat",
+        "props_url": "http://localhost:8082/props",
+        "timeouts": {"text": 120, "intake": 100}
+      },
+      "r9700": {
+        "base_url": "http://192.168.1.33:8080/v1",
+        "model": "sb-vision",
+        "props_url": "http://192.168.1.33:8080/props",
+        "timeouts": {"vision": 600}
+      },
+      "spark": {
+        "base_url": "http://127.0.0.1:13000/v1",
+        "status_url": "http://127.0.0.1:13000/tier-status",
+        "model": "sb-flash-unc",
+        "accepted_checkpoints": ["dealignai/Qwen3.8-Flash-Next-ABLITERATED-FP8@e6b9e4541bb6ff7c5a02410d22a1fa3c19d17eda"],
+        "max_status_age_s": 30,
+        "sb_root": "F:\\Obsidian\\SecondBrain",
+        "tunnel_check_script": "F:\\Obsidian\\SecondBrain\\.codex\\spark-setup\\Test-PilotTunnel.ps1",
+        "timeouts": {"text": 300, "intake": 100, "vision": 600}
+      }
     }
   },
   "visual_qa": {

@@ -265,6 +265,17 @@ Baselines in `data/vqa_baseline_post_274/` are standardized to KFX→Calibre sou
 Use `compare_vqa_reports.py audit` to verify baseline page-sample parity against the current KFX corpus.
 Audit exit codes (SCRUM-287): `0` all parity, `1` only `no_matching_kfx` skips, `2` real sampled-page drift, `3` infrastructure/data error (`conversion_error`, `schema_error`, or `load_error`) — investigate before triggering a Claude re-capture. Skip reasons surface per-row in the markdown table and summary.
 
+## LLM targets (EB-403)
+Three named machines live in `config/settings.json` `llm.targets`: `blackwell` (text gateway), `r9700`
+(vision) and `spark`. `tools/llm_targets/identity.py` reads which build each one serves and whether it is
+available now (reason codes only, never server text; it never raises on a server answer). The Spark is
+reached only through Joe's operator SSH tunnel on `127.0.0.1:13000`. EA runs only SecondBrain's read-only
+`Test-PilotTunnel.ps1` (accepting `owned_verified`) and never starts, stops or repairs the tunnel or parks
+or unparks a machine; `tests/test_eb403_guards.py` enforces this. Spark identity is SecondBrain's sha256 over
+eight fields, and `/tier-status` must be under 30 s old, serving and provenance-verified. Per-job Spark
+targets exist only for task types that passed measurement (later stages).
+Plan: `docs/plans/2026-12-12-001-feat-eb403-spark-measure-then-offload-plan.md`.
+
 ## Scan-Bench Harness (EB-392)
 A fixed 13-book scan-quality benchmark corpus (`data/scan_bench/manifest.json`) that mirrors the
 production PDF-to-KFX conversion path plus local-only VQA, so every later EB-391 phase is measured
