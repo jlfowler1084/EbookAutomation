@@ -39,6 +39,18 @@ sys.path.insert(0, str(TOOLS_DIR))
 
 import scan_bench  # noqa: E402
 
+STUB_TEXT_IDENTITY = {
+    "resolved": True, "provider": "local", "base_url": "http://localhost:8000/v1", "model": "sb-chat",
+    "timeout_s": 120.0, "target": "blackwell", "identity_known": True, "identity_sha": "a" * 64,
+    "backend": {"weights_file": "w.gguf"}, "reason": None,
+}
+
+
+@pytest.fixture(autouse=True)
+def _no_live_text_identity(monkeypatch):
+    """EB-406: cmd_run records the text identity; no test may read a real server for it."""
+    monkeypatch.setattr(scan_bench, "_collect_text_identity", lambda env: dict(STUB_TEXT_IDENTITY))
+
 
 # ---------------------------------------------------------------------------
 # Fixture builders
@@ -975,6 +987,70 @@ def test_child_env_cloud_as_configured_inherits_keys(monkeypatch, tmp_path):
     manifest = make_manifest([make_book(tmp_path, "A1")])
     env = scan_bench.child_env(manifest, 32768, cloud_as_configured=True)
     assert env["ANTHROPIC_API_KEY"] == "sk-real-looking-value"
+
+
+SPARK_URL = "http://127.0.0.1:13000/v1"
+
+
+@pytest.mark.parametrize("cloud_as_configured", [False, True])
+def test_child_env_pins_every_text_variable_even_when_the_parent_points_at_the_spark(
+    monkeypatch, tmp_path, cloud_as_configured,
+):
+    monkeypatch.setenv("LOCAL_LLM_TEXT_BASE_URL", SPARK_URL)
+    monkeypatch.setenv("LOCAL_LLM_TEXT_MODEL", "sb-flash-unc")
+    monkeypatch.setenv("LOCAL_LLM_TEXT_TIMEOUT_S", "300")
+    manifest = make_manifest([make_book(tmp_path, "A1")])
+    env = scan_bench.child_env(manifest, 32768, cloud_as_configured=cloud_as_configured)
+    for name in ("LOCAL_LLM_TEXT_BASE_URL", "LOCAL_LLM_TEXT_MODEL", "LOCAL_LLM_TEXT_TIMEOUT_S"):
+        assert name in env and env[name] == "", name
+    assert os.environ["LOCAL_LLM_TEXT_BASE_URL"] == SPARK_URL  # the real environment is untouched
+
+
+def test_child_env_blanks_paid_provider_switches_unless_cloud_as_configured(monkeypatch, tmp_path):
+    monkeypatch.setenv("EBOOK_TEXT_PROVIDER", "claude")
+    monkeypatch.setenv("EBOOK_OCR_PROVIDER", "gemini")
+    manifest = make_manifest([make_book(tmp_path, "A1")])
+    off = scan_bench.child_env(manifest, 32768)
+    assert off["EBOOK_TEXT_PROVIDER"] == "" and off["EBOOK_OCR_PROVIDER"] == ""
+    on = scan_bench.child_env(manifest, 32768, cloud_as_configured=True)
+    assert on["EBOOK_TEXT_PROVIDER"] == "claude" and on["EBOOK_OCR_PROVIDER"] == "gemini"
+
+
+def test_cmd_run_records_the_text_identity_in_run_meta(run_orch, monkeypatch, tmp_path):
+    tmp_path, runs_root = run_orch
+    book = make_book(tmp_path, "B1", expected_class="digital_native")
+    manifest, manifest_path = _write_run_manifest(tmp_path, [book])
+    seen = {}
+
+    def fake_collect(env):
+        seen["text_url"] = env["LOCAL_LLM_TEXT_BASE_URL"]
+        return dict(STUB_TEXT_IDENTITY)
+
+    monkeypatch.setenv("LOCAL_LLM_TEXT_BASE_URL", SPARK_URL)
+    monkeypatch.setattr(scan_bench, "_collect_text_identity", fake_collect)
+    runner = FakeProcRunner()
+    monkeypatch.setattr(scan_bench, "run_with_tree_kill", runner)
+    monkeypatch.setattr(scan_bench, "classify_source", make_fake_classify(manifest))
+
+    scan_bench.cmd_run(default_run_args(manifest=str(manifest_path), run_id="textid", runs_root=str(runs_root)))
+
+    assert seen["text_url"] == ""  # the identity is read from the pinned child environment
+    run_meta = scan_bench._read_json(runs_root / "textid" / "run-meta.json")
+    assert run_meta["text_identity"]["base_url"] == "http://localhost:8000/v1"
+    assert run_meta["text_identity"]["identity_sha"] == "a" * 64
+    assert "text target: http://localhost:8000/v1 / sb-chat" in scan_bench.render_report_markdown(
+        manifest, {}, run_meta,
+    )
+
+
+def test_collect_text_identity_never_raises(monkeypatch):
+    monkeypatch.undo()  # drop the autouse stub so the real wrapper runs
+
+    def boom(env):
+        raise RuntimeError("no")
+
+    monkeypatch.setattr(scan_bench._text_identity, "text_identity_record", boom)
+    assert scan_bench._collect_text_identity({})["resolved"] is False
 
 
 def test_child_env_no_temp_dir_leaves_temp_unset_by_this_function(monkeypatch, tmp_path):

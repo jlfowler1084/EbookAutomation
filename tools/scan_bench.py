@@ -65,6 +65,8 @@ PROJECT_ROOT = SCRIPT_DIR.parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from llm_providers.local_provider import CONSERVATIVE_UNKNOWN_N_CTX  # noqa: E402
+from llm_targets import pins as _pins  # noqa: E402
+from llm_targets import text_identity as _text_identity  # noqa: E402
 
 logger = logging.getLogger("scan_bench")
 
@@ -117,9 +119,7 @@ REQUIRED_BOOK_KEYS: tuple[str, ...] = (
 
 # Cloud API keys the harness blanks in child environments unless the caller
 # opts into --cloud-as-configured (Unit 4). Never logged by value.
-CLOUD_ENV_KEYS: tuple[str, ...] = (
-    "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
-)
+CLOUD_ENV_KEYS: tuple[str, ...] = _pins.CLOUD_KEY_VARS
 
 _LOG_LEVEL_FOR_STATUS: dict[str, int] = {
     "PASS": logging.INFO,
@@ -977,20 +977,25 @@ def child_env(
 ) -> dict[str, str]:
     """A copy of os.environ with the harness's provider/cloud/TEMP pins applied.
 
-    Never mutates ``os.environ`` itself. Cloud keys are set to empty strings
-    (never deleted) unless ``cloud_as_configured`` — an empty string beats
-    ``.env`` under ``load_dotenv(..., override=False)`` and is falsy in both
-    Python and PowerShell.
+    Never mutates ``os.environ`` itself. Built through the shared
+    ``llm_targets.pins.pinned_env`` (EB-406): the text routing variables
+    (``LOCAL_LLM_TEXT_BASE_URL``/``_MODEL``/``_TIMEOUT_S``) are set to empty
+    strings so the text target resolves from config, vision is pinned to the
+    manifest's provider block, and cloud keys plus paid-provider switches are
+    set to empty strings (never deleted) unless ``cloud_as_configured`` — an
+    empty string beats ``.env`` under ``load_dotenv(..., override=False)`` and
+    is falsy in both Python and PowerShell.
     """
-    env = dict(os.environ)
     provider = manifest.get("provider", {}) if isinstance(manifest.get("provider"), dict) else {}
-    env["LOCAL_LLM_BASE_URL"] = str(provider.get("base_url", ""))
-    env["LOCAL_LLM_VISION_MODEL"] = str(provider.get("model", ""))
-    env["LOCAL_LLM_N_CTX"] = str(probed_n_ctx)
-
-    if not cloud_as_configured:
-        for key in CLOUD_ENV_KEYS:
-            env[key] = ""
+    env = _pins.pinned_env(
+        os.environ,
+        cloud=not cloud_as_configured,
+        overrides={
+            "LOCAL_LLM_BASE_URL": str(provider.get("base_url", "")),
+            "LOCAL_LLM_VISION_MODEL": str(provider.get("model", "")),
+            "LOCAL_LLM_N_CTX": str(probed_n_ctx),
+        },
+    )
 
     if temp_dir is not None:
         env["TEMP"] = str(temp_dir)
@@ -2163,9 +2168,21 @@ def _tail(text: str | None, limit: int = 4000) -> str:
     return _redact_secrets(text)[-limit:]
 
 
+def _collect_text_identity(env: dict[str, str]) -> dict:
+    """The resolved text target and, where cheap, the Blackwell's identity (EB-406). Never raises.
+
+    A seam for tests: they replace this so no run reads a real server.
+    """
+    try:
+        return _text_identity.text_identity_record(env)
+    except Exception as exc:  # noqa: BLE001 - recording must never stop a run
+        logger.warning("could not record the text identity: %s", type(exc).__name__)
+        return {"resolved": False, "error": "internal_error", "identity_known": False}
+
+
 def build_run_meta(
     manifest: dict, manifest_path: Path, git_sha: str, probe: dict,
-    args: argparse.Namespace,
+    args: argparse.Namespace, text_identity: dict | None = None,
 ) -> dict:
     """Everything a run records once, up front (plan: "Recorded once in
     run-meta.json"). ``gate_subject`` / ``gate_exit_code`` / ``gate_verdict`` /
@@ -2200,6 +2217,7 @@ def build_run_meta(
             "model_path": probe.get("model_path"),
             "probe_ok": probe.get("probe_ok"),
         },
+        "text_identity": text_identity,
         "entry_point": "convert-tokindle-mirror",
         "entry_point_switches": list(MIRROR_SWITCHES),
         "ocr_gate_classes": sorted(OCR_GATE_CLASSES),
@@ -2626,12 +2644,12 @@ def run_determinism_gate(
 
 def _mask_child_env_for_display(env: dict[str, str], cloud_as_configured: bool) -> dict[str, str]:
     keys = ("LOCAL_LLM_BASE_URL", "LOCAL_LLM_VISION_MODEL", "LOCAL_LLM_N_CTX",
-            *CLOUD_ENV_KEYS, "TEMP", "TMP")
+            *_pins.TEXT_PIN_VARS, *_pins.CLOUD_PIN_VARS, "TEMP", "TMP")
     masked: dict[str, str] = {}
     for key in keys:
         if key not in env:
             continue
-        if key in CLOUD_ENV_KEYS and not cloud_as_configured:
+        if key in _pins.CLOUD_PIN_VARS and not cloud_as_configured:
             masked[key] = "<blanked>"
         else:
             masked[key] = env[key]
@@ -2771,10 +2789,14 @@ def cmd_run(args: argparse.Namespace) -> int:  # noqa: C901 - orchestration, kep
         return ExitCode.OK
 
     if run_exists:
-        run_meta = _read_json(paths.run_meta_path) or build_run_meta(manifest, manifest_path, git_sha, probe, args)
+        run_meta = _read_json(paths.run_meta_path) or build_run_meta(
+            manifest, manifest_path, git_sha, probe, args, text_identity=_collect_text_identity(env),
+        )
         summary = load_run_summary(paths.run_summary_path)
     else:
-        run_meta = build_run_meta(manifest, manifest_path, git_sha, probe, args)
+        run_meta = build_run_meta(
+            manifest, manifest_path, git_sha, probe, args, text_identity=_collect_text_identity(env),
+        )
         summary = {}
         _write_json(paths.run_meta_path, run_meta)
         _write_json(paths.manifest_snapshot_path, manifest)
@@ -3395,6 +3417,13 @@ def render_report_markdown(manifest: dict, summary: dict, run_meta: dict) -> str
     lines.append(f"- model_served: {resolved.get('model_served')}")
     lines.append(f"- pinned batch size: {run_meta.get('pinned_batch_size')}")
     lines.append(f"- cloud_policy: {run_meta.get('cloud_policy')}")
+    text_id = run_meta.get("text_identity") or {}
+    if text_id.get("resolved"):
+        lines.append(
+            f"- text target: {text_id.get('base_url')} / {text_id.get('model')} "
+            f"(timeout {text_id.get('timeout_s')}s, identity "
+            f"{(text_id.get('identity_sha') or 'unknown')[:12]})"
+        )
     lines.append(f"- gate subject: {run_meta.get('gate_subject')}")
     lines.append(f"- gate exit code: {run_meta.get('gate_exit_code')}")
     gate_verdict = run_meta.get("gate_verdict") or {}
