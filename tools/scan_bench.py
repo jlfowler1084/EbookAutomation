@@ -66,7 +66,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 from llm_providers.local_provider import CONSERVATIVE_UNKNOWN_N_CTX  # noqa: E402
 from llm_targets import pins as _pins  # noqa: E402
-from llm_targets import text_identity as _text_identity  # noqa: E402
+import llm_text_identity as _text_identity  # noqa: E402
 
 logger = logging.getLogger("scan_bench")
 

@@ -1,4 +1,4 @@
-"""EB-406 Unit 6: which text target did a harness resolve, and which build answered there?
+"""EB-406 Unit 6 (tools/llm_text_identity.py): which text target did a harness resolve, and which build answered there?
 
 The record goes into scan-bench ``run-meta.json`` and the baseline ``__metadata__`` block. The resolved
 target (provider, base_url, model, timeout) always comes from ``text_provider.resolve_text_target`` using
@@ -17,6 +17,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+# This lives beside ``llm_calllog`` rather than in ``llm_targets``: that package must not import
+# ``llm_providers`` (tests/test_llm_targets_identity.py enforces it).
 try:  # tools/ on sys.path (the harnesses), or the repo root (pytest from the root)
     from llm_providers import text_provider
     from llm_targets import identity

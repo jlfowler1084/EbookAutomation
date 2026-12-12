@@ -74,7 +74,7 @@ def test_characterize_blank_text_env_resolves_like_unset() -> None:
 # --------------------------------------------------------------------------- the shared helper
 from llm_targets import identity as identity_mod  # noqa: E402
 from llm_targets import pins  # noqa: E402
-from llm_targets import text_identity  # noqa: E402
+import llm_text_identity as text_identity  # noqa: E402
 
 SPARK_URL = "http://127.0.0.1:13000/v1"
 

@@ -29,7 +29,7 @@ BASELINES_FILE = TESTS_DIR / "expected_baselines.json"
 
 sys.path.insert(0, str(TOOLS_DIR))
 import test_pipeline as _tp  # noqa: E402
-from llm_targets.text_identity import text_identity_record  # noqa: E402
+from llm_text_identity import text_identity_record  # noqa: E402
 
 
 # Books to recapture (pdf_pattern matches archive/ glob).
