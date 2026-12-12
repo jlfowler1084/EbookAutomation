@@ -97,6 +97,41 @@ the 15 were marked as near things before the key was read; without them it is 10
 **Effect:** none on a decision. The shelved rows enter the decisions through the miss rate only, and a
 disagreement is not a miss. The pilot now has no check by a person at all.
 
+## 6. A second build, the Spark, run on the frozen design with the private rows withheld (2026-12-12)
+
+**What the design said:** one build, the Blackwell, asked about every sampled row.
+
+**What happened:** EB-403 R2 (EB-406) asks a second build the same frozen design (`4018c3f78668`)
+against the same sealed key (`2a6b14f366b5`). That build is the DGX Spark's FP8 Qwen Flash
+(`sb-flash-unc`, identity `2edc6cd49940`, run `u20261212-142949-586f7bde`). Private material may
+not go to the Spark (R13), so every row whose pre-screen decision is private is withheld before any
+request. Joe attested the Spark was otherwise idle (`--quiet-attested-by Joe`).
+
+**Counts, from `preflight --machine spark`:**
+
+- **Total:** 320 rows compared, 18 withheld (the 16 no reader saw, plus the 2 a reader returned to
+  private).
+- **Downloads (key):** 62 compared, 9 withheld. Non-library: 16 compared, 8 withheld.
+- **Review pile (pilot):** 41 compared, 9 withheld. Non-library: 3 compared, 8 withheld.
+- **Shelf (shelved):** 217 compared, 0 withheld.
+
+16 of the 18 withheld rows are non-library. The comparison keeps 19 of the key's 35 non-library rows,
+15 of them one online course's study guides, and no personal documents. The non-library clause is
+therefore thin and skewed toward one kind of document.
+
+**How it is judged:** the scorer is unchanged. Withheld rows count as unassessed, so the Spark's own
+score is **provisional by the frozen rule**, with its non-library figures withheld. It goes to
+`summary-spark-<fp12>.md`. The R2 gate is a separate paired comparison (`compare`) on the rows asked
+of both builds and left out of neither. The margin was frozen before the run:
+
+- **Per source:** the Spark's right-as-shown count is at most 2 below the Blackwell's.
+- **In total:** its non-library-shown-as-library count is at most 1 above the Blackwell's.
+- **Untested clauses:** a clause that could not be tested gives "could not assess", not a pass.
+
+**Effect:** none on this pilot's decisions. `summary.md` and the Blackwell run folder are not
+touched. The result is recorded on EB-403 and written counts-only to
+`data/batch_reports/eb403-spark/r2-compare-<stamp>.md`.
+
 ## What these departures can change in `summary.md` (added after the score, 2026-12-11)
 
 - **Neither "show" decision.** The decision is taken on the rows where a suggestion is shown. The model
