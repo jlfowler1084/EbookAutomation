@@ -92,7 +92,7 @@ def test_listing_splits_recognised_files_from_the_rest(tmp_path):
     put(world.lib / "_Inbox" / "BookFinder" / f"{SENTINEL} one.EPUB")
     put(world.lib / "_Inbox" / "two.mobi")
     listings = {listing.source.root.name: listing for listing in map(src.list_source, find(world).sources)}
-    assert (len(listings[LEGACY[0]].files), listings[LEGACY[0]].other) == (0, 2)
+    assert (len(listings[LEGACY[0]].files), len(listings[LEGACY[0]].other_paths)) == (0, 2)
     assert sorted(e.path.name for e in listings["_Inbox"].files) == [f"{SENTINEL} one.EPUB", "two.mobi"]
 
 
@@ -101,7 +101,7 @@ def test_listing_counts_what_the_tree_scan_skipped(tmp_path):
     put(world.review / "empty.pdf", b"")
     put(world.review / ".hidden.pdf")
     listing = src.list_source(next(s for s in find(world).sources if s.role == "review"))
-    assert (len(listing.files), listing.other, listing.skipped) == (0, 0, 2)
+    assert (listing.files, listing.other_paths, listing.skipped) == ((), (), 2)
 
 
 # --------------------------------------------------------------------------- settings

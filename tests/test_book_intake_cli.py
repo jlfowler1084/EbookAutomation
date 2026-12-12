@@ -36,7 +36,7 @@ def test_status_prints_counts_and_no_file_name(tmp_path, capsys):
     assert go(world, "status") == 0
     out = capsys.readouterr()
     assert "inbox=1 review=1 legacy=2" in out.out
-    assert "other=1" in out.out
+    assert "other=1" in out.out and "rows=3 inbox=1 review=1 legacy=1" in out.out
     assert SENTINEL not in out.out + out.err
 
 

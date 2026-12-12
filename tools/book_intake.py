@@ -23,7 +23,7 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from book_filer import intake_registry, intake_sources  # noqa: E402
+from book_filer import intake_registry, intake_rows, intake_sources  # noqa: E402
 from book_filer import pilot_key as pk  # noqa: E402
 from book_filer.cardstore import CardStore, RootRefused  # noqa: E402
 from book_filer.cli_common import ExitCode, ExitCodeParser, has_console, out, run_guarded  # noqa: E402
@@ -64,6 +64,11 @@ class Context:
         except Exception:  # noqa: BLE001 - a gateway that is down is an answer, not a crash
             return Identity.unknown("probe failed")
 
+    def rows(self) -> intake_rows.RowSet:
+        """The row list, rebuilt from disk."""
+        return intake_rows.build_rows(self.layout(), library=self.library, taxonomy=self.taxonomy,
+                                      review_dir=self.intake.review_dir, now=self.now())
+
     def layout(self) -> intake_sources.Layout:
         return intake_sources.find_sources(self.library, self.taxonomy, self.intake.legacy_folders)
 
@@ -86,9 +91,14 @@ def cmd_status(ctx: Context) -> int:
     out("status: sources " + " ".join(f"{r}={c[r]}" for r in intake_sources.SOURCE_ROLES))
     out(f"status: top_level section={c['section']} operational={c['operational']} excluded={c['excluded']} "
         f"other={c['other']}")
-    listings = [intake_sources.list_source(s) for s in layout.sources]
-    out(f"status: files recognised={sum(len(x.files) for x in listings)} "
-        f"other_format={sum(x.other for x in listings)} skipped={sum(x.skipped for x in listings)}")
+    listed = intake_rows.build_rows(layout, library=ctx.library, taxonomy=ctx.taxonomy,
+                                    review_dir=ctx.intake.review_dir, now=ctx.now())
+    out(f"status: rows={len(listed.rows)} " + " ".join(
+        f"{role}={sum(1 for r in listed.rows if r.source == role)}" for role in intake_sources.SOURCE_ROLES))
+    out("status: flags " + " ".join(
+        f"{flag.replace(' ', '_')}={sum(1 for r in listed.rows if flag in r.flags)}" for flag in intake_rows.FILE_FLAGS))
+    out(f"status: not_rows other_format={listed.other_format} skipped={listed.skipped} "
+        f"missing={sum(1 for r in listed.rows if r.state != intake_rows.STATE_LISTED)}")
     print_set(ctx, entries, "status")
     return ExitCode.OK
 

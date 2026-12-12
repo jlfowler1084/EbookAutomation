@@ -48,7 +48,7 @@ class Layout:
 class Listing:
     source: Source
     files: tuple[pf.Entry, ...]  # recognised book formats
-    other: int  # files of any other format
+    other_paths: tuple[Path, ...]  # files of any other format: never rows, but they mark fragment folders
     skipped: int  # hidden, system, dot-named, empty or unreadable entries
 
 
@@ -113,12 +113,13 @@ def find_sources(library: LibraryConfig, taxonomy: Taxonomy, legacy_folders: tup
 def list_source(source: Source) -> Listing:
     """Every file under one source, split into recognised books and the rest. Reads no file."""
     files: list[pf.Entry] = []
-    other = skipped = 0
+    other: list[Path] = []
+    skipped = 0
     for entry in pf._scan_tree(source.root, source.role, max_depth=None):  # noqa: SLF001
         if entry.state == pf.STATE_SKIPPED:
             skipped += 1
         elif entry.path.suffix.lower() in BOOK_EXTS:
             files.append(entry)
         else:
-            other += 1
-    return Listing(source, tuple(files), other, skipped)
+            other.append(entry.path)
+    return Listing(source, tuple(files), tuple(other), skipped)
