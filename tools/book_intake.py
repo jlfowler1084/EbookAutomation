@@ -1,7 +1,7 @@
 """EB-402: the Stage 1 command line for the library's unsorted files (thin; the logic lives in
 tools/book_filer/intake_*.py).
 
-Subcommands: status, assess, register-build.
+Subcommands: status, assess, sheet, register-build.
 
 Privacy rules the whole CLI follows:
 * Console output is counts and row ids only. File names, titles, quotes and error text never reach
@@ -24,7 +24,7 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from book_filer import intake_assess, intake_registry, intake_rows, intake_sources  # noqa: E402
+from book_filer import intake_assess, intake_dest, intake_registry, intake_rows, intake_sheet, intake_sources  # noqa: E402
 from book_filer import pilot_key as pk  # noqa: E402
 from book_filer import pilot_run as pr  # noqa: E402
 from book_filer.cardstore import CardStore, RootRefused  # noqa: E402
@@ -40,8 +40,9 @@ REGISTRY_PATH = Path(__file__).resolve().parent.parent / "config" / "book-intake
 
 class Context:
     def __init__(self, args: argparse.Namespace, *, client_factory, ignore_check, console, now, probe=None,
-                 token_fn=None) -> None:
+                 token_fn=None, ask=None) -> None:
         self.args = args
+        self.ask = ask or input
         self.probe = probe or probe_text
         self.token_fn = token_fn or (lambda: secrets.token_hex(4))
         settings = Path(args.settings) if args.settings else None
@@ -157,6 +158,47 @@ def cmd_assess(ctx: Context) -> int:
     return ExitCode.WARN if report.incomplete else ExitCode.OK
 
 
+# =========================================================================== sheet
+def cmd_sheet(ctx: Context) -> int:
+    review_dir = ctx.intake.review_dir
+    built = intake_sheet.build(
+        ctx.rows(), taxonomy=ctx.taxonomy, review_dir=review_dir,
+        roots=intake_dest.Roots(ctx.library.library_root,
+                                ctx.library.documents_root / ctx.intake.documents_subfolder,
+                                ctx.library.max_path_length),
+        entries=intake_registry.load_registry(ctx.registry_path), ignore_check=ctx.ignore_check,
+        forbidden_roots=ctx.forbidden_roots(),
+    )
+    try:
+        typed = intake_sheet.unimported_rows(review_dir, built)
+        if typed and not ctx.args.discard_typed_cells:
+            out(f"sheet: FAIL the sheet holds {len(typed)} rows with cells of yours that are not recorded: "
+                f"{' '.join(typed)}")
+            out("sheet: nothing was written. --discard-typed-cells, at a console, throws them away")
+            return ExitCode.FAIL
+        if typed:
+            if not ctx.console():
+                out("sheet: FAIL discarding typed cells needs a console")
+                return ExitCode.FAIL
+            if ctx.ask(f"sheet: discard the typed cells of {len(typed)} rows? type yes: ").strip().lower() != "yes":
+                out("sheet: nothing was written")
+                return ExitCode.FAIL
+        intake_sheet.write(review_dir, built, ctx.taxonomy)
+    except intake_sheet.SheetError as exc:
+        out(f"sheet: FAIL {exc.reason}")
+        return ExitCode.FAIL
+    groups = intake_sheet.counts(built)
+    for group in (*ctx.taxonomy.sections, *dict.fromkeys(g for g in groups if g not in ctx.taxonomy.sections)):
+        if groups[group]:
+            out(f"sheet: group {group}={groups[group]}")
+    out(f"sheet: rows={len(built.lines)} needs_own_decision="
+        f"{sum(1 for x in built.lines if x['needs_its_own_decision'] == 'yes')} moved={len(built.moved)}")
+    out(f"sheet: cards withheld={built.withheld} not_measured={built.not_measured}")
+    if built.withheld or built.not_measured:
+        out("sheet: next step: score the served build against the sealed key, then register-build")
+    return ExitCode.OK
+
+
 # =========================================================================== register-build
 def cmd_register_build(ctx: Context) -> int:
     try:
@@ -180,6 +222,7 @@ def cmd_register_build(ctx: Context) -> int:
 COMMANDS: dict[str, Callable[[Context], int]] = {
     "status": cmd_status,
     "assess": cmd_assess,
+    "sheet": cmd_sheet,
     "register-build": cmd_register_build,
 }
 
@@ -194,6 +237,9 @@ def build_parser() -> argparse.ArgumentParser:
     ass = sub.add_parser("assess", help="ask the local model for a card for every named, readable row")
     ass.add_argument("--ask-unmeasured", action="store_true",
                      help="go on although this set was not measured; its cards are flagged")
+    sheet = sub.add_parser("sheet", help="write the review sheet, its legend and the list of moved rows")
+    sheet.add_argument("--discard-typed-cells", action="store_true",
+                       help="at a console: throw away typed cells that are not recorded")
     reg = sub.add_parser("register-build", help="propose a registry entry from a scored pilot run")
     reg.add_argument("--design", required=True, help="the frozen design file (design_freeze.json)")
     reg.add_argument("--run", required=True, help="the scored run folder")
@@ -209,6 +255,7 @@ def main(
     now: Callable[[], float] | None = None,
     probe=None,
     token_fn=None,
+    ask: Callable[[str], str] | None = None,
 ) -> int:
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr, format="%(levelname)s %(name)s: %(message)s")
     try:
@@ -218,7 +265,7 @@ def main(
 
     def command() -> int:
         ctx = Context(args, client_factory=client_factory, ignore_check=ignore_check, console=console, now=now,
-                      probe=probe, token_fn=token_fn)
+                      probe=probe, token_fn=token_fn, ask=ask)
         failed = preflight(ctx)
         if failed is not None:
             return failed
