@@ -10,6 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from intake_fixtures import LEGACY, SENTINEL, make_intake_world, put  # noqa: E402
+from pilot_fixtures import FakeClient  # noqa: E402
 
 import book_intake as cli  # noqa: E402
 from book_filer import cli_common  # noqa: E402
@@ -18,6 +19,7 @@ TOOLS = Path(__file__).resolve().parents[1] / "tools"
 
 
 def go(world, *argv, ignore=lambda p: True, **kwargs):
+    kwargs.setdefault("client_factory", lambda cfg: FakeClient())  # no test talks to a server
     return cli.main(["--settings", str(world.settings), *argv], ignore_check=ignore, **kwargs)
 
 

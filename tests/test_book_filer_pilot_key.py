@@ -970,3 +970,35 @@ def test_the_design_can_be_rebuilt_and_a_changed_part_is_named(world, monkeypatc
         assert pk.design_differences(doc["design"], m, _tax(), taxonomy_path=None) == ["scoring_version"]
     changed = {**m, "rows": m["rows"][:-1]}
     assert "manifest_digest" in pk.design_differences(doc["design"], changed, _tax(), taxonomy_path=None)
+
+
+# --------------------------------------------------------------------------- EB-402: the shared design surface
+def test_the_design_is_the_same_bytes_as_before_the_surface_was_shared():
+    """Written before build_design was split (EB-402 Unit 2) and passing on both sides of it. The frozen
+    pilot design must not change, so the expected dictionary is the old builder's body, spelled out."""
+    from dataclasses import asdict
+
+    from book_filer.textprobe import Limits
+
+    taxonomy = cli.load_taxonomy()
+    manifest = {"schema": 1, "rows": []}
+    rules = pk.Rules(tolerable_misfile_rate=0.1)
+    limits = Limits(front_pages=7)
+    before = {
+        "schema": 1,
+        "manifest_digest": pf.manifest_digest(manifest),
+        "prompt_version": card_mod.PROMPT_VERSION,
+        "prompt_template_digests": pk.prompt_template_digests(taxonomy),
+        "limits": asdict(limits),
+        "request": pk.request_settings(),
+        "schema_digest": pk._digest(card_mod.build_schema(taxonomy)),
+        "reader_version": pk.READER_VERSION,
+        "grounding_version": card_mod.GROUNDING_VERSION,
+        "scoring_version": pk.SCORING_VERSION,
+        "taxonomy_digest": pk.taxonomy_file_digest(None),
+        "taxonomy_version": taxonomy.version,
+        "rules": asdict(rules),
+    }
+    built = pk.build_design(manifest, taxonomy, taxonomy_path=None, limits=limits, rules=rules)
+    assert json.dumps(built, sort_keys=True) == json.dumps(before, sort_keys=True)
+    assert pk.design_digest(built) == pk.design_digest(before)

@@ -1,0 +1,49 @@
+{
+ "schema": 1,
+ "sets": [
+  {
+   "date": "2026-12-12",
+   "decisions": {
+    "downloads": "show",
+    "review": "show"
+   },
+   "design_digest": "4018c3f78668e9754467818b780ae45e0bdbba5925f8f573caa23bf5a40c8c65",
+   "fingerprint": "774b2bad9d1d288270f458f3211906bff7afb1c3c6704b649e38a9f76dc7dd06",
+   "key_digest": "2a6b14f366b55800ebe3dc20eae36766311682b134ddd34022976693665992a3",
+   "surface": {
+    "grounding_version": "grounding-v1",
+    "limits": {
+     "epub_entry_bytes": 4194304,
+     "epub_max_entries": 10000,
+     "evidence_chars": 80000,
+     "evidence_front_pages": 30,
+     "evidence_tail_pages": 5,
+     "front_chars": 24000,
+     "front_pages": 12,
+     "max_file_bytes": 314572800,
+     "max_result_bytes": 4194304,
+     "min_letters": 200,
+     "time_limit_s": 60
+    },
+    "prompt_template_digests": {
+     "text_only": "b7c457eb0252190aea59de0e89cb6eb9471bc5c0dc3d67c2982a146512e9dc69",
+     "with_name": "debfeea2e204e4168386e6ca0c3b1561088b217f31a78f446261bdc29e58dcf6"
+    },
+    "prompt_version": "intake-card-v2",
+    "reader_version": "textprobe-v1",
+    "request": {
+     "attempt_cap": 3,
+     "max_tokens": 1024,
+     "seed": 366,
+     "temperature": 0,
+     "thinking": false
+    },
+    "schema": 1,
+    "schema_digest": "c29f0c78a8b8e66f541afce3f6f24aa45ef4197de08d3825473f20e06aed725e",
+    "taxonomy_digest": "266529be13a83761f4675a9d1277d2368275cf584b0191057e042a37eff1f3ab",
+    "taxonomy_version": 2
+   },
+   "surface_digest": "79c8a5caaf7142078a23b222f67679d72b56a982a5867bdfde1f51e351205079"
+  }
+ ]
+}
