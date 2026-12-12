@@ -239,9 +239,86 @@ def test_edit_distance_matches_plain_dynamic_programming():
     ("Case Is KEPT", "Case Is KEPT"),
     ("well - known and -5 and a-b", "well - known and -5 and a-b"),    # mid-line hyphens untouched
     ("dash\u2014\nbreak", "dash- break"),                                # an em dash at a line end is not a hyphen
+    # the markup the production OCR prompt asks for is folded out
+    ("territorial.[^21] and [^b]", "territorial.21 and b"),             # footnote markers
+    ("an *italic* and **bold** and ***both*** word", "an italic and bold and both word"),
+    ("## Chapter One\n> a quoted line\n  ### Sub", "Chapter One a quoted line Sub"),
+    ("scene\n* * *\nbreak", "scene * * * break"),                       # spaced asterisks are not emphasis
+    # other markup stays and counts as error
+    ("[Kissinger meeting](https://example.com)", "[Kissinger meeting](https://example.com)"),
+    ("note.^[1]", "note.^[1]"),
+    ("#1 bestseller", "#1 bestseller"),                                  # no space after '#': not a heading
 ])
 def test_normalisation(raw, expected):
     assert ob.normalise(raw) == expected
+
+
+def test_prompt_markup_in_a_transcription_matches_the_plain_reference():
+    reference = "The figures were territorial.21 He wrote piso there."
+    hypothesis = "## The figures\nwere territorial.[^21] He wrote *piso* there."
+    assert ob.cer(ob.normalise(reference), ob.normalise(hypothesis)) == 0.0
+
+
+def _running_header_pdf(path: Path) -> Path:
+    """Six pages: alternating verso/recto running headers, bottom page numbers, a body block, a footnote
+    line in the bottom band on page 2 and a one-off section heading in the bottom band on page 4."""
+    import fitz
+
+    doc = fitz.open()
+    for n in range(6):
+        number = 10 + n
+        page = doc.new_page(width=PAGE_W, height=PAGE_H)
+        header = f"{number} The Harbour Book" if number % 2 == 0 else f"Salt and Silver {number}"
+        page.insert_text((20, 30), header, fontsize=8)
+        assert page.insert_textbox(fitz.Rect(20, 60, 280, 330), body(700 + n, 700), fontsize=8) >= 0
+        if n == 2:
+            page.insert_text((20, 362), "1 A footnote citing pages 445 ff. of the record", fontsize=7)
+        if n == 4:
+            page.insert_text((20, 362), "THE GULLS RETURN", fontsize=9)
+        page.insert_text((140, 388), str(number), fontsize=8)
+    doc.save(str(path))
+    doc.close()
+    return path
+
+
+def test_reference_leaves_out_running_headers_and_page_numbers(tmp_path):
+    import fitz
+
+    doc = fitz.open(_running_header_pdf(tmp_path / "headers.pdf"))
+    try:
+        cache: dict = {}
+        refs = [ob.extract_reference(doc[i], cache) for i in range(doc.page_count)]
+        for i, ref in enumerate(refs):
+            number = 10 + i
+            assert "Harbour Book" not in ref and "Salt and Silver" not in ref, i
+            assert not ref.endswith(f" {number}"), i
+            assert ob.normalise(body(700 + i, 700))[:60] in ref, i
+        assert "A footnote citing pages 445 ff." in refs[2]                 # footnote in the band is kept
+        assert "THE GULLS RETURN" in refs[4]                                  # one-off heading in the band is kept
+        # the same answer without a shared cache (the run-time verification path)
+        assert ob.extract_reference(doc[3]) == refs[3]
+    finally:
+        doc.close()
+
+
+def test_a_long_block_in_the_edge_band_is_body_text(tmp_path):
+    import fitz
+
+    doc = fitz.open()
+    for n in range(3):
+        page = doc.new_page(width=PAGE_W, height=PAGE_H)
+        # a cropped page: body text starts at the very top, wholly inside the top band, and repeats nowhere
+        page.insert_textbox(fitz.Rect(20, 2, 280, 46), body(800 + n, 150), fontsize=6)
+        page.insert_textbox(fitz.Rect(20, 60, 280, 330), body(900 + n, 600), fontsize=8)
+    path = tmp_path / "cropped.pdf"
+    doc.save(str(path))
+    doc.close()
+    doc = fitz.open(path)
+    try:
+        ref = ob.extract_reference(doc[1])
+        assert ob.normalise(body(801, 150))[:40] in ref
+    finally:
+        doc.close()
 
 
 def test_ligature_and_hyphenation_make_reference_equal_to_transcription():
@@ -584,13 +661,16 @@ def test_pinned_env_sets_explicit_values_and_restores(monkeypatch):
     monkeypatch.setenv("LOCAL_LLM_N_CTX", "999")
     monkeypatch.setenv("GEMINI_API_KEY", "secret-not-for-use")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("EBOOK_LLM_JOB_KIND", "production")
     cfg = cfg_for("spark")
     with ob.pinned_env(cfg, 131072):
         assert os.environ["LOCAL_LLM_BASE_URL"] == cfg.base_url
         assert os.environ["LOCAL_LLM_VISION_MODEL"] == cfg.model
         assert os.environ["LOCAL_LLM_N_CTX"] == "131072"
         assert os.environ["EBOOK_OCR_PROVIDER"] == "local"
+        assert os.environ["EBOOK_LLM_JOB_KIND"] == "measurement"
         assert all(os.environ[k] == "" for k in ob.CLOUD_ENV_KEYS)
+    assert os.environ["EBOOK_LLM_JOB_KIND"] == "production"
     assert "LOCAL_LLM_BASE_URL" not in os.environ
     assert os.environ["LOCAL_LLM_N_CTX"] == "999"
     assert os.environ["GEMINI_API_KEY"] == "secret-not-for-use"

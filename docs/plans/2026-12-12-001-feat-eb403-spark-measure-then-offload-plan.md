@@ -344,6 +344,14 @@ origin document carries a "Revised by the plan review" note listing the changes 
     - NFKC; ligatures expanded; soft hyphens removed;
     - line-end hyphenation joined; whitespace collapsed;
     - curly quotes and dashes folded to ASCII; case kept.
+    - *Added before the first run (EB-406, after the 2-page raw sample; a departure from the list above,
+      made under Joe's standing instruction):* the markup the production OCR prompt asks for (`[^N]`
+      footnote markers, `*`/`**` emphasis, line-leading `#` headings and `>` quotes) is folded out of both
+      texts, and the reference leaves out running headers, running footers and page numbers, which the
+      same prompt tells the model to omit. Without these, a prompt-compliant transcription was charged up
+      to about 4 CER points on a page with a long running header, several times the R3 margin. Other
+      markup, such as invented links, still counts as error. The scan recipe was also strengthened (v2:
+      150 DPI, more blur, grey paper and faded ink, JPEG 30), because v1 left degraded pages almost clean.
   - CER is the only measure. Word F1 and the DPI-150 control arm are dropped.
 - **Call log:** every call, outside the repo, kept until Joe's Phase 3 call. A "wait" is any 503 or
   429, a `Retry-After` sleep, a connection failure or a timeout.

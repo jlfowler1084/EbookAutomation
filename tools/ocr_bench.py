@@ -113,6 +113,9 @@ ELIGIBILITY_RULES = [
 
 NORMALISATION_RULES = [
     "NFKC (this expands ligatures such as U+FB01 to 'fi')",
+    "the markup the production OCR prompt asks for is removed, in both texts: footnote markers [^N] become N; "
+    "'*' runs touching a word (italic, bold) are dropped; a line-leading '#'..'######' heading marker or '>' "
+    "quote marker is dropped. Other markup (links, other footnote forms) is kept and counts as error",
     "soft hyphens (U+00AD) removed (after the line-end join)",
     "line-end hyphenation joined: letter or digit, hyphen (or U+2010 or a soft hyphen), line break, letter or digit",
     "curly quotes folded to ASCII quotes; en and em dashes, minus and other dash forms folded to '-'",
@@ -122,24 +125,32 @@ NORMALISATION_RULES = [
 ]
 
 DEGRADATION = {
-    "name": "simulated_scan_v1",
-    "status": "initial; frozen only after the 2-page raw sample has been read (plan: Execution note)",
+    "name": "simulated_scan_v2",
+    "status": (
+        "frozen 2026-12-12 after the 2-page raw sample (plan: Execution note). v1 (scan_dpi 200, blur 1.2, "
+        "noise_blend 0.3, JPEG 55, no contrast step) left degraded pages almost clean; v2 was checked by eye "
+        "(grey paper, faded ink, grain, still legible) and on the R9700 and Spark samples loses superscript "
+        "note numbers and punctuation first while body words stay readable"
+    ),
     "steps": [
         "render the page at render_dpi, grey",
         "skew: rotate by a seeded uniform angle within +/- skew_max_degrees (bicubic, white fill, no expand)",
         "blur: Gaussian, blur_radius_px at render_dpi",
         "downsample to scan_dpi (Lanczos)",
+        "contrast: grey levels mapped linearly from 0..255 to ink_level..paper_level (grey paper, faded ink)",
         "noise: seeded, approximately Gaussian (mean of four uniform planes) blended into mid-grey at "
         "noise_blend and added to the page",
         "JPEG at jpeg_quality, embedded unchanged in a one-page image-only PDF of the original page size",
     ],
     "render_dpi": 300,
-    "scan_dpi": 200,
-    "skew_max_degrees": 1.0,
-    "blur_radius_px": 1.2,
-    "noise_blend": 0.3,
-    "noise_sd_grey_levels_approx": 11,
-    "jpeg_quality": 55,
+    "scan_dpi": 150,
+    "skew_max_degrees": 1.5,
+    "blur_radius_px": 1.8,
+    "ink_level": 70,
+    "paper_level": 200,
+    "noise_blend": 0.55,
+    "noise_sd_grey_levels_approx": 20,
+    "jpeg_quality": 30,
     "seed": 406004,
     "rng": "random.Random(f'{seed}|{book_slug}|{page}'); angle first, then noise planes via randbytes",
     "library": "Pillow (no numpy)",
@@ -192,11 +203,19 @@ _DASHES = {
 _FOLD = str.maketrans({**_QUOTES, **_DASHES})
 _HYPHEN_JOIN_RE = re.compile(r"(?<=[^\W_])[-\u2010\u00ad][ \t]*\r?\n[ \t]*(?=[^\W_])")
 _WS_RE = re.compile(r"\s+")
+# The production prompt (gemini_ocr._GEMINI_TRANSCRIPTION_PROMPT, also used by local_vlm_ocr) asks for this
+# markup; the reference is a plain text layer, so it is folded out of both texts before CER.
+_FOOTNOTE_MARK_RE = re.compile(r"\[\^(\w+)\]")
+_EMPHASIS_RE = re.compile(r"\*{1,3}(?=\S)|(?<=\S)\*{1,3}")
+_LINE_MARKUP_RE = re.compile(r"(?m)^[ \t]*(?:#{1,6}[ \t]+|>[ \t]?)")
 
 
 def normalise(text: str) -> str:
     """The frozen normalisation applied to both the reference and the transcription."""
     text = unicodedata.normalize("NFKC", text)
+    text = _FOOTNOTE_MARK_RE.sub(r"\1", text)
+    text = _EMPHASIS_RE.sub("", text)
+    text = _LINE_MARKUP_RE.sub("", text)
     text = _HYPHEN_JOIN_RE.sub("", text)
     text = text.replace("\u00ad", "")
     text = text.translate(_FOLD)
@@ -368,9 +387,93 @@ def text_sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def extract_reference(page) -> str:
-    """The reference text: the page's own text layer, in reading order, normalised."""
-    return normalise(page.get_text("text", sort=True))
+# Running headers, running footers and page numbers: the production prompt tells the model to leave them out,
+# so they are left out of the reference too. A text block is one when it lies wholly in the top or bottom
+# EDGE_BAND of the page, is at most EDGE_MAX_CHARS long, and either is a bare page number or, with its digits
+# and spaces removed, also appears at the same edge within NEIGHBOUR_SPAN pages (verso and recto headers
+# alternate). Repetition, not position alone, is the test: cropped books put body text, footnotes and section
+# headings in the same bands. Blocks only decide what to drop: the text itself always comes from
+# get_text("text", sort=True) (blocks-mode text splits words at span breaks and orders blocks differently),
+# clipped to cut off the dropped edge blocks. A cut that would cross a kept block is not made.
+EDGE_BAND = 0.12
+EDGE_MAX_CHARS = 100
+NEIGHBOUR_SPAN = 2
+_PAGE_NUMBER_RE = re.compile(r"^(?:\d{1,4}|[ivxlcdm]{1,7})$", re.IGNORECASE)
+_KEY_STRIP_RE = re.compile(r"[\d\s]+")
+
+
+def _text_blocks(page) -> list[tuple[float, float, float, float, str]]:
+    """``(x0, y0, x1, y1, text)`` of each text block (page coordinates)."""
+    return [(b[0], b[1], b[2], b[3], b[4]) for b in page.get_text("blocks", sort=True) if b[6] == 0]
+
+
+def _edge_of(page, y0: float, y1: float) -> str | None:
+    top, height = page.rect.y0, page.rect.height or 1.0
+    if (y1 - top) / height <= EDGE_BAND:
+        return "top"
+    if (y0 - top) / height >= 1.0 - EDGE_BAND:
+        return "bottom"
+    return None
+
+
+def _edge_candidate(page, block) -> tuple[str, str] | None:
+    """``(edge, normalised text)`` when the block is short and wholly in an edge band, else None."""
+    edge = _edge_of(page, block[1], block[3])
+    if not edge:
+        return None
+    norm = normalise(block[4])
+    return (edge, norm) if len(norm) <= EDGE_MAX_CHARS else None
+
+
+def _edge_keys(doc, index: int, cache: dict) -> set[tuple[str, str]]:
+    """``(edge, text without digits or spaces)`` for the short edge blocks of one page (cached per document)."""
+    if index not in cache:
+        page = doc[index]
+        keys: set[tuple[str, str]] = set()
+        for block in _text_blocks(page):
+            cand = _edge_candidate(page, block)
+            if cand and (key := _KEY_STRIP_RE.sub("", cand[1])):
+                keys.add((cand[0], key))
+        cache[index] = keys
+    return cache[index]
+
+
+def extract_reference(page, edge_cache: dict | None = None) -> str:
+    """The reference text: the page's own text layer in reading order, running headers, running footers
+    and page numbers left out, normalised. ``edge_cache`` is per document (the draw reuses it)."""
+    full = page.get_text("text", sort=True)
+    if page.rotation:
+        return normalise(full)
+    cache = {} if edge_cache is None else edge_cache
+    doc, index = page.parent, page.number
+    neighbours: set[tuple[str, str]] = set()
+    for j in range(max(0, index - NEIGHBOUR_SPAN), min(doc.page_count, index + NEIGHBOUR_SPAN + 1)):
+        if j != index:
+            neighbours |= _edge_keys(doc, j, cache)
+    dropped: dict[str, list[tuple]] = {"top": [], "bottom": []}
+    kept: list[tuple] = []
+    for block in _text_blocks(page):
+        cand = _edge_candidate(page, block)
+        if cand:
+            edge, norm = cand
+            key = _KEY_STRIP_RE.sub("", norm)
+            if _PAGE_NUMBER_RE.match(norm.replace(" ", "")) or (key and (edge, key) in neighbours):
+                dropped[edge].append(block)
+                continue
+        kept.append(block)
+    clip = page.rect
+    y0, y1 = clip.y0, clip.y1
+    if dropped["top"]:
+        cut = max(b[3] for b in dropped["top"])
+        if all(b[1] >= cut for b in kept):
+            y0 = cut
+    if dropped["bottom"]:
+        cut = min(b[1] for b in dropped["bottom"])
+        if all(b[3] <= cut for b in kept):
+            y1 = cut
+    if (y0, y1) == (clip.y0, clip.y1):
+        return normalise(full)
+    return normalise(page.get_text("text", sort=True, clip=(clip.x0, y0, clip.x1, y1)))
 
 
 def _line_boxes(page) -> list[tuple[float, float, float, float]]:
@@ -417,8 +520,9 @@ def producer_is_ocr(metadata: dict | None) -> bool:
     return any(_OCR_PRODUCER_RE.search(str(meta.get(k) or "")) for k in ("producer", "creator"))
 
 
-def assess_page(page, *, ocr_producer: bool) -> tuple[str | None, str]:
-    """Return ``(exclusion_reason_or_None, reference_text)`` for one page. Pure given the page."""
+def assess_page(page, *, ocr_producer: bool, edge_cache: dict | None = None) -> tuple[str | None, str]:
+    """Return ``(exclusion_reason_or_None, reference_text)`` for one page. Pure given the page and its
+    neighbours (the running-header test reads up to NEIGHBOUR_SPAN pages either side)."""
     import fitz
 
     raw = page.get_text("text", sort=True)
@@ -428,7 +532,7 @@ def assess_page(page, *, ocr_producer: bool) -> tuple[str | None, str]:
         return "cid_text", ""
     if "\ufffd" in raw:
         return "replacement_char", ""
-    reference = normalise(raw)
+    reference = extract_reference(page, edge_cache)
     if len(reference) < MIN_REFERENCE_CHARS:
         return "short_text", ""
     try:
@@ -509,8 +613,9 @@ def draw_page_set(
             ocr_prod = producer_is_ocr(doc.metadata)
             counts = {r: 0 for r in EXCLUSION_REASONS}
             eligible: list[tuple[int, str]] = []
+            edge_cache: dict = {}
             for index in range(doc.page_count):
-                reason, reference = assess_page(doc[index], ocr_producer=ocr_prod)
+                reason, reference = assess_page(doc[index], ocr_producer=ocr_prod, edge_cache=edge_cache)
                 if reason:
                     counts[reason] += 1
                 else:
@@ -539,11 +644,17 @@ def draw_page_set(
         "pages_per_book": pages_per_book,
         "eligibility": ELIGIBILITY_RULES,
         "exclusions_total": totals,
-        "normalisation": {"version": 1, "rules": NORMALISATION_RULES},
+        "normalisation": {"version": 2, "rules": NORMALISATION_RULES},
         "reference": {
-            "extractor": "PyMuPDF page.get_text('text', sort=True), then the normalisation above",
+            "extractor": "PyMuPDF page.get_text('blocks', sort=True), text blocks joined in that order, running "
+                         "headers, running footers and page numbers removed, then the normalisation above",
             "pymupdf_version": getattr(fitz, "VersionBind", ""),
-            "headers_and_footers": "kept in the reference (revisit after the 2-page raw sample)",
+            "headers_and_footers": (
+                f"removed: a text block wholly in the top or bottom {EDGE_BAND:.0%} of the page, at most "
+                f"{EDGE_MAX_CHARS} characters, that is a bare page number or whose text without digits also "
+                f"appears at the same edge within {NEIGHBOUR_SPAN} pages. The production prompt tells the model "
+                "to leave these out (v1 kept them; changed after the 2-page raw sample)"
+            ),
             "stored": "digests only; page text is never written to the repo",
         },
         "degradation": DEGRADATION,
@@ -586,6 +697,8 @@ def degrade_image(gray, rng: random.Random, recipe: dict) -> tuple[bytes, float]
     scale = recipe["scan_dpi"] / recipe["render_dpi"]
     size = (max(1, round(img.width * scale)), max(1, round(img.height * scale)))
     img = img.resize(size, Image.Resampling.LANCZOS)
+    ink, paper = recipe["ink_level"], recipe["paper_level"]
+    img = img.point([round(ink + (paper - ink) * v / 255) for v in range(256)])
     n = size[0] * size[1]
     planes = [Image.frombytes("L", size, rng.randbytes(n)) for _ in range(4)]
     noise = ImageChops.add(ImageChops.add(planes[0], planes[1], 2.0), ImageChops.add(planes[2], planes[3], 2.0), 2.0)
@@ -781,6 +894,7 @@ def pinned_env(cfg: TargetConfig, n_ctx: int) -> Iterator[None]:
         "LOCAL_LLM_VISION_MODEL": cfg.model,
         "LOCAL_LLM_N_CTX": str(n_ctx),
         "EBOOK_OCR_PROVIDER": "local",
+        "EBOOK_LLM_JOB_KIND": JOB_KIND,  # the call log marks every bench call as measurement
         **{k: "" for k in CLOUD_ENV_KEYS},
     }
     saved = {k: os.environ.get(k) for k in pins}
