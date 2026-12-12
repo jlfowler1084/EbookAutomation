@@ -529,3 +529,28 @@ def test_the_recorder_changes_no_request_field(tmp_path, gw, sleeps):
     gw.queue("POST", CHAT_PATH, chat_ok())
     ask(client, ident)
     assert plain_gw.requests_to(CHAT_PATH)[0].body == gw.requests_to(CHAT_PATH)[0].body
+
+
+# --------------------------------------------------------------------------- EB-406: the Spark is refused by identity
+def sglang_models(alias="sb-flash-unc"):
+    """An SGLang-shaped model list: no tier, no selection id, no backend model."""
+    return make_response(200, {"object": "list", "data": [{"id": alias, "object": "model", "owned_by": "sglang"}]})
+
+
+def test_an_sglang_shaped_server_has_an_unknown_identity_and_the_client_refuses_to_ask(tmp_path, gw, sleeps):
+    client = make_client(tmp_path, gw, sleeps)
+    gw.queue("GET", MODELS_PATH, sglang_models("sb-chat"))  # there is no /props queue: any read of it would fail the fake
+    ident = client.probe_identity()
+    assert not ident.known
+    assert "flash required" in ident.reason
+    assert gw.requests_to(PROPS_PATH) == []  # the backend's /props is not even asked for
+    with pytest.raises(HarnessFault):
+        ask(client, ident)
+    assert gw.requests_to(CHAT_PATH) == []  # nothing was sent
+
+
+def test_an_sglang_server_that_also_serves_props_is_still_refused_without_the_flash_tier(tmp_path, gw, sleeps):
+    client = make_client(tmp_path, gw, sleeps)
+    gw.queue("GET", MODELS_PATH, sglang_models("sb-chat"))
+    gw.queue("GET", PROPS_PATH, props_ok())
+    assert not client.probe_identity().known

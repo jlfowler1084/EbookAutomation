@@ -200,3 +200,61 @@ def test_shipped_settings_json_loads_and_is_loopback():
     assert cfg.model_base_url.startswith("http://localhost:")
     assert cfg.props_url.startswith("http://localhost:")
     assert load_library_config().library_root  # LibraryConfig is untouched by the new block
+
+
+# ---------------------------------------------------------------- EB-406: production intake never reaches the Spark
+def _intake_settings_with_spark(tmp_path: Path, intake: dict, spark_base: str = "http://127.0.0.1:13000/v1",
+                                spark_status: str = "http://127.0.0.1:13000/tier-status") -> Path:
+    path = _write_intake_settings(tmp_path, intake)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["llm"] = {"targets": {"spark": {"base_url": spark_base, "status_url": spark_status}}}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def _intake(**over) -> IntakeConfig:
+    base = dict(model_base_url="http://127.0.0.1:8000/v1", model_alias="sb-chat", props_url="http://127.0.0.1:8082/props",
+                download_source=None, working_root=Path("w"))
+    base.update(over)
+    return IntakeConfig(**base)
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:13000/v1", "http://localhost:13000/v1", "http://[::1]:13000/v1"])
+def test_intake_config_refuses_the_spark_tunnel_port_for_the_model_url(url):
+    with pytest.raises(ValueError, match="Spark tunnel"):
+        _intake(model_base_url=url)
+
+
+def test_intake_config_refuses_the_spark_tunnel_port_for_the_props_url():
+    with pytest.raises(ValueError, match="Spark tunnel"):
+        _intake(props_url="http://127.0.0.1:13000/props")
+
+
+def test_intake_config_still_accepts_the_other_loopback_ports():
+    assert _intake(model_base_url="http://127.0.0.1:13001/v1").model_base_url.endswith(":13001/v1")
+
+
+def test_load_intake_config_refuses_a_url_equal_to_the_configured_spark_url_on_another_port(tmp_path):
+    # the tunnel moved to 9999, so the port rule alone no longer catches it
+    settings = _intake_settings_with_spark(tmp_path, {"model_base_url": "http://127.0.0.1:9999/v1"},
+                                           spark_base="http://127.0.0.1:9999/v1", spark_status="http://127.0.0.1:9999/tier-status")
+    with pytest.raises(ValueError, match="Spark endpoint"):
+        load_intake_config(settings)
+
+
+def test_the_spark_endpoint_is_matched_across_loopback_spellings_and_for_the_props_url(tmp_path):
+    spark = dict(spark_base="http://127.0.0.1:9999/v1", spark_status="http://127.0.0.1:9999/tier-status")
+    with pytest.raises(ValueError, match="Spark endpoint"):
+        load_intake_config(_intake_settings_with_spark(tmp_path, {"model_base_url": "http://localhost:9999/v1"}, **spark))
+    with pytest.raises(ValueError, match="Spark endpoint"):
+        load_intake_config(_intake_settings_with_spark(tmp_path, {"props_url": "http://localhost:9999/props"}, **spark))
+
+
+def test_the_configured_spark_does_not_stop_the_blackwell_urls_from_loading(tmp_path):
+    cfg = load_intake_config(_intake_settings_with_spark(tmp_path, {}))
+    assert cfg.model_base_url == "http://localhost:8000/v1"
+
+
+def test_the_shipped_settings_keep_intake_off_the_spark():
+    cfg = load_intake_config()  # the repo's real config, which names the Spark under llm.targets
+    assert ":13000" not in cfg.model_base_url and ":13000" not in cfg.props_url
