@@ -5275,7 +5275,7 @@ function Write-EbookLlmCall {
         try { $cfgBlock = (Get-EbookConfig).llm.call_log } catch { $cfgBlock = $null }
         if ($cfgBlock -and $cfgBlock.enabled -eq $false) { return }
 
-        if ($Task -cnotmatch '^[a-z_]{1,32}$') { return }
+        if ($Task -cnotmatch '^[a-z_]{1,32}\z') { return }
         if ($Outcome -cnotin @('ok', 'waited', 'skipped', 'failed')) { return }
 
         $hostPort = $null
@@ -5284,12 +5284,12 @@ function Write-EbookLlmCall {
             if ([Uri]::TryCreate($Endpoint, [UriKind]::Absolute, [ref]$uri) -and $uri.Host) {
                 $hostPort = '{0}:{1}' -f $uri.Host.ToLowerInvariant(), $uri.Port
             }
-        } elseif ($Endpoint -match '^([A-Za-z0-9._-]+):([0-9]{1,5})$') {
+        } elseif ($Endpoint -match '^([A-Za-z0-9._-]+):([0-9]{1,5})\z') {
             $hostPort = '{0}:{1}' -f $Matches[1].ToLowerInvariant(), [int]$Matches[2]
-        } elseif ($Endpoint -match '^[A-Za-z0-9._-]+$') {
+        } elseif ($Endpoint -match '^[A-Za-z0-9._-]+\z') {
             $hostPort = '{0}:80' -f $Endpoint.ToLowerInvariant()
         }
-        if (-not $hostPort -or $hostPort -notmatch '^[A-Za-z0-9._-]{1,253}:[0-9]{1,5}$') { return }
+        if (-not $hostPort -or $hostPort -notmatch '^[A-Za-z0-9._-]{1,253}:[0-9]{1,5}\z') { return }
 
         $secs = if ([double]::IsNaN($Seconds) -or [double]::IsInfinity($Seconds) -or $Seconds -lt 0) { 0.0 } else { [Math]::Round($Seconds, 3) }
         $secText = $secs.ToString('0.0##', [Globalization.CultureInfo]::InvariantCulture)
@@ -5306,7 +5306,7 @@ function Write-EbookLlmCall {
         $statusText = 'null'
         if ($null -ne $Status) {
             $s = [string]$Status
-            if ($s -cmatch '^[0-9]{3}$' -or $s -cmatch '^[A-Za-z_][A-Za-z0-9_.]{0,63}$') { $statusText = '"' + $s + '"' }
+            if ($s -cmatch '^[0-9]{3}\z' -or $s -cmatch '^[A-Za-z_][A-Za-z0-9_.]{0,63}\z') { $statusText = '"' + $s + '"' }
         }
 
         $kind = ([string]$env:EBOOK_LLM_JOB_KIND).Trim().ToLowerInvariant()
@@ -5326,7 +5326,23 @@ function Write-EbookLlmCall {
         }
         $dir = Split-Path -Parent $path
         if ($dir -and -not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) }
-        [IO.File]::AppendAllText($path, $line + "`n", (New-Object Text.UTF8Encoding($false)))
+        $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($line + "`n")
+        $attempt = 0
+        while ($true) {
+            $attempt++
+            $stream = $null
+            try {
+                $stream = New-Object System.IO.FileStream($path, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+                $stream.Write($bytes, 0, $bytes.Length)
+                $stream.Flush($true)
+                break
+            } catch [System.IO.IOException] {
+                if ($attempt -ge 3) { throw }
+                Start-Sleep -Milliseconds 25
+            } finally {
+                if ($stream) { $stream.Dispose() }
+            }
+        }
     } catch {
         Write-Verbose "Write-EbookLlmCall: call log write dropped ($($_.Exception.GetType().Name))"
     }

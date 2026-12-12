@@ -137,12 +137,15 @@ def targets(sb):
     return load_targets(settings_for(sb))
 
 
-def tunnel_runner(state="owned_verified", reason="none", code=0, extra_lines=()):
+def tunnel_runner(state="owned_verified", reason="none", code=0, extra_lines=(), listener="127.0.0.1:13000"):
     calls = []
 
     def run(args, timeout):
         calls.append((list(args), timeout))
-        line = json.dumps({"schema": 1, "state": state, "reason": reason, "pid": 1, "listener": "x"})
+        body = {"schema": 1, "state": state, "reason": reason, "pid": 1}
+        if listener is not None:
+            body["listener"] = listener
+        line = json.dumps(body)
         return code, "\n".join([*extra_lines, line]) + "\n"
 
     run.calls = calls
@@ -546,6 +549,36 @@ def test_tunnel_non_json_and_nonzero_exit(targets, session, gw):
 def test_tunnel_owned_verified_with_nonzero_exit_fails(targets, session, gw):
     r = spark_read(targets, session, tunnel_runner(code=1))
     assert r.reason == "tunnel:exit_nonzero" and gw.calls == []
+
+
+def test_tunnel_listener_missing_or_not_a_string_is_unverified(targets, session, gw):
+    for listener in (None, 13000, ["127.0.0.1:13000"]):
+        def run(args, timeout, v=listener):
+            body = {"schema": 1, "state": "owned_verified", "reason": "none"}
+            if v is not None:
+                body["listener"] = v
+            return 0, json.dumps(body) + "\n"
+
+        r = spark_read(targets, session, run)
+        assert (r.available, r.reason) == (False, "tunnel:listener_unverified")
+    assert gw.calls == []
+
+
+def test_tunnel_listener_on_another_port_is_a_mismatch(targets, session, gw):
+    for listener in ("127.0.0.1:13001", "127.0.0.1:80", "0.0.0.0:13000", "x"):
+        r = spark_read(targets, session, tunnel_runner(listener=listener))
+        assert (r.available, r.reason) == (False, "tunnel:port_mismatch")
+    assert gw.calls == []
+
+
+def test_status_url_on_a_different_port_than_base_url_is_refused_at_load(sb):
+    for key, bad in (("status_url", "http://127.0.0.1:13001/tier-status"),
+                     ("base_url", "http://127.0.0.1:13002/v1"),
+                     ("base_url", "http://127.0.0.1/v1")):
+        s = settings_for(sb)
+        s["llm"]["targets"]["spark"][key] = bad
+        with pytest.raises(TargetConfigError):
+            load_targets(s)
 
 
 def test_tunnel_timeout_and_launch_failure(targets, session, gw):

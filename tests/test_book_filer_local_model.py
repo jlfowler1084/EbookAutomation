@@ -478,13 +478,24 @@ def test_recorder_sees_skipped_when_the_503_budget_runs_out(tmp_path, gw, sleeps
     assert calls[-1]["seconds"] == 10
 
 
-def test_recorder_sees_one_failed_line_when_attempts_run_out_and_on_a_400(tmp_path, gw, sleeps):
+def test_recorder_sees_one_failed_line_per_failed_attempt_and_on_a_400(tmp_path, gw, sleeps):
     calls: list[dict] = []
     client = recorded_client(tmp_path, gw, sleeps, calls, max_attempts=3)
     ident = known_identity(gw, client)
     gw.queue("POST", CHAT_PATH, requests.exceptions.ConnectionError(f"down {SENTINEL}"))
     assert ask(client, ident).status == "not_assessed"
-    assert [(c["outcome"], c["status"]) for c in calls] == [("failed", "ConnectionError")]
+    assert [(c["outcome"], c["status"]) for c in calls] == [("failed", "ConnectionError")] * 3
+
+    calls.clear()
+    gw.queues[("POST", CHAT_PATH)] = [make_response(500, {})]
+    assert ask(client, ident).status == "not_assessed"
+    assert [(c["outcome"], c["status"]) for c in calls] == [("failed", 500)] * 3
+
+    calls.clear()
+    gw.queues[("POST", CHAT_PATH)] = [requests.exceptions.ConnectionError("a"), make_response(502, {}), chat_ok()]
+    assert ask(client, ident).status == "completed"
+    assert [(c["outcome"], c["status"]) for c in calls] == [
+        ("failed", "ConnectionError"), ("failed", 502), ("ok", None)]
 
     calls.clear()
     gw.queues[("POST", CHAT_PATH)] = [make_response(400, {"error": {"message": SENTINEL}})]

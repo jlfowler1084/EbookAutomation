@@ -276,9 +276,17 @@ eight fields, and `/tier-status` must be under 30 s old, serving and provenance-
 targets exist only for task types that passed measurement (later stages).
 `tools/llm_target_probe.py --target blackwell|r9700|spark` sends synthetic requests in each EA request
 shape and writes a pass/fail record to `data/batch_reports/eb403-spark/` (run the known-good machines first).
-Every EA model call (intake, text, chapter structure, vision) appends one counts-only line to
-`%LOCALAPPDATA%\EbookAutomation\llm-calls.jsonl` (`EBOOK_LLM_CALL_LOG` overrides; `llm.call_log.enabled`);
-`tools/llm_call_report.py` summarises it. Tests redirect it through `tests/conftest.py`.
+It prints one stdout JSON line (`probe_finished`), `--identity-only` is the read-only identity check (no
+request, no record), and exit codes are 0 pass, 1 shape failed, 2 could not assess or unavailable, 3 config
+or infra error.
+The call log (`%LOCALAPPDATA%\EbookAutomation\llm-calls.jsonl`; `EBOOK_LLM_CALL_LOG` overrides;
+`llm.call_log.enabled`) covers the local-model calls EA makes for intake (`LocalModelClient`), text analysis
+(`text_provider.request_text`), chapter structure (`Send-ToTextLLM`) and vision (`LocalVisionProvider`: OCR
+and VQA), one counts-only line per HTTP attempt; `outcome: ok` means the server answered HTTP 200, not that
+the answer was valid. Not yet logged: the dialogue speaker-attribution call in `tools/extract_tts_text.py`
+and the paid cloud providers. `tools/llm_call_report.py` summarises it (exit 0, or 3 for an unreadable
+`--log`/`--config`; `--json` carries `schema` and `log_exists`). Tests redirect the log through
+`tests/conftest.py`.
 Plan: `docs/plans/2026-12-12-001-feat-eb403-spark-measure-then-offload-plan.md`.
 
 ## Scan-Bench Harness (EB-392)

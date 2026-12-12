@@ -27,6 +27,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
 
@@ -151,7 +152,7 @@ class LocalModelClient:
         max_attempts: int = DEFAULT_MAX_ATTEMPTS,
         max_503_wait_s: int = 300,
         seed: int | None = None,
-        call_recorder=None,
+        call_recorder: Callable[[dict], None] | None = None,
     ) -> None:
         self._config = config
         self._call_recorder = call_recorder  # optional callable(dict); counts only, never part of a request
@@ -313,8 +314,8 @@ class LocalModelClient:
             except requests.exceptions.RequestException as exc:
                 attempts_used += 1
                 logger.debug("intake model request failed: %s", type(exc).__name__)
+                self._record_call("failed", time.monotonic() - started, type(exc).__name__)
                 if attempts_used >= self._max_attempts:
-                    self._record_call("failed", time.monotonic() - started, type(exc).__name__)
                     return ModelAnswer(
                         STATUS_NOT_ASSESSED, reason=f"transport: {type(exc).__name__}", attempts_used=attempts_used
                     )
@@ -339,8 +340,8 @@ class LocalModelClient:
                 raise HarnessFault(f"request rejected (HTTP {status})")
             if status >= 400:  # 408, 429, 5xx
                 attempts_used += 1
+                self._record_call("failed", time.monotonic() - started, status)
                 if attempts_used >= self._max_attempts:
-                    self._record_call("failed", time.monotonic() - started, status)
                     return ModelAnswer(STATUS_NOT_ASSESSED, reason=f"HTTP {status}", attempts_used=attempts_used)
                 self._sleep(min(2 * attempts_used, 10))
                 continue

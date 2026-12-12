@@ -107,17 +107,17 @@ def endpoint_of(value: str | None) -> str | None:
     if not host:
         return None
     candidate = f"{host}:{port}"
-    return candidate if ENDPOINT_RE.match(candidate) and port <= 65535 else None
+    return candidate if ENDPOINT_RE.fullmatch(candidate) and port <= 65535 else None
 
 
-def clean_status(value) -> str | None:
+def clean_status(value: int | str | None) -> str | None:
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, int):
         value = str(value)
     if not isinstance(value, str):
         return None
-    return value if (STATUS_HTTP_RE.match(value) or STATUS_CLASS_RE.match(value)) else None
+    return value if (STATUS_HTTP_RE.fullmatch(value) or STATUS_CLASS_RE.fullmatch(value)) else None
 
 
 def _clean_tokens(value) -> int | None:
@@ -140,16 +140,16 @@ def build_line(
     task: str,
     endpoint: str | None,
     outcome: str,
-    seconds=0.0,
-    prompt_tokens=None,
-    completion_tokens=None,
-    status=None,
+    seconds: float | int | None = 0.0,
+    prompt_tokens: int | None = None,
+    completion_tokens: int | None = None,
+    status: int | str | None = None,
     *,
     env: Mapping[str, str] | None = None,
 ) -> dict | None:
     """The record for one call, or None when ``task``, ``endpoint`` or ``outcome`` is not valid."""
     host_port = endpoint_of(endpoint)
-    if not (isinstance(task, str) and TASK_RE.match(task)) or host_port is None or outcome not in OUTCOMES:
+    if not (isinstance(task, str) and TASK_RE.fullmatch(task)) or host_port is None or outcome not in OUTCOMES:
         return None
     return {
         "schema": SCHEMA_VERSION,
@@ -181,10 +181,10 @@ def record(
     task: str,
     endpoint: str | None,
     outcome: str,
-    seconds=0.0,
-    prompt_tokens=None,
-    completion_tokens=None,
-    status=None,
+    seconds: float | int | None = 0.0,
+    prompt_tokens: int | None = None,
+    completion_tokens: int | None = None,
+    status: int | str | None = None,
 ) -> bool:
     """Append one line. Returns whether it was written; never raises."""
     try:

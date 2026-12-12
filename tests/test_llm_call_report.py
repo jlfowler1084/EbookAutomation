@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -15,6 +17,16 @@ import llm_call_report as rep  # noqa: E402
 import llm_calllog as cl  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture(autouse=True)
+def socket_guard(monkeypatch):
+    def _boom(*a, **k):
+        raise AssertionError("real network access attempted in a unit test")
+
+    monkeypatch.setattr(socket.socket, "connect", _boom)
+    monkeypatch.setattr(socket, "getaddrinfo", _boom)
+    monkeypatch.setattr(socket, "create_connection", _boom)
 
 
 def line(**over) -> dict:
@@ -59,6 +71,11 @@ def test_valid_line_passes_and_every_defect_is_rejected():
         json.dumps(line(prompt_tokens=True)),
         json.dumps(line(status="two words")),
         json.dumps(line(status=503)),
+        json.dumps(line(task="intake\n")),
+        json.dumps(line(endpoint="127.0.0.1:8000\n")),
+        json.dumps(line(status="503\n")),
+        json.dumps(line(status="Boom\n")),
+        json.dumps(line(ts="2026-12-01T03:04:05Z\n")),
         '{"schema":1,"ts":"2026-12-01T03:04',
         "not json",
         "[]",
@@ -137,8 +154,57 @@ def test_main_prints_text_and_json(tmp_path, capsys):
 def test_main_defaults_to_the_writers_resolved_path(tmp_path, monkeypatch, capsys):
     path = write(tmp_path / "env.jsonl", line())
     monkeypatch.setenv(cl.ENV_PATH, str(path))
-    assert rep.main(["--config", str(tmp_path / "none.json"), "--json"]) == 0
+    assert rep.main(["--config", str(config_file(tmp_path)), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["lines_valid"] == 1
+
+
+def test_explicit_missing_log_is_exit_3_but_default_missing_log_is_empty(tmp_path, monkeypatch, capsys):
+    cfg = config_file(tmp_path)
+    assert rep.main(["--log", str(tmp_path / "none.jsonl"), "--config", str(cfg)]) == 3
+    captured = capsys.readouterr()
+    assert "not found" in captured.err and captured.out == ""
+    monkeypatch.setenv(cl.ENV_PATH, str(tmp_path / "default-none.jsonl"))
+    assert rep.main(["--config", str(cfg), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["lines_valid"] == 0 and data["log_exists"] is False
+
+
+def test_unreadable_log_is_exit_3(tmp_path, capsys):
+    assert rep.main(["--log", str(tmp_path), "--config", str(config_file(tmp_path))]) == 3  # a directory
+    assert "cannot read log" in capsys.readouterr().err
+
+
+def test_read_error_of_any_oserror_is_exit_3(tmp_path, monkeypatch, capsys):
+    path = write(tmp_path / "log.jsonl", line())
+
+    def _deny(*a, **k):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(Path, "read_text", _deny)
+    assert rep.main(["--log", str(path), "--config", str(tmp_path / "x.json")]) == 3
+    assert "PermissionError" in capsys.readouterr().err
+
+
+def test_explicit_config_unreadable_or_invalid_is_exit_3(tmp_path, capsys):
+    path = write(tmp_path / "log.jsonl", line())
+    assert rep.main(["--log", str(path), "--config", str(tmp_path / "none.json")]) == 3
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json", encoding="utf-8")
+    assert rep.main(["--log", str(path), "--config", str(bad)]) == 3
+    assert "cannot read config" in capsys.readouterr().err
+
+
+def test_json_payload_has_schema_and_log_exists(tmp_path, capsys):
+    path = write(tmp_path / "log.jsonl", line())
+    assert rep.main(["--log", str(path), "--config", str(config_file(tmp_path)), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["schema"] == 1 and data["log_exists"] is True
+
+
+def test_since_help_names_utc(capsys):
+    with pytest.raises(SystemExit):
+        rep.main(["--help"])
+    assert "UTC" in capsys.readouterr().out
 
 
 def test_bad_since_is_a_usage_error():
@@ -166,12 +232,9 @@ PWSH = shutil.which("pwsh")
 
 
 @pytest.mark.skipif(PWSH is None, reason="pwsh not available")
-def test_python_and_powershell_lines_parse_with_one_reader_into_the_same_rows(tmp_path):
+def test_python_and_powershell_lines_parse_with_one_reader_into_the_same_rows(tmp_path, monkeypatch):
     path = tmp_path / "both.jsonl"
-    cl_env = {"EBOOK_LLM_CALL_LOG": str(path)}
-    import os
-
-    env = {**os.environ, **cl_env}
+    env = {**os.environ, "EBOOK_LLM_CALL_LOG": str(path)}
     env.pop("EBOOK_LLM_JOB_KIND", None)
     script = (
         "$ErrorActionPreference='Stop';"
@@ -186,21 +249,11 @@ def test_python_and_powershell_lines_parse_with_one_reader_into_the_same_rows(tm
     ps_text = path.read_text(encoding="utf-8")
     assert not ps_text.startswith("﻿") and "\r" not in ps_text
 
-    py_env = {cl.ENV_PATH: str(path)}
-    old = os.environ.get(cl.ENV_PATH)
-    os.environ[cl.ENV_PATH] = py_env[cl.ENV_PATH]
-    try:
-        original = cl.load_config
-        cl.load_config = lambda path=None: {}
-        cl.record("text", "http://localhost:8000/v1", "ok", 2.5, 12, 3)
-        cl.record("text", "http://localhost:8000/v1", "failed", 0.25, status="HttpRequestException")
-        cl.record("text", "localhost:8000", "failed", 0, status="Boom: secret text")
-    finally:
-        cl.load_config = original
-        if old is None:
-            os.environ.pop(cl.ENV_PATH, None)
-        else:
-            os.environ[cl.ENV_PATH] = old
+    monkeypatch.setenv(cl.ENV_PATH, str(path))
+    monkeypatch.setattr(cl, "load_config", lambda path=None: {})
+    cl.record("text", "http://localhost:8000/v1", "ok", 2.5, 12, 3)
+    cl.record("text", "http://localhost:8000/v1", "failed", 0.25, status="HttpRequestException")
+    cl.record("text", "localhost:8000", "failed", 0, status="Boom: secret text")
 
     records, skipped = rep.read_log(path)
     assert skipped == 0 and len(records) == 6

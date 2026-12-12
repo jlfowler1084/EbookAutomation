@@ -148,6 +148,25 @@ Describe 'Local-first text routing' {
             $rec.job_kind | Should -Be 'production'
             [Environment]::SetEnvironmentVariable('EBOOK_LLM_JOB_KIND', $null)
         }
+        It 'treats a status or task ending in a newline as invalid' {
+            Write-EbookLlmCall -Task 'text' -Endpoint 'x.test:80' -Outcome 'failed' -Status "TypeError`n"
+            $rec = ([IO.File]::ReadAllText($script:callLog).TrimEnd("`n")) | ConvertFrom-Json
+            $rec.status | Should -BeNullOrEmpty
+            Remove-Item -LiteralPath $script:callLog
+            Write-EbookLlmCall -Task "text`n" -Endpoint 'x.test:80' -Outcome 'ok'
+            Test-Path -LiteralPath $script:callLog | Should -BeFalse
+        }
+        It 'appends while another handle holds the file open with FileShare.ReadWrite' {
+            $dir = Split-Path -Parent $script:callLog
+            if ($dir -and -not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) }
+            $holder = New-Object System.IO.FileStream($script:callLog, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+            try {
+                Write-EbookLlmCall -Task 'text' -Endpoint 'x.test:80' -Outcome 'ok' -Seconds 1
+            } finally { $holder.Dispose() }
+            $lines = @([IO.File]::ReadAllText($script:callLog).TrimEnd("`n") -split "`n")
+            $lines.Count | Should -Be 1
+            ($lines[0] | ConvertFrom-Json).endpoint | Should -Be 'x.test:80'
+        }
         It 'honors llm.call_log.enabled = false' {
             Mock Get-EbookConfig { [pscustomobject]@{ llm = [pscustomobject]@{ text = @{}; call_log = [pscustomobject]@{ enabled = $false } } } }
             Send-ToTextLLM -SystemPrompt 'Classify.' -UserMessage 'Book' | Should -Be 'local'

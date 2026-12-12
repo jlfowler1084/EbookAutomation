@@ -53,15 +53,15 @@ def validate_line(raw: str) -> dict | None:
     if rec["schema"] != cl.SCHEMA_VERSION or isinstance(rec["schema"], bool):
         return None
     ts = rec["ts"]
-    if not isinstance(ts, str) or not cl.TS_RE.match(ts):
+    if not isinstance(ts, str) or not cl.TS_RE.fullmatch(ts):
         return None
     try:
         datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ")
     except ValueError:
         return None
-    if not (isinstance(rec["task"], str) and cl.TASK_RE.match(rec["task"])):
+    if not (isinstance(rec["task"], str) and cl.TASK_RE.fullmatch(rec["task"])):
         return None
-    if not (isinstance(rec["endpoint"], str) and cl.ENDPOINT_RE.match(rec["endpoint"])):
+    if not (isinstance(rec["endpoint"], str) and cl.ENDPOINT_RE.fullmatch(rec["endpoint"])):
         return None
     if rec["outcome"] not in cl.OUTCOMES or rec["job_kind"] not in cl.JOB_KINDS:
         return None
@@ -73,7 +73,7 @@ def validate_line(raw: str) -> dict | None:
             return None
     status = rec["status"]
     if status is not None and not (
-        isinstance(status, str) and (cl.STATUS_HTTP_RE.match(status) or cl.STATUS_CLASS_RE.match(status))
+        isinstance(status, str) and (cl.STATUS_HTTP_RE.fullmatch(status) or cl.STATUS_CLASS_RE.fullmatch(status))
     ):
         return None
     return rec
@@ -224,16 +224,31 @@ def main(argv: list[str] | None = None) -> int:
             pass
     parser = _Parser(prog="llm_call_report", description="Report on the EA model call log.")
     parser.add_argument("--log", type=Path, default=None, help="call log (default: the writer's resolved path)")
-    parser.add_argument("--since", type=_since, default=None, help="only calls on or after this UTC date (YYYY-MM-DD)")
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="settings file holding llm.targets")
+    parser.add_argument("--since", type=_since, default=None, help="only calls on or after this date (YYYY-MM-DD; compared against the UTC date of each call)")
+    parser.add_argument("--config", type=Path, default=None,
+                        help="settings file holding llm.targets (default: config/settings.json)")
     parser.add_argument("--json", action="store_true", help="print the summary as JSON")
     args = parser.parse_args(argv)
 
     log_path = args.log if args.log is not None else cl.resolve_path()
-    records, skipped = read_log(log_path, args.since)
-    summary = summarize(records, load_targets(args.config))
+    if args.log is not None and not Path(log_path).exists():
+        sys.stderr.write(f"llm_call_report: error: log file not found: {log_path}\n")
+        return 3
+    try:
+        records, skipped = read_log(log_path, args.since)
+    except OSError as exc:
+        sys.stderr.write(f"llm_call_report: error: cannot read log ({type(exc).__name__}): {log_path}\n")
+        return 3
+    if args.config is not None:
+        try:
+            json.loads(Path(args.config).read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
+            sys.stderr.write(f"llm_call_report: error: cannot read config ({type(exc).__name__}): {args.config}\n")
+            return 3
+    config_path = args.config if args.config is not None else DEFAULT_CONFIG
+    summary = summarize(records, load_targets(config_path))
     if args.json:
-        payload = {"log": str(log_path), "lines_valid": len(records), "lines_skipped": skipped,
+        payload = {"schema": 1, "log": str(log_path), "log_exists": Path(log_path).exists(), "lines_valid": len(records), "lines_skipped": skipped,
                    "since": args.since.isoformat() if args.since else None, "job_kinds": summary}
         sys.stdout.write(json.dumps(payload, sort_keys=True, indent=2) + "\n")
     else:

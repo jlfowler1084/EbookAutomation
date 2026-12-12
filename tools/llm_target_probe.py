@@ -32,6 +32,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import re
 import sys
 import time
@@ -102,6 +103,9 @@ TARGET_SHAPES: dict[str, tuple[str, ...]] = {
     "spark": _TEXT_SHAPES + _OCR_SHAPES,
 }
 _TOKEN_RE = re.compile(r"[a-z_]{1,30}")
+_HEADER_RE = re.compile(r"[A-Za-z0-9._:/@+-]{1,200}")
+_HEADER_FIELDS = (("tier", "X-SB-Tier", True), ("selection_id", "X-SB-Selection-Id", False),
+                  ("backend_model", "X-SB-Backend-Model", False))
 
 
 # =========================================================================== synthetic content
@@ -393,7 +397,25 @@ def prepare_shape(
 
 # =========================================================================== wire
 def _num(value: Any) -> int | float | None:
-    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):  # NaN / Infinity are not valid JSON
+        return None
+    return value
+
+
+def _header_value(resp: requests.Response, name: str, lower: bool = False) -> str:
+    """A response header kept only if it is a plain identifier: "" when absent or empty, else the value
+    or the literal "unrecognized". Nothing else is ever copied from the server."""
+    raw = resp.headers.get(name)
+    if raw is None:
+        return ""
+    text = str(raw).strip()
+    if lower:
+        text = text.lower()
+    if not text:
+        return ""
+    return text if _HEADER_RE.fullmatch(text) else "unrecognized"
 
 
 def _token(value: Any) -> str:
@@ -417,6 +439,7 @@ def send_request(session: requests.Session, url: str, prep: Prepared, repeat: in
         "http_status": None, "error": None, "parsed": False, "valid": False, "finish_reason": "",
         "thinking_leak": False, "latency_s": None, "prompt_tokens": None, "completion_tokens": None,
         "timings": None, "answer_sha256": None, "answer_chars": None,
+        "sb_tier": "", "sb_selection_id": "", "sb_backend_model": "",
     }
     started = time.monotonic()
     try:
@@ -427,12 +450,15 @@ def send_request(session: requests.Session, url: str, prep: Prepared, repeat: in
         row["error"] = type(exc).__name__
         row["timed_out"] = True
         return row
-    except Exception as exc:  # noqa: BLE001 - record the class name only
+    except requests.exceptions.RequestException as exc:  # record the class name only
         row["latency_s"] = round(time.monotonic() - started, 3)
         row["error"] = type(exc).__name__
         return row
     row["latency_s"] = round(time.monotonic() - started, 3)
     row["http_status"] = resp.status_code
+    row["sb_tier"] = _header_value(resp, "X-SB-Tier", lower=True)
+    row["sb_selection_id"] = _header_value(resp, "X-SB-Selection-Id")
+    row["sb_backend_model"] = _header_value(resp, "X-SB-Backend-Model")
     if resp.status_code != 200:
         return row
     try:
@@ -498,6 +524,20 @@ def identity_view(ident: TargetIdentity) -> dict:
         "identity_sha": ident.identity_sha or None, "run_id": ident.run_id, "age_s": ident.age_s,
         "fields": _safe_fields(ident.fields),
     }
+
+
+def header_mismatches(expected: TargetIdentity, row: dict) -> list[str]:
+    """Names of the identity fields whose response header differs from the identity read just before the
+    request (the same rule as ``LocalModelClient._headers_match``). Only for an HTTP 200 answer, as there:
+    a gateway error page may carry no routing headers, and that must stay a shape failure, not a mismatch."""
+    if row.get("http_status") != 200:
+        return []
+    out = []
+    for name, _header, _lower in _HEADER_FIELDS:
+        want = expected.fields.get(name)
+        if isinstance(want, str) and want and row.get(f"sb_{name}", "") != want:
+            out.append(name)
+    return out
 
 
 def changed_field(before: TargetIdentity, after: TargetIdentity) -> tuple[str, list[str]]:
@@ -576,6 +616,7 @@ class ProbeResult:
     record: dict | None = None
     json_path: Path | None = None
     md_path: Path | None = None
+    reason: str = ""
 
 
 def _stamp(now: datetime) -> str:
@@ -605,9 +646,13 @@ def run_probe(
     if not before.available:
         logger.error("target %s is unavailable (%s); nothing was sent and nothing was written",
                      target, before.reason)
-        return ProbeResult(EXIT_COULD_NOT_ASSESS)
+        return ProbeResult(EXIT_COULD_NOT_ASSESS, reason=before.reason)
 
-    taxonomy = taxonomy or load_taxonomy()
+    try:
+        taxonomy = taxonomy or load_taxonomy()
+    except Exception as exc:  # noqa: BLE001 - the class name only
+        logger.error("taxonomy could not be loaded (%s); nothing was sent", type(exc).__name__)
+        return ProbeResult(EXIT_CONFIG, reason=f"taxonomy_error:{type(exc).__name__}")
     n_ctx = before.fields.get("n_ctx") or before.fields.get("context")
     url = _connect_url(cfg.base_url.rstrip("/")) + "/chat/completions"
     stamp = _stamp(started_at)
@@ -619,9 +664,17 @@ def run_probe(
     ages: list[float] = [before.age_s] if before.age_s is not None else []
     last = before
     could_not_assess: dict | None = None
+    prep_errors = 0
 
     for position, shape in enumerate(chosen):
-        prep = prepare_shape(shape, cfg, taxonomy, repeats, n_ctx)
+        try:
+            prep = prepare_shape(shape, cfg, taxonomy, repeats, n_ctx)
+        except Exception as exc:  # noqa: BLE001 - the class name only
+            logger.error("shape %s could not be prepared (%s); skipping it", shape, type(exc).__name__)
+            verdicts.append({"shape": shape, "verdict": "not_run", "reasons": [f"prep_error:{type(exc).__name__}"],
+                             "requests": 0, "repeat_identical": None})
+            prep_errors += 1
+            continue
         prepared_meta[shape] = {"max_tokens": prep.max_tokens, "timeout_s": prep.timeout_s,
                                 "repeats": prep.repeats, **prep.extra}
         shape_rows: list[dict] = []
@@ -638,8 +691,12 @@ def run_probe(
             shape_rows.append(row)
             if after.age_s is not None:
                 ages.append(after.age_s)
-            if not same_build(last, after):
-                field_name, names = changed_field(last, after)
+            mismatched = header_mismatches(last, row)
+            if not same_build(last, after) or mismatched:
+                if not same_build(last, after):
+                    field_name, names = changed_field(last, after)
+                else:
+                    field_name, names = f"response_header:{mismatched[0]}", mismatched
                 could_not_assess = {"field": field_name, "fields_changed": names,
                                     "after_shape": shape, "after_repeat": repeat}
                 logger.error("identity changed during the probe (%s); stopping", field_name)
@@ -658,6 +715,8 @@ def run_probe(
 
     if could_not_assess:
         overall, code = "could_not_assess", EXIT_COULD_NOT_ASSESS
+    elif prep_errors:
+        overall, code = "error", EXIT_CONFIG
     elif any(v["verdict"] == "fail" for v in verdicts):
         overall, code = "fail", EXIT_FAIL
     else:
@@ -687,11 +746,15 @@ def run_probe(
         "exit_code": code,
     }
     out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
     json_path = out_dir / f"{probe_id}.json"
     md_path = out_dir / f"{probe_id}.md"
-    json_path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    md_path.write_text(render_markdown(record), encoding="utf-8")
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        json_path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        md_path.write_text(render_markdown(record), encoding="utf-8")
+    except OSError as exc:
+        logger.error("the record could not be written (%s)", type(exc).__name__)
+        return ProbeResult(EXIT_CONFIG, record, None, None, reason="record_write_failed")
     logger.info("probe %s: %s", probe_id, overall)
     return ProbeResult(code, record, json_path, md_path)
 
@@ -736,9 +799,32 @@ class _Parser(argparse.ArgumentParser):
         raise SystemExit(EXIT_CONFIG)
 
 
+def _epilog() -> str:
+    shapes = "\n".join(f"    {name}: {', '.join(TARGET_SHAPES[name])}" for name in TARGET_NAMES)
+    return (
+        "exit codes:\n"
+        "  0  every shape passed\n"
+        "  1  at least one shape failed\n"
+        "  2  could not assess (target unavailable, or its identity changed during the run)\n"
+        "  3  configuration, argument or record-writing error\n"
+        "\n"
+        "valid shapes per target:\n"
+        f"{shapes}\n"
+        "\n"
+        "stdout: exactly one JSON line when the run ends, "
+        '{"event": "probe_finished", "target", "probe_id", "overall", "exit_code", "reason", '
+        '"json_path", "md_path"}; with --identity-only, {"event": "identity", "target", "available", '
+        '"reason", "identity"}. Logging goes to stderr.\n'
+        "\n"
+        "example:\n"
+        "  python tools/llm_target_probe.py --target blackwell --shapes text_json_object --repeats 1\n"
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = _Parser(description="EB-403 R1: probe which EbookAutomation request shapes a local model server "
-                            "answers correctly, with synthetic content only.")
+                            "answers correctly, with synthetic content only.",
+                epilog=_epilog(), formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--target", required=True, choices=TARGET_NAMES, help="named machine to probe")
     p.add_argument("--shapes", nargs="+", help="subset of shapes (space or comma separated)")
     p.add_argument("--repeats", type=int, default=DEFAULT_REPEATS, help="times each shape is sent (default 2)")
@@ -746,12 +832,53 @@ def build_parser() -> argparse.ArgumentParser:
                    help="record folder (default data/batch_reports/eb403-spark/, relative to the repo root)")
     p.add_argument("--settings", default=str(DEFAULT_SETTINGS),
                    help="settings file holding llm.targets (default config/settings.json)")
+    p.add_argument("--identity-only", action="store_true",
+                   help="read the target's identity once (no request is sent, no record is written) and exit "
+                        "0 if it is available, 2 if not")
     return p
 
 
 def _resolve(path_text: str) -> Path:
     path = Path(path_text)
     return path if path.is_absolute() else REPO_ROOT / path
+
+
+def _emit(payload: dict) -> None:
+    sys.stdout.write(json.dumps(payload, sort_keys=True) + "\n")
+    sys.stdout.flush()
+
+
+def _finished(target: str, overall: str, code: int, reason: str = "", result: ProbeResult | None = None) -> int:
+    record = result.record if result is not None else None
+    _emit({
+        "event": "probe_finished", "target": target,
+        "probe_id": record.get("probe_id") if record else None,
+        "overall": overall, "exit_code": code, "reason": reason,
+        "json_path": str(result.json_path) if result is not None and result.json_path else None,
+        "md_path": str(result.md_path) if result is not None and result.md_path else None,
+    })
+    return code
+
+
+def _overall_of(result: ProbeResult) -> str:
+    if result.exit_code == EXIT_CONFIG:
+        return "error"
+    if result.record is None:
+        return "unavailable"
+    return str(result.record.get("overall") or "error")
+
+
+def _identity_only(target: str, targets: dict[str, TargetConfig]) -> int:
+    try:
+        ident = read_identity(target, targets, session=make_session())
+    except Exception as exc:  # noqa: BLE001 - the class name only
+        logger.error("identity read failed (%s)", type(exc).__name__)
+        _emit({"event": "identity", "target": target, "available": False,
+               "reason": f"exception:{type(exc).__name__}", "identity": None})
+        return EXIT_CONFIG
+    _emit({"event": "identity", "target": target, "available": bool(ident.available),
+           "reason": ident.reason, "identity": identity_view(ident)})
+    return EXIT_PASS if ident.available else EXIT_COULD_NOT_ASSESS
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -762,24 +889,31 @@ def main(argv: list[str] | None = None) -> int:
             pass
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
     args = build_parser().parse_args(argv)
-    if args.repeats < 1:
-        logger.error("--repeats must be at least 1")
-        return EXIT_CONFIG
+    target = args.target
     try:
         targets = load_targets_from_file(_resolve(args.settings))
     except TargetConfigError as exc:
         logger.error("configuration error: %s", exc)
-        return EXIT_CONFIG
+        return _finished(target, "config_error", EXIT_CONFIG, "settings_invalid")
+    if args.identity_only:
+        return _identity_only(target, targets)
+    if args.repeats < 1:
+        logger.error("--repeats must be at least 1")
+        return _finished(target, "config_error", EXIT_CONFIG, "bad_repeats")
     shapes = None
     if args.shapes:
         shapes = [s for chunk in args.shapes for s in chunk.split(",") if s]
-        bad = [s for s in shapes if s not in TARGET_SHAPES[args.target]]
+        bad = [s for s in shapes if s not in TARGET_SHAPES[target]]
         if bad:
-            logger.error("shape(s) not valid for %s: %s (valid: %s)", args.target, ", ".join(bad),
-                         ", ".join(TARGET_SHAPES[args.target]))
-            return EXIT_CONFIG
-    result = run_probe(args.target, targets, shapes=shapes, repeats=args.repeats, out_dir=_resolve(args.out_dir))
-    return result.exit_code
+            logger.error("shape(s) not valid for %s: %s (valid: %s)", target, ", ".join(bad),
+                         ", ".join(TARGET_SHAPES[target]))
+            return _finished(target, "config_error", EXIT_CONFIG, "bad_shapes")
+    try:
+        result = run_probe(target, targets, shapes=shapes, repeats=args.repeats, out_dir=_resolve(args.out_dir))
+    except Exception as exc:  # noqa: BLE001 - CLI boundary: the class name only
+        logger.error("probe failed (%s)", type(exc).__name__)
+        return _finished(target, "error", EXIT_CONFIG, f"exception:{type(exc).__name__}")
+    return _finished(target, _overall_of(result), result.exit_code, result.reason, result)
 
 
 if __name__ == "__main__":

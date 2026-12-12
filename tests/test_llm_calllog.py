@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
@@ -10,11 +11,22 @@ import pytest
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import llm_calllog as cl  # noqa: E402
 from llm_providers import text_provider  # noqa: E402
 
 SENTINEL = "ZQX-SENTINEL-4051"
+
+
+@pytest.fixture(autouse=True)
+def socket_guard(monkeypatch):
+    def _boom(*a, **k):
+        raise AssertionError("real network access attempted in a unit test")
+
+    monkeypatch.setattr(socket.socket, "connect", _boom)
+    monkeypatch.setattr(socket, "getaddrinfo", _boom)
+    monkeypatch.setattr(socket, "create_connection", _boom)
 
 
 @pytest.fixture
@@ -144,6 +156,16 @@ def test_unwritable_path_never_raises(tmp_path, monkeypatch):
     assert cl.record("text", "h:80", "ok") is False
 
 
+def test_trailing_newline_values_are_rejected(log_path):
+    assert cl.record("intake\n", "h.test:80", "ok") is False
+    assert cl.endpoint_of("h.test:80\n") == "h.test:80"  # surrounding whitespace is stripped before validation
+    assert cl.build_line("intake", "h.test:80", "ok", status="503\n")["status"] is None
+    assert cl.build_line("intake", "h.test:80", "ok", status="Boom\n")["status"] is None
+    assert cl.build_line("intake\n", "h.test:80", "ok") is None
+    assert cl.ENDPOINT_RE.fullmatch("h.test:80\n") is None
+    assert not log_path.exists()
+
+
 def test_recorder_callback_uses_fixed_fields_only(log_path):
     rec = cl.recorder("intake")
     rec({"endpoint": "127.0.0.1:8000", "outcome": "ok", "seconds": 2, "prompt_tokens": 5, "completion_tokens": 6,
@@ -249,6 +271,85 @@ def test_vision_call_records_ok_and_failures(log_path, monkeypatch):
     assert SENTINEL not in log_path.read_text(encoding="utf-8")
 
 
+def test_vision_result_unchanged_when_log_unwritable(tmp_path, monkeypatch):
+    from llm_providers.local_provider import LocalVisionProvider
+
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x", encoding="utf-8")
+    payload = {"model": "m", "messages": [{"role": "system", "content": "s"},
+                                          {"role": "user", "content": [{"type": "text", "text": "u"}]}]}
+
+    def run_call() -> object:
+        ok = MagicMock()
+        ok.choices[0].message.content = '{"pages": []}'
+        ok.choices[0].finish_reason = "stop"
+        ok.usage.prompt_tokens = 1
+        ok.usage.completion_tokens = 1
+        client = MagicMock()
+        client.chat.completions.create.return_value = ok
+        provider = LocalVisionProvider(base_url="http://10.1.2.3:8080/v1", n_ctx=32768)
+        with patch("openai.OpenAI", return_value=client):
+            return provider.call(payload)
+
+    good = tmp_path / "good" / "log.jsonl"
+    monkeypatch.setenv(cl.ENV_PATH, str(good))
+    expected = run_call()
+    assert good.exists()
+    monkeypatch.setenv(cl.ENV_PATH, str(blocker / "sub" / "log.jsonl"))
+    assert run_call() == expected
+
+
 def httpx_request():
     import httpx
     return httpx.Request("POST", "http://10.1.2.3:8080/v1/chat/completions")
+
+
+# --------------------------------------------------------------------------- intake client
+def _intake_answer_with_log(tmp_path, monkeypatch, log: Path):
+    import test_book_filer_local_model as tm
+
+    monkeypatch.setenv(cl.ENV_PATH, str(log))
+    gw = tm.FakeGateway()
+    client = tm.make_client(tmp_path, gw, [], call_recorder=cl.recorder("intake"))
+    ident = tm.known_identity(gw, client)
+    gw.queue("POST", tm.CHAT_PATH, tm.chat_ok())
+    return tm.ask(client, ident)
+
+
+def test_intake_answer_unchanged_when_log_unwritable(tmp_path, monkeypatch):
+    good = tmp_path / "good" / "log.jsonl"
+    expected = _intake_answer_with_log(tmp_path, monkeypatch, good)
+    assert good.exists() and lines(good)[0]["task"] == "intake"
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x", encoding="utf-8")
+    answer = _intake_answer_with_log(tmp_path, monkeypatch, blocker / "sub" / "log.jsonl")
+    assert (answer.status, answer.text) == (expected.status, expected.text)
+
+
+def _args_for(world):
+    import argparse
+    return argparse.Namespace(settings=str(world.settings), taxonomy=None, registry=None, report_dir=None)
+
+
+def test_book_intake_default_factory_records_task_intake(tmp_path, monkeypatch, log_path):
+    import book_intake
+    from intake_fixtures import make_intake_world
+
+    world = make_intake_world(tmp_path)
+    ctx = book_intake.Context(_args_for(world), client_factory=None, ignore_check=None, console=None, now=None)
+    client = ctx.client_factory(ctx.intake)
+    client._record_call("ok", 1.0)  # no request is sent: the recorder alone is exercised
+    [rec] = lines(log_path)
+    assert rec["task"] == "intake" and rec["outcome"] == "ok"
+
+
+def test_book_intake_pilot_default_factory_records_task_intake(tmp_path, monkeypatch, log_path):
+    import book_intake_pilot
+    from pilot_fixtures import make_world
+
+    world = make_world(tmp_path)
+    ctx = book_intake_pilot.Context(_args_for(world), client_factory=None, ignore_check=None, now=None, pages_fn=None)
+    client = ctx.client_factory(ctx.intake)
+    client._record_call("failed", 0.5, "ConnectionError")
+    [rec] = lines(log_path)
+    assert rec["task"] == "intake" and rec["status"] == "ConnectionError"

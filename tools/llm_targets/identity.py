@@ -112,6 +112,11 @@ def _loopback_url(url: Any, what: str) -> str:
     return url
 
 
+def _host_port(url: str) -> tuple[str, int]:
+    parts = urlsplit(url)
+    return (parts.hostname or "").lower(), parts.port or 80
+
+
 def _connect_url(url: str) -> str:
     """Rewrite ``localhost`` to the literal loopback address so the name is never looked up."""
     parts = urlsplit(url)
@@ -237,11 +242,17 @@ def _load_spark(entry: dict, model: str, timeouts: dict) -> TargetConfig:
     script, sb_root = check_script_shape(entry.get("tunnel_check_script"), entry.get("sb_root"))
     if check_script_filesystem(script, sb_root) == "script_reparse":
         raise TargetConfigError(f"{what}.tunnel_check_script: path crosses a reparse point")
+    base_url = _loopback_url(entry.get("base_url"), f"{what}.base_url")
+    status_url = _loopback_url(entry.get("status_url"), f"{what}.status_url")
+    # Both hosts are already loopback spellings (localhost, 127.0.0.1, ::1) of the one tunnel endpoint,
+    # so "same host" reduces to "same port".
+    if _host_port(base_url)[1] != _host_port(status_url)[1]:
+        raise TargetConfigError(f"{what}: status_url and base_url must use the same port")
     return TargetConfig(
         name="spark",
-        base_url=_loopback_url(entry.get("base_url"), f"{what}.base_url"),
+        base_url=base_url,
         model=model,
-        status_url=_loopback_url(entry.get("status_url"), f"{what}.status_url"),
+        status_url=status_url,
         timeouts=timeouts,
         accepted_checkpoints=tuple(accepted),
         max_status_age_s=age,
@@ -501,7 +512,7 @@ def check_tunnel(
 ) -> tuple[bool, str]:
     """Run SecondBrain's read-only tunnel check. Returns ``(ok, reason)``; ``reason`` is "" when ok.
 
-    Only ``state == "owned_verified"`` passes. Nothing here starts, stops or repairs the tunnel.
+    Only ``state == "owned_verified"`` with a ``listener`` of ``127.0.0.1:<base_url port>`` passes. Nothing here starts, stops or repairs the tunnel.
     """
     fs = check_script_filesystem(cfg.tunnel_check_script, cfg.sb_root)
     if fs:
@@ -531,6 +542,11 @@ def check_tunnel(
         return False, f"tunnel:{state}:{_code(reason, 'unrecognized') if reason else 'none'}"
     if code != 0:
         return False, "tunnel:exit_nonzero"
+    listener = result.get("listener")
+    if not isinstance(listener, str):
+        return False, "tunnel:listener_unverified"
+    if listener != f"127.0.0.1:{_host_port(cfg.base_url)[1]}":
+        return False, "tunnel:port_mismatch"
     return True, ""
 
 

@@ -100,6 +100,8 @@ class FakeServer(BaseAdapter):
         self.urls: list[str] = []
         self.counts: dict[str, int] = {}
         self.handler = handler
+        # the gateway's identity headers, matching ident("blackwell") below
+        self.default_headers = {"X-SB-Tier": "flash", "X-SB-Backend-Model": "sb-flash"}
 
     def send(self, request, **kwargs):
         body = json.loads(request.body)
@@ -111,6 +113,8 @@ class FakeServer(BaseAdapter):
         resp = self.handler(kind, body, n) if self.handler else None
         if resp is None:
             resp = chat_response(good_answer(kind, 0))
+        for name, value in self.default_headers.items():
+            resp.headers.setdefault(name, value)
         resp.request = request
         resp.url = request.url
         return resp
@@ -539,3 +543,350 @@ def test_main_end_to_end_with_injected_transport(monkeypatch, tmp_path):
 def test_default_out_dir_is_under_the_repo_root():
     assert probe._resolve("data/batch_reports/eb403-spark") == probe.REPO_ROOT / "data" / "batch_reports" / "eb403-spark"
     assert probe.DEFAULT_OUT_DIR == Path("data") / "batch_reports" / "eb403-spark"
+
+
+# --------------------------------------------------------------------------- response-header identity (F4)
+def _text_prep() -> probe.Prepared:
+    return probe.Prepared("text_json_object", {"messages": []}, 10.0, probe.text_check, 1, 10)
+
+
+def _send_with_headers(headers: dict) -> dict:
+    def handler(kind, body, n):
+        resp = chat_response(good_answer("text"))
+        resp.headers.update(headers)
+        return resp
+
+    session = make_session(FakeServer(handler))
+    return probe.send_request(session, "http://127.0.0.1:8000/v1/chat/completions", _text_prep(), 1)
+
+
+def test_response_headers_are_stored_sanitised():
+    row = _send_with_headers({"X-SB-Tier": "  FLASH ", "X-SB-Selection-Id": "sel-1", "X-SB-Backend-Model": "org/m:q4@1+x"})
+    assert (row["sb_tier"], row["sb_selection_id"], row["sb_backend_model"]) == ("flash", "sel-1", "org/m:q4@1+x")
+    row = _send_with_headers({"X-SB-Tier": 'fl"ash', "X-SB-Selection-Id": "a\nb", "X-SB-Backend-Model": "x" * 201})
+    assert (row["sb_tier"], row["sb_selection_id"], row["sb_backend_model"]) == ("unrecognized",) * 3
+    row = _send_with_headers({"X-SB-Tier": "   "})
+    assert row["sb_tier"] == "" and row["sb_selection_id"] == ""  # blank and absent both read as empty
+
+
+def test_headers_are_captured_on_a_non_200_response():
+    def handler(kind, body, n):
+        resp = error_response(500)
+        resp.headers["X-SB-Tier"] = "pro"
+        return resp
+
+    session = make_session(FakeServer(handler))
+    row = probe.send_request(session, "http://127.0.0.1:8000/v1/chat/completions", _text_prep(), 1)
+    assert row["http_status"] == 500 and row["sb_tier"] == "pro"
+
+
+def test_matching_response_headers_pass_and_are_recorded(tmp_path, taxonomy):
+    result, _, _ = run(tmp_path, taxonomy)
+    assert result.exit_code == 0
+    assert all(r["sb_tier"] == "flash" and r["sb_backend_model"] == "sb-flash" for r in result.record["requests"])
+
+
+def test_tier_header_differing_from_the_bracketed_identity_is_could_not_assess(tmp_path, taxonomy):
+    def handler(kind, body, n):
+        resp = chat_response(good_answer(kind, 0))
+        resp.headers["X-SB-Tier"] = "pro"
+        return resp
+
+    result, server, _ = run(tmp_path, taxonomy, handler=handler)
+    assert result.exit_code == 2 and result.record["overall"] == "could_not_assess"
+    cna = result.record["could_not_assess"]
+    assert cna["field"] == "response_header:tier" and cna["fields_changed"] == ["tier"]
+    assert cna["after_shape"] == "intake_json_schema" and cna["after_repeat"] == 1
+    assert len(server.bodies) == 1  # stopped after the first request
+    assert result.json_path.exists()
+
+
+def test_selection_id_header_is_checked_when_the_identity_has_one(tmp_path, taxonomy):
+    fields = {"tier": "flash", "backend_model": "sb-flash", "selection_id": "sel-1", "n_ctx": 131072}
+
+    def handler(kind, body, n):
+        resp = chat_response(good_answer(kind, 0))
+        resp.headers["X-SB-Selection-Id"] = "sel-2"
+        return resp
+
+    result, _, _ = run(tmp_path, taxonomy, handler=handler, reader=Reader(ident("blackwell", fields=fields)))
+    assert result.record["could_not_assess"]["field"] == "response_header:selection_id"
+
+
+def test_an_unrecognized_header_value_is_a_mismatch_not_a_copy(tmp_path, taxonomy):
+    def handler(kind, body, n):
+        resp = chat_response(good_answer(kind, 0))
+        resp.headers["X-SB-Backend-Model"] = 'bad"value'
+        return resp
+
+    result, _, _ = run(tmp_path, taxonomy, handler=handler)
+    assert result.exit_code == 2
+    assert result.record["could_not_assess"]["field"] == "response_header:backend_model"
+    assert result.record["requests"][0]["sb_backend_model"] == "unrecognized"
+    assert 'bad"value' not in result.json_path.read_text(encoding="utf-8")
+
+
+def test_an_error_answer_without_routing_headers_is_a_shape_failure_not_a_mismatch(tmp_path, taxonomy):
+    # A gateway error page may carry no X-SB headers; as in LocalModelClient, only a 200 is header-checked.
+    def handler(kind, body, n):
+        if kind != "intake":
+            return None
+        resp = error_response(400)
+        resp.headers["X-SB-Tier"] = ""
+        resp.headers["X-SB-Backend-Model"] = ""
+        return resp
+
+    result, _, _ = run(tmp_path, taxonomy, handler=handler)
+    assert result.exit_code == 1 and result.record["could_not_assess"] is None
+    v = {x["shape"]: x for x in result.record["verdicts"]}
+    assert v["intake_json_schema"]["verdict"] == "fail" and v["intake_json_schema"]["reasons"] == ["http_400"]
+
+
+def test_a_transport_error_is_not_a_header_mismatch(tmp_path, taxonomy):
+    def handler(kind, body, n):
+        raise requests.exceptions.ConnectionError(SERVER_TEXT)
+
+    result, _, _ = run(tmp_path, taxonomy, handler=handler)
+    assert result.exit_code == 1 and result.record["could_not_assess"] is None
+
+
+# --------------------------------------------------------------------------- robustness (F5 a-e, i)
+def test_taxonomy_failure_is_a_config_error_before_anything_is_sent(tmp_path, monkeypatch):
+    def boom(*a, **k):
+        raise ValueError(SERVER_TEXT)
+
+    monkeypatch.setattr(probe, "load_taxonomy", boom)
+    server = FakeServer()
+    result = probe.run_probe("blackwell", targets_for(), out_dir=tmp_path / "out", session=make_session(server),
+                             identity_reader=Reader(ident()), taxonomy=None, now=NOW)
+    assert result.exit_code == 3 and result.reason == "taxonomy_error:ValueError" and result.record is None
+    assert server.bodies == [] and not (tmp_path / "out").exists()
+
+
+def test_a_prep_error_skips_that_shape_and_exits_3(tmp_path, taxonomy, monkeypatch):
+    real = probe.prepare_shape
+
+    def flaky(shape, *a, **k):
+        if shape == "text_json_object":
+            raise KeyError(SERVER_TEXT)
+        return real(shape, *a, **k)
+
+    monkeypatch.setattr(probe, "prepare_shape", flaky)
+    result, _, _ = run(tmp_path, taxonomy)
+    assert result.exit_code == 3 and result.record["overall"] == "error"
+    v = verdicts(result)
+    assert v["text_json_object"] == {"shape": "text_json_object", "verdict": "not_run",
+                                     "reasons": ["prep_error:KeyError"], "requests": 0, "repeat_identical": None}
+    assert v["intake_json_schema"]["verdict"] == "pass" and v["text_json_object_large"]["verdict"] == "pass"
+    assert result.json_path.exists()
+    assert SERVER_TEXT not in result.json_path.read_text(encoding="utf-8")
+
+
+def test_exit_precedence_could_not_assess_then_prep_error_then_fail_then_pass(tmp_path, taxonomy, monkeypatch):
+    real = probe.prepare_shape
+
+    def flaky(shape, *a, **k):
+        if shape == "text_json_object":
+            raise KeyError("x")
+        return real(shape, *a, **k)
+
+    monkeypatch.setattr(probe, "prepare_shape", flaky)
+
+    def fail_intake(kind, body, n):
+        return error_response(400) if kind == "intake" else None
+
+    result, _, _ = run(tmp_path, taxonomy, handler=fail_intake)
+    assert result.exit_code == 3  # a prep error outranks a failed shape
+    a, b = ident("blackwell", "sha-a"), ident("blackwell", "sha-b")
+    result, _, _ = run(tmp_path, taxonomy, handler=fail_intake, reader=Reader(a, b))
+    assert result.exit_code == 2  # could not assess outranks both
+
+
+def test_unwritable_out_dir_is_record_write_failed(tmp_path, taxonomy):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x", encoding="utf-8")
+    server = FakeServer()
+    result = probe.run_probe("blackwell", targets_for(), shapes=["text_json_object"], out_dir=blocker / "sub",
+                             session=make_session(server), identity_reader=Reader(ident()), taxonomy=taxonomy, now=NOW)
+    assert result.exit_code == 3 and result.reason == "record_write_failed"
+    assert result.record is not None and result.json_path is None and result.md_path is None
+
+
+def test_send_request_lets_non_requests_exceptions_propagate():
+    def handler(kind, body, n):
+        raise ValueError("programming error")
+
+    session = make_session(FakeServer(handler))
+    with pytest.raises(ValueError):
+        probe.send_request(session, "http://127.0.0.1:8000/v1/chat/completions", _text_prep(), 1)
+
+
+def test_unavailable_result_carries_the_reason_code(tmp_path, taxonomy):
+    result, _, _ = run(tmp_path, taxonomy, reader=Reader(unavailable(reason="stale")))
+    assert result.exit_code == 2 and result.reason == "stale"
+
+
+def test_non_finite_server_numbers_become_null_and_the_record_is_strict_json(tmp_path, taxonomy):
+    assert probe._num(float("nan")) is None and probe._num(float("inf")) is None and probe._num(-float("inf")) is None
+    assert probe._num(3) == 3 and probe._num(1.5) == 1.5 and probe._num(True) is None
+
+    def handler(kind, body, n):
+        return chat_response(good_answer(kind, 0), usage=(float("nan"), float("inf")),
+                             timings={"prompt_n": float("nan"), "prompt_ms": 5, "predicted_n": 3, "predicted_ms": 6})
+
+    result, _, _ = run(tmp_path, taxonomy, handler=handler)
+
+    def no_constants(name):
+        raise AssertionError(f"non-finite constant {name} in the record")
+
+    json.loads(result.json_path.read_text(encoding="utf-8"), parse_constant=no_constants)
+    assert result.record["requests"][0]["prompt_tokens"] is None
+
+
+# --------------------------------------------------------------------------- stdout envelope, help, identity-only (F5 f-h)
+def _patch_main(monkeypatch, *, reader=None, handler=None, targets=None):
+    server = FakeServer(handler)
+    monkeypatch.setattr(probe, "load_targets_from_file", lambda path: targets or targets_for())
+    monkeypatch.setattr(probe, "make_session", lambda *a, **k: make_session(server))
+    monkeypatch.setattr(probe, "read_identity",
+                        lambda name, tg, **kw: (reader() if reader else ident(name, "sha-a")))
+    return server
+
+
+def _one_line(capsys) -> dict:
+    out = capsys.readouterr().out
+    lines = out.splitlines()
+    assert len(lines) == 1, out
+    return json.loads(lines[0])
+
+
+ENVELOPE_KEYS = {"event", "target", "probe_id", "overall", "exit_code", "reason", "json_path", "md_path"}
+
+
+def test_main_pass_prints_one_envelope(monkeypatch, tmp_path, capsys):
+    _patch_main(monkeypatch)
+    code = probe.main(["--target", "blackwell", "--shapes", "text_json_object", "--out-dir", str(tmp_path / "o")])
+    env = _one_line(capsys)
+    assert code == 0 and set(env) == ENVELOPE_KEYS
+    assert env["event"] == "probe_finished" and env["overall"] == "pass" and env["exit_code"] == 0
+    assert env["probe_id"].startswith("probe-blackwell-") and env["reason"] == ""
+    assert Path(env["json_path"]).exists() and Path(env["md_path"]).exists()
+
+
+def test_main_fail_and_could_not_assess_and_unavailable_envelopes(monkeypatch, tmp_path, capsys):
+    _patch_main(monkeypatch, handler=lambda kind, body, n: error_response(400))
+    assert probe.main(["--target", "blackwell", "--shapes", "text_json_object", "--out-dir", str(tmp_path / "o")]) == 1
+    env = _one_line(capsys)
+    assert env["overall"] == "fail" and env["exit_code"] == 1
+
+    readings = iter([ident(), ident("blackwell", "sha-z")])
+    _patch_main(monkeypatch, reader=lambda: next(readings, ident("blackwell", "sha-z")))
+    assert probe.main(["--target", "blackwell", "--shapes", "text_json_object", "--out-dir", str(tmp_path / "o2")]) == 2
+    env = _one_line(capsys)
+    assert env["overall"] == "could_not_assess" and env["probe_id"] and env["json_path"]
+
+    _patch_main(monkeypatch, reader=lambda: unavailable(reason="stale"))
+    assert probe.main(["--target", "blackwell", "--out-dir", str(tmp_path / "o3")]) == 2
+    env = _one_line(capsys)
+    assert env["overall"] == "unavailable" and env["reason"] == "stale"
+    assert env["probe_id"] is None and env["json_path"] is None and env["md_path"] is None
+
+
+def test_main_config_errors_each_print_one_envelope(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(probe, "load_targets_from_file", lambda path: targets_for())
+    assert probe.main(["--target", "blackwell", "--shapes", "ocr_page", "--out-dir", str(tmp_path)]) == 3
+    env = _one_line(capsys)
+    assert env["overall"] == "config_error" and env["reason"] == "bad_shapes" and env["exit_code"] == 3
+    assert probe.main(["--target", "blackwell", "--repeats", "0", "--out-dir", str(tmp_path)]) == 3
+    assert _one_line(capsys)["reason"] == "bad_repeats"
+
+
+def test_main_unreadable_settings_prints_a_config_error_envelope(tmp_path, capsys):
+    assert probe.main(["--target", "blackwell", "--settings", str(tmp_path / "missing.json")]) == 3
+    env = _one_line(capsys)
+    assert env["overall"] == "config_error" and env["target"] == "blackwell"
+
+
+def test_main_record_write_failure_and_exception_envelopes(monkeypatch, tmp_path, capsys):
+    _patch_main(monkeypatch)
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x", encoding="utf-8")
+    assert probe.main(["--target", "blackwell", "--shapes", "text_json_object", "--out-dir", str(blocker / "s")]) == 3
+    env = _one_line(capsys)
+    assert env["overall"] == "error" and env["reason"] == "record_write_failed" and env["json_path"] is None
+
+    def boom(*a, **k):
+        raise RuntimeError(SERVER_TEXT)
+
+    monkeypatch.setattr(probe, "run_probe", boom)
+    assert probe.main(["--target", "blackwell", "--out-dir", str(tmp_path)]) == 3
+    env = _one_line(capsys)
+    assert env["overall"] == "error" and env["reason"] == "exception:RuntimeError"
+    assert SERVER_TEXT not in json.dumps(env)
+
+
+def test_help_epilog_lists_exit_codes_shapes_envelope_and_an_example(capsys):
+    with pytest.raises(SystemExit):
+        probe.main(["--help"])
+    text = capsys.readouterr().out
+    for needle in ("exit codes:", "0  every shape passed", "1  at least one shape failed", "2  could not assess",
+                   "3  configuration", "probe_finished", "--identity-only", "example:"):
+        assert needle in text
+    for target, shapes in probe.TARGET_SHAPES.items():
+        assert target in text and all(s in text for s in shapes)
+
+
+def test_identity_only_reads_once_sends_nothing_and_writes_nothing(monkeypatch, tmp_path, capsys):
+    reads = []
+    server = _patch_main(monkeypatch, reader=lambda: reads.append(1) or ident("r9700", "sha-r"))
+    code = probe.main(["--target", "r9700", "--identity-only", "--out-dir", str(tmp_path / "o")])
+    env = _one_line(capsys)
+    assert code == 0 and env["event"] == "identity" and env["target"] == "r9700" and env["available"] is True
+    assert env["reason"] == "" and env["identity"]["identity_sha"] == "sha-r"
+    assert env["identity"]["fields"]["model_path"] == "v.gguf"
+    assert len(reads) == 1 and server.bodies == [] and not (tmp_path / "o").exists()
+
+
+def test_identity_only_unavailable_exits_2(monkeypatch, tmp_path, capsys):
+    _patch_main(monkeypatch, reader=lambda: unavailable("spark", "tunnel:absent"))
+    assert probe.main(["--target", "spark", "--identity-only"]) == 2
+    env = _one_line(capsys)
+    assert env["available"] is False and env["reason"] == "tunnel:absent" and env["event"] == "identity"
+
+
+@pytest.mark.parametrize("n_ctx", [8192, 32768])
+def test_ocr_production_budget_equals_what_local_vlm_ocr_sends(monkeypatch, n_ctx):
+    """Pins the probe's offline budget math to the number local_vlm_ocr puts in its request."""
+    import local_vlm_ocr as ocr
+    from llm_providers.base import VisionResponse
+    from llm_providers.local_provider import LocalVisionProvider
+
+    png = probe.synthetic_ocr_png()
+    for name in ("LOCAL_LLM_N_CTX", "LOCAL_LLM_BASE_URL", "LOCAL_LLM_VISION_MODEL"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setattr(ocr, "load_settings_json", lambda: {
+        "visual_qa": {"local_base_url": "http://vision:8080/v1", "local_model": "sb-vision"}})
+    seen: dict = {}
+
+    def build(**kwargs):
+        provider = LocalVisionProvider(base_url=kwargs["base_url"], model=kwargs["model"], n_ctx=n_ctx)
+        monkeypatch.setattr(provider, "describe", lambda refresh=False: {
+            "base_url": kwargs["base_url"], "model_served": "sb-vision", "n_ctx": n_ctx,
+            "total_slots": 1, "probe_ok": True})
+
+        def call(payload):
+            seen["max_tokens"] = payload["max_tokens"]
+            return VisionResponse("<<PAGE:1>>\nText.", 1, 1)
+
+        monkeypatch.setattr(provider, "call", call)
+        return provider
+
+    monkeypatch.setattr(ocr, "LocalVisionProvider", build)
+    monkeypatch.setattr(ocr, "_get_page_count", lambda path: 1)
+    monkeypatch.setattr(ocr, "_ensure_safe_path", lambda path: (path, None))
+    monkeypatch.setattr(ocr, "_cleanup_safe_path", MagicMock())
+    monkeypatch.setattr(ocr, "_render_pages", lambda path, pages, **kw: [(pages[0], png)])
+    monkeypatch.setenv("EBOOK_OCR_PROVIDER", "local")
+    ocr.extract_text_ocr("book.pdf", lambda m: None)
+    assert seen["max_tokens"] == probe.ocr_production_budget(n_ctx)[0]
+    assert probe.ocr_production_budget(n_ctx)[0] == {8192: 3468, 32768: 8192}[n_ctx]
