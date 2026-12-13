@@ -36,3 +36,17 @@ These are production-path outcomes, not a scoring fault. They count as failures,
 
 The draw's two-column detection should catch Glubb's layout before any future page set is drawn
 (local todo 011). This page set is not redrawn.
+
+## 5. Result of the declared check (added after the report `ocr-20261213T005656Z`)
+
+- **Frozen gate, all 32 degraded pages:** no worse.
+  - Pair 1: mean difference −31.2 pp, upper bound −15.6 pp, 0 tail pages, failures Spark 0 / R9700 13.
+  - Pair 2: −31.2 pp, upper bound −15.6 pp, 0 tail pages, failures Spark 0 / R9700 13.
+- **Declared check, without Glubb's 4 pages (28 pages):** no worse.
+  - Pair 1: −31.8 pp, upper bound −14.0 pp, 0 tail pages, failures Spark 0 / R9700 9.
+  - Pair 2: −31.8 pp, upper bound −14.0 pp, 0 tail pages, failures Spark 0 / R9700 9.
+- **The two verdicts agree,** so the verdict stands.
+- **What drives it:** the R9700 returned no text on 13 degraded pages, the same pages in both of its
+  runs. The Spark read all 32 in both runs.
+- **Pages both machines read (19, without Glubb):** the Spark is +0.19 / +0.18 pp worse on average
+  (worse on 10 of 19 pages, at most +1.8 / +3.1 pp). That is within every clause of the margin.

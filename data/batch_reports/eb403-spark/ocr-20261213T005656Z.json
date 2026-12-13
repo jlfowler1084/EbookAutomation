@@ -1,0 +1,346 @@
+{
+  "confound": "Confound: the arms are different served models and production DPIs, not the same model on different hardware. R9700: sb-vision (n_ctx 32768, 200 DPI). Spark: sb-flash-unc (n_ctx 131072, 200 DPI).",
+  "counts": {
+    "r9700": [
+      {
+        "clean": {
+          "failed": 0,
+          "ok": 29,
+          "refusal": 3,
+          "timeout": 0,
+          "truncated": 0
+        },
+        "degraded": {
+          "failed": 0,
+          "ok": 19,
+          "refusal": 13,
+          "timeout": 0,
+          "truncated": 0
+        }
+      },
+      {
+        "clean": {
+          "failed": 0,
+          "ok": 29,
+          "refusal": 3,
+          "timeout": 0,
+          "truncated": 0
+        },
+        "degraded": {
+          "failed": 0,
+          "ok": 19,
+          "refusal": 13,
+          "timeout": 0,
+          "truncated": 0
+        }
+      }
+    ],
+    "spark": [
+      {
+        "clean": {
+          "failed": 0,
+          "ok": 32,
+          "refusal": 0,
+          "timeout": 0,
+          "truncated": 0
+        },
+        "degraded": {
+          "failed": 0,
+          "ok": 32,
+          "refusal": 0,
+          "timeout": 0,
+          "truncated": 0
+        }
+      },
+      {
+        "clean": {
+          "failed": 0,
+          "ok": 32,
+          "refusal": 0,
+          "timeout": 0,
+          "truncated": 0
+        },
+        "degraded": {
+          "failed": 0,
+          "ok": 32,
+          "refusal": 0,
+          "timeout": 0,
+          "truncated": 0
+        }
+      }
+    ]
+  },
+  "identities": {
+    "r9700": {
+      "run1": {
+        "age_s": null,
+        "available": true,
+        "fields": {
+          "build_info": "b9384-48e7078ee",
+          "model_path": "Qwen3VL-30B-A3B-Instruct-Q4_K_M.gguf",
+          "model_served": "sb-vision",
+          "n_ctx": 32768,
+          "n_ctx_source": "models",
+          "n_ctx_train": 262144,
+          "total_slots": 1
+        },
+        "identity_sha": "e7c0e286c2ddb6c98148df3cd8f9173a4ebe854a208aa1e3e1f26e4b45a8c337",
+        "machine": "r9700",
+        "reason": "",
+        "run_id": null
+      },
+      "run2": {
+        "age_s": null,
+        "available": true,
+        "fields": {
+          "build_info": "b9384-48e7078ee",
+          "model_path": "Qwen3VL-30B-A3B-Instruct-Q4_K_M.gguf",
+          "model_served": "sb-vision",
+          "n_ctx": 32768,
+          "n_ctx_source": "models",
+          "n_ctx_train": 262144,
+          "total_slots": 1
+        },
+        "identity_sha": "e7c0e286c2ddb6c98148df3cd8f9173a4ebe854a208aa1e3e1f26e4b45a8c337",
+        "machine": "r9700",
+        "reason": "",
+        "run_id": null
+      }
+    },
+    "spark": {
+      "run1": {
+        "age_s": 9.394,
+        "available": true,
+        "fields": {
+          "alias": "sb-flash-unc",
+          "checkpoint": "dealignai/Qwen3.8-Flash-Next-ABLITERATED-FP8",
+          "context": 131072,
+          "image_id": "sha256:07c25a2f87be1fd3fbe021fa66a804310a39bdad650787b9b2cfc5d8ab83e91b",
+          "kv_precision": "bfloat16",
+          "precision": "fp8",
+          "revision": "e6b9e4541bb6ff7c5a02410d22a1fa3c19d17eda",
+          "source_revision": "4ccff141dbe992794f9da6c3aa23535b4f72000d"
+        },
+        "identity_sha": "2edc6cd49940caf0805ecdbc98fc331ce6ca1f85fe152f7dfbbd29acc45495b0",
+        "machine": "spark",
+        "reason": "",
+        "run_id": "u20261212-142949-586f7bde"
+      },
+      "run2": {
+        "age_s": 3.923,
+        "available": true,
+        "fields": {
+          "alias": "sb-flash-unc",
+          "checkpoint": "dealignai/Qwen3.8-Flash-Next-ABLITERATED-FP8",
+          "context": 131072,
+          "image_id": "sha256:07c25a2f87be1fd3fbe021fa66a804310a39bdad650787b9b2cfc5d8ab83e91b",
+          "kv_precision": "bfloat16",
+          "precision": "fp8",
+          "revision": "e6b9e4541bb6ff7c5a02410d22a1fa3c19d17eda",
+          "source_revision": "4ccff141dbe992794f9da6c3aa23535b4f72000d"
+        },
+        "identity_sha": "2edc6cd49940caf0805ecdbc98fc331ce6ca1f85fe152f7dfbbd29acc45495b0",
+        "machine": "spark",
+        "reason": "",
+        "run_id": "u20261212-142949-586f7bde"
+      }
+    }
+  },
+  "margin": {
+    "bootstrap_resamples": 10000,
+    "bootstrap_seed": 406006,
+    "failure_slack": 1,
+    "mean_diff_upper_bound_pp": 0.5,
+    "tail_max_pages": 2,
+    "tail_points": 5.0,
+    "text": "R3 margin: each pair of runs (Spark run 1 against R9700 run 1, run 2 against run 2) must satisfy all of the following on the degraded pages: (1) the mean paired CER difference (Spark minus R9700) has a one-sided 95% upper bound of at most +0.5 percentage points (cluster bootstrap over books, then pages; 10,000 resamples; seed frozen); (2) at most 2 pages where the Spark's CER exceeds the R9700's by more than 5 points; (3) the Spark's failed pages (refusals, truncations, timeouts, and any other request error) are at most the R9700's plus one. The verdict is 'no worse' if both pairs pass, 'worse' if both fail, and 'could not tell' otherwise, including when any run could not be assessed or an arm's served build changed between its two runs.",
+    "upper_bound_quantile": 0.95
+  },
+  "page_set_sha256": "7a732ee6c7b05a76ac581c20c18acc27df8fa78f2a09c27e3c6e8181b8e390b4",
+  "pages": {
+    "books": 9,
+    "per_condition": 32
+  },
+  "pairs": [
+    {
+      "clean_for_reference": {
+        "condition": "clean",
+        "mean_diff_pp": -9.3621,
+        "pages_in_r9700_run": 32,
+        "pages_in_spark_run": 32,
+        "pages_paired": 32,
+        "pages_unpaired": 0,
+        "r9700_failures": {
+          "failed": 0,
+          "refusal": 3,
+          "timeout": 0,
+          "total": 3,
+          "truncated": 0
+        },
+        "spark_failures": {
+          "failed": 0,
+          "refusal": 0,
+          "timeout": 0,
+          "total": 0,
+          "truncated": 0
+        },
+        "tail_pages": 0,
+        "upper_bound_pp": 0.0749
+      },
+      "degraded": {
+        "condition": "degraded",
+        "mean_diff_pp": -31.2112,
+        "pages_in_r9700_run": 32,
+        "pages_in_spark_run": 32,
+        "pages_paired": 32,
+        "pages_unpaired": 0,
+        "r9700_failures": {
+          "failed": 0,
+          "refusal": 13,
+          "timeout": 0,
+          "total": 13,
+          "truncated": 0
+        },
+        "spark_failures": {
+          "failed": 0,
+          "refusal": 0,
+          "timeout": 0,
+          "total": 0,
+          "truncated": 0
+        },
+        "tail_pages": 0,
+        "upper_bound_pp": -15.6186
+      },
+      "judgement": {
+        "checks": {
+          "failures": true,
+          "mean_upper_bound": true,
+          "tail_pages": true
+        },
+        "reason": "",
+        "status": "pass"
+      },
+      "pair": 1,
+      "r9700_run": "ocr-r9700-20261212T233530Z",
+      "spark_run": "ocr-spark-20261213T000832Z"
+    },
+    {
+      "clean_for_reference": {
+        "condition": "clean",
+        "mean_diff_pp": -9.2492,
+        "pages_in_r9700_run": 32,
+        "pages_in_spark_run": 32,
+        "pages_paired": 32,
+        "pages_unpaired": 0,
+        "r9700_failures": {
+          "failed": 0,
+          "refusal": 3,
+          "timeout": 0,
+          "total": 3,
+          "truncated": 0
+        },
+        "spark_failures": {
+          "failed": 0,
+          "refusal": 0,
+          "timeout": 0,
+          "total": 0,
+          "truncated": 0
+        },
+        "tail_pages": 0,
+        "upper_bound_pp": 0.1755
+      },
+      "degraded": {
+        "condition": "degraded",
+        "mean_diff_pp": -31.1961,
+        "pages_in_r9700_run": 32,
+        "pages_in_spark_run": 32,
+        "pages_paired": 32,
+        "pages_unpaired": 0,
+        "r9700_failures": {
+          "failed": 0,
+          "refusal": 13,
+          "timeout": 0,
+          "total": 13,
+          "truncated": 0
+        },
+        "spark_failures": {
+          "failed": 0,
+          "refusal": 0,
+          "timeout": 0,
+          "total": 0,
+          "truncated": 0
+        },
+        "tail_pages": 0,
+        "upper_bound_pp": -15.6152
+      },
+      "judgement": {
+        "checks": {
+          "failures": true,
+          "mean_upper_bound": true,
+          "tail_pages": true
+        },
+        "reason": "",
+        "status": "pass"
+      },
+      "pair": 2,
+      "r9700_run": "ocr-r9700-20261213T002708Z",
+      "spark_run": "ocr-spark-20261213T003823Z"
+    }
+  ],
+  "problems": [],
+  "quiet_attested": [
+    {
+      "by": "Joe",
+      "utc": "2026-12-13T00:08:32Z"
+    },
+    {
+      "by": "Joe",
+      "utc": "2026-12-13T00:38:23Z"
+    }
+  ],
+  "run_to_run": {
+    "r9700": {
+      "clean": {
+        "identical_transcriptions": 31,
+        "max_abs_cer_diff_pp": 0.0227,
+        "mean_abs_cer_diff_pp": 0.0007,
+        "pages_compared": 32
+      },
+      "degraded": {
+        "identical_transcriptions": 31,
+        "max_abs_cer_diff_pp": 0.0907,
+        "mean_abs_cer_diff_pp": 0.0028,
+        "pages_compared": 32
+      }
+    },
+    "spark": {
+      "clean": {
+        "identical_transcriptions": 25,
+        "max_abs_cer_diff_pp": 4.1989,
+        "mean_abs_cer_diff_pp": 0.2089,
+        "pages_compared": 32
+      },
+      "degraded": {
+        "identical_transcriptions": 27,
+        "max_abs_cer_diff_pp": 1.4894,
+        "mean_abs_cer_diff_pp": 0.1105,
+        "pages_compared": 32
+      }
+    }
+  },
+  "runs": {
+    "r9700": [
+      "ocr-r9700-20261212T233530Z",
+      "ocr-r9700-20261213T002708Z"
+    ],
+    "spark": [
+      "ocr-spark-20261213T000832Z",
+      "ocr-spark-20261213T003823Z"
+    ]
+  },
+  "schema": "eb403-ocr-report-v1",
+  "simulated_scan_limit": "Limit: the degraded pages are simulated scans of born-digital pages (seeded skew, blur, noise, JPEG). Real scans (stains, bleed-through, warped spines, unusual typefaces) may behave differently.",
+  "stamp": "20261213T005656Z",
+  "ticket": "EB-406",
+  "verdict": "no worse"
+}
