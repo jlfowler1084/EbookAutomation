@@ -1,0 +1,261 @@
+{
+ "blackwell": {
+  "fingerprint": "774b2bad9d1d288270f458f3211906bff7afb1c3c6704b649e38a9f76dc7dd06",
+  "identity": {
+   "build": "b10679-50f068fff",
+   "n_ctx": 131072,
+   "quantisation": "IQ4_XS - 4.25 bpw",
+   "tier": "flash",
+   "weights_file": "Qwen3.8-Flash-Next-heretic-2-IQ4_XS-00001-of-00005.gguf"
+  },
+  "population": "full",
+  "repeat_check": "0 of 20 rows differing",
+  "repeat_check_detail": {
+   "assessed": true,
+   "differing": 0,
+   "rows": 20,
+   "text": "0 of 20 rows differing"
+  }
+ },
+ "departure": "Departure from the EB-366 preregistration: the Spark was not asked the 18 key and pilot rows whose pre-screen decision is private. The compared population is 320 rows, with 19 of 35 true non-library key rows; the non-library comparison is thin and may be skewed toward one kind of document. The scorer, the frozen rule and its thresholds are unchanged.",
+ "design_digest": "4018c3f78668e9754467818b780ae45e0bdbba5925f8f573caa23bf5a40c8c65",
+ "gate": "fail",
+ "key_digest": "2a6b14f366b55800ebe3dc20eae36766311682b134ddd34022976693665992a3",
+ "margin": {
+  "non_library_shown_total_max_above": 1,
+  "right_as_shown_per_source_max_below": 2,
+  "text": "R2 margin (frozen): per source, the Spark's right-as-shown count is no more than 2 below the Blackwell's; in total, its non-library-shown-as-library count is no more than 1 above the Blackwell's. Both counted on the paired rows."
+ },
+ "non_library_coverage": {
+  "downloads": {
+   "key_rows": 71,
+   "non_library_compared": 16,
+   "non_library_key_rows": 24
+  },
+  "review": {
+   "key_rows": 50,
+   "non_library_compared": 3,
+   "non_library_key_rows": 11
+  },
+  "shelf": {
+   "key_rows": 0,
+   "non_library_compared": 0,
+   "non_library_key_rows": 0
+  }
+ },
+ "population": {
+  "excluded": {
+   "left_out": 0,
+   "not_asked": 0,
+   "withheld": 18
+  },
+  "paired": 320,
+  "universe": 338
+ },
+ "reasons": [
+  "downloads: right as shown 36 against 39 (Spark may be at most 2 below)",
+  "review: right as shown 26 against 30 (Spark may be at most 2 below)"
+ ],
+ "run_id_change": {
+  "during_repeat_check": false,
+  "during_run": false,
+  "run_ids": [
+   "u20261212-142949-586f7bde"
+  ]
+ },
+ "schema": "eb403-r2-compare-v1",
+ "sources": {
+  "downloads": {
+   "blackwell": {
+    "non_library_shown_as_library": 0,
+    "paired_key_rows": 62,
+    "right_as_shown": 39,
+    "shown": 41,
+    "verdicts": {
+     "duplicate_content": 0,
+     "left_out_source_gone": 0,
+     "non_library_no_card": 0,
+     "non_library_not_shown": 16,
+     "non_library_shown": 0,
+     "shelved_agrees": 0,
+     "shelved_miss": 0,
+     "shelved_no_card": 0,
+     "shelved_other_shelf": 0,
+     "shown_right": 39,
+     "shown_wrong": 2,
+     "true_library_no_card": 4,
+     "true_library_not_shown": 1
+    }
+   },
+   "right_as_shown_delta": -3,
+   "right_clause_ok": false,
+   "spark": {
+    "non_library_shown_as_library": 0,
+    "paired_key_rows": 62,
+    "right_as_shown": 36,
+    "shown": 42,
+    "verdicts": {
+     "duplicate_content": 0,
+     "left_out_source_gone": 0,
+     "non_library_no_card": 0,
+     "non_library_not_shown": 16,
+     "non_library_shown": 0,
+     "shelved_agrees": 0,
+     "shelved_miss": 0,
+     "shelved_no_card": 0,
+     "shelved_other_shelf": 0,
+     "shown_right": 36,
+     "shown_wrong": 6,
+     "true_library_no_card": 4,
+     "true_library_not_shown": 0
+    }
+   },
+   "tested": true
+  },
+  "review": {
+   "blackwell": {
+    "non_library_shown_as_library": 0,
+    "paired_key_rows": 41,
+    "right_as_shown": 30,
+    "shown": 32,
+    "verdicts": {
+     "duplicate_content": 0,
+     "left_out_source_gone": 0,
+     "non_library_no_card": 2,
+     "non_library_not_shown": 1,
+     "non_library_shown": 0,
+     "shelved_agrees": 0,
+     "shelved_miss": 0,
+     "shelved_no_card": 0,
+     "shelved_other_shelf": 0,
+     "shown_right": 30,
+     "shown_wrong": 2,
+     "true_library_no_card": 4,
+     "true_library_not_shown": 2
+    }
+   },
+   "right_as_shown_delta": -4,
+   "right_clause_ok": false,
+   "spark": {
+    "non_library_shown_as_library": 0,
+    "paired_key_rows": 41,
+    "right_as_shown": 26,
+    "shown": 33,
+    "verdicts": {
+     "duplicate_content": 0,
+     "left_out_source_gone": 0,
+     "non_library_no_card": 2,
+     "non_library_not_shown": 1,
+     "non_library_shown": 0,
+     "shelved_agrees": 0,
+     "shelved_miss": 0,
+     "shelved_no_card": 0,
+     "shelved_other_shelf": 0,
+     "shown_right": 26,
+     "shown_wrong": 7,
+     "true_library_no_card": 4,
+     "true_library_not_shown": 1
+    }
+   },
+   "tested": true
+  },
+  "shelf": {
+   "blackwell": {
+    "non_library_shown_as_library": 0,
+    "paired_key_rows": 0,
+    "right_as_shown": 0,
+    "shown": 0,
+    "verdicts": {
+     "duplicate_content": 2,
+     "left_out_source_gone": 0,
+     "non_library_no_card": 0,
+     "non_library_not_shown": 0,
+     "non_library_shown": 0,
+     "shelved_agrees": 119,
+     "shelved_miss": 15,
+     "shelved_no_card": 0,
+     "shelved_other_shelf": 81,
+     "shown_right": 0,
+     "shown_wrong": 0,
+     "true_library_no_card": 0,
+     "true_library_not_shown": 0
+    }
+   },
+   "right_as_shown_delta": 0,
+   "right_clause_ok": null,
+   "spark": {
+    "non_library_shown_as_library": 0,
+    "paired_key_rows": 0,
+    "right_as_shown": 0,
+    "shown": 0,
+    "verdicts": {
+     "duplicate_content": 2,
+     "left_out_source_gone": 0,
+     "non_library_no_card": 0,
+     "non_library_not_shown": 0,
+     "non_library_shown": 0,
+     "shelved_agrees": 123,
+     "shelved_miss": 12,
+     "shelved_no_card": 0,
+     "shelved_other_shelf": 80,
+     "shown_right": 0,
+     "shown_wrong": 0,
+     "true_library_no_card": 0,
+     "true_library_not_shown": 0
+    }
+   },
+   "tested": false
+  }
+ },
+ "spark": {
+  "fingerprint": "2edc6cd49940caf0805ecdbc98fc331ce6ca1f85fe152f7dfbbd29acc45495b0",
+  "frozen_rule_status": "provisional by the frozen rule",
+  "identity": {
+   "fields": {
+    "alias": "sb-flash-unc",
+    "checkpoint": "dealignai/Qwen3.8-Flash-Next-ABLITERATED-FP8",
+    "context": 131072,
+    "image_id": "sha256:07c25a2f87be1fd3fbe021fa66a804310a39bdad650787b9b2cfc5d8ab83e91b",
+    "kv_precision": "bfloat16",
+    "precision": "fp8",
+    "revision": "e6b9e4541bb6ff7c5a02410d22a1fa3c19d17eda",
+    "source_revision": "4ccff141dbe992794f9da6c3aa23535b4f72000d"
+   },
+   "identity_sha": "2edc6cd49940caf0805ecdbc98fc331ce6ca1f85fe152f7dfbbd29acc45495b0",
+   "identity_shas_seen": [
+    "2edc6cd49940caf0805ecdbc98fc331ce6ca1f85fe152f7dfbbd29acc45495b0"
+   ],
+   "machine": "spark",
+   "probes": 300,
+   "probes_unavailable": 0,
+   "run_id_changed": false,
+   "run_id_first": "u20261212-142949-586f7bde",
+   "run_id_last": "u20261212-142949-586f7bde",
+   "run_ids": [
+    "u20261212-142949-586f7bde"
+   ]
+  },
+  "population": "private_withheld",
+  "quiet_attested": true,
+  "quiet_attested_at": "2026-12-12T23:33:16Z",
+  "repeat_check": "1 of 20 rows differing",
+  "repeat_check_detail": {
+   "assessed": true,
+   "differing": 1,
+   "rows": 20,
+   "text": "1 of 20 rows differing"
+  },
+  "repeat_check_run_ids": [
+   "u20261212-142949-586f7bde"
+  ],
+  "withheld_rows": 18
+ },
+ "stamp": "20261213T000843Z",
+ "ticket": "EB-406",
+ "total": {
+  "blackwell_non_library_shown_as_library": 0,
+  "delta": 0,
+  "non_library_clause_ok": true,
+  "spark_non_library_shown_as_library": 0
+ }
+}
