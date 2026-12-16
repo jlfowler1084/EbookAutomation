@@ -667,6 +667,66 @@ with open(r'$rawTextFile', 'w', encoding='utf-8') as f:
 
 #region -- Kindle Conversion -------------------------------------------------
 
+# EB-407: the resolver is reached only through this wrapper, so tests mock it and PowerShell never computes an
+# identity hash or reads the Spark status endpoint. Returns @{ ExitCode; Result } where Result is the CLI's one JSON line (or $null).
+function Invoke-LlmTargetCli {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][ValidateSet('resolve', 'check', 'check-input')][string]$Command,
+        [string[]]$CliArgs = @()
+    )
+    $cfg      = Get-EbookConfig
+    $python   = if ($cfg.paths.python) { $cfg.paths.python } else { 'python' }
+    $toolsDir = Join-Path $script:ModuleRoot 'tools'
+    $settings = Join-Path (Join-Path $script:ModuleRoot 'config') 'settings.json'
+    $argv = if ($Command -eq 'check-input') {
+        @((Join-Path $toolsDir 'intake_input_check.py')) + $CliArgs + @('--settings', $settings)
+    } else {
+        @((Join-Path (Join-Path $toolsDir 'llm_targets') 'cli.py'), $Command) + $CliArgs + @('--settings', $settings)
+    }
+    $lines  = @(& $python @argv 2>$null)
+    $exit   = $LASTEXITCODE
+    $result = $null
+    $last   = @($lines | Where-Object { "$_".Trim() }) | Select-Object -Last 1
+    if ($last) {
+        try { $result = "$last" | ConvertFrom-Json -ErrorAction Stop } catch { $result = $null }
+    }
+    [pscustomobject]@{ ExitCode = $exit; Result = $result }
+}
+
+# The fixed reason code from a refused (or unreadable) resolver answer. Never free text.
+function Get-LlmTargetRefusalReason {
+    param($CliResult)
+    if ($CliResult -and $CliResult.Result -and $CliResult.Result.reason -and "$($CliResult.Result.reason)" -match '^[A-Za-z0-9_.:]{1,80}$') {
+        return "$($CliResult.Result.reason)"
+    }
+    return "cli_exit_$($CliResult.ExitCode)"
+}
+
+# Set environment variables for one child and return what was there before, telling "absent" from "empty".
+# On Windows PowerShell 5.1 an empty value cannot be held, so an empty prior value comes back as absent there.
+function Set-EbookOcrTargetEnv {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Values)
+    $prior = [ordered]@{}
+    foreach ($name in @($Values.Keys)) {
+        $present = Test-Path "Env:$name"
+        $prior[$name] = [pscustomobject]@{ Present = $present; Value = $(if ($present) { (Get-Item "Env:$name").Value } else { $null }) }
+        Set-Item "Env:$name" -Value ([string]$Values[$name])
+    }
+    return $prior
+}
+
+function Restore-EbookOcrTargetEnv {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Prior)
+    foreach ($name in @($Prior.Keys)) {
+        $p = $Prior[$name]
+        if ($p.Present) { Set-Item "Env:$name" -Value ([string]$p.Value) }
+        else { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
+    }
+}
+
 function Convert-ToKindle {
     <#
     .SYNOPSIS
@@ -716,6 +776,19 @@ function Convert-ToKindle {
         Enable AI Quality Pass fix application. Without this, the quality
         pass only detects and scores issues without modifying text. Use
         with caution — AI fixes can alter content.
+    .PARAMETER OcrTarget
+        EB-407. Which machine this one conversion's vision OCR goes to: r9700
+        or spark. It directs the OCR the conversion does anyway; it does not
+        switch OCR on, and Tesseract is unaffected. r9700 is the same as giving
+        nothing, apart from logging the machine's identity. spark runs only when
+        the resolver (tools\llm_targets\cli.py) says the Spark's served build is
+        cleared for OCR in config\settings.json (llm.targets.spark.cleared_for),
+        the input is not under an intake source root, and no paid OCR provider is
+        selected. The identity is checked at the start and again before anything
+        is written to the output folder; a changed build publishes nothing. The
+        LOCAL_LLM_* values are set around the extraction child only (not around
+        -ValidateVisual) and restored afterwards. The Spark forces a fresh
+        conversion (as -NoCache). Requires a PDF input.
     .EXAMPLE
         PS> Convert-ToKindle -InputFile "F:\Books\mybook.pdf" -UseHtmlExtraction
         Converts a PDF to KFX using the pdfminer HTML extraction path (recommended).
@@ -810,7 +883,11 @@ function Convert-ToKindle {
         # Reserved — active on Invoke-ConvergeLoop
         [switch]$SkipPreflight,
         [switch]$IgnoreRecommendation,
-        [switch]$ValidateAlignment
+        [switch]$ValidateAlignment,
+
+        [Parameter(HelpMessage = 'EB-407: send this conversion''s vision OCR to r9700 or the DGX Spark (checked at start and end).')]
+        [ValidateSet('r9700', 'spark')]
+        [string]$OcrTarget
     )
 
     $cfg        = Get-EbookConfig
@@ -909,6 +986,53 @@ function Convert-ToKindle {
         } catch {
             Write-EbookLog "Kindle: Tesseract OCR not found. Install from github.com/UB-Mannheim/tesseract/wiki or set paths.tesseract in settings.json" -Level ERROR
             return $failResult
+        }
+    }
+
+    # ── EB-407: per-job OCR target (start check) ──────────────────
+    # Only the resolver CLI is asked; PowerShell never computes an identity hash and never reads the Spark status endpoint.
+    # With no -OcrTarget nothing below runs and nothing is logged.
+    $ocrTargetPin = $null    # set for a cleared Spark only: the pin the end check must match
+    $ocrTargetEnv = $null    # the LOCAL_LLM_* values for the extraction child only
+    if ($OcrTarget) {
+        if ($ext -ne 'pdf') {
+            Write-EbookLog 'Kindle: -OcrTarget requires a PDF input' -Level ERROR
+            return $failResult
+        }
+        if ($OcrTarget -eq 'spark') {
+            # R13: a file from the unsorted intake pile never goes to the Spark. Refused before the resolver is asked.
+            $inputCheck = Invoke-LlmTargetCli -Command 'check-input' -CliArgs @('--path', $InputFile)
+            if ($inputCheck.ExitCode -ne 0 -or -not $inputCheck.Result -or $inputCheck.Result.ok -ne $true) {
+                Write-EbookLog "Kindle: ocr-target refused target=spark reason=$(Get-LlmTargetRefusalReason $inputCheck) -- nothing started" -Level ERROR
+                return $failResult
+            }
+        }
+        $resolved = Invoke-LlmTargetCli -Command 'resolve' -CliArgs @('--task', 'ocr', '--target', $OcrTarget)
+        if ($resolved.ExitCode -ne 0 -or -not $resolved.Result -or $resolved.Result.ok -ne $true) {
+            Write-EbookLog "Kindle: ocr-target refused target=$OcrTarget reason=$(Get-LlmTargetRefusalReason $resolved) -- nothing started" -Level ERROR
+            return $failResult
+        }
+        $resolution = $resolved.Result
+        if ($OcrTarget -eq 'spark') {
+            $pinOk = $resolution.directed -eq $true -and $resolution.identity_sha -and $resolution.run_id -and
+                     $resolution.base_url -and $resolution.model -and $resolution.n_ctx
+            if (-not $pinOk) {
+                Write-EbookLog 'Kindle: ocr-target refused target=spark reason=incomplete_resolution -- nothing started' -Level ERROR
+                return $failResult
+            }
+            $ocrTargetPin = @{ Sha = [string]$resolution.identity_sha; RunId = [string]$resolution.run_id }
+            $ocrTargetEnv = [ordered]@{
+                LOCAL_LLM_BASE_URL     = [string]$resolution.base_url
+                LOCAL_LLM_VISION_MODEL = [string]$resolution.model
+                LOCAL_LLM_N_CTX        = [string]$resolution.n_ctx
+                EBOOK_OCR_PROVIDER     = 'local'   # a .env file must not turn the Spark job into a paid one
+            }
+            $NoCache = $true   # a cache hit would silently skip the machine that was asked for
+            Write-EbookLog "Kindle: ocr-target start target=spark identity_sha=$($resolution.identity_sha) run_id=$($resolution.run_id) base_url=$($resolution.base_url) model=$($resolution.model) n_ctx=$($resolution.n_ctx)"
+        } else {
+            $seenSha = if ($resolution.identity_sha) { $resolution.identity_sha } else { 'unknown' }
+            $seenWhy = if ($resolution.identity_reason) { " identity_reason=$($resolution.identity_reason)" } else { '' }
+            Write-EbookLog "Kindle: ocr-target start target=r9700 identity_sha=$seenSha$seenWhy"
         }
     }
 
@@ -1166,17 +1290,23 @@ print(json.dumps(output))
                     Write-EbookLog "Kindle: multi-extractor comparison ENABLED"
                 }
 
-                $pyProc = Start-Process -FilePath $python `
-                                        -ArgumentList $pyArgs `
-                                        -PassThru -NoNewWindow `
-                                        -RedirectStandardOutput $pyOutFile `
-                                        -RedirectStandardError $pyErrFile
+                # EB-407: the OCR target's LOCAL_LLM_* values exist only while this child runs.
+                $ocrEnvPrior = if ($ocrTargetEnv) { Set-EbookOcrTargetEnv -Values $ocrTargetEnv } else { $null }
+                try {
+                    $pyProc = Start-Process -FilePath $python `
+                                            -ArgumentList $pyArgs `
+                                            -PassThru -NoNewWindow `
+                                            -RedirectStandardOutput $pyOutFile `
+                                            -RedirectStandardError $pyErrFile
 
-                while (-not $pyProc.HasExited) {
-                    Start-Sleep -Seconds 3
-                    Write-EbookLog "Kindle: extracting text... ($([math]::Round($pySw.Elapsed.TotalSeconds, 0))s elapsed)"
+                    while (-not $pyProc.HasExited) {
+                        Start-Sleep -Seconds 3
+                        Write-EbookLog "Kindle: extracting text... ($([math]::Round($pySw.Elapsed.TotalSeconds, 0))s elapsed)"
+                    }
+                    $pyProc.WaitForExit()   # ensures ExitCode is populated (PS 5.1 quirk)
+                } finally {
+                    if ($null -ne $ocrEnvPrior) { Restore-EbookOcrTargetEnv -Prior $ocrEnvPrior }
                 }
-                $pyProc.WaitForExit()   # ensures ExitCode is populated (PS 5.1 quirk)
 
                 if ($pyProc.ExitCode -eq 0 -or $null -eq $pyProc.ExitCode) {
                     $ocrRemediation = Get-OcrRemediationFromLog -LogPath $pyOutFile
@@ -1352,17 +1482,23 @@ with open(r'$rawTextFile', 'w', encoding='utf-8') as f:
                     if ($UseHtmlExtraction) { $pass2Args += " --html-extraction" }
                     if ($ForceColumns)      { $pass2Args += " --force-columns" }
 
-                    $pyProc2 = Start-Process -FilePath $python `
-                                             -ArgumentList $pass2Args `
-                                             -PassThru -NoNewWindow `
-                                             -RedirectStandardOutput $pyOutFile `
-                                             -RedirectStandardError $pyErrFile
+                    # EB-407: the same scoping for the re-extraction child.
+                    $ocrEnvPrior2 = if ($ocrTargetEnv) { Set-EbookOcrTargetEnv -Values $ocrTargetEnv } else { $null }
+                    try {
+                        $pyProc2 = Start-Process -FilePath $python `
+                                                 -ArgumentList $pass2Args `
+                                                 -PassThru -NoNewWindow `
+                                                 -RedirectStandardOutput $pyOutFile `
+                                                 -RedirectStandardError $pyErrFile
 
-                    while (-not $pyProc2.HasExited) {
-                        Start-Sleep -Seconds 3
-                        Write-EbookLog "Kindle: re-extracting with hints... ($([math]::Round($pySw.Elapsed.TotalSeconds, 0))s elapsed)"
+                        while (-not $pyProc2.HasExited) {
+                            Start-Sleep -Seconds 3
+                            Write-EbookLog "Kindle: re-extracting with hints... ($([math]::Round($pySw.Elapsed.TotalSeconds, 0))s elapsed)"
+                        }
+                        $pyProc2.WaitForExit()
+                    } finally {
+                        if ($null -ne $ocrEnvPrior2) { Restore-EbookOcrTargetEnv -Prior $ocrEnvPrior2 }
                     }
-                    $pyProc2.WaitForExit()
 
                     if ($pyProc2.ExitCode -eq 0 -or $null -eq $pyProc2.ExitCode) {
                         $tempOutput2 = Get-ChildItem -Path $tempDir -Include '*.html','*.txt' -File -Recurse |
@@ -1728,6 +1864,24 @@ else:
         } catch {
             Write-EbookLog "Kindle: content filter failed (non-blocking) -- $_" -Level WARN
         }
+    }
+
+    # ── EB-407: per-job OCR target (end check) ────────────────────
+    # The Spark answered only inside the extraction children above, and every route to the output folder
+    # (Calibre KFX, the AZW3 fallback, the raw-PDF fallback, intermediates, EPUB, reports) comes after this
+    # point. The served build must still be the one pinned at the start, or nothing is published.
+    if ($ocrTargetPin) {
+        $endCheck = Invoke-LlmTargetCli -Command 'check' -CliArgs @(
+            '--target', 'spark', '--pin-sha', $ocrTargetPin.Sha, '--pin-run-id', $ocrTargetPin.RunId)
+        if ($endCheck.ExitCode -ne 0 -or -not $endCheck.Result -or $endCheck.Result.ok -ne $true) {
+            Write-EbookLog "Kindle: ocr-target end target=spark result=refused reason=$(Get-LlmTargetRefusalReason $endCheck) -- nothing published" -Level ERROR
+            if ($tempDir -and (Test-Path $tempDir)) { Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue }
+            if ($hintsJson -and (Test-Path $hintsJson)) { Remove-Item $hintsJson -Force -ErrorAction SilentlyContinue }
+            if ($rawTextFile -and (Test-Path $rawTextFile)) { Remove-Item $rawTextFile -Force -ErrorAction SilentlyContinue }
+            if ($coverImage -and (Test-Path $coverImage)) { Remove-Item $coverImage -Force -ErrorAction SilentlyContinue }
+            return $failResult
+        }
+        Write-EbookLog "Kindle: ocr-target end target=spark result=ok identity_sha=$($ocrTargetPin.Sha) run_id=$($ocrTargetPin.RunId)"
     }
 
     # Run Calibre conversion
