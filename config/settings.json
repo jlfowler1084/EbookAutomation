@@ -107,7 +107,26 @@
         "sb_root": "F:\\Obsidian\\SecondBrain",
         "tunnel_check_script": "F:\\Obsidian\\SecondBrain\\.codex\\spark-setup\\Test-PilotTunnel.ps1",
         "timeouts": {"text": 300, "intake": 100, "vision": 600},
-        "cleared_for": {"ocr": []}
+        "cleared_for": {
+          "ocr": [
+            {
+              "identity_sha256": "2edc6cd49940caf0805ecdbc98fc331ce6ca1f85fe152f7dfbbd29acc45495b0",
+              "fields": {
+                "checkpoint": "dealignai/Qwen3.8-Flash-Next-ABLITERATED-FP8",
+                "revision": "e6b9e4541bb6ff7c5a02410d22a1fa3c19d17eda",
+                "precision": "fp8",
+                "kv_precision": "bfloat16",
+                "context": 131072,
+                "alias": "sb-flash-unc",
+                "image_id": "sha256:07c25a2f87be1fd3fbe021fa66a804310a39bdad650787b9b2cfc5d8ab83e91b",
+                "source_revision": "4ccff141dbe992794f9da6c3aa23535b4f72000d"
+              },
+              "evidence": ["data/batch_reports/eb403-spark/ocr-20261213T005656Z.md"],
+              "date": "2026-12-16",
+              "cleared_by": "Joe"
+            }
+          ]
+        }
       }
     },
     "call_log": {

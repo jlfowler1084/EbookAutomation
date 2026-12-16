@@ -176,11 +176,35 @@ def test_empty_cleared_list_clears_nothing():
     assert res.refusal == "not_cleared"
 
 
-def test_committed_config_has_an_empty_ocr_list_and_no_text_list():
-    spark = real_settings()["llm"]["targets"]["spark"]
-    assert spark["cleared_for"] == {"ocr": []}
-    res = rs.resolve("ocr", "spark", settings=real_settings(), env={}, reader=Reader(served()))
-    assert res.refusal == "not_cleared"
+def test_every_committed_clearance_is_valid_and_its_evidence_passed_on_that_build():
+    """A typo in a committed entry would silently clear nothing, and an entry whose report is missing, failed or
+    measured another build would clear a machine on no evidence. Either way the commit is wrong."""
+    settings = real_settings()
+    assert set(settings["llm"]["targets"]["spark"]["cleared_for"]) == {"ocr"}  # text failed R2: no list for it
+    entries, invalid = rs.cleared_entries(settings, "ocr")
+    assert invalid == 0
+
+    def stable(entry):
+        return {k: entry.fields[k] for k in rs.REOPEN_STABLE_FIELDS}
+
+    reports = {e.identity_sha: [(REPO / p).read_text(encoding="utf-8") for p in e.evidence] for e in entries}
+    measured = [e for e in entries
+                if any(e.identity_sha in t and "**Verdict: no worse**" in t for t in reports[e.identity_sha])]
+    for entry in entries:
+        assert any(entry.identity_sha in t for t in reports[entry.identity_sha]), "no evidence names this build"
+        # A full pass on this build, or on one that differs only in image_id / source_revision (reopen rule).
+        assert any(stable(entry) == stable(m) for m in measured), "no passing measurement covers this build"
+
+
+def test_committed_config_allows_ocr_on_the_cleared_build_and_still_refuses_text():
+    settings = real_settings()
+    res = rs.resolve("ocr", "spark", settings=settings, env={}, reader=Reader(served()))
+    assert res.ok and res.directed and res.identity_sha == spark_identity_sha(SPARK_FIELDS)
+    text = rs.resolve("conversion_text", "spark", settings=settings, env={}, reader=Reader(None))
+    assert text.refusal == "not_cleared"
+    # A build nobody measured is refused by the committed config, not only by a constructed one.
+    other = rs.resolve("ocr", "spark", settings=settings, env={}, reader=Reader(served(precision="fp4")))
+    assert other.refusal == "not_cleared"
 
 
 def test_missing_cleared_for_clears_nothing():

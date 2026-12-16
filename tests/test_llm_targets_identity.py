@@ -168,9 +168,10 @@ def test_real_config_loads_and_keeps_existing_keys():
     assert settings["llm"]["text"]["model"] == "sb-chat"
     assert settings["llm"]["ocr"]["provider"] == "local"
     assert "visual_qa" in settings
-    # EB-407: only the spark has cleared_for, and the committed OCR list is empty until Joe adds an entry.
+    # EB-407: only the spark has cleared_for, and OCR is its only task. The entries themselves are checked in
+    # tests/test_llm_targets_resolve.py.
     assert all("cleared_for" not in v for n, v in settings["llm"]["targets"].items() if n != "spark")
-    assert settings["llm"]["targets"]["spark"]["cleared_for"] == {"ocr": []}
+    assert set(settings["llm"]["targets"]["spark"]["cleared_for"]) == {"ocr"}
     assert t["spark"].max_status_age_s == 30
     assert t["r9700"].base_url == "http://192.168.1.33:8080/v1"  # LAN address accepted
 
