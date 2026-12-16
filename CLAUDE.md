@@ -308,6 +308,24 @@ counts, hashes and fixed codes only.
   ("worse" or "closed"), never a crash. The pilot prints no JSON line yet.
 Plan: `docs/plans/2026-12-12-001-feat-eb403-spark-measure-then-offload-plan.md`.
 
+## Page checks on two machines (EB-411)
+Two checks of a converted page, each measured before it may be used. Neither is wired into a conversion yet.
+- `tools/text_qa.py` (Blackwell, `sb-chat`) reads the page's text and reports garble, boxes, stray codes, split or
+  merged words, running headers, repeats and lost words. Each claim must quote the page; a claim whose quote is not
+  there is dropped and counted.
+- `tools/layout_qa.py` (Spark) reads the page image. The model only describes each block; `judge_blocks` decides
+  what is a defect. To change what counts as one, change that function, not the prompt.
+- In both, a failed, truncated or malformed answer is `status="failed"`, never a clean page (EB-410).
+
+`tools/qa_bench.py` (`draw`, `run`, `report`, `clean`) measures them on pages with planted defects: clean passages
+from library EPUBs plus twins with one known defect, rendered by `visual_qa.convert_to_pdf`. The `dev` set is for
+trying prompts. The `test` set uses other books and is committed with its pass marks before any scored run; do not
+tune on it. Pages and answers hold book text and stay in `%LOCALAPPDATA%\EbookAutomation\eb411\`; the tracked files
+in `data/batch_reports/eb411-qa/` hold digests and counts. Scored Spark runs need `--quiet-attested-by NAME`.
+Exit codes are 0/1/2/3 as for `ocr_bench`.
+- Calibre starts a new page at every `h1`/`h2`, and shrinks the whole document when one line is wider than the page.
+  `draw` refuses a render where an item spills over or the body type is not 15 pt, the size of our real pages.
+
 ## Scan-Bench Harness (EB-392)
 A fixed 13-book scan-quality benchmark corpus (`data/scan_bench/manifest.json`) that mirrors the
 production PDF-to-KFX conversion path plus local-only VQA, so every later EB-391 phase is measured

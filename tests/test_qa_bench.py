@@ -99,6 +99,16 @@ def test_assignment_spreads_defects_over_books_and_is_repeatable():
     assert max(sum(p["base"] == b["id"] for p in planted) for b in bases) <= qb.MAX_PER_PASSAGE
 
 
+def test_an_excluded_passage_is_replaced_and_the_others_stay():
+    para = Block("p", ((LONG * 2, ""),))
+    documents = [(f"doc{n}", [para] * 4) for n in range(8)]
+    before = qb.draw_passages(documents, random.Random("s"), 4)
+    gone = before[1]
+    after = qb.draw_passages(documents, random.Random("s"), 4, frozenset({(gone.doc, gone.start)}))
+    assert len(after) == 4 and gone not in after
+    assert sum(p in after for p in before) >= 2
+
+
 def test_the_two_sets_share_no_book():
     assert not set(qb.BOOKS["dev"]) & set(qb.BOOKS["test"])
 

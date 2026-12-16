@@ -87,6 +87,8 @@ BOOKS = {
 SHAPE = {"dev": {"seed": 411001, "per_book": 3, "per_defect": 2},
          "test": {"seed": 411002, "per_book": 4, "per_defect": 4}}
 MAX_PER_PASSAGE = 3
+# Passages that were read by eye before any model saw them and are not clean: (book, EPUB document, first block).
+EXCLUDED: dict[tuple[str, str, int], str] = {}
 
 # One arm = one check on one machine with one prompt. "today" is the production grader, unchanged.
 ARMS: dict[str, dict[str, str]] = {
@@ -189,8 +191,11 @@ def find_book(root: Path, pattern: str) -> Path:
 
 
 # =========================================================================== drawing
-def draw_passages(documents: list, rng: random.Random, count: int) -> list[pages_mod.Passage]:
-    """Half the passages open a chapter or section, where the book has any. One per document if possible."""
+def draw_passages(documents: list, rng: random.Random, count: int,
+                  excluded: frozenset[tuple[str, int]] = frozenset()) -> list[pages_mod.Passage]:
+    """Half the passages open a chapter or section, where the book has any. One per document if possible.
+
+    An excluded passage is passed over after the shuffle, so the other picks stay as they were."""
     everything = [p for name, blocks in documents for p in pages_mod.passages(name, blocks)]
     chosen: list[pages_mod.Passage] = []
 
@@ -201,6 +206,8 @@ def draw_passages(documents: list, rng: random.Random, count: int) -> list[pages
             for p in pool:
                 if want <= 0:
                     return
+                if (p.doc, p.start) in excluded:
+                    continue
                 overlap = any(p.doc == c.doc and p.start < c.start + c.count and c.start < p.start + p.count
                               for c in chosen)
                 if overlap or (fresh_only and any(p.doc == c.doc for c in chosen)):
@@ -294,7 +301,7 @@ def draw(name: str, root: Path, out_dir: Path, work_dir: Path) -> tuple[dict, Pa
         title = pattern.strip("*").split(" - ")[-1].split("*")[-1].split("_")[0].split(",")[0].strip()[:40]
         slug = slugify(title)[:24].strip("-")
         drawn = draw_passages(pages_mod.epub_documents(path), random.Random(f"{shape['seed']}|{slug}"),
-                              shape["per_book"])
+                              shape["per_book"], frozenset((d, n) for s, d, n in EXCLUDED if s == slug))
         books.append({"slug": slug, "file": path.name, "sha256": file_sha256(path)})
         for n, p in enumerate(drawn, 1):
             bases.append({"id": f"{slug}-{n}", "book": slug, "title": title, "doc": p.doc, "start": p.start,
@@ -323,6 +330,8 @@ def draw(name: str, root: Path, out_dir: Path, work_dir: Path) -> tuple[dict, Pa
     data = {
         "schema": SET_SCHEMA, "ticket": "EB-411", "set": name, "shape": shape, "render_dpi": RENDER_DPI,
         "books": books,
+        "excluded": [{"book": s, "doc": d, "start": n, "why": why} for (s, d, n), why in EXCLUDED.items()
+                     if s in {b["slug"] for b in books}],
         "passages": [{k: b[k] for k in ("id", "book", "doc", "start", "count", "kind")} for b in bases],
         "items": rows,
         "counts": {"clean": len(bases), "planted": len(planted),
