@@ -1,0 +1,336 @@
+#Requires -Modules Pester
+# EB-407 Unit 9 (OCR part): Convert-ToKindle -OcrTarget.
+#
+# Convert-ToKindle runs for real here, against a TestDrive input, with every external program mocked:
+# Start-Process (the extraction child, pattern_db, fix_engine and Calibre), the resolver CLI wrapper
+# (Invoke-LlmTargetCli), and visual QA. No test contacts a server, a tunnel or a model.
+
+Import-Module (Join-Path $PSScriptRoot '..\module\EbookAutomation.psm1') -Force
+
+Describe 'Convert-ToKindle -OcrTarget' {
+    InModuleScope EbookAutomation {
+        BeforeAll {
+            $script:EnvNames = @('LOCAL_LLM_BASE_URL', 'LOCAL_LLM_VISION_MODEL', 'LOCAL_LLM_N_CTX', 'EBOOK_OCR_PROVIDER')
+            $script:SparkSha = ('ab' * 32)
+            $script:SparkRun = 'u20261025-221040-17cadc49'
+
+            # The environment as a child (or a later step) would see it: the value, or '<absent>'.
+            $script:EnvView = {
+                $view = [ordered]@{}
+                foreach ($n in $script:EnvNames) {
+                    $view[$n] = if (Test-Path "Env:$n") { (Get-Item "Env:$n").Value } else { '<absent>' }
+                }
+                $view
+            }
+            $script:NewFakeProc = {
+                $p = [pscustomobject]@{ HasExited = $true; ExitCode = 0 }
+                $p | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { } -PassThru
+            }
+            $script:SparkOk = {
+                [pscustomobject]@{ ExitCode = 0; Result = [pscustomobject]@{
+                    ok = $true; task = 'ocr'; target = 'spark'; directed = $true
+                    base_url = 'http://127.0.0.1:13000/v1'; model = 'sb-flash-unc'; timeout_s = 600; n_ctx = 131072
+                    identity_sha = $script:SparkSha; run_id = $script:SparkRun
+                    pin = [pscustomobject]@{ target = 'spark'; identity_sha = $script:SparkSha; run_id = $script:SparkRun }
+                } }
+            }
+            $script:Refused = {
+                param($refusal, $reason)
+                [pscustomobject]@{ ExitCode = 2; Result = [pscustomobject]@{ ok = $false; refusal = $refusal; reason = $reason } }
+            }
+            $script:DefaultPlan = {
+                param($command, $cliArgs)
+                switch ($command) {
+                    'check-input' { [pscustomobject]@{ ExitCode = 0; Result = [pscustomobject]@{ ok = $true } } }
+                    'resolve' {
+                        if ($cliArgs -contains 'r9700') {
+                            [pscustomobject]@{ ExitCode = 0; Result = [pscustomobject]@{
+                                ok = $true; task = 'ocr'; target = 'r9700'; directed = $false; identity_sha = ('cd' * 32) } }
+                        } else { & $script:SparkOk }
+                    }
+                    'check' { [pscustomobject]@{ ExitCode = 0; Result = [pscustomobject]@{ ok = $true } } }
+                }
+            }
+            $script:Calibre = Join-Path $TestDrive 'calibre.exe'
+            Set-Content -LiteralPath $script:Calibre -Value 'stub'
+        }
+
+        BeforeEach {
+            $script:savedEnv = @{}
+            foreach ($n in $script:EnvNames) {
+                $script:savedEnv[$n] = if (Test-Path "Env:$n") { (Get-Item "Env:$n").Value } else { $null }
+                Remove-Item "Env:$n" -ErrorAction SilentlyContinue
+            }
+            $script:TempDir = Join-Path $TestDrive ("tmp{0}" -f (Get-Random))
+            New-Item $script:TempDir -ItemType Directory -Force | Out-Null
+            $script:OutDir = Join-Path $TestDrive ("out{0}" -f (Get-Random))
+            New-Item $script:OutDir -ItemType Directory -Force | Out-Null
+            $script:InputPdf = Join-Path $TestDrive 'Some Book - Some Author.pdf'
+            Set-Content -LiteralPath $script:InputPdf -Value '%PDF-1.4 stub'
+            $script:Logs = [System.Collections.Generic.List[string]]::new()
+            $script:CliCalls = [System.Collections.Generic.List[string]]::new()
+            $script:ChildViews = [System.Collections.Generic.List[object]]::new()
+            $script:ChildArgs = [System.Collections.Generic.List[string]]::new()
+            $script:CalibreRuns = 0
+            $script:VqaView = $null
+            $script:CliPlan = $script:DefaultPlan
+            $script:ChildMode = 'ok'   # ok | throw | fail
+
+            $cfgObject = [pscustomobject]@{
+                paths         = [pscustomobject]@{ calibre = $script:Calibre; python = 'ebook-test-no-python'; tesseract = $null; poppler = $null; kindle = $script:OutDir; logs = $TestDrive }
+                kindle        = [pscustomobject]@{ enabled = $true; input_formats = @('pdf', 'epub'); output_format = 'kfx'; calibre_options = '' }
+                visual_qa     = [pscustomobject]@{ pass_threshold = 70 }
+                llm           = [pscustomobject]@{ ocr = [pscustomobject]@{ provider = 'local' } }
+                quality_gate  = $null
+            }
+            $script:Cfg = $cfgObject
+            Mock Get-EbookConfig { $script:Cfg }
+            Mock Write-EbookLog { $lv = if ($Level) { $Level } else { 'INFO' }; $script:Logs.Add("[$lv] $Message") }
+            Mock Resolve-PopplerBinDir { $null }
+            Mock Invoke-LlmTargetCli {
+                $script:CliCalls.Add("$Command $($CliArgs -join ' ')")
+                & $script:CliPlan $Command $CliArgs
+            }
+            Mock Test-ConversionQuality {
+                $script:VqaView = & $script:EnvView
+                [pscustomobject]@{ overall_pass = $true; overall_score = 95; category_scores = $null; pages_total = 1 }
+            }
+            Mock Start-Process {
+                $argText = "$ArgumentList"
+                if ($FilePath -eq $script:Calibre) {
+                    $script:CalibreRuns++
+                    if ($argText -match '^"[^"]+" "([^"]+)"') { Set-Content -LiteralPath $Matches[1] -Value 'kfx stub' }
+                } elseif ($argText -match 'extract_tts_text\.py') {
+                    $script:ChildViews.Add((& $script:EnvView))
+                    $script:ChildArgs.Add($argText)
+                    if ($script:ChildMode -eq 'throw') { throw 'child launch failed' }
+                    if ($script:ChildMode -eq 'ok' -and $argText -match '--output-dir "([^"]+)"') {
+                        Set-Content -LiteralPath (Join-Path $Matches[1] 'book_kindle.html') -Value '<html><body><h1>One</h1></body></html>'
+                    }
+                    $proc = & $script:NewFakeProc
+                    if ($script:ChildMode -eq 'fail') { $proc.ExitCode = 1 }
+                    return $proc
+                }
+                if ($PassThru) { & $script:NewFakeProc }
+            }
+        }
+
+        AfterEach {
+            foreach ($n in $script:EnvNames) {
+                if ($null -eq $script:savedEnv[$n]) { Remove-Item "Env:$n" -ErrorAction SilentlyContinue }
+                else { Set-Item "Env:$n" -Value $script:savedEnv[$n] }
+            }
+        }
+
+        It 'passes the cleared Spark values to the extraction child only, and restores every variable (absent stays absent, empty stays empty)' {
+            $env:LOCAL_LLM_BASE_URL = 'http://prior.example/v1'
+            $env:LOCAL_LLM_N_CTX = ''          # present but empty
+            # LOCAL_LLM_VISION_MODEL and EBOOK_OCR_PROVIDER stay absent
+            $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark
+            $result.Success | Should -BeTrue
+            $script:ChildViews.Count | Should -Be 1
+            $view = $script:ChildViews[0]
+            $view['LOCAL_LLM_BASE_URL'] | Should -Be 'http://127.0.0.1:13000/v1'
+            $view['LOCAL_LLM_VISION_MODEL'] | Should -Be 'sb-flash-unc'
+            $view['LOCAL_LLM_N_CTX'] | Should -Be '131072'
+            $view['EBOOK_OCR_PROVIDER'] | Should -Be 'local'
+            (Get-Item Env:LOCAL_LLM_BASE_URL).Value | Should -Be 'http://prior.example/v1'
+            (Test-Path Env:LOCAL_LLM_N_CTX) | Should -BeTrue
+            (Get-Item Env:LOCAL_LLM_N_CTX).Value | Should -Be ''
+            (Test-Path Env:LOCAL_LLM_VISION_MODEL) | Should -BeFalse
+            (Test-Path Env:EBOOK_OCR_PROVIDER) | Should -BeFalse
+        }
+
+        It 'does the start checks in order, the end check before Calibre, and logs both' {
+            $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark
+            $result.Success | Should -BeTrue
+            $script:CliCalls.Count | Should -Be 3
+            $script:CliCalls[0] | Should -BeLike 'check-input --path *'
+            $script:CliCalls[1] | Should -Be 'resolve --task ocr --target spark'
+            $script:CliCalls[2] | Should -Be "check --target spark --pin-sha $($script:SparkSha) --pin-run-id $($script:SparkRun)"
+            $script:Logs | Should -Contain ("[INFO] Kindle: ocr-target start target=spark identity_sha=$($script:SparkSha) run_id=$($script:SparkRun) base_url=http://127.0.0.1:13000/v1 model=sb-flash-unc n_ctx=131072")
+            ($script:Logs | Where-Object { $_ -like '*ocr-target end target=spark result=ok*' }).Count | Should -Be 1
+        }
+
+        It 'forces a fresh conversion for the Spark (no cache hit can skip the requested machine)' {
+            Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark | Out-Null
+            $script:ChildArgs[0] | Should -Match '--no-cache'
+        }
+
+        It 'does not let a later visual QA step see the Spark values' {
+            $env:LOCAL_LLM_BASE_URL = 'http://prior.example/v1'
+            $env:LOCAL_LLM_VISION_MODEL = 'prior-model'
+            Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark -ValidateVisual | Out-Null
+            Should -Invoke Test-ConversionQuality -Times 1 -Exactly
+            $script:VqaView['LOCAL_LLM_BASE_URL'] | Should -Be 'http://prior.example/v1'
+            $script:VqaView['LOCAL_LLM_VISION_MODEL'] | Should -Be 'prior-model'
+            $script:VqaView['LOCAL_LLM_N_CTX'] | Should -Be '<absent>'
+            $script:VqaView['EBOOK_OCR_PROVIDER'] | Should -Be '<absent>'
+        }
+
+        It 'also directs the chapter-hints re-extraction (pass 2) and restores afterwards' {
+            $hints = Join-Path $TestDrive 'hints.json'
+            Set-Content -LiteralPath $hints -Value '[]'
+            Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark -ChapterHintsFile $hints | Out-Null
+            $script:ChildViews.Count | Should -Be 2
+            $script:ChildArgs[1] | Should -Match '--chapter-hints'
+            foreach ($v in $script:ChildViews) {
+                $v['LOCAL_LLM_BASE_URL'] | Should -Be 'http://127.0.0.1:13000/v1'
+                $v['LOCAL_LLM_N_CTX'] | Should -Be '131072'
+            }
+            (Test-Path Env:LOCAL_LLM_BASE_URL) | Should -BeFalse
+        }
+
+        It 'stops before starting the child when the resolver says not_cleared, and leaves the variables unchanged' {
+            $env:LOCAL_LLM_BASE_URL = 'http://prior.example/v1'
+            $script:CliPlan = {
+                param($command, $cliArgs)
+                if ($command -eq 'resolve') { & $script:Refused 'not_cleared' 'not_cleared' }
+                else { & $script:DefaultPlan $command $cliArgs }
+            }
+            $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark
+            $result.Success | Should -BeFalse
+            $script:ChildViews.Count | Should -Be 0
+            $script:CalibreRuns | Should -Be 0
+            ($script:CliCalls | Where-Object { $_ -like 'check *' }).Count | Should -Be 0
+            ($script:Logs | Where-Object { $_ -like '*[[]ERROR]*ocr-target*refused*not_cleared*' }).Count | Should -Be 1
+            (Get-Item Env:LOCAL_LLM_BASE_URL).Value | Should -Be 'http://prior.example/v1'
+            (Test-Path Env:LOCAL_LLM_N_CTX) | Should -BeFalse
+            @(Get-ChildItem $script:OutDir -Force).Count | Should -Be 0
+        }
+
+        It 'refuses on <refusal> from the resolver without starting any work' -ForEach @(
+            @{ refusal = 'conflict'; reason = 'conflict:EBOOK_OCR_PROVIDER' }
+            @{ refusal = 'unavailable'; reason = 'unavailable:tunnel:script_missing' }
+            @{ refusal = 'reopen_eligible'; reason = 'reopen_eligible' }
+        ) {
+            $script:Refusal = @($refusal, $reason)
+            $script:CliPlan = {
+                param($command, $cliArgs)
+                if ($command -eq 'resolve') { & $script:Refused $script:Refusal[0] $script:Refusal[1] }
+                else { & $script:DefaultPlan $command $cliArgs }
+            }
+            (Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark).Success | Should -BeFalse
+            $script:ChildViews.Count | Should -Be 0
+            $script:CalibreRuns | Should -Be 0
+            ($script:Logs | Where-Object { $_ -like "*$reason*" }).Count | Should -BeGreaterThan 0
+        }
+
+        It 'treats an unparseable or crashed resolver as a refusal (fail closed)' {
+            $script:CliPlan = {
+                param($command, $cliArgs)
+                if ($command -eq 'resolve') { [pscustomobject]@{ ExitCode = 1; Result = $null } }
+                else { & $script:DefaultPlan $command $cliArgs }
+            }
+            (Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark).Success | Should -BeFalse
+            $script:ChildViews.Count | Should -Be 0
+        }
+
+        It 'publishes nothing when the end check fails, and still restores the variables' {
+            $env:LOCAL_LLM_VISION_MODEL = 'prior-model'
+            $script:CliPlan = {
+                param($command, $cliArgs)
+                if ($command -eq 'check') { & $script:Refused 'changed' 'changed:run_id' }
+                else { & $script:DefaultPlan $command $cliArgs }
+            }
+            $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark -ProduceEpub
+            $result.Success | Should -BeFalse
+            $result.OutputPath | Should -BeNullOrEmpty
+            $script:CalibreRuns | Should -Be 0
+            @(Get-ChildItem $script:OutDir -Force).Count | Should -Be 0
+            ($script:Logs | Where-Object { $_ -like '*ocr-target end target=spark result=refused reason=changed:run_id*' }).Count | Should -Be 1
+            (Get-Item Env:LOCAL_LLM_VISION_MODEL).Value | Should -Be 'prior-model'
+            (Test-Path Env:LOCAL_LLM_BASE_URL) | Should -BeFalse
+            @(Get-ChildItem $script:TempDir -Directory -Filter 'ebook_kindle_*').Count | Should -Be 0
+        }
+
+        It 'restores the variables when the child launch throws, and the raw-PDF fallback still gets the end check' {
+            $env:LOCAL_LLM_N_CTX = '8192'
+            $script:ChildMode = 'throw'
+            $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark
+            (Get-Item Env:LOCAL_LLM_N_CTX).Value | Should -Be '8192'
+            (Test-Path Env:LOCAL_LLM_BASE_URL) | Should -BeFalse
+            ($script:CliCalls | Where-Object { $_ -like 'check --target spark*' }).Count | Should -Be 1
+            ($script:Logs | Where-Object { $_ -like '*text extraction exception*' }).Count | Should -Be 1
+            $result.Success | Should -BeTrue   # raw PDF went to Calibre, after the end check passed
+            $script:CalibreRuns | Should -Be 1
+        }
+
+        It 'refuses to publish the raw-PDF fallback when the end check fails' {
+            $script:ChildMode = 'fail'   # extraction exits non-zero: Calibre would get the raw PDF
+            $script:CliPlan = {
+                param($command, $cliArgs)
+                if ($command -eq 'check') { & $script:Refused 'unavailable' 'unavailable:stale' }
+                else { & $script:DefaultPlan $command $cliArgs }
+            }
+            $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark
+            $result.Success | Should -BeFalse
+            $script:CalibreRuns | Should -Be 0
+            @(Get-ChildItem $script:OutDir -Force).Count | Should -Be 0
+            (Test-Path Env:LOCAL_LLM_BASE_URL) | Should -BeFalse
+        }
+
+        It 'refuses an input under an intake source root before the resolver is called' {
+            $script:CliPlan = {
+                param($command, $cliArgs)
+                if ($command -eq 'check-input') { & $script:Refused 'intake_source' 'intake_source:under_root' }
+                else { & $script:DefaultPlan $command $cliArgs }
+            }
+            (Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark).Success | Should -BeFalse
+            $script:CliCalls.Count | Should -Be 1
+            $script:CliCalls[0] | Should -BeLike 'check-input*'
+            $script:ChildViews.Count | Should -Be 0
+        }
+
+        It 'for r9700 only logs the identity: nothing is set, nothing is checked at the end' {
+            $env:LOCAL_LLM_BASE_URL = 'http://prior.example/v1'
+            $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget r9700
+            $result.Success | Should -BeTrue
+            $script:ChildViews[0]['LOCAL_LLM_BASE_URL'] | Should -Be 'http://prior.example/v1'
+            $script:ChildViews[0]['LOCAL_LLM_N_CTX'] | Should -Be '<absent>'
+            $script:ChildViews[0]['EBOOK_OCR_PROVIDER'] | Should -Be '<absent>'
+            $script:CliCalls.Count | Should -Be 1
+            $script:CliCalls[0] | Should -Be 'resolve --task ocr --target r9700'
+            ($script:Logs | Where-Object { $_ -like "*ocr-target start target=r9700*identity_sha=$('cd' * 32)*" }).Count | Should -Be 1
+            $script:ChildArgs[0] | Should -Not -Match '--no-cache'
+        }
+
+        It 'with no target behaves as before: no resolver call, no new log lines, the child sees the parent environment' {
+            $env:LOCAL_LLM_BASE_URL = 'http://prior.example/v1'
+            $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -NoCache
+            $result.Success | Should -BeTrue
+            $script:CliCalls.Count | Should -Be 0
+            Should -Invoke Invoke-LlmTargetCli -Times 0
+            ($script:Logs | Where-Object { $_ -like '*ocr-target*' }).Count | Should -Be 0
+            $script:ChildViews[0]['LOCAL_LLM_BASE_URL'] | Should -Be 'http://prior.example/v1'
+            $script:ChildViews[0]['LOCAL_LLM_N_CTX'] | Should -Be '<absent>'
+        }
+
+        It 'requires a PDF input' {
+            $epub = Join-Path $TestDrive 'book.epub'
+            Set-Content -LiteralPath $epub -Value 'stub'
+            (Convert-ToKindle -InputFile $epub -OutputDir $script:OutDir -OcrTarget spark).Success | Should -BeFalse
+            $script:CliCalls.Count | Should -Be 0
+        }
+
+        It 'accepts only r9700 or spark' {
+            { Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget blackwell } | Should -Throw
+            { Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget cloud } | Should -Throw
+        }
+
+        It 'has no -TextTarget parameter (text failed R2)' {
+            (Get-Command Convert-ToKindle).Parameters.ContainsKey('TextTarget') | Should -BeFalse
+            (Get-Command Convert-ToKindle).Parameters.ContainsKey('OcrTarget') | Should -BeTrue
+        }
+    }
+}
+
+Describe 'EB-407 PowerShell never computes a hash or reads /tier-status' {
+    InModuleScope EbookAutomation {
+        It 'keeps both out of the module' {
+            $src = Get-Content (Join-Path $script:ModuleRoot 'module\EbookAutomation.psm1') -Raw
+            $src | Should -Not -Match 'tier-status'
+            $src | Should -Not -Match 'model_identity_sha256'
+        }
+    }
+}
