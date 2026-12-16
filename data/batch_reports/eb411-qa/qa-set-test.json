@@ -1,0 +1,1931 @@
+{
+  "books": [
+    {
+      "file": "undaunted courage_stephen e. ambrose.epub",
+      "sha256": "6992ea3423cbb3c85012026ec3685bb4e1d281919747d2920a47518b4aca2ff8",
+      "slug": "undaunted-courage"
+    },
+    {
+      "file": "Foreman, Amanda - A World on Fire - Britain's Crucial Role in the American Civil War (2011).epub",
+      "sha256": "d8f1982c2ca1c366c773b85e1103e3db611b68a7c34fce7e71c88f910a67c9d8",
+      "slug": "a-world-on-fire"
+    },
+    {
+      "file": "Wright, N. T - The Resurrection of the Son of God (2003).epub",
+      "sha256": "cf9f0e1ee79cc895ba748b904816d54b5a4a63ade24d1fc89513019b3506d3c8",
+      "slug": "the-resurrection-of-the"
+    },
+    {
+      "file": "Chan, Ernest P - Quantitative Trading, 2nd Edition (2021).epub",
+      "sha256": "cb027d4d214933df433b25ee44a478ec9f6fb6e1e89ea14c35392a2836cb41c0",
+      "slug": "quantitative-trading"
+    },
+    {
+      "file": "Maier, Eusebius,Paul L - Eusebius (2011).epub",
+      "sha256": "95d46efd1a5fe39d201885779b1831fc2e026c6c527ecb85e2ac53435e51aaad",
+      "slug": "eusebius"
+    },
+    {
+      "file": "Benjamin Dreyer - Dreyer's English (Adapted for Young Readers)_ Good Advice for Good Writing (2021, Random House Children's Books) - libgen.li.epub",
+      "sha256": "b0d7de498b8abffdcbb55b14609731a900682f8b73feb4393762e0bde551e8dd",
+      "slug": "dreyer-s-english"
+    },
+    {
+      "file": "Finkelstein, Israel - The Bible Unearthed.epub",
+      "sha256": "cdef6a39b8e33bd7d2c11cbd82b0a1a3be194549caba609d0721941bac1e8eff",
+      "slug": "the-bible-unearthed"
+    },
+    {
+      "file": "Harris, Larry - Trading and Exchanges - Market Microstructure for Practitioners (Financial Management Association Survey and Synthesis) (2002).epub",
+      "sha256": "3eb9fcc1923d8c967ca0683da551a4c32d3b5d31fee15ff82798111891c8bdb5",
+      "slug": "trading-and-exchanges"
+    },
+    {
+      "file": "thinking, fast and slow_kahneman, daniel.epub",
+      "sha256": "23b94a253422da16734438f4cce59fd0bec5564e47656945b7482599fae08890",
+      "slug": "thinking"
+    },
+    {
+      "file": "J. Dwight Pentecost - Things to Come_ A Study in Biblical Eschatology (2010, Zondervan) - libgen.li.epub",
+      "sha256": "fd258b6ff5826d67e480adfe8ba585780ac5e66e69b19a8d1dbe4bc9ec58c914",
+      "slug": "things-to-come"
+    }
+  ],
+  "counts": {
+    "clean": 40,
+    "planted": 76,
+    "text_defects": 44,
+    "visual_defects": 32
+  },
+  "counts_as_found": {
+    "image": {
+      "body_as_heading": [
+        "heading_formatting",
+        "paragraph_flow"
+      ],
+      "broken_paragraph": [
+        "paragraph_flow",
+        "page_layout"
+      ],
+      "cid_tokens": [
+        "text_integrity"
+      ],
+      "dropped_text": [
+        "text_integrity"
+      ],
+      "duplicated_paragraph": [
+        "text_integrity",
+        "paragraph_flow",
+        "page_layout"
+      ],
+      "font_jump": [
+        "page_layout",
+        "paragraph_flow",
+        "heading_formatting"
+      ],
+      "garbled_heading": [
+        "text_integrity",
+        "heading_formatting"
+      ],
+      "garbled_words": [
+        "text_integrity"
+      ],
+      "heading_as_body": [
+        "heading_formatting"
+      ],
+      "large_void": [
+        "page_layout",
+        "paragraph_flow"
+      ],
+      "literal_markup": [
+        "text_integrity"
+      ],
+      "merged_words": [
+        "text_integrity"
+      ],
+      "missing_glyphs": [
+        "text_integrity"
+      ],
+      "missing_image": [
+        "cover_images",
+        "page_layout"
+      ],
+      "mojibake": [
+        "text_integrity"
+      ],
+      "overlapping_lines": [
+        "page_layout",
+        "text_integrity",
+        "paragraph_flow"
+      ],
+      "running_header": [
+        "text_integrity",
+        "page_layout",
+        "paragraph_flow"
+      ],
+      "split_words": [
+        "text_integrity"
+      ],
+      "text_off_page": [
+        "page_layout",
+        "text_integrity"
+      ]
+    },
+    "layout": {
+      "body_as_heading": [
+        "text_as_title"
+      ],
+      "broken_paragraph": [
+        "broken_paragraph"
+      ],
+      "font_jump": [
+        "small_type",
+        "text_as_title"
+      ],
+      "heading_as_body": [
+        "title_as_text"
+      ],
+      "large_void": [
+        "gap"
+      ],
+      "missing_image": [
+        "empty_box"
+      ],
+      "overlapping_lines": [
+        "overprinted"
+      ],
+      "text_off_page": [
+        "cut_off"
+      ]
+    },
+    "text": {
+      "cid_tokens": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "dropped_text": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "duplicated_paragraph": [
+        "duplicate"
+      ],
+      "garbled_heading": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "garbled_words": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "literal_markup": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "merged_words": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "missing_glyphs": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "mojibake": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "running_header": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "split_words": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ]
+    }
+  },
+  "excluded": [
+    {
+      "book": "eusebius",
+      "doc": "9780825494888_chapter_16.html",
+      "start": 0,
+      "why": "misspelled word in the publisher's file"
+    },
+    {
+      "book": "eusebius",
+      "doc": "9780825494888_chapter_07.html",
+      "start": 130,
+      "why": "misspelled name in the publisher's file"
+    }
+  ],
+  "items": [
+    {
+      "base": "a-world-on-fire-2",
+      "defect": "body_as_heading",
+      "id": "a-world-on-fire-2--body_as_heading",
+      "png_sha256": "7d7dde4b71fbeee4e648333564c771e852cf36a71e7f50ee6216272a7cfefced",
+      "spans": [],
+      "text_sha256": "f79843d9d1a747b278e8c265bc7517c43d3f3ad446fc3d964b6aa1a8c729e65c"
+    },
+    {
+      "base": "quantitative-trading-4",
+      "defect": "broken_paragraph",
+      "id": "quantitative-trading-4--broken_paragraph",
+      "png_sha256": "819928c5719bc0cb6fd3832edf2d80a08de96845e1fc3c9e1d6286d870dc334a",
+      "spans": [],
+      "text_sha256": "77af7aba109486f7d0ad14c33bff331364a03de1305fa6a5606e3110459fdb25"
+    },
+    {
+      "base": "quantitative-trading-2",
+      "defect": "garbled_words",
+      "id": "quantitative-trading-2--garbled_words",
+      "png_sha256": "2e4683c5a91e328f156d37e22f707f9c5fa62aa68f840e5900840b3baaeda134",
+      "spans": [
+        [
+          65,
+          80
+        ]
+      ],
+      "text_sha256": "3ff0ba5d80f2f089986478306b56d3f0c935193ee9b86d0fa427f2d2aec0563d"
+    },
+    {
+      "base": "a-world-on-fire-1",
+      "defect": "heading_as_body",
+      "id": "a-world-on-fire-1--heading_as_body",
+      "png_sha256": "83936348ef392cd1a3847de2b0e974670ec1c08a070cc0827060b160fc11b401",
+      "spans": [],
+      "text_sha256": "6da7d995c6ec2be2d95b18be69a20982a0152c9826e457659a24426e9a3612dd"
+    },
+    {
+      "base": "thinking-1",
+      "defect": "missing_glyphs",
+      "id": "thinking-1--missing_glyphs",
+      "png_sha256": "20e9556b51ca7cf837a33ab6398e7561be4ef32dffacc559234bff5ebf0ccccf",
+      "spans": [
+        [
+          180,
+          186
+        ]
+      ],
+      "text_sha256": "59ae5e1aed945a7ad0ab1c08f2fb0d8961de6f7d4b3cf85a63c54b0ffef454ac"
+    },
+    {
+      "base": "thinking-4",
+      "defect": null,
+      "id": "thinking-4",
+      "png_sha256": "8702fe9b572d75ad91896d15ca065b73213ca8094f473c0c9b232c637731ffdf",
+      "spans": [],
+      "text_sha256": "863df908a6b7162ac177f20de3126e791c7a5019b938589993a28ac7776a884d"
+    },
+    {
+      "base": "quantitative-trading-3",
+      "defect": "body_as_heading",
+      "id": "quantitative-trading-3--body_as_heading",
+      "png_sha256": "e377e7f246b9f529294490e2f8c2b9e99bd2c45ddac095b9d3e8c68bed0c18c0",
+      "spans": [],
+      "text_sha256": "e50293bcc0e73f69ee985c8b8c2cefffb58f1d582e3043b7c41467ffd400a098"
+    },
+    {
+      "base": "quantitative-trading-3",
+      "defect": "merged_words",
+      "id": "quantitative-trading-3--merged_words",
+      "png_sha256": "2070c8b0d5202ed246211fcedbe1f05c0f9120239c27814cbfda51526aca613d",
+      "spans": [
+        [
+          730,
+          741
+        ],
+        [
+          742,
+          749
+        ],
+        [
+          750,
+          761
+        ]
+      ],
+      "text_sha256": "4b7376c120bb218e4d9640078e539554f68875a437c8c2f3435c80f0ecbfb540"
+    },
+    {
+      "base": "things-to-come-2",
+      "defect": null,
+      "id": "things-to-come-2",
+      "png_sha256": "d720849957df13cd61b952a80896ce34852cf4a65510c930304f2b2fb66d17a4",
+      "spans": [],
+      "text_sha256": "5838f90962962d6b7d245f934e5faa624be54dedbc909cb2f421d79d13fd45c1"
+    },
+    {
+      "base": "quantitative-trading-4",
+      "defect": null,
+      "id": "quantitative-trading-4",
+      "png_sha256": "2bfd9de42d95bb0844b4e443f2f8b30aebccff3da10f8e7525662ec342203716",
+      "spans": [],
+      "text_sha256": "8724c4806955c3f28c5bdf6e3aa07987a54fc1e3473448547a94a4e5b1ed5cbb"
+    },
+    {
+      "base": "dreyer-s-english-1",
+      "defect": "mojibake",
+      "id": "dreyer-s-english-1--mojibake",
+      "png_sha256": "d6da7df9fb6061dc412354ba5786d58a83dc6f929ec6c7b0721f28183f06be03",
+      "spans": [
+        [
+          210,
+          213
+        ],
+        [
+          22,
+          25
+        ],
+        [
+          59,
+          62
+        ],
+        [
+          232,
+          235
+        ],
+        [
+          249,
+          252
+        ],
+        [
+          324,
+          327
+        ]
+      ],
+      "text_sha256": "a75eb8885b6cc09812e89f967f290b47e9738a4b4ca824463e64852269ca37df"
+    },
+    {
+      "base": "the-bible-unearthed-1",
+      "defect": "large_void",
+      "id": "the-bible-unearthed-1--large_void",
+      "png_sha256": "b972c628deecf2309ef77c1036136fc5a4d6bf535551cd9fe6fda96736b7f401",
+      "spans": [],
+      "text_sha256": "4e64f4157f75707156065a1bc562e7872f07899f751a0aa57e89614c56456580"
+    },
+    {
+      "base": "eusebius-3",
+      "defect": "garbled_words",
+      "id": "eusebius-3--garbled_words",
+      "png_sha256": "7dbf5bb22e9b20675bac8cbb73f849fa6bfd2e11f55b9c72e078a2ac1ef277b4",
+      "spans": [
+        [
+          278,
+          295
+        ]
+      ],
+      "text_sha256": "61b7c50ecc6185811dc4558381bfc59bb2ff8c8cef4f237e831fd1bd176e5613"
+    },
+    {
+      "base": "the-bible-unearthed-4",
+      "defect": null,
+      "id": "the-bible-unearthed-4",
+      "png_sha256": "e6248d932ea6afe2ff5f9a1b06caa3d237fd4200b0d951059fbe921c0a58f1a2",
+      "spans": [],
+      "text_sha256": "33b8957e94658e79d933c5f6ff048dd94a0d47bd3679e1fe2964c355e2ac3568"
+    },
+    {
+      "base": "the-bible-unearthed-3",
+      "defect": "garbled_words",
+      "id": "the-bible-unearthed-3--garbled_words",
+      "png_sha256": "df6c7e28b80b3e175e6536a545f6b877947cb36d01bc6dcb67f4ef02bf1fca6d",
+      "spans": [
+        [
+          1293,
+          1319
+        ]
+      ],
+      "text_sha256": "1ae436ea5026372b0ce51e192992170f9221eca94950a2dcc607be96b4afd7b6"
+    },
+    {
+      "base": "trading-and-exchanges-2",
+      "defect": "missing_glyphs",
+      "id": "trading-and-exchanges-2--missing_glyphs",
+      "png_sha256": "d7f5383e7d89c9b319ba8fb4945115bdd1731f783eac5628304c333d65f38901",
+      "spans": [
+        [
+          290,
+          294
+        ]
+      ],
+      "text_sha256": "66f6227c2d8ea182ea0ac416b6b079cbc9d78ca321f33ddb89b13480d669d293"
+    },
+    {
+      "base": "thinking-1",
+      "defect": null,
+      "id": "thinking-1",
+      "png_sha256": "d583a4a53f0eddbfbdc31a22c1fe830e2e6a67905c2e41654272388a3d881c29",
+      "spans": [],
+      "text_sha256": "43b163a3620e82b4e5cf93b20421307fdf889b56a40dc0c9cc7836153da52464"
+    },
+    {
+      "base": "trading-and-exchanges-4",
+      "defect": null,
+      "id": "trading-and-exchanges-4",
+      "png_sha256": "1b1a43f7b1d2035ba9f49b0681a9a7edde0ca054178d83c7ee62b4f2d69d7d56",
+      "spans": [],
+      "text_sha256": "db6e204cbb54677f109820dcc444fcc166c15df2cac241e30017da376c65181a"
+    },
+    {
+      "base": "dreyer-s-english-1",
+      "defect": "literal_markup",
+      "id": "dreyer-s-english-1--literal_markup",
+      "png_sha256": "c0e4413026cd68e3792f788ceda42975f1b4ff307affb2fd163cc37ff37ab902",
+      "spans": [
+        [
+          950,
+          978
+        ]
+      ],
+      "text_sha256": "716f35b9626c0879a7051d07126b0379af660f7ee6c8bbc3e5e4edc66c81008e"
+    },
+    {
+      "base": "trading-and-exchanges-1",
+      "defect": "literal_markup",
+      "id": "trading-and-exchanges-1--literal_markup",
+      "png_sha256": "15d8d3c281c2cd0c707ce7243a390b2a1fe194b2c8f4d268ef06f563c7889aa9",
+      "spans": [
+        [
+          623,
+          644
+        ]
+      ],
+      "text_sha256": "d1d1b066e99e8be1c0f49a5785480390df78161b15805f61724e267cc351d3f3"
+    },
+    {
+      "base": "undaunted-courage-4",
+      "defect": "cid_tokens",
+      "id": "undaunted-courage-4--cid_tokens",
+      "png_sha256": "0d380d5f477aa68a77b675bdf01cd49adb38489413feaf653b0461610316c51f",
+      "spans": [
+        [
+          507,
+          550
+        ]
+      ],
+      "text_sha256": "c72302ec887260fbbf5dc215e06af0f2e6100a20a8c42b6894b58f9118d7b702"
+    },
+    {
+      "base": "trading-and-exchanges-1",
+      "defect": "body_as_heading",
+      "id": "trading-and-exchanges-1--body_as_heading",
+      "png_sha256": "4ffb3c4201ef7a8a1893619679b4e3d7912c53792aab26b49e4e657547fefdc2",
+      "spans": [],
+      "text_sha256": "b4b6b64ea6df7ca440084ef6804280caa6a5b69407e52e99086dd0d76306dd6a"
+    },
+    {
+      "base": "quantitative-trading-1",
+      "defect": null,
+      "id": "quantitative-trading-1",
+      "png_sha256": "ebf0ac0cbe7c417fd2e9be98ed9c614ae47bc35055cf0b1e385da0cee2ca28ef",
+      "spans": [],
+      "text_sha256": "8996e41f9f510c5647785e69a205fc02aeb36e278c9220fc4a781055c9c67b99"
+    },
+    {
+      "base": "things-to-come-1",
+      "defect": "mojibake",
+      "id": "things-to-come-1--mojibake",
+      "png_sha256": "5dcdda1539d3b2f769a62db39157b6269ba5c892aa4e0712f5ee5ff9f7c69318",
+      "spans": [
+        [
+          754,
+          756
+        ],
+        [
+          790,
+          792
+        ],
+        [
+          830,
+          832
+        ],
+        [
+          841,
+          843
+        ],
+        [
+          1041,
+          1043
+        ],
+        [
+          1071,
+          1073
+        ],
+        [
+          754,
+          757
+        ],
+        [
+          830,
+          833
+        ],
+        [
+          1041,
+          1044
+        ]
+      ],
+      "text_sha256": "db9c2c73a605cc501320d35b82d73b399992793fe2adc31dba7e87c39d163f31"
+    },
+    {
+      "base": "dreyer-s-english-4",
+      "defect": "text_off_page",
+      "id": "dreyer-s-english-4--text_off_page",
+      "png_sha256": "ef4cdb8d5ea9052dde15d2bdbc8b6593175cabfd7963ea221b5a1baaddd504d7",
+      "spans": [],
+      "text_sha256": "dccb98ca3f017cdcba67dcfe59e276454ae32fad0b94abbe18d5792400d8128d"
+    },
+    {
+      "base": "a-world-on-fire-3",
+      "defect": "cid_tokens",
+      "id": "a-world-on-fire-3--cid_tokens",
+      "png_sha256": "624f4f7d98750aaf2f5f1a2c0f51388f3ff5c8f4ba1ce9ea9205093099ef9729",
+      "spans": [
+        [
+          831,
+          866
+        ]
+      ],
+      "text_sha256": "409066876f0896f72d69789a05099279904ef5f43b9d3f1d1aca768e20ae1c97"
+    },
+    {
+      "base": "quantitative-trading-3",
+      "defect": null,
+      "id": "quantitative-trading-3",
+      "png_sha256": "d82fa6b187677cfcbcc7d7d7afd6fe85a07ca4b03d439fcefb3221805fb51b7f",
+      "spans": [],
+      "text_sha256": "75656bd8a2661f5ac3f8ee63bd0794cc4fc7aaabbdf8d6351a193a1f48667885"
+    },
+    {
+      "base": "undaunted-courage-3",
+      "defect": null,
+      "id": "undaunted-courage-3",
+      "png_sha256": "6f37d7c9d2dfb05e366de798331f5ea764fb8c174ba87234782f243ac1628e1c",
+      "spans": [],
+      "text_sha256": "60916f4382aa8245a4814f660a24699f771cd95a33547c92ec90d1f6924a4b0f"
+    },
+    {
+      "base": "eusebius-4",
+      "defect": "running_header",
+      "id": "eusebius-4--running_header",
+      "png_sha256": "dec9ca7732e94dc9fec452543cb32a72b223cb3b69bf5b05f985d5ab596454b7",
+      "spans": [
+        [
+          669,
+          681
+        ]
+      ],
+      "text_sha256": "8f83b7ad4d13ae17f1a4d57bea4b28561247aacb74728d71adb78a38a0282d6b"
+    },
+    {
+      "base": "undaunted-courage-2",
+      "defect": "duplicated_paragraph",
+      "id": "undaunted-courage-2--duplicated_paragraph",
+      "png_sha256": "daba758b3671089d44e25fa2c5d3414014cc079c65153dc2b37c04c1b8d0dc5d",
+      "spans": [
+        [
+          335,
+          647
+        ],
+        [
+          648,
+          960
+        ]
+      ],
+      "text_sha256": "775c73918195505aa6326fa8c769e96f5fc55ccb3445212b42c74c983dff339f"
+    },
+    {
+      "base": "trading-and-exchanges-3",
+      "defect": null,
+      "id": "trading-and-exchanges-3",
+      "png_sha256": "607321453e7672038ce0bd4e9ccd654ecde0def83a0931b97cd6a9d971d56cca",
+      "spans": [],
+      "text_sha256": "26c827fff6e8a19ffbe5c9129dc5924b49526cc8db402a2e6cb7ad33f9c89a8c"
+    },
+    {
+      "base": "quantitative-trading-2",
+      "defect": "large_void",
+      "id": "quantitative-trading-2--large_void",
+      "png_sha256": "63151f1d259e696d808fa80e32fa6ac7b6782498c432e415d0c5680b0675a869",
+      "spans": [],
+      "text_sha256": "75d41a7a37f5d694b82af5670dc533d8947a90512f5e51df508f75c54f767f9f"
+    },
+    {
+      "base": "eusebius-4",
+      "defect": "mojibake",
+      "id": "eusebius-4--mojibake",
+      "png_sha256": "6f5af83637a0ef928b76834b6d5435d781e68f27ad2bdc65fde536621efe3667",
+      "spans": [
+        [
+          51,
+          54
+        ],
+        [
+          480,
+          483
+        ],
+        [
+          561,
+          564
+        ],
+        [
+          767,
+          770
+        ]
+      ],
+      "text_sha256": "0345e17407868d7e99021e73a99b56cc59620284da16bb997d1254a54e2dcd40"
+    },
+    {
+      "base": "eusebius-1",
+      "defect": "literal_markup",
+      "id": "eusebius-1--literal_markup",
+      "png_sha256": "83b59f3d876a277bfa895622065570af64500ec1f4212e92b4da7dd9b82fe331",
+      "spans": [
+        [
+          957,
+          988
+        ]
+      ],
+      "text_sha256": "d3176adb0304c6c70591fcf4d4ba82da75ef38a8306b55d5cf31d35c7ca449df"
+    },
+    {
+      "base": "a-world-on-fire-4",
+      "defect": "text_off_page",
+      "id": "a-world-on-fire-4--text_off_page",
+      "png_sha256": "f1e5346c1f9091b06c74ec43578b71b23119d8a4fad8bd1da957b2346ac9ea57",
+      "spans": [],
+      "text_sha256": "bbe4e0b0e0c2097b1cfe05bd5d564c89445fe85ccf7f883de23564e97002c4d3"
+    },
+    {
+      "base": "the-bible-unearthed-3",
+      "defect": "split_words",
+      "id": "the-bible-unearthed-3--split_words",
+      "png_sha256": "01bade8bb0cbecee547671f10f93ba84abd27f14a21f2c9722e69a4eef132e92",
+      "spans": [
+        [
+          851,
+          858
+        ],
+        [
+          1132,
+          1143
+        ],
+        [
+          1310,
+          1318
+        ]
+      ],
+      "text_sha256": "5f7c2b500df5b18a2e760371b0765f454ee31f18f67fb241d4ed199c4338f83d"
+    },
+    {
+      "base": "eusebius-1",
+      "defect": "garbled_heading",
+      "id": "eusebius-1--garbled_heading",
+      "png_sha256": "e7480335d4e640913c288dc396ba97782e236ae634891b26f2456960c3b8d975",
+      "spans": [
+        [
+          0,
+          14
+        ]
+      ],
+      "text_sha256": "99a3010a42d6b8a50b0b0afb5c7b616ce92fd4b85824abed6b022e3b2b8efaae"
+    },
+    {
+      "base": "undaunted-courage-3",
+      "defect": "broken_paragraph",
+      "id": "undaunted-courage-3--broken_paragraph",
+      "png_sha256": "0b0fe903e0c36cf6927ef685bfbe11bd295aa47f9ec74ebb1653562a97b93397",
+      "spans": [],
+      "text_sha256": "4494937174e1d0e89d9588acc428939d46b5566e1f2d691cfb2c19acb34362d4"
+    },
+    {
+      "base": "quantitative-trading-4",
+      "defect": "text_off_page",
+      "id": "quantitative-trading-4--text_off_page",
+      "png_sha256": "d655c9f887d944e6d8da8caf96129693bc061289a9aa5e747da85b12d89c8f5f",
+      "spans": [],
+      "text_sha256": "59daf69a5e35901c1c9435fc2e5f09e60608289c9afe9d620626547fe1f787ec"
+    },
+    {
+      "base": "things-to-come-3",
+      "defect": "dropped_text",
+      "id": "things-to-come-3--dropped_text",
+      "png_sha256": "a547f2ea5cbc0b2834ddc4031bee895676b1cfae68e33aafe3c5ae9c623d1899",
+      "spans": [
+        [
+          941,
+          1011
+        ]
+      ],
+      "text_sha256": "f49cf43e53d28b534f0db9de91548fcc7461cb3d969c8d5c1e9bd45553fc7fbb"
+    },
+    {
+      "base": "a-world-on-fire-1",
+      "defect": null,
+      "id": "a-world-on-fire-1",
+      "png_sha256": "e9a94986a67f8033b9c3fae4b8194b73c18919c66af6d742fc39481f6c1ae660",
+      "spans": [],
+      "text_sha256": "6da7d995c6ec2be2d95b18be69a20982a0152c9826e457659a24426e9a3612dd"
+    },
+    {
+      "base": "dreyer-s-english-4",
+      "defect": "broken_paragraph",
+      "id": "dreyer-s-english-4--broken_paragraph",
+      "png_sha256": "b9436554b72f7cc50240f26ed580fef692fb889615e526d0e1bc3e45ba137224",
+      "spans": [],
+      "text_sha256": "b90b0c1b54a4967f43685e8227f8f60fe3a06fde8826c18d6e3c1462a12eea49"
+    },
+    {
+      "base": "dreyer-s-english-1",
+      "defect": null,
+      "id": "dreyer-s-english-1",
+      "png_sha256": "a0657735b6fde0bf8d1f0de70f023e668c8b7d1fad273d227b5cd2fcde82e537",
+      "spans": [],
+      "text_sha256": "445d7b677f9524fdaeeeaad78434696dccd1fa9eecc9689c4a327ea2ab43654b"
+    },
+    {
+      "base": "things-to-come-3",
+      "defect": null,
+      "id": "things-to-come-3",
+      "png_sha256": "f9f2f2e8921780d4060ce526a12bf66973b8047ff6b69f09694f9313ede5381b",
+      "spans": [],
+      "text_sha256": "60476cb50b2fb1a096bde19884282bb7e26b94c00a2d75e767c080d8d07197c2"
+    },
+    {
+      "base": "dreyer-s-english-2",
+      "defect": "font_jump",
+      "id": "dreyer-s-english-2--font_jump",
+      "png_sha256": "f3e55eb927a2cf4296fc5c328810bf674d6735b6a8445f9705058cd40ba7e701",
+      "spans": [],
+      "text_sha256": "8c72c4b29ce790562f11724ba42d945b63a68c30cdbceefbecd46618f0f60ce6"
+    },
+    {
+      "base": "trading-and-exchanges-1",
+      "defect": null,
+      "id": "trading-and-exchanges-1",
+      "png_sha256": "35cb333ba83ad3911d14614638e4f36efaea831bf89737515e1626e6f9cc47c0",
+      "spans": [],
+      "text_sha256": "f5095aa0aa5fca95c7b086dee7784f14ffab04e65e50d4f584b7b09f1daaa67e"
+    },
+    {
+      "base": "dreyer-s-english-3",
+      "defect": null,
+      "id": "dreyer-s-english-3",
+      "png_sha256": "6d7404ecab5619e6df6d5dfe0c0210996a226014d808e1772ba9dc0c77c04869",
+      "spans": [],
+      "text_sha256": "00c06b4c61a39efbf7ab554f028947e676dfc7f08864d44fe598e76dd634afd8"
+    },
+    {
+      "base": "things-to-come-2",
+      "defect": "garbled_heading",
+      "id": "things-to-come-2--garbled_heading",
+      "png_sha256": "46075d2afb27c264eccca295c558e30d6b8d32d9a13ef6816962d9e0c248e7d0",
+      "spans": [
+        [
+          0,
+          14
+        ]
+      ],
+      "text_sha256": "323c5543b7ac86552eadbdeccfae4a47c60d529a7aba747d5b724a37867b2cb9"
+    },
+    {
+      "base": "thinking-2",
+      "defect": "font_jump",
+      "id": "thinking-2--font_jump",
+      "png_sha256": "1649452baec46e9626110589da16cd879078e13e6580f44848f3f89a50e92837",
+      "spans": [],
+      "text_sha256": "9bbb3d5c5b8425b1422d4ebce0d56496e7eadbb4b952375b974b2d638382948d"
+    },
+    {
+      "base": "eusebius-2",
+      "defect": "dropped_text",
+      "id": "eusebius-2--dropped_text",
+      "png_sha256": "62ab200e4d8984ad06c50717f761488ad632f0fc1bd50b559c310a0f39fab526",
+      "spans": [
+        [
+          178,
+          248
+        ]
+      ],
+      "text_sha256": "9abfd1a2846d8e5b682ee6b22468199c5a5ef63d0c8480667e260aa83df9d7af"
+    },
+    {
+      "base": "trading-and-exchanges-3",
+      "defect": "missing_image",
+      "id": "trading-and-exchanges-3--missing_image",
+      "png_sha256": "0eed49eea1ed3b778eac208647a0873efb2c12bbfa04b0f898e79d884c4e1d2c",
+      "spans": [],
+      "text_sha256": "afc4264ef860ad0f48c267bbbaf18dd37145a6e0931ee690941a7ee406bf96c6"
+    },
+    {
+      "base": "things-to-come-1",
+      "defect": null,
+      "id": "things-to-come-1",
+      "png_sha256": "6ac51581e72a20f47fd227ecd3063f6050474e876c5ba906c4b4ef90eddc291d",
+      "spans": [],
+      "text_sha256": "96b5553ffe250c27064c094c38ffccf3c8f98f19541523abd5654a8fa7cdd0ee"
+    },
+    {
+      "base": "trading-and-exchanges-4",
+      "defect": "garbled_words",
+      "id": "trading-and-exchanges-4--garbled_words",
+      "png_sha256": "79bea316853b6628476fc89ba72dd2f641c9b68c754df7069160b4e690a5d265",
+      "spans": [
+        [
+          1078,
+          1098
+        ]
+      ],
+      "text_sha256": "d3427aeb8feb7527ad325e31a5725d4148039bfdae78a3591c071a16d8224ab3"
+    },
+    {
+      "base": "the-resurrection-of-the-2",
+      "defect": "merged_words",
+      "id": "the-resurrection-of-the-2--merged_words",
+      "png_sha256": "1de6041ebacd7922e29219b00e45d873a1fb9e3ee13aab5cba0135e1b38a553a",
+      "spans": [
+        [
+          776,
+          784
+        ],
+        [
+          948,
+          956
+        ],
+        [
+          1055,
+          1061
+        ]
+      ],
+      "text_sha256": "183d6a89f182fd6412181780c46eb2b3af4bad31dd406ff0c96fb883174ee789"
+    },
+    {
+      "base": "quantitative-trading-1",
+      "defect": "heading_as_body",
+      "id": "quantitative-trading-1--heading_as_body",
+      "png_sha256": "ea019d6af1327fc7b113564b66e9c5e82d4c4ae7619f097eeeaa7ae47065f0e1",
+      "spans": [],
+      "text_sha256": "8996e41f9f510c5647785e69a205fc02aeb36e278c9220fc4a781055c9c67b99"
+    },
+    {
+      "base": "the-resurrection-of-the-4",
+      "defect": "running_header",
+      "id": "the-resurrection-of-the-4--running_header",
+      "png_sha256": "95d463518931ffa408b636d94ee8a07022ebf81a685cef178ab21e88dcd33e61",
+      "spans": [
+        [
+          1050,
+          1088
+        ]
+      ],
+      "text_sha256": "4144c9c8ae3bac011b4bbaba82558c8a48bc25badd9bbfacb43fbc9adec5a835"
+    },
+    {
+      "base": "undaunted-courage-2",
+      "defect": "missing_image",
+      "id": "undaunted-courage-2--missing_image",
+      "png_sha256": "94f43b4c21ef1a40793f297ddb0daea60c0a9dd78a486223a30d76905bc70dac",
+      "spans": [],
+      "text_sha256": "907889eec65fac7d3cf10567b108702e14ed006308dd712f90a723a9b59686dd"
+    },
+    {
+      "base": "thinking-2",
+      "defect": null,
+      "id": "thinking-2",
+      "png_sha256": "583b647e17d7a813d57eb1af5b1de80d1336937d33d15664d33e400ca551426b",
+      "spans": [],
+      "text_sha256": "e6898cf14b959fb685a8714687bea5e837a12bd24e90a955a96ec3ef6a27da02"
+    },
+    {
+      "base": "trading-and-exchanges-3",
+      "defect": "font_jump",
+      "id": "trading-and-exchanges-3--font_jump",
+      "png_sha256": "bc9bc8456b0b5dc39b8c6953c28f48cbc068945ba9c0f13da1ea8acd88cd9336",
+      "spans": [],
+      "text_sha256": "07be091d6b1867fd76a9107d09b1a0b5035921e4617b78a79a2c5e21522a8a4c"
+    },
+    {
+      "base": "the-resurrection-of-the-3",
+      "defect": "cid_tokens",
+      "id": "the-resurrection-of-the-3--cid_tokens",
+      "png_sha256": "a0108668255ea264742909534680eb2e56981291c3a2a2d5255a58d5e093637a",
+      "spans": [
+        [
+          186,
+          241
+        ]
+      ],
+      "text_sha256": "6d231a5f1787c0919327af42a61d069e769bc213d50ed25136868dac42920437"
+    },
+    {
+      "base": "the-resurrection-of-the-1",
+      "defect": "literal_markup",
+      "id": "the-resurrection-of-the-1--literal_markup",
+      "png_sha256": "c968ab988e2356b07ceaaea068207cbdf3908636e36fade27d6ef7dce58fd985",
+      "spans": [
+        [
+          183,
+          207
+        ]
+      ],
+      "text_sha256": "9c8784b60ef3d6be1e805436666ff669708cc9e9d11e2d837ac7cfdb5a346576"
+    },
+    {
+      "base": "quantitative-trading-1",
+      "defect": "overlapping_lines",
+      "id": "quantitative-trading-1--overlapping_lines",
+      "png_sha256": "5a60e0ed99f798fa443d9cd2e81cd2e2bad0cbd0c41ed8aad4b684b17e66070e",
+      "spans": [],
+      "text_sha256": "8996e41f9f510c5647785e69a205fc02aeb36e278c9220fc4a781055c9c67b99"
+    },
+    {
+      "base": "the-resurrection-of-the-1",
+      "defect": "font_jump",
+      "id": "the-resurrection-of-the-1--font_jump",
+      "png_sha256": "5a49abb9761fcd1d92b1c2bb1d29bad0447515b5ec954a4426b53d74086dbe69",
+      "spans": [],
+      "text_sha256": "49f65cfa915700b1f9da5dd553ce5ae6b983a2de65a28954ece39a16396d9c5f"
+    },
+    {
+      "base": "undaunted-courage-1",
+      "defect": "split_words",
+      "id": "undaunted-courage-1--split_words",
+      "png_sha256": "b3b5376c70ade7182327472a4a7c8f8e6d052abf92537addd506d2cac6bd7c62",
+      "spans": [
+        [
+          575,
+          583
+        ],
+        [
+          584,
+          591
+        ],
+        [
+          633,
+          640
+        ]
+      ],
+      "text_sha256": "4b349f567dd3673fe2b41522344022f298197b400ec3bb96cc5eb32805c142f3"
+    },
+    {
+      "base": "things-to-come-1",
+      "defect": "merged_words",
+      "id": "things-to-come-1--merged_words",
+      "png_sha256": "590bcab34931f7177d30c6d6da24d71dc45a54d7f78c423e8a125f0f1d0559b8",
+      "spans": [
+        [
+          711,
+          720
+        ],
+        [
+          1077,
+          1085
+        ],
+        [
+          1187,
+          1197
+        ]
+      ],
+      "text_sha256": "5828fbeba8ab3bd0f63ee3431cf20de540f9b6a249c336d8c66ac8f6039fe24a"
+    },
+    {
+      "base": "the-resurrection-of-the-4",
+      "defect": null,
+      "id": "the-resurrection-of-the-4",
+      "png_sha256": "3e19c4c09d43ab9d01aa2cf554c64f6714421b8416880801656b6911989aa9c8",
+      "spans": [],
+      "text_sha256": "c81fc5b99a23f8dc90ab202fd45fab9b647e033608b24014690598ba557ae8d0"
+    },
+    {
+      "base": "thinking-2",
+      "defect": "overlapping_lines",
+      "id": "thinking-2--overlapping_lines",
+      "png_sha256": "083b90c3fdf80e24fd7adc08d2782d631c66966c5aa771b4e46b822441867125",
+      "spans": [],
+      "text_sha256": "e6898cf14b959fb685a8714687bea5e837a12bd24e90a955a96ec3ef6a27da02"
+    },
+    {
+      "base": "the-resurrection-of-the-3",
+      "defect": null,
+      "id": "the-resurrection-of-the-3",
+      "png_sha256": "2dd3d754749b787a58949ec1e164718f309c150f7035ad9076d0b06145aa3cd7",
+      "spans": [],
+      "text_sha256": "c41cfed1daceafad5fe4f4ffbd275a33f2c8e2320532e7cdd320a6ec9ca90372"
+    },
+    {
+      "base": "things-to-come-4",
+      "defect": "body_as_heading",
+      "id": "things-to-come-4--body_as_heading",
+      "png_sha256": "033b2fe66cf205f7b22d4006a06e112b2d0a887585438939bc277039323d65b0",
+      "spans": [],
+      "text_sha256": "cbe915224994b98475d631001f17f30f8e674d1557a4e5b9b83758e0f23b1bbc"
+    },
+    {
+      "base": "thinking-1",
+      "defect": "garbled_heading",
+      "id": "thinking-1--garbled_heading",
+      "png_sha256": "15e6da6a3f0bf3245eccd7b834472285a11c4d3347874c0da389c17e6ae64c5f",
+      "spans": [
+        [
+          0,
+          14
+        ]
+      ],
+      "text_sha256": "78d90c36cead282455f4220f4ed07af5f244b94a64a7d78afbf3646e0c963872"
+    },
+    {
+      "base": "dreyer-s-english-3",
+      "defect": "cid_tokens",
+      "id": "dreyer-s-english-3--cid_tokens",
+      "png_sha256": "7249f4392bf8614fe5d7a12b4f988b7f733b6797c63f3da84ab5c9023691a700",
+      "spans": [
+        [
+          802,
+          846
+        ]
+      ],
+      "text_sha256": "9ea4eb343bfdcc5e5485cabbba3867796762d4df39fba91d2c0f7ee1d4336fa6"
+    },
+    {
+      "base": "trading-and-exchanges-4",
+      "defect": "large_void",
+      "id": "trading-and-exchanges-4--large_void",
+      "png_sha256": "a8da54ae29a8cfb950bf2988311ec7b89937cdbffca945ce4ae9d02f793b1ef2",
+      "spans": [],
+      "text_sha256": "db6e204cbb54677f109820dcc444fcc166c15df2cac241e30017da376c65181a"
+    },
+    {
+      "base": "thinking-4",
+      "defect": "missing_image",
+      "id": "thinking-4--missing_image",
+      "png_sha256": "57cd8a2e2734244f813ac835e6260a81a8618dd221a0fa59696e67a9d6fc5ada",
+      "spans": [],
+      "text_sha256": "08510002e2578f7cdd462820b529583ad73a585f23cc3c3f57cce186176c96ee"
+    },
+    {
+      "base": "eusebius-1",
+      "defect": null,
+      "id": "eusebius-1",
+      "png_sha256": "19ffc7324533bbd2733788c48abaa39edea22602e8b5499ce3060176de29940e",
+      "spans": [],
+      "text_sha256": "f758980651e5b2c5bfd9a8d6c856c67b16694cef344dbf098c8eea64aee413e1"
+    },
+    {
+      "base": "a-world-on-fire-4",
+      "defect": null,
+      "id": "a-world-on-fire-4",
+      "png_sha256": "0cdb2ed128df91ee54464b41d5f9bde6bb3dc3a505536db658c90005dc4f8e87",
+      "spans": [],
+      "text_sha256": "de451e2a3a4029d239dda402eb7805494871a7b6360463c85cea492ddd9d22ab"
+    },
+    {
+      "base": "eusebius-3",
+      "defect": "overlapping_lines",
+      "id": "eusebius-3--overlapping_lines",
+      "png_sha256": "adf0b8633e42c2781da381b602756cf8af7d8e8cf3e0fcd7573cea8c19e7438c",
+      "spans": [],
+      "text_sha256": "2a3685e41a44a57ce719d6b0a0a7e5de6d8b171d956317add192e2d84f02a74c"
+    },
+    {
+      "base": "dreyer-s-english-4",
+      "defect": null,
+      "id": "dreyer-s-english-4",
+      "png_sha256": "19b280a4e68f1b48767f8b2d4fa447b4436039f5eaac0fa65857c326c4d28184",
+      "spans": [],
+      "text_sha256": "cc5e69fc16b3ea4c99c1e942220f92a05cea88fd6c2cad30065a1640168ee7d3"
+    },
+    {
+      "base": "dreyer-s-english-3",
+      "defect": "missing_glyphs",
+      "id": "dreyer-s-english-3--missing_glyphs",
+      "png_sha256": "acfca9590fd17df11980743eb6f89fb3f2f42d9acc13f250a3cb58ef01bd4968",
+      "spans": [
+        [
+          1058,
+          1063
+        ]
+      ],
+      "text_sha256": "a4602d778aebc7130d6c79183acf5fd59b8e1cef77bf397312ace06724fe1d13"
+    },
+    {
+      "base": "a-world-on-fire-3",
+      "defect": "split_words",
+      "id": "a-world-on-fire-3--split_words",
+      "png_sha256": "687ecabf642c81934b9f969a223ab8be7965a565f9a169ba6446468217889576",
+      "spans": [
+        [
+          138,
+          147
+        ],
+        [
+          155,
+          162
+        ],
+        [
+          179,
+          187
+        ]
+      ],
+      "text_sha256": "5c2c6700e8a192975cde12ff2bac5456bdd18d089de3847020bc654cb1785e86"
+    },
+    {
+      "base": "eusebius-2",
+      "defect": null,
+      "id": "eusebius-2",
+      "png_sha256": "cdd99ad3658cd393c68ec4679c8056fd947055a6f9b3fa88bd3fce0d109badea",
+      "spans": [],
+      "text_sha256": "3b64cd57b17b36bbe64172826d623a2aa93bb667a298587ef3dddd25cb7892e8"
+    },
+    {
+      "base": "the-resurrection-of-the-4",
+      "defect": "duplicated_paragraph",
+      "id": "the-resurrection-of-the-4--duplicated_paragraph",
+      "png_sha256": "5af81033f739b43630f567ab3ee4e2d1222315cb0800536a57f4c9f4a039a4dc",
+      "spans": [
+        [
+          251,
+          562
+        ],
+        [
+          563,
+          874
+        ]
+      ],
+      "text_sha256": "06130cda95b824fbdd9bf4fca83b878266781eb135f67897a34e498d926b8139"
+    },
+    {
+      "base": "eusebius-2",
+      "defect": "missing_image",
+      "id": "eusebius-2--missing_image",
+      "png_sha256": "c6bf50a6ebc7a5e665b56c5034517c9a1179af9adf3293f016b33f8e7224162b",
+      "spans": [],
+      "text_sha256": "d075a7300aef6988c3251a1521d47f439f17c4b6ce62a44efa7d2899bbb5bed9"
+    },
+    {
+      "base": "the-resurrection-of-the-3",
+      "defect": "split_words",
+      "id": "the-resurrection-of-the-3--split_words",
+      "png_sha256": "08380f4ddc9fca84b295672a24cf6399caba825b8b752773017f866474e15e0f",
+      "spans": [
+        [
+          170,
+          178
+        ],
+        [
+          229,
+          246
+        ],
+        [
+          336,
+          344
+        ]
+      ],
+      "text_sha256": "b142680edcc58111f09be26cff5915401f3cb686cdb703d319de851b14906365"
+    },
+    {
+      "base": "eusebius-4",
+      "defect": null,
+      "id": "eusebius-4",
+      "png_sha256": "5182baf5954eaf91a3015b9088a7c12a2c8c37a02da395a2103e567a6a3c9044",
+      "spans": [],
+      "text_sha256": "41ee3c3fdbe0a879971ad75e3b4681ef4cd0f8db53cd4df3b67ff82006fed74a"
+    },
+    {
+      "base": "the-resurrection-of-the-2",
+      "defect": null,
+      "id": "the-resurrection-of-the-2",
+      "png_sha256": "6d5fb7fb20fd80d17be06b9fe4a2f39d6c490e285cbc55aa38b2ed14733676d5",
+      "spans": [],
+      "text_sha256": "73b016b89b463cc346b8036e12af8cc49ddb285771c88f18145c82e2cda7bf5b"
+    },
+    {
+      "base": "the-resurrection-of-the-2",
+      "defect": "heading_as_body",
+      "id": "the-resurrection-of-the-2--heading_as_body",
+      "png_sha256": "213d1507afd4e6fc3dc71773ef69b5a93c8ee05fa200786dd677b7edae0b6993",
+      "spans": [],
+      "text_sha256": "73b016b89b463cc346b8036e12af8cc49ddb285771c88f18145c82e2cda7bf5b"
+    },
+    {
+      "base": "a-world-on-fire-2",
+      "defect": "missing_glyphs",
+      "id": "a-world-on-fire-2--missing_glyphs",
+      "png_sha256": "fd0957d00422d504cbc49e3698ecd8dd1b9fddfbfe161363ac7bd5bb024d9858",
+      "spans": [
+        [
+          226,
+          230
+        ]
+      ],
+      "text_sha256": "8da889cf1f360a3af49c2073fbb52bf36b1f1115e3aa00f11d224a31511813a2"
+    },
+    {
+      "base": "things-to-come-4",
+      "defect": null,
+      "id": "things-to-come-4",
+      "png_sha256": "c7cba84bc092f95455184cc7cd9e557cd9f44c96dcfb6600974f6ae56b229ac7",
+      "spans": [],
+      "text_sha256": "57fa36eea8958054fa56fbdf1fd43afd1a917aee33a2ef985a4bf5aa8eec832c"
+    },
+    {
+      "base": "the-bible-unearthed-2",
+      "defect": null,
+      "id": "the-bible-unearthed-2",
+      "png_sha256": "f51d813c5cb872abb95f44170957799e1df0cb8e37bd71684a21f8804b716d7d",
+      "spans": [],
+      "text_sha256": "131f04488dd6733d367cb84bdc6f810945bc5518f8ff9064008fd74bf8d4aef9"
+    },
+    {
+      "base": "thinking-3",
+      "defect": "dropped_text",
+      "id": "thinking-3--dropped_text",
+      "png_sha256": "56d185ea6df9215e3471b017f5de753591ff1e016e1863f746784b15656b6252",
+      "spans": [
+        [
+          34,
+          104
+        ]
+      ],
+      "text_sha256": "7f54181a85d336be4442bc78966f32145717e02d1309fce222e85d54b13608cf"
+    },
+    {
+      "base": "trading-and-exchanges-2",
+      "defect": null,
+      "id": "trading-and-exchanges-2",
+      "png_sha256": "7609437e4823a8a20f1344636fc9d6b7b0db52756c4219bf349332bda7a8a4bf",
+      "spans": [],
+      "text_sha256": "d20269721a4d19aa8acfb97b245a2c061b81146837d94f5676c203e52809c01a"
+    },
+    {
+      "base": "trading-and-exchanges-2",
+      "defect": "heading_as_body",
+      "id": "trading-and-exchanges-2--heading_as_body",
+      "png_sha256": "1afd6ed009e2f9519ca66da489b82921b169f127d059d7d6bc20e05a2f94244c",
+      "spans": [],
+      "text_sha256": "d20269721a4d19aa8acfb97b245a2c061b81146837d94f5676c203e52809c01a"
+    },
+    {
+      "base": "a-world-on-fire-3",
+      "defect": null,
+      "id": "a-world-on-fire-3",
+      "png_sha256": "50f7fe06ddc717702c0820b10d3a4e7fce5307ed10534827db8462652679f851",
+      "spans": [],
+      "text_sha256": "bb6128740027fcbb1d9bf0e23a9bf51411105af66a82fdaa682ef4e7050b3236"
+    },
+    {
+      "base": "undaunted-courage-2",
+      "defect": null,
+      "id": "undaunted-courage-2",
+      "png_sha256": "a231df9c1ed652562106fce6e540e638558eeb9e3aaa568ead5830356c345e59",
+      "spans": [],
+      "text_sha256": "20cdf028c604e508f111a60c5afde55778834f387ade189fdd9fb6f4d557aee5"
+    },
+    {
+      "base": "eusebius-3",
+      "defect": null,
+      "id": "eusebius-3",
+      "png_sha256": "6cf19f4b201f36630823e4b6fd94c4ff519ac508a413db8241547111b006473b",
+      "spans": [],
+      "text_sha256": "2a3685e41a44a57ce719d6b0a0a7e5de6d8b171d956317add192e2d84f02a74c"
+    },
+    {
+      "base": "the-resurrection-of-the-1",
+      "defect": null,
+      "id": "the-resurrection-of-the-1",
+      "png_sha256": "0a46b646245f26933b2cee4be80ddbe7539d4635a981ff8eaf76ef08a3e2102c",
+      "spans": [],
+      "text_sha256": "b4b597b28ec9f86719758800bbfb1d0c64ca138158b007d8f4d83c7be307a035"
+    },
+    {
+      "base": "the-bible-unearthed-2",
+      "defect": "dropped_text",
+      "id": "the-bible-unearthed-2--dropped_text",
+      "png_sha256": "20c197d7e94ab34e1d655ddac4036d5c254f4878ed686a62402571694a8e829d",
+      "spans": [
+        [
+          389,
+          459
+        ]
+      ],
+      "text_sha256": "006569531642e3f1df2e02f586c5a01acf752e1cdadccc1cad1f6ce045fcc000"
+    },
+    {
+      "base": "thinking-3",
+      "defect": null,
+      "id": "thinking-3",
+      "png_sha256": "f2367ec0b46f907798e04db2f920c053a68fd8d68719d9a0ea13e55486614a22",
+      "spans": [],
+      "text_sha256": "3dc4bbbc7a940870e2bdc078955f6cf8d962c63728bac0fdc49c440e451483e8"
+    },
+    {
+      "base": "thinking-3",
+      "defect": "running_header",
+      "id": "thinking-3--running_header",
+      "png_sha256": "b08c7dd45fe053cd471b6708955e4344254ba0c0be67aace2bfa9bf8d6cfc40a",
+      "spans": [
+        [
+          1233,
+          1245
+        ]
+      ],
+      "text_sha256": "27040ccf322be32f81791d31ddc40ea5c3ed4f879a3310976eae3a95fa4028a1"
+    },
+    {
+      "base": "a-world-on-fire-2",
+      "defect": null,
+      "id": "a-world-on-fire-2",
+      "png_sha256": "31de107d6b36af5d60129a3351ace0cb862ced5f7f7a822baf57c83ba6156d41",
+      "spans": [],
+      "text_sha256": "7670dfffbccf8942e6c07050f530b1a87a43e8bc219843bb821dc710329b4eb4"
+    },
+    {
+      "base": "undaunted-courage-1",
+      "defect": "garbled_heading",
+      "id": "undaunted-courage-1--garbled_heading",
+      "png_sha256": "34a712c6bae09391ff445aca445dc6c51cdab7f91c9f5e5b43e07f40ea4e0d06",
+      "spans": [
+        [
+          0,
+          14
+        ]
+      ],
+      "text_sha256": "5f8a2c6d37f34ed260a2743e779f6e907707211a78c79da0f7af6ccff2bf042f"
+    },
+    {
+      "base": "quantitative-trading-2",
+      "defect": null,
+      "id": "quantitative-trading-2",
+      "png_sha256": "e80df162a4ad756b5de841645e67ffefb6592ab91e5bd38d7dcdceca189f01db",
+      "spans": [],
+      "text_sha256": "75d41a7a37f5d694b82af5670dc533d8947a90512f5e51df508f75c54f767f9f"
+    },
+    {
+      "base": "dreyer-s-english-2",
+      "defect": null,
+      "id": "dreyer-s-english-2",
+      "png_sha256": "1d0ccd67fa36d609ce232549592473cffabf03055b2d22d64e6381282173bb8a",
+      "spans": [],
+      "text_sha256": "34ecb4054399814e1720f1e24eb02483aa51f814f3783516c31ba5ed0634151b"
+    },
+    {
+      "base": "the-bible-unearthed-3",
+      "defect": null,
+      "id": "the-bible-unearthed-3",
+      "png_sha256": "749ff33abbf38be278e5b6647bd2d9ac0bdaf4d12ff65c18008a14f7aad8229e",
+      "spans": [],
+      "text_sha256": "645096edd30c74cc7fac0e31739b06b385b31123e0dfdeef787138e3900d0479"
+    },
+    {
+      "base": "undaunted-courage-4",
+      "defect": null,
+      "id": "undaunted-courage-4",
+      "png_sha256": "f2cfaaaf88b0e4d9ff7baad62e5322c0cda1a7e9920d8b9a230e83cccae16dbc",
+      "spans": [],
+      "text_sha256": "440d5d07e42a9c6648c92295e84b7e0aabc2013d89c144b7f7b63694cb7e14bf"
+    },
+    {
+      "base": "things-to-come-3",
+      "defect": "running_header",
+      "id": "things-to-come-3--running_header",
+      "png_sha256": "d1af179c6248433777f3eec4d89d5533509ddc435bae65717afa23d9e1c1eadf",
+      "spans": [
+        [
+          126,
+          143
+        ]
+      ],
+      "text_sha256": "943ea0a7592ad6277dd46e9ca48a22c1a98d631082787edcb6e6ece1f7edd384"
+    },
+    {
+      "base": "things-to-come-4",
+      "defect": "large_void",
+      "id": "things-to-come-4--large_void",
+      "png_sha256": "8c254aa327381dc4d3df3f9df59236558d25724efe5ef1ccdcf2d02da9f95d7d",
+      "spans": [],
+      "text_sha256": "57fa36eea8958054fa56fbdf1fd43afd1a917aee33a2ef985a4bf5aa8eec832c"
+    },
+    {
+      "base": "a-world-on-fire-4",
+      "defect": "broken_paragraph",
+      "id": "a-world-on-fire-4--broken_paragraph",
+      "png_sha256": "80272dafbcc5ef607d6742e4a28f669b8bb073bd23b5bb74ff1e19308570b3cb",
+      "spans": [],
+      "text_sha256": "2f15eb3e80f307ce873fa88f7241adf33f86473b9ba6f1a81493e2f7b064f045"
+    },
+    {
+      "base": "thinking-4",
+      "defect": "duplicated_paragraph",
+      "id": "thinking-4--duplicated_paragraph",
+      "png_sha256": "fa4d2cefbf6bd73b75842e5480bad15d8a16d38ed5727f8403d07b1320ee595a",
+      "spans": [
+        [
+          525,
+          846
+        ],
+        [
+          847,
+          1168
+        ]
+      ],
+      "text_sha256": "76a2db77fe86fb6c1f43f142fff9de912af31e5f8b321ead3ecbf71ba506a326"
+    },
+    {
+      "base": "the-bible-unearthed-1",
+      "defect": null,
+      "id": "the-bible-unearthed-1",
+      "png_sha256": "2a5dc1bac2e2cc4dffbddd0887d1bfe621bd476e8be6c6ed759107764cd3ec62",
+      "spans": [],
+      "text_sha256": "4e64f4157f75707156065a1bc562e7872f07899f751a0aa57e89614c56456580"
+    },
+    {
+      "base": "the-bible-unearthed-1",
+      "defect": "duplicated_paragraph",
+      "id": "the-bible-unearthed-1--duplicated_paragraph",
+      "png_sha256": "3b088eda8004cb6fcb460712c1f4379ace39fe3e38551546d091b1f7903795d4",
+      "spans": [
+        [
+          52,
+          336
+        ],
+        [
+          337,
+          621
+        ]
+      ],
+      "text_sha256": "85d4df992b07dcb6d80feda0e0bf0aa86771fcda168f4229af3f6e701034a866"
+    },
+    {
+      "base": "undaunted-courage-4",
+      "defect": "text_off_page",
+      "id": "undaunted-courage-4--text_off_page",
+      "png_sha256": "e85d11e68d269b26ee6ce50f6d99bc426a00f66db6fd3af9d653816985c112d6",
+      "spans": [],
+      "text_sha256": "783bbff5385f47d043b350a2a0ec1bed1a63ca961a0d563297f995e554c853b3"
+    },
+    {
+      "base": "the-bible-unearthed-2",
+      "defect": "merged_words",
+      "id": "the-bible-unearthed-2--merged_words",
+      "png_sha256": "b8a4f55ec2cc629005dc89d2100a7b26417349664826cafa02c29f5e105d08ee",
+      "spans": [
+        [
+          154,
+          161
+        ],
+        [
+          251,
+          257
+        ],
+        [
+          594,
+          604
+        ]
+      ],
+      "text_sha256": "4364c19eeead2f49a174c91735ec58ba4041dc96be232896ac8f15e9fa2cf084"
+    },
+    {
+      "base": "things-to-come-2",
+      "defect": "overlapping_lines",
+      "id": "things-to-come-2--overlapping_lines",
+      "png_sha256": "0cdfc19c4bca512111e01fbf00a5cf79faba1e236ac2b116cddc40b8a9396f1c",
+      "spans": [],
+      "text_sha256": "5838f90962962d6b7d245f934e5faa624be54dedbc909cb2f421d79d13fd45c1"
+    },
+    {
+      "base": "the-bible-unearthed-4",
+      "defect": "mojibake",
+      "id": "the-bible-unearthed-4--mojibake",
+      "png_sha256": "4ed6515eb0d71f62631274c52e09b8b3604c4776f537d8a64c2bfc4cc3049262",
+      "spans": [
+        [
+          1046,
+          1049
+        ],
+        [
+          1111,
+          1114
+        ]
+      ],
+      "text_sha256": "645f604f9105e06db4b56a485086694a7acc6779d779fe4e034f7f9e000daad4"
+    },
+    {
+      "base": "undaunted-courage-1",
+      "defect": null,
+      "id": "undaunted-courage-1",
+      "png_sha256": "49c29460915202d42bd61b2cff7d5ea0444648af1ac8d54092932b204060d6e9",
+      "spans": [],
+      "text_sha256": "c3839274d1220439d49680ba69601183c905cb19dac49a1023b5c46b8f244393"
+    }
+  ],
+  "note": "digests only: page text and images stay in the local work folder",
+  "pass_marks": {
+    "failed_pages_max_share": 0.02,
+    "layout": {
+      "detected_min_share": 0.75,
+      "false_alarm_max_share": 0.15
+    },
+    "text": {
+      "detected_min_share": 0.8,
+      "false_alarm_max_share": 0.1,
+      "floor_min_share": 0.75,
+      "floor_types": [
+        "garbled_heading",
+        "garbled_words",
+        "mojibake",
+        "missing_glyphs",
+        "cid_tokens"
+      ]
+    },
+    "text_of_marks": "Each run must meet every mark. A check passes when both its runs pass, fails when both fail, and is 'could not tell' otherwise, or when a run is missing, incomplete, or answered by a different build. The first two complete runs of each arm are the ones scored; every other run is listed. Text check (Blackwell), on the planted text defects: at least 80% found; at least 75% found for each of garbled_heading, garbled_words, mojibake, missing_glyphs and cid_tokens; a verified claim on at most 10% of the clean pages. Layout check (Spark), on the planted visual defects: at least 75% found; a claim on at most 15% of the clean pages; and found share minus false-alarm share at least equal to that of today's page grader on the R9700 in the same-numbered run; if more than 2% of that grader's pages failed, the result is 'could not tell'. Both checks: at most 2% of pages failed. A failed page counts as not found on a planted page, and as a false alarm on a clean page. The clean pages are plain prose, so a pass allows the next step, counting false alarms on real converted pages with notes, figures, tables and contents lists. It does not by itself connect a check to conversions."
+  },
+  "passages": [
+    {
+      "book": "undaunted-courage",
+      "count": 4,
+      "doc": "xhtml/ch10.html",
+      "id": "undaunted-courage-1",
+      "kind": "chapter",
+      "start": 2
+    },
+    {
+      "book": "undaunted-courage",
+      "count": 5,
+      "doc": "xhtml/ch17.html",
+      "id": "undaunted-courage-2",
+      "kind": "chapter",
+      "start": 2
+    },
+    {
+      "book": "undaunted-courage",
+      "count": 2,
+      "doc": "xhtml/ch33.html",
+      "id": "undaunted-courage-3",
+      "kind": "body",
+      "start": 66
+    },
+    {
+      "book": "undaunted-courage",
+      "count": 5,
+      "doc": "xhtml/ch13.html",
+      "id": "undaunted-courage-4",
+      "kind": "body",
+      "start": 56
+    },
+    {
+      "book": "a-world-on-fire",
+      "count": 3,
+      "doc": "dummy_split_009.html",
+      "id": "a-world-on-fire-1",
+      "kind": "chapter",
+      "start": 0
+    },
+    {
+      "book": "a-world-on-fire",
+      "count": 2,
+      "doc": "dummy_split_046.html",
+      "id": "a-world-on-fire-2",
+      "kind": "body",
+      "start": 19
+    },
+    {
+      "book": "a-world-on-fire",
+      "count": 2,
+      "doc": "dummy_split_035.html",
+      "id": "a-world-on-fire-3",
+      "kind": "body",
+      "start": 20
+    },
+    {
+      "book": "a-world-on-fire",
+      "count": 2,
+      "doc": "dummy_split_032.html",
+      "id": "a-world-on-fire-4",
+      "kind": "body",
+      "start": 29
+    },
+    {
+      "book": "the-resurrection-of-the",
+      "count": 3,
+      "doc": "The_Resurrec-the_Son_of_God_split_030.html",
+      "id": "the-resurrection-of-the-1",
+      "kind": "chapter",
+      "start": 0
+    },
+    {
+      "book": "the-resurrection-of-the",
+      "count": 3,
+      "doc": "The_Resurrec-the_Son_of_God_split_023.html",
+      "id": "the-resurrection-of-the-2",
+      "kind": "chapter",
+      "start": 0
+    },
+    {
+      "book": "the-resurrection-of-the",
+      "count": 2,
+      "doc": "The_Resurrec-the_Son_of_God_split_070.html",
+      "id": "the-resurrection-of-the-3",
+      "kind": "body",
+      "start": 61
+    },
+    {
+      "book": "the-resurrection-of-the",
+      "count": 3,
+      "doc": "The_Resurrec-the_Son_of_God_split_045.html",
+      "id": "the-resurrection-of-the-4",
+      "kind": "body",
+      "start": 22
+    },
+    {
+      "book": "quantitative-trading",
+      "count": 3,
+      "doc": "c02.xhtml",
+      "id": "quantitative-trading-1",
+      "kind": "chapter",
+      "start": 64
+    },
+    {
+      "book": "quantitative-trading",
+      "count": 5,
+      "doc": "c03.xhtml",
+      "id": "quantitative-trading-2",
+      "kind": "chapter",
+      "start": 174
+    },
+    {
+      "book": "quantitative-trading",
+      "count": 10,
+      "doc": "c07.xhtml",
+      "id": "quantitative-trading-3",
+      "kind": "body",
+      "start": 250
+    },
+    {
+      "book": "quantitative-trading",
+      "count": 2,
+      "doc": "c05.xhtml",
+      "id": "quantitative-trading-4",
+      "kind": "body",
+      "start": 45
+    },
+    {
+      "book": "eusebius",
+      "count": 4,
+      "doc": "9780825494888_chapter_03.html",
+      "id": "eusebius-1",
+      "kind": "chapter",
+      "start": 4
+    },
+    {
+      "book": "eusebius",
+      "count": 3,
+      "doc": "9780825494888_introduction.html",
+      "id": "eusebius-2",
+      "kind": "chapter",
+      "start": 0
+    },
+    {
+      "book": "eusebius",
+      "count": 2,
+      "doc": "9780825494888_chapter_05.html",
+      "id": "eusebius-3",
+      "kind": "body",
+      "start": 151
+    },
+    {
+      "book": "eusebius",
+      "count": 2,
+      "doc": "9780825494888_chapter_20.html",
+      "id": "eusebius-4",
+      "kind": "body",
+      "start": 4
+    },
+    {
+      "book": "dreyer-s-english",
+      "count": 4,
+      "doc": "xhtml/Drey_9780593176825_epub3_c005_r1.xhtml",
+      "id": "dreyer-s-english-1",
+      "kind": "chapter",
+      "start": 109
+    },
+    {
+      "book": "dreyer-s-english",
+      "count": 4,
+      "doc": "xhtml/Drey_9780593176825_epub3_c008_r1.xhtml",
+      "id": "dreyer-s-english-2",
+      "kind": "chapter",
+      "start": 39
+    },
+    {
+      "book": "dreyer-s-english",
+      "count": 5,
+      "doc": "xhtml/Drey_9780593176825_epub3_c004_r1.xhtml",
+      "id": "dreyer-s-english-3",
+      "kind": "body",
+      "start": 13
+    },
+    {
+      "book": "dreyer-s-english",
+      "count": 6,
+      "doc": "xhtml/Drey_9780593176825_epub3_c009_r1.xhtml",
+      "id": "dreyer-s-english-4",
+      "kind": "body",
+      "start": 213
+    },
+    {
+      "book": "the-bible-unearthed",
+      "count": 3,
+      "doc": "xhtml/ch10b.html",
+      "id": "the-bible-unearthed-1",
+      "kind": "chapter",
+      "start": 2
+    },
+    {
+      "book": "the-bible-unearthed",
+      "count": 3,
+      "doc": "xhtml/ch06b.html",
+      "id": "the-bible-unearthed-2",
+      "kind": "chapter",
+      "start": 8
+    },
+    {
+      "book": "the-bible-unearthed",
+      "count": 2,
+      "doc": "xhtml/ch12.html",
+      "id": "the-bible-unearthed-3",
+      "kind": "body",
+      "start": 56
+    },
+    {
+      "book": "the-bible-unearthed",
+      "count": 2,
+      "doc": "xhtml/appc.html",
+      "id": "the-bible-unearthed-4",
+      "kind": "body",
+      "start": 31
+    },
+    {
+      "book": "trading-and-exchanges",
+      "count": 4,
+      "doc": "text/part0028.html",
+      "id": "trading-and-exchanges-1",
+      "kind": "chapter",
+      "start": 330
+    },
+    {
+      "book": "trading-and-exchanges",
+      "count": 5,
+      "doc": "text/part0024.html",
+      "id": "trading-and-exchanges-2",
+      "kind": "chapter",
+      "start": 26
+    },
+    {
+      "book": "trading-and-exchanges",
+      "count": 2,
+      "doc": "text/part0035.html",
+      "id": "trading-and-exchanges-3",
+      "kind": "body",
+      "start": 241
+    },
+    {
+      "book": "trading-and-exchanges",
+      "count": 3,
+      "doc": "text/part0034.html",
+      "id": "trading-and-exchanges-4",
+      "kind": "body",
+      "start": 100
+    },
+    {
+      "book": "thinking",
+      "count": 4,
+      "doc": "text00033.html",
+      "id": "thinking-1",
+      "kind": "chapter",
+      "start": 1
+    },
+    {
+      "book": "thinking",
+      "count": 3,
+      "doc": "text00019.html",
+      "id": "thinking-2",
+      "kind": "chapter",
+      "start": 1
+    },
+    {
+      "book": "thinking",
+      "count": 5,
+      "doc": "text00041.html",
+      "id": "thinking-3",
+      "kind": "body",
+      "start": 47
+    },
+    {
+      "book": "thinking",
+      "count": 3,
+      "doc": "text00037.html",
+      "id": "thinking-4",
+      "kind": "body",
+      "start": 62
+    },
+    {
+      "book": "things-to-come",
+      "count": 3,
+      "doc": "index_split_023.html",
+      "id": "things-to-come-1",
+      "kind": "chapter",
+      "start": 37
+    },
+    {
+      "book": "things-to-come",
+      "count": 4,
+      "doc": "index_split_040.html",
+      "id": "things-to-come-2",
+      "kind": "chapter",
+      "start": 2
+    },
+    {
+      "book": "things-to-come",
+      "count": 3,
+      "doc": "index_split_034.html",
+      "id": "things-to-come-3",
+      "kind": "body",
+      "start": 85
+    },
+    {
+      "book": "things-to-come",
+      "count": 2,
+      "doc": "index_split_013.html",
+      "id": "things-to-come-4",
+      "kind": "body",
+      "start": 7
+    }
+  ],
+  "render_dpi": 150,
+  "schema": "eb411-qa-set-v1",
+  "set": "test",
+  "shape": {
+    "per_book": 4,
+    "per_defect": 4,
+    "seed": 411002
+  },
+  "ticket": "EB-411"
+}

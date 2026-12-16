@@ -1,0 +1,1103 @@
+{
+  "books": [
+    {
+      "file": "Griffin, G Edward - The Creature from Jekyll Island - A Second Look at the Federal Reserve (1994).epub",
+      "sha256": "01fe53ace11d6f7fde543d3acc47450c690a1e31292db5dc2a0c8eca1f9ed76f",
+      "slug": "the-creature-from-jekyll"
+    },
+    {
+      "file": "Murphy, John J - Technical Analysis of the Financial Markets (1999).epub",
+      "sha256": "8163df5d17a255896f5fb631166663ce92c4ed6546b90441f57ce24bd019d5ef",
+      "slug": "technical-analysis"
+    },
+    {
+      "file": "Walstad, Diana Louise - Ecology of the Planted Aquarium.epub",
+      "sha256": "86369cb5f8ace9515dc81146d36533ec759ce3b559fd385de0eddb2340e293a7",
+      "slug": "ecology-of-the-planted-a"
+    },
+    {
+      "file": "chaos under heaven_josh rogin.epub",
+      "sha256": "ec7a21d2911f46a58c891d2e52d21aac9f19bb6b6c9a12ae2c35376e470761bf",
+      "slug": "chaos-under-heaven"
+    },
+    {
+      "file": "Philip E. Tetlock, Dan Gardner - Superforecasting_ The Art and Science of Prediction (2015, Crown) - libgen.li.epub",
+      "sha256": "0def3973ef40881e627ac0a2df92033eb61756bb9f1ed8e432a64bed32b3321b",
+      "slug": "superforecasting"
+    },
+    {
+      "file": "Kahl, Arvid - Zero to Sold - How to Start, Run, and Sell a Bootstrapped Business (2020).epub",
+      "sha256": "e29e44837d4d9ab9fe46222f5a6a29b865e26d08295673d29631c733099b9e03",
+      "slug": "zero-to-sold"
+    }
+  ],
+  "counts": {
+    "clean": 18,
+    "planted": 38,
+    "text_defects": 22,
+    "visual_defects": 16
+  },
+  "counts_as_found": {
+    "image": {
+      "body_as_heading": [
+        "heading_formatting",
+        "paragraph_flow"
+      ],
+      "broken_paragraph": [
+        "paragraph_flow",
+        "page_layout"
+      ],
+      "cid_tokens": [
+        "text_integrity"
+      ],
+      "dropped_text": [
+        "text_integrity"
+      ],
+      "duplicated_paragraph": [
+        "text_integrity",
+        "paragraph_flow",
+        "page_layout"
+      ],
+      "font_jump": [
+        "page_layout",
+        "paragraph_flow",
+        "heading_formatting"
+      ],
+      "garbled_heading": [
+        "text_integrity",
+        "heading_formatting"
+      ],
+      "garbled_words": [
+        "text_integrity"
+      ],
+      "heading_as_body": [
+        "heading_formatting"
+      ],
+      "large_void": [
+        "page_layout",
+        "paragraph_flow"
+      ],
+      "literal_markup": [
+        "text_integrity"
+      ],
+      "merged_words": [
+        "text_integrity"
+      ],
+      "missing_glyphs": [
+        "text_integrity"
+      ],
+      "missing_image": [
+        "cover_images",
+        "page_layout"
+      ],
+      "mojibake": [
+        "text_integrity"
+      ],
+      "overlapping_lines": [
+        "page_layout",
+        "text_integrity",
+        "paragraph_flow"
+      ],
+      "running_header": [
+        "text_integrity",
+        "page_layout",
+        "paragraph_flow"
+      ],
+      "split_words": [
+        "text_integrity"
+      ],
+      "text_off_page": [
+        "page_layout",
+        "text_integrity"
+      ]
+    },
+    "layout": {
+      "body_as_heading": [
+        "text_as_title"
+      ],
+      "broken_paragraph": [
+        "broken_paragraph"
+      ],
+      "font_jump": [
+        "small_type",
+        "text_as_title"
+      ],
+      "heading_as_body": [
+        "title_as_text"
+      ],
+      "large_void": [
+        "gap"
+      ],
+      "missing_image": [
+        "empty_box"
+      ],
+      "overlapping_lines": [
+        "overprinted"
+      ],
+      "text_off_page": [
+        "cut_off"
+      ]
+    },
+    "text": {
+      "cid_tokens": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "dropped_text": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "duplicated_paragraph": [
+        "duplicate"
+      ],
+      "garbled_heading": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "garbled_words": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "literal_markup": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "merged_words": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "missing_glyphs": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "mojibake": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "running_header": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "split_words": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ]
+    }
+  },
+  "items": [
+    {
+      "base": "ecology-of-the-planted-a-1",
+      "defect": "running_header",
+      "id": "ecology-of-the-planted-a-1--running_header",
+      "png_sha256": "6c4e9496e948e0c249dde35f498fd6137ea45a7c26b3ee49328444ec1a817dce",
+      "spans": [
+        [
+          755,
+          790
+        ]
+      ],
+      "text_sha256": "1c46085feb4e4db06c7926f94f49c4df43886f6e10dff56601d3a782a841f60a"
+    },
+    {
+      "base": "the-creature-from-jekyll-3",
+      "defect": null,
+      "id": "the-creature-from-jekyll-3",
+      "png_sha256": "5ffc43123f76a8c4ca3c3ad518529b76b29c7eda3b3120f9b4c01bfb99ba3086",
+      "spans": [],
+      "text_sha256": "d97f2ecfc313777f79b08dca16c3d474faec6f4a91323b5461597c407b5fe139"
+    },
+    {
+      "base": "superforecasting-1",
+      "defect": "overlapping_lines",
+      "id": "superforecasting-1--overlapping_lines",
+      "png_sha256": "7ea641cbb6de15bc8aaaed2e68d70a05aadcfb522db122fcf6d104efd135a135",
+      "spans": [],
+      "text_sha256": "1b53fcfd94c65bd9c6ebdb7636671ae09fbfed426d9a7b4368127f1fb5167d74"
+    },
+    {
+      "base": "zero-to-sold-3",
+      "defect": "text_off_page",
+      "id": "zero-to-sold-3--text_off_page",
+      "png_sha256": "d0ea7d8ef2b6a92a67456cc199e2e498f50016fc7abff1276ca55be9e33f60ed",
+      "spans": [],
+      "text_sha256": "9e948bf4afbbf913cd75228ba1039cda8a532decc89bd11d23e975e4f46ad0c1"
+    },
+    {
+      "base": "chaos-under-heaven-1",
+      "defect": null,
+      "id": "chaos-under-heaven-1",
+      "png_sha256": "c9118f20142c6e199618cb4b507de7ba21c59d80bdea8d21929306b93c8a677a",
+      "spans": [],
+      "text_sha256": "10ff910916c23bb52a03a1cffe8436fd56f9e368a93b02c635f51f41f31b7453"
+    },
+    {
+      "base": "technical-analysis-3",
+      "defect": "dropped_text",
+      "id": "technical-analysis-3--dropped_text",
+      "png_sha256": "0ca59e92117bf60796c5d6fb16cefdf26a9ad8e44877ab7e19ac3997ab180704",
+      "spans": [
+        [
+          550,
+          620
+        ]
+      ],
+      "text_sha256": "5dfeb759e2c25d13872559b94f44fd7742978f1713d44ac15dad7a6ea7ce6d37"
+    },
+    {
+      "base": "chaos-under-heaven-3",
+      "defect": "literal_markup",
+      "id": "chaos-under-heaven-3--literal_markup",
+      "png_sha256": "44abd07c7f942df2aa37f4f0db82e2d1e158009c02529b994ca131b72ea9ab16",
+      "spans": [
+        [
+          456,
+          476
+        ]
+      ],
+      "text_sha256": "c954845a3e9e3f1eb52884a1d56c943b6255637bac63c6675bd4ed6d02c04aa5"
+    },
+    {
+      "base": "the-creature-from-jekyll-2",
+      "defect": "garbled_words",
+      "id": "the-creature-from-jekyll-2--garbled_words",
+      "png_sha256": "d440dd84a5d7bc3028f1de682a6857ac3be457f356fb9893365b9daf85184972",
+      "spans": [
+        [
+          270,
+          292
+        ]
+      ],
+      "text_sha256": "1d7a21d30838996f0729ba160c8b983e4f776ff80d6161276b50356c422eb970"
+    },
+    {
+      "base": "technical-analysis-1",
+      "defect": "missing_glyphs",
+      "id": "technical-analysis-1--missing_glyphs",
+      "png_sha256": "a7aebde6f0dfc2d88e3736ec739e4a39bb046576183d1588d500e0722bda686b",
+      "spans": [
+        [
+          952,
+          954
+        ]
+      ],
+      "text_sha256": "062e30975a40345b27d25a1560766595eecb38a5f1ef561dff637592163156cc"
+    },
+    {
+      "base": "ecology-of-the-planted-a-2",
+      "defect": "large_void",
+      "id": "ecology-of-the-planted-a-2--large_void",
+      "png_sha256": "fe470d8c42b5ab6356bd213b6ce5074d8550bf782af32fb7741b743bcfc042a4",
+      "spans": [],
+      "text_sha256": "58a1970e864875d221ab5c774b93941266cbd287d0814efa524741b95f1f917b"
+    },
+    {
+      "base": "chaos-under-heaven-3",
+      "defect": null,
+      "id": "chaos-under-heaven-3",
+      "png_sha256": "e5bf497f747014422c13fa21a4b18cac23f8e7bb7e15fbdd01298d1eedf55bba",
+      "spans": [],
+      "text_sha256": "ac5b2b950031c8e56708db7c9da1c62756c64a91a5c15430c025758b769b2a1c"
+    },
+    {
+      "base": "technical-analysis-1",
+      "defect": "garbled_heading",
+      "id": "technical-analysis-1--garbled_heading",
+      "png_sha256": "e45e6a6961b70d7b382eb08b7d2ab14e79e64ce8b65cb462f86f3d217cd99642",
+      "spans": [
+        [
+          0,
+          14
+        ]
+      ],
+      "text_sha256": "d1876b954228ec0834a207d5de48293857c0733cb21107b5bcb873bea10d9f6d"
+    },
+    {
+      "base": "chaos-under-heaven-2",
+      "defect": null,
+      "id": "chaos-under-heaven-2",
+      "png_sha256": "290840b0e7b21dbed25d18ba0785ea6238f5aed9bd8d4c43af81adc9d2c8fbb7",
+      "spans": [],
+      "text_sha256": "e8cc3f19290b5e1c63525d89825a42680b340eeafa51fffea6ad0cfd4d312a96"
+    },
+    {
+      "base": "chaos-under-heaven-2",
+      "defect": "cid_tokens",
+      "id": "chaos-under-heaven-2--cid_tokens",
+      "png_sha256": "ea73cab0b90e41b97860207bac8b34404046a5c32ab242be77f17fdcee42d338",
+      "spans": [
+        [
+          870,
+          922
+        ]
+      ],
+      "text_sha256": "d813a7b27da65ed117e484a3551593b442009a823cf34a47f0fd5565bacdaf46"
+    },
+    {
+      "base": "the-creature-from-jekyll-1",
+      "defect": "missing_glyphs",
+      "id": "the-creature-from-jekyll-1--missing_glyphs",
+      "png_sha256": "7efe2297dd568539a860b0ce7b8b8df035ef59e9a772644a2bda48ca4834f9c7",
+      "spans": [
+        [
+          1122,
+          1124
+        ]
+      ],
+      "text_sha256": "a6197dad3274c9a2d061b8713eab3b5e005abb1a5fd7aa6379d33f89850dc20a"
+    },
+    {
+      "base": "technical-analysis-2",
+      "defect": "broken_paragraph",
+      "id": "technical-analysis-2--broken_paragraph",
+      "png_sha256": "24bc8159bdb91f31f1553dc811dcce356d26b6898d037eb62e6a09da61b282c8",
+      "spans": [],
+      "text_sha256": "5a81e8649cb893cebd2dc318c0048907c5fcb79ef8f7787809d7595b1879c96a"
+    },
+    {
+      "base": "chaos-under-heaven-3",
+      "defect": "body_as_heading",
+      "id": "chaos-under-heaven-3--body_as_heading",
+      "png_sha256": "f49326d8b95d3c6afafbd2dfa465c42cdb1d730547e7d5b933d1a583aebde17b",
+      "spans": [],
+      "text_sha256": "c4ffa2b1ef42fc911e025b63c33ea6ba331e7b8573d88ced8e956d769d93171b"
+    },
+    {
+      "base": "ecology-of-the-planted-a-3",
+      "defect": "literal_markup",
+      "id": "ecology-of-the-planted-a-3--literal_markup",
+      "png_sha256": "af0e441aa93fe187f35da8ad4c3c3667c54114a991b1261f9147a3c0308a1af9",
+      "spans": [
+        [
+          523,
+          543
+        ]
+      ],
+      "text_sha256": "18f61a7387c3b53029603f504bfdbaf852f268a180bdc33929cf8a48e227f588"
+    },
+    {
+      "base": "chaos-under-heaven-2",
+      "defect": "missing_image",
+      "id": "chaos-under-heaven-2--missing_image",
+      "png_sha256": "313105f549398e1f4e6de9fc1834564a2ac9e739099467dcf7c74c72c504322a",
+      "spans": [],
+      "text_sha256": "1dc764b395a5a87f0d860c5fb729dd7990d2b9549353ca991d4a3d304361609f"
+    },
+    {
+      "base": "technical-analysis-1",
+      "defect": null,
+      "id": "technical-analysis-1",
+      "png_sha256": "e6113d75925d31f09a0623c449e47f033c654b3e1890baf305b7fcfe0a02066a",
+      "spans": [],
+      "text_sha256": "8b97f6ebe7d0fe4e727a392bd3461cd00165ac11c8a347f04c51a52617083631"
+    },
+    {
+      "base": "ecology-of-the-planted-a-1",
+      "defect": null,
+      "id": "ecology-of-the-planted-a-1",
+      "png_sha256": "63ad30968003caa40feeb3937d7da888498c40062dbcc21d8c71a34370b104d2",
+      "spans": [],
+      "text_sha256": "6c2db9c772569989535f43aa06f59f89c17151b65e8330f4937d1deb6c2f5f65"
+    },
+    {
+      "base": "zero-to-sold-1",
+      "defect": null,
+      "id": "zero-to-sold-1",
+      "png_sha256": "09bc4d7e18d631906c8ff492b572429c7e1cc041720e0124c7964982d86e0fa3",
+      "spans": [],
+      "text_sha256": "f8f437c50be197cc0ecf7ed76e40ef265d64aa79bfe2bd9c4198dbdc2c6a3cb0"
+    },
+    {
+      "base": "zero-to-sold-1",
+      "defect": "font_jump",
+      "id": "zero-to-sold-1--font_jump",
+      "png_sha256": "74b01412b7f641e34c5d977f94d224770864abfb7d8575ab40021dfae9160be8",
+      "spans": [],
+      "text_sha256": "a87769197c055d91fdeaa12452df0ee7e10e64522d59a80d31bb9907c23fd918"
+    },
+    {
+      "base": "technical-analysis-2",
+      "defect": "garbled_words",
+      "id": "technical-analysis-2--garbled_words",
+      "png_sha256": "624ae1489bdf13baf271f296bcee41fcfb3fd8445409e38f1d9355679ce206ff",
+      "spans": [
+        [
+          343,
+          364
+        ]
+      ],
+      "text_sha256": "d5985ae4386c45caa9bc30d907b678db7092475bb17cf76df82d37ed90dddaa6"
+    },
+    {
+      "base": "zero-to-sold-2",
+      "defect": "overlapping_lines",
+      "id": "zero-to-sold-2--overlapping_lines",
+      "png_sha256": "2879455e94ff5db8d1895cb07329520646819f383c7043e3fe237994104427bd",
+      "spans": [],
+      "text_sha256": "74635b7a5248c95f7c9f366c3e543ecc7d46e9b7c16a8bf2f57b613a61428e80"
+    },
+    {
+      "base": "superforecasting-1",
+      "defect": "cid_tokens",
+      "id": "superforecasting-1--cid_tokens",
+      "png_sha256": "52e6ae0907d268576f95fe65f16075bf9a8485882031ad88618a88d4e0438f0e",
+      "spans": [
+        [
+          919,
+          953
+        ]
+      ],
+      "text_sha256": "421114b60c28c9b3481ea704afb9ca9e90abf4c65b51811b21f1e11d9ff18f7d"
+    },
+    {
+      "base": "ecology-of-the-planted-a-3",
+      "defect": null,
+      "id": "ecology-of-the-planted-a-3",
+      "png_sha256": "f0a078fd465dec620d362521f935ac8a763589661b00566c7d83d36aaf075801",
+      "spans": [],
+      "text_sha256": "1acc4a353300ecfa2970e68b68aeb0d5481f11f27f36ea4e665106d3680c8453"
+    },
+    {
+      "base": "chaos-under-heaven-1",
+      "defect": "mojibake",
+      "id": "chaos-under-heaven-1--mojibake",
+      "png_sha256": "304d30325a05a584fe61d73da878e56201fcee4273e6e3585ceb37f3307829e3",
+      "spans": [
+        [
+          91,
+          93
+        ],
+        [
+          96,
+          98
+        ],
+        [
+          148,
+          150
+        ],
+        [
+          156,
+          158
+        ],
+        [
+          212,
+          214
+        ],
+        [
+          398,
+          400
+        ],
+        [
+          561,
+          563
+        ],
+        [
+          598,
+          600
+        ],
+        [
+          637,
+          639
+        ],
+        [
+          91,
+          94
+        ],
+        [
+          598,
+          601
+        ],
+        [
+          637,
+          640
+        ],
+        [
+          96,
+          99
+        ],
+        [
+          156,
+          159
+        ],
+        [
+          212,
+          215
+        ],
+        [
+          398,
+          401
+        ],
+        [
+          561,
+          564
+        ]
+      ],
+      "text_sha256": "dadf19994c956a123473575806cf53e3da73086c00dd55b3bc50eefb10c01601"
+    },
+    {
+      "base": "superforecasting-3",
+      "defect": "split_words",
+      "id": "superforecasting-3--split_words",
+      "png_sha256": "5dce5c8cde142ed4fee3ba39de5955632d29127aa65c25652380f7661e3d3c56",
+      "spans": [
+        [
+          734,
+          743
+        ],
+        [
+          801,
+          811
+        ],
+        [
+          819,
+          829
+        ]
+      ],
+      "text_sha256": "7ec4cf45408e142f13261826497fb7bb6b57d9d501f11958d0b3c9716f0b652c"
+    },
+    {
+      "base": "zero-to-sold-2",
+      "defect": "body_as_heading",
+      "id": "zero-to-sold-2--body_as_heading",
+      "png_sha256": "9f8d03a9793d8783ce5f9acb581f9241f298583f1caa244f5d748e9d29443431",
+      "spans": [],
+      "text_sha256": "8f48a2ecd79dffc506d6fb8ebf4636e20508f3ba60f11938a8daee4f40aa1102"
+    },
+    {
+      "base": "the-creature-from-jekyll-3",
+      "defect": "font_jump",
+      "id": "the-creature-from-jekyll-3--font_jump",
+      "png_sha256": "b76d7b838642a5fb4e1f5630192eb0b84ddf834d892d8ed92d9b6f09ea70b00b",
+      "spans": [],
+      "text_sha256": "69062e0511ade47c8247f337e6d2c5d889cadbe1f436db68630c2427fe67d8ef"
+    },
+    {
+      "base": "zero-to-sold-1",
+      "defect": "heading_as_body",
+      "id": "zero-to-sold-1--heading_as_body",
+      "png_sha256": "a9fe7df8d88d957c3cac97c95e36df087bcf6172d9ef76458b156383d9745b11",
+      "spans": [],
+      "text_sha256": "f8f437c50be197cc0ecf7ed76e40ef265d64aa79bfe2bd9c4198dbdc2c6a3cb0"
+    },
+    {
+      "base": "the-creature-from-jekyll-3",
+      "defect": "merged_words",
+      "id": "the-creature-from-jekyll-3--merged_words",
+      "png_sha256": "0b87f2a8588d0a6ee9b567b088066dbffbd1b5f791a1a9b48cb9ecb9ba15bece",
+      "spans": [
+        [
+          940,
+          952
+        ],
+        [
+          956,
+          967
+        ],
+        [
+          1075,
+          1084
+        ]
+      ],
+      "text_sha256": "8021666c88824878d595589be79b1543d2a351642d3210f844b9a2e37795ba51"
+    },
+    {
+      "base": "ecology-of-the-planted-a-2",
+      "defect": null,
+      "id": "ecology-of-the-planted-a-2",
+      "png_sha256": "1dd964b7cb4aa0d82a3d8cedf7ebdb5d739843c7951cc3ee64f022e7dd6a04af",
+      "spans": [],
+      "text_sha256": "58a1970e864875d221ab5c774b93941266cbd287d0814efa524741b95f1f917b"
+    },
+    {
+      "base": "chaos-under-heaven-1",
+      "defect": "text_off_page",
+      "id": "chaos-under-heaven-1--text_off_page",
+      "png_sha256": "fcc8975e1c17d6a99ba98f230649fac03aae46d3a677549c4c9e273bd16bb0df",
+      "spans": [],
+      "text_sha256": "12939e2632020c324c8a1c82923532c649d82194b2d23752d1e8ad6ea4891a20"
+    },
+    {
+      "base": "technical-analysis-3",
+      "defect": null,
+      "id": "technical-analysis-3",
+      "png_sha256": "a1aaa26b3f792983c4c64180796ba45fc8752b3d508d928828f002f8c889702d",
+      "spans": [],
+      "text_sha256": "d54b6674e3670cf9c952d8e60014d583a7a2813d204cf2129e0c39c95d0ca32b"
+    },
+    {
+      "base": "the-creature-from-jekyll-2",
+      "defect": "broken_paragraph",
+      "id": "the-creature-from-jekyll-2--broken_paragraph",
+      "png_sha256": "665fbf15d33d4299c2ea88b743edd62ef103381ab567d633d0d5410be6f464f9",
+      "spans": [],
+      "text_sha256": "b36c4b570a576add294f6515a8b33e6d048f6fccc1a530be270b661d11222eb6"
+    },
+    {
+      "base": "zero-to-sold-3",
+      "defect": "duplicated_paragraph",
+      "id": "zero-to-sold-3--duplicated_paragraph",
+      "png_sha256": "c57784106752cbb1cc3fa9dad8352b10d0446ab74dae19e79998e874a4af0436",
+      "spans": [
+        [
+          461,
+          736
+        ],
+        [
+          737,
+          1012
+        ]
+      ],
+      "text_sha256": "fda2b2aa12a812d413478f28c6aadac835ab3304d130a6f2c871ea7f006d02c9"
+    },
+    {
+      "base": "zero-to-sold-2",
+      "defect": "running_header",
+      "id": "zero-to-sold-2--running_header",
+      "png_sha256": "adfdf281365da9292e42da5a2314beb3505eb7d908fb0d14680d30ae56c72837",
+      "spans": [
+        [
+          1206,
+          1222
+        ]
+      ],
+      "text_sha256": "53b56ecb500d719890989f41681b9b354f3510df6de3b2f1b3d341ce126ae1fa"
+    },
+    {
+      "base": "zero-to-sold-2",
+      "defect": null,
+      "id": "zero-to-sold-2",
+      "png_sha256": "70f73ab75e5063c018a6db0242e0e3a4c24dbfb09df199d4cd424d1ac29fd4f4",
+      "spans": [],
+      "text_sha256": "74635b7a5248c95f7c9f366c3e543ecc7d46e9b7c16a8bf2f57b613a61428e80"
+    },
+    {
+      "base": "ecology-of-the-planted-a-1",
+      "defect": "heading_as_body",
+      "id": "ecology-of-the-planted-a-1--heading_as_body",
+      "png_sha256": "640852eac8a9167b9dd78e39b7972c36aa6f24379972701d5e8c9804dbb451f3",
+      "spans": [],
+      "text_sha256": "6c2db9c772569989535f43aa06f59f89c17151b65e8330f4937d1deb6c2f5f65"
+    },
+    {
+      "base": "the-creature-from-jekyll-1",
+      "defect": null,
+      "id": "the-creature-from-jekyll-1",
+      "png_sha256": "1617d96572f589f1ac2934c11aa7982a7ec9827f820c761de89ccc83f574ced6",
+      "spans": [],
+      "text_sha256": "cc6cb9ae460c2e84618e7c53b8e23ed9fc9315e08bc1d2b72846059ca020f8f7"
+    },
+    {
+      "base": "technical-analysis-2",
+      "defect": null,
+      "id": "technical-analysis-2",
+      "png_sha256": "1cc24071e40efadd19b137374fe52bb4643db7b822214164be2c0679d2543ecc",
+      "spans": [],
+      "text_sha256": "ab9eb387a39bad5e091f190e0eb7ac9f31837510ad36a86a6993bab12eb4b5be"
+    },
+    {
+      "base": "zero-to-sold-3",
+      "defect": null,
+      "id": "zero-to-sold-3",
+      "png_sha256": "35468bde6884cd5b142d11d830dbb8327dcee94eb1fae4f3ee21e8ea92870355",
+      "spans": [],
+      "text_sha256": "449c25158b811cafa3622abb1c0dc443c9592cc5e7a804c7d6e100c0d67eb62d"
+    },
+    {
+      "base": "ecology-of-the-planted-a-3",
+      "defect": "merged_words",
+      "id": "ecology-of-the-planted-a-3--merged_words",
+      "png_sha256": "0c5da3220e05b3666f61a6cad20e365d3e72980c3ae204243c3ecb9637d12fdb",
+      "spans": [
+        [
+          27,
+          38
+        ],
+        [
+          67,
+          85
+        ],
+        [
+          86,
+          103
+        ]
+      ],
+      "text_sha256": "f72f1dd5232814fe4bdab3cb44386b6ad7b5b5c910a4915d6f32c7969c36761a"
+    },
+    {
+      "base": "technical-analysis-3",
+      "defect": "missing_image",
+      "id": "technical-analysis-3--missing_image",
+      "png_sha256": "73d9287ae1715ef42424b321593d597564ea0f7fad33059fee952e0dbc04cb2d",
+      "spans": [],
+      "text_sha256": "fcb78a14b34bfa3e23f496388b6fe7563f989f08cca954b09262a7c91c83b470"
+    },
+    {
+      "base": "the-creature-from-jekyll-1",
+      "defect": "garbled_heading",
+      "id": "the-creature-from-jekyll-1--garbled_heading",
+      "png_sha256": "a017950c7a9f12d8a0bad245f6258c1e296081aeb7f25bb0c168232851e2ab01",
+      "spans": [
+        [
+          0,
+          14
+        ]
+      ],
+      "text_sha256": "c3e4f3fb9f5806b9f3820f80a9501c91dab2f6b165e83d16d87d5b09be6edce9"
+    },
+    {
+      "base": "superforecasting-3",
+      "defect": "dropped_text",
+      "id": "superforecasting-3--dropped_text",
+      "png_sha256": "d8a5383f4edfe60739ced28ae298206b836c0f6c8dcb5a27c993fe0f73c221ed",
+      "spans": [
+        [
+          169,
+          238
+        ]
+      ],
+      "text_sha256": "35fdb19c1367c6151c1a1281d8cc0047f149848ade12221fd70f3673813265c0"
+    },
+    {
+      "base": "ecology-of-the-planted-a-1",
+      "defect": "split_words",
+      "id": "ecology-of-the-planted-a-1--split_words",
+      "png_sha256": "a9e51c9540182e23be126595a74d3f7337eb3d7ca7f25b33670e93a885ad950e",
+      "spans": [
+        [
+          1125,
+          1135
+        ],
+        [
+          1150,
+          1158
+        ],
+        [
+          1183,
+          1192
+        ]
+      ],
+      "text_sha256": "52a6c98c10ab0e0a6bd9de6bbef5630f09924e098ade2ce118cdd6124557cb41"
+    },
+    {
+      "base": "superforecasting-2",
+      "defect": null,
+      "id": "superforecasting-2",
+      "png_sha256": "12505b3399929897cdd9cce08af98cdfa042b97bff5d457b5828b19605eb14b6",
+      "spans": [],
+      "text_sha256": "0383e76d0f27ed6f85844a837ffb104401cecbdfc892a83f31213f2ce6cc22c5"
+    },
+    {
+      "base": "superforecasting-1",
+      "defect": null,
+      "id": "superforecasting-1",
+      "png_sha256": "fc817f4751ecc9f8dfcd9fe303b3ddeb0340c7f4f5ab11e79beddeb4408bcaa8",
+      "spans": [],
+      "text_sha256": "1b53fcfd94c65bd9c6ebdb7636671ae09fbfed426d9a7b4368127f1fb5167d74"
+    },
+    {
+      "base": "superforecasting-2",
+      "defect": "large_void",
+      "id": "superforecasting-2--large_void",
+      "png_sha256": "313932eefb1847bd58306124af216b8fea23c1dda457283baa0ac86bc878560e",
+      "spans": [],
+      "text_sha256": "0383e76d0f27ed6f85844a837ffb104401cecbdfc892a83f31213f2ce6cc22c5"
+    },
+    {
+      "base": "superforecasting-2",
+      "defect": "mojibake",
+      "id": "superforecasting-2--mojibake",
+      "png_sha256": "c653446d576ed8f4629f7824c784f0bb22225b2b8b0ab23cb0d7696f5df1acef",
+      "spans": [
+        [
+          237,
+          239
+        ],
+        [
+          341,
+          343
+        ],
+        [
+          403,
+          405
+        ],
+        [
+          237,
+          240
+        ],
+        [
+          403,
+          406
+        ]
+      ],
+      "text_sha256": "363a7e438da05718ca38716c30e48d97934fca51765e7f9e7bbbf63a50e04c90"
+    },
+    {
+      "base": "ecology-of-the-planted-a-2",
+      "defect": "duplicated_paragraph",
+      "id": "ecology-of-the-planted-a-2--duplicated_paragraph",
+      "png_sha256": "b22030ff10ba99a6cdbdc4ef899760909781787aac2e5e80a8f44a2b2ff30773",
+      "spans": [
+        [
+          594,
+          771
+        ],
+        [
+          772,
+          949
+        ]
+      ],
+      "text_sha256": "93f66421753baed30b57618f966642a55c0d0fc9ce3d6491a07640978b361703"
+    },
+    {
+      "base": "superforecasting-3",
+      "defect": null,
+      "id": "superforecasting-3",
+      "png_sha256": "93060e4aa0e9a17ecd435354950f22d9c20b7f233ff50cb4c8985700358e1cc8",
+      "spans": [],
+      "text_sha256": "36c812b5282ca1119fe1a23f6b26805018a7ec052b066967323cc6522d56de47"
+    },
+    {
+      "base": "the-creature-from-jekyll-2",
+      "defect": null,
+      "id": "the-creature-from-jekyll-2",
+      "png_sha256": "2646d84e2153c11033b1ad064fc742a07fe8de2f62b99be2ae78ab98bc0959c8",
+      "spans": [],
+      "text_sha256": "508bfb5798e06d53a7c261c013d301f9b50be50b6c201dcdc8ddee2885cfe391"
+    }
+  ],
+  "note": "digests only: page text and images stay in the local work folder",
+  "pass_marks": {
+    "failed_pages_max_share": 0.02,
+    "layout": {
+      "detected_min_share": 0.75,
+      "false_alarm_max_share": 0.15
+    },
+    "text": {
+      "detected_min_share": 0.8,
+      "false_alarm_max_share": 0.1,
+      "floor_min_share": 0.75,
+      "floor_types": [
+        "garbled_heading",
+        "garbled_words",
+        "mojibake",
+        "missing_glyphs",
+        "cid_tokens"
+      ]
+    },
+    "text_of_marks": "Each run must meet every mark. A check passes when both its runs pass, fails when both fail, and is 'could not tell' otherwise, or when a run is missing, incomplete, or answered by a different build. The first two complete runs of each arm are the ones scored; every other run is listed. Text check (Blackwell), on the planted text defects: at least 80% found; at least 75% found for each of garbled_heading, garbled_words, mojibake, missing_glyphs and cid_tokens; a verified claim on at most 10% of the clean pages. Layout check (Spark), on the planted visual defects: at least 75% found; a claim on at most 15% of the clean pages; and found share minus false-alarm share at least equal to that of today's page grader on the R9700 in the same-numbered run; if more than 2% of that grader's pages failed, the result is 'could not tell'. Both checks: at most 2% of pages failed. A failed page counts as not found on a planted page, and as a false alarm on a clean page. The clean pages are plain prose, so a pass allows the next step, counting false alarms on real converted pages with notes, figures, tables and contents lists. It does not by itself connect a check to conversions."
+  },
+  "passages": [
+    {
+      "book": "the-creature-from-jekyll",
+      "count": 3,
+      "doc": "text/part0018_split_005.html",
+      "id": "the-creature-from-jekyll-1",
+      "kind": "chapter",
+      "start": 7
+    },
+    {
+      "book": "the-creature-from-jekyll",
+      "count": 2,
+      "doc": "text/part0020_split_002.html",
+      "id": "the-creature-from-jekyll-2",
+      "kind": "body",
+      "start": 66
+    },
+    {
+      "book": "the-creature-from-jekyll",
+      "count": 2,
+      "doc": "text/part0020_split_004.html",
+      "id": "the-creature-from-jekyll-3",
+      "kind": "body",
+      "start": 72
+    },
+    {
+      "book": "technical-analysis",
+      "count": 5,
+      "doc": "xhtml/20_chapter010.xhtml",
+      "id": "technical-analysis-1",
+      "kind": "chapter",
+      "start": 157
+    },
+    {
+      "book": "technical-analysis",
+      "count": 4,
+      "doc": "xhtml/35_glossary.xhtml",
+      "id": "technical-analysis-2",
+      "kind": "body",
+      "start": 41
+    },
+    {
+      "book": "technical-analysis",
+      "count": 3,
+      "doc": "xhtml/23_chapter013.xhtml",
+      "id": "technical-analysis-3",
+      "kind": "body",
+      "start": 92
+    },
+    {
+      "book": "ecology-of-the-planted-a",
+      "count": 5,
+      "doc": "07_Chapter1.xhtml",
+      "id": "ecology-of-the-planted-a-1",
+      "kind": "chapter",
+      "start": 26
+    },
+    {
+      "book": "ecology-of-the-planted-a",
+      "count": 8,
+      "doc": "15_Chapter9.xhtml",
+      "id": "ecology-of-the-planted-a-2",
+      "kind": "body",
+      "start": 109
+    },
+    {
+      "book": "ecology-of-the-planted-a",
+      "count": 8,
+      "doc": "10_Chapter4.xhtml",
+      "id": "ecology-of-the-planted-a-3",
+      "kind": "body",
+      "start": 193
+    },
+    {
+      "book": "chaos-under-heaven",
+      "count": 3,
+      "doc": "back01.xhtml",
+      "id": "chaos-under-heaven-1",
+      "kind": "chapter",
+      "start": 66
+    },
+    {
+      "book": "chaos-under-heaven",
+      "count": 4,
+      "doc": "c06.xhtml",
+      "id": "chaos-under-heaven-2",
+      "kind": "body",
+      "start": 5
+    },
+    {
+      "book": "chaos-under-heaven",
+      "count": 5,
+      "doc": "back03.xhtml",
+      "id": "chaos-under-heaven-3",
+      "kind": "body",
+      "start": 396
+    },
+    {
+      "book": "superforecasting",
+      "count": 4,
+      "doc": "OEBPS/Tetl_9780804136709_epub3_c12_r1.xhtml",
+      "id": "superforecasting-1",
+      "kind": "chapter",
+      "start": 63
+    },
+    {
+      "book": "superforecasting",
+      "count": 2,
+      "doc": "OEBPS/Tetl_9780804136709_epub3_nts_r1.xhtml",
+      "id": "superforecasting-2",
+      "kind": "body",
+      "start": 176
+    },
+    {
+      "book": "superforecasting",
+      "count": 4,
+      "doc": "OEBPS/Tetl_9780804136709_epub3_c07_r1.xhtml",
+      "id": "superforecasting-3",
+      "kind": "body",
+      "start": 54
+    },
+    {
+      "book": "zero-to-sold",
+      "count": 5,
+      "doc": "text/part0083_split_001.html",
+      "id": "zero-to-sold-1",
+      "kind": "chapter",
+      "start": 0
+    },
+    {
+      "book": "zero-to-sold",
+      "count": 4,
+      "doc": "text/part0069_split_000.html",
+      "id": "zero-to-sold-2",
+      "kind": "body",
+      "start": 2
+    },
+    {
+      "book": "zero-to-sold",
+      "count": 5,
+      "doc": "text/part0031_split_001.html",
+      "id": "zero-to-sold-3",
+      "kind": "body",
+      "start": 4
+    }
+  ],
+  "render_dpi": 150,
+  "schema": "eb411-qa-set-v1",
+  "set": "dev",
+  "shape": {
+    "per_book": 3,
+    "per_defect": 2,
+    "seed": 411001
+  },
+  "ticket": "EB-411"
+}
