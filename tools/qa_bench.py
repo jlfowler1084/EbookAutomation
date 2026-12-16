@@ -88,7 +88,10 @@ SHAPE = {"dev": {"seed": 411001, "per_book": 3, "per_defect": 2},
          "test": {"seed": 411002, "per_book": 4, "per_defect": 4}}
 MAX_PER_PASSAGE = 3
 # Passages that were read by eye before any model saw them and are not clean: (book, EPUB document, first block).
-EXCLUDED: dict[tuple[str, str, int], str] = {}
+EXCLUDED: dict[tuple[str, str, int], str] = {
+    ("eusebius", "9780825494888_chapter_16.html", 0): "misspelled word in the publisher's file",
+    ("eusebius", "9780825494888_chapter_07.html", 130): "misspelled name in the publisher's file",
+}
 
 # One arm = one check on one machine with one prompt. "today" is the production grader, unchanged.
 ARMS: dict[str, dict[str, str]] = {
