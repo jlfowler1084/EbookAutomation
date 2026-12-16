@@ -321,7 +321,8 @@ codes (`unavailable:<reason>`, `not_cleared`, `reopen_eligible`, `conflict:<swit
 `intake_source:<why>`) and nothing ever falls back to another machine or to a cloud provider. A paid switch
 (`EBOOK_OCR_PROVIDER=gemini`, `EBOOK_TEXT_PROVIDER=claude`, or `llm.ocr.provider` not `local`) with the Spark is a
 `conflict`. Exit codes of `cli.py`: 0 allowed, 2 refused, 3 usage or config error; stdout is one JSON line.
-Clearing is Joe's edit: `llm.targets.spark.cleared_for.ocr` is committed as `[]`. An entry is
+Clearing is Joe's decision: `llm.targets.spark.cleared_for.ocr` lists the approved builds (first entry approved
+2026-12-16 on the R3 report), and no agent adds one without Joe's explicit yes. An entry is
 `{"identity_sha256": "<64 hex>", "fields": {checkpoint, revision, precision, kv_precision, context (int), alias,
 image_id, source_revision}, "evidence": ["<report path>", ...], "date": "YYYY-MM-DD", "cleared_by": "<name>"}`.
 Entries are validated strictly: a malformed one, one with an unknown key, or one whose hash is not SecondBrain's

@@ -5,9 +5,8 @@ One rule, used from Python and (through ``cli.py``) from PowerShell:
 
 * ``resolve(task, name)`` answers for one named target. Naming ``blackwell`` or ``r9700`` is the same as
   naming nothing, apart from recording the identity. Naming ``spark`` is allowed only when its served
-  identity is listed in ``llm.targets.spark.cleared_for.<task>``. Joe adds those entries; the committed
-  lists are empty. A task that has no list (``conversion_text`` failed R2, so none exists) is always
-  refused with ``not_cleared``.
+  identity is listed in ``llm.targets.spark.cleared_for.<task>``. Joe approves those entries. A task that
+  has no list (``conversion_text`` failed R2, so none exists) is always refused with ``not_cleared``.
 * ``check(name, pin)`` reads the identity again and requires the same hash and the same ``run_id``.
 * ``check_input(path)`` refuses an input that lies under an intake source root (R13).
 
