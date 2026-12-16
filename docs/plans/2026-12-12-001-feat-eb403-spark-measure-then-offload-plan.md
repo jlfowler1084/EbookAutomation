@@ -1017,7 +1017,12 @@ and whether the build at the end is the build at the start.
 **Verification:** The resolver tests pass, and `cleared_for` is empty in the committed config until Joe
 adds an entry.
 
-- [ ] **Unit 9: `Convert-ToKindle -TextTarget` and `-OcrTarget`**
+- [x] **Unit 9: `Convert-ToKindle -TextTarget` and `-OcrTarget`**
+
+**Status:** Done 2026-12-16 (EB-407), `-OcrTarget` only; conversion text failed R2, so `-TextTarget` was not
+built. Proven on a real 458-page scan: all 458 OCR calls went to the Spark and succeeded (4,880 s), the
+identity matched at the start and the end, and the environment was restored. Follow-ups: EB-412 (layout of
+any whole-book vision OCR) and EB-413 (one failed page falls back to Tesseract, even with `-OcrTarget`).
 
 **Goal:** Joe can run one conversion's text analysis, or its OCR, on the Spark, checked at start and
 end. Each parameter exists only if its task type passed.

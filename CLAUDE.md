@@ -318,7 +318,9 @@ restores them in `finally`, so `-ValidateVisual` never sees them. Just before Ca
 to the output folder, `cli.py check` must still see the pinned identity hash and `run_id`; otherwise nothing is
 published. PowerShell only calls the CLIs: it never computes a hash or reads `/tier-status`. Refusals are fixed
 codes (`unavailable:<reason>`, `not_cleared`, `reopen_eligible`, `conflict:<switch>`, `changed:<field>`,
-`intake_source:<why>`) and nothing ever falls back to another machine or to a cloud provider. A paid switch
+`intake_source:<why>`) and nothing ever falls back to another machine or to a cloud provider. Known gap
+(EB-413): one failed page discards the whole OCR and the conversion goes on with Tesseract, still logging
+`result=ok`, so confirm the page count in the call log before trusting who read a book. A paid switch
 (`EBOOK_OCR_PROVIDER=gemini`, `EBOOK_TEXT_PROVIDER=claude`, or `llm.ocr.provider` not `local`) with the Spark is a
 `conflict`. Exit codes of `cli.py`: 0 allowed, 2 refused, 3 usage or config error; stdout is one JSON line.
 Clearing is Joe's decision: `llm.targets.spark.cleared_for.ocr` lists the approved builds (first entry approved
