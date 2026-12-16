@@ -306,6 +306,28 @@ counts, hashes and fixed codes only.
 - Exit codes are 0/1/2/3, as for scan-bench. `ocr_bench` and `conversion_side_by_side` print one JSON
   `*_finished` line per command and turn an unexpected error into exit 3, so 1 is always a verdict
   ("worse" or "closed"), never a crash. The pilot prints no JSON line yet.
+Per-job Spark OCR (EB-407, Stage C). OCR passed R3 and conversion text failed R2, so only
+`Convert-ToKindle -OcrTarget r9700|spark` exists; there is no `-TextTarget` and no `conversion_text` list, and
+the resolver refuses that task with `not_cleared`. `r9700` is the same as giving nothing apart from logging the
+identity. `spark` directs the vision OCR the conversion does anyway (it does not switch OCR on; Tesseract is
+unaffected) and forces a fresh conversion. It needs a PDF input. Before any work, `tools/intake_input_check.py`
+refuses an input under an intake source root, then `tools/llm_targets/cli.py resolve --task ocr --target spark`
+must pass. The parent then sets `LOCAL_LLM_BASE_URL`, `LOCAL_LLM_VISION_MODEL`, `LOCAL_LLM_N_CTX` (and pins
+`EBOOK_OCR_PROVIDER=local`, so a `.env` cannot make the job paid) around the extraction children only and
+restores them in `finally`, so `-ValidateVisual` never sees them. Just before Calibre, the first step that writes
+to the output folder, `cli.py check` must still see the pinned identity hash and `run_id`; otherwise nothing is
+published. PowerShell only calls the CLIs: it never computes a hash or reads `/tier-status`. Refusals are fixed
+codes (`unavailable:<reason>`, `not_cleared`, `reopen_eligible`, `conflict:<switch>`, `changed:<field>`,
+`intake_source:<why>`) and nothing ever falls back to another machine or to a cloud provider. A paid switch
+(`EBOOK_OCR_PROVIDER=gemini`, `EBOOK_TEXT_PROVIDER=claude`, or `llm.ocr.provider` not `local`) with the Spark is a
+`conflict`. Exit codes of `cli.py`: 0 allowed, 2 refused, 3 usage or config error; stdout is one JSON line.
+Clearing is Joe's edit: `llm.targets.spark.cleared_for.ocr` is committed as `[]`. An entry is
+`{"identity_sha256": "<64 hex>", "fields": {checkpoint, revision, precision, kv_precision, context (int), alias,
+image_id, source_revision}, "evidence": ["<report path>", ...], "date": "YYYY-MM-DD", "cleared_by": "<name>"}`.
+Entries are validated strictly: a malformed one, one with an unknown key, or one whose hash is not SecondBrain's
+sha256 of its own eight fields clears nothing. A served build that differs from a cleared one only in `image_id`
+or `source_revision` gives `reopen_eligible` (a passing R1 probe on the new hash is enough evidence to add it);
+any other difference is `not_cleared` and needs the full measurement again.
 Plan: `docs/plans/2026-12-12-001-feat-eb403-spark-measure-then-offload-plan.md`.
 
 ## Scan-Bench Harness (EB-392)
