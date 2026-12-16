@@ -1,0 +1,1117 @@
+{
+  "all_runs": [
+    {
+      "run_id": "qa-test-blackwell-text-20261216T041648Z",
+      "same_set": true,
+      "scored": true,
+      "status": "complete"
+    },
+    {
+      "run_id": "qa-test-blackwell-text-20261216T042231Z",
+      "same_set": true,
+      "scored": true,
+      "status": "complete"
+    },
+    {
+      "run_id": "qa-test-r9700-today-20261216T041648Z",
+      "same_set": true,
+      "scored": true,
+      "status": "complete"
+    },
+    {
+      "run_id": "qa-test-r9700-today-20261216T042444Z",
+      "same_set": true,
+      "scored": true,
+      "status": "complete"
+    },
+    {
+      "run_id": "qa-test-spark-layout-20261216T133715Z",
+      "same_set": true,
+      "scored": true,
+      "status": "complete"
+    },
+    {
+      "run_id": "qa-test-spark-layout-20261216T135803Z",
+      "same_set": true,
+      "scored": true,
+      "status": "complete"
+    },
+    {
+      "run_id": "qa-test-r9700-layout-20261216T043158Z",
+      "same_set": true,
+      "scored": true,
+      "status": "complete"
+    },
+    {
+      "run_id": "qa-test-r9700-layout-20261216T044150Z",
+      "same_set": true,
+      "scored": true,
+      "status": "complete"
+    }
+  ],
+  "both_checks_found": [
+    [
+      66,
+      76,
+      0.8684
+    ],
+    [
+      69,
+      76,
+      0.9079
+    ]
+  ],
+  "checks": {
+    "blackwell-text": [
+      {
+        "failed_pages": true,
+        "false_alarms": true,
+        "found": true,
+        "type_floors": true
+      },
+      {
+        "failed_pages": true,
+        "false_alarms": true,
+        "found": true,
+        "type_floors": true
+      }
+    ],
+    "spark-layout": [
+      {
+        "failed_pages": true,
+        "false_alarms": true,
+        "found": true,
+        "not_worse_than_r9700": true
+      },
+      {
+        "failed_pages": true,
+        "false_alarms": true,
+        "found": true,
+        "not_worse_than_r9700": true
+      }
+    ]
+  },
+  "counts": {
+    "clean": 40,
+    "planted": 76,
+    "text_defects": 44,
+    "visual_defects": 32
+  },
+  "pass_marks": {
+    "failed_pages_max_share": 0.02,
+    "layout": {
+      "detected_min_share": 0.75,
+      "false_alarm_max_share": 0.15
+    },
+    "text": {
+      "detected_min_share": 0.8,
+      "false_alarm_max_share": 0.1,
+      "floor_min_share": 0.75,
+      "floor_types": [
+        "garbled_heading",
+        "garbled_words",
+        "mojibake",
+        "missing_glyphs",
+        "cid_tokens"
+      ]
+    },
+    "text_of_marks": "Each run must meet every mark. A check passes when both its runs pass, fails when both fail, and is 'could not tell' otherwise, or when a run is missing, incomplete, or answered by a different build. The first two complete runs of each arm are the ones scored; every other run is listed. Text check (Blackwell), on the planted text defects: at least 80% found; at least 75% found for each of garbled_heading, garbled_words, mojibake, missing_glyphs and cid_tokens; a verified claim on at most 10% of the clean pages. Layout check (Spark), on the planted visual defects: at least 75% found; a claim on at most 15% of the clean pages; and found share minus false-alarm share at least equal to that of today's page grader on the R9700 in the same-numbered run; if more than 2% of that grader's pages failed, the result is 'could not tell'. Both checks: at most 2% of pages failed. A failed page counts as not found on a planted page, and as a false alarm on a clean page. The clean pages are plain prose, so a pass allows the next step, counting false alarms on real converted pages with notes, figures, tables and contents lists. It does not by itself connect a check to conversions."
+  },
+  "problems": [],
+  "schema": "eb411-qa-report-v1",
+  "scores": {
+    "blackwell-text": [
+      {
+        "claims_rejected": {
+          "no_quote": 2,
+          "repeated_claim": 1
+        },
+        "failed": [
+          0,
+          116,
+          0.0
+        ],
+        "failure_classes": {},
+        "false_alarm_pages": [
+          "quantitative-trading-2"
+        ],
+        "false_alarms": [
+          1,
+          40,
+          0.025
+        ],
+        "found": [
+          40,
+          44,
+          0.9091
+        ],
+        "found_other_half": [
+          0,
+          32,
+          0.0
+        ],
+        "median_seconds": 2.84,
+        "per_type": {
+          "body_as_heading": [
+            0,
+            4
+          ],
+          "broken_paragraph": [
+            0,
+            4
+          ],
+          "cid_tokens": [
+            4,
+            4
+          ],
+          "dropped_text": [
+            1,
+            4
+          ],
+          "duplicated_paragraph": [
+            4,
+            4
+          ],
+          "font_jump": [
+            0,
+            4
+          ],
+          "garbled_heading": [
+            4,
+            4
+          ],
+          "garbled_words": [
+            4,
+            4
+          ],
+          "heading_as_body": [
+            0,
+            4
+          ],
+          "large_void": [
+            0,
+            4
+          ],
+          "literal_markup": [
+            3,
+            4
+          ],
+          "merged_words": [
+            4,
+            4
+          ],
+          "missing_glyphs": [
+            4,
+            4
+          ],
+          "missing_image": [
+            0,
+            4
+          ],
+          "mojibake": [
+            4,
+            4
+          ],
+          "overlapping_lines": [
+            0,
+            4
+          ],
+          "running_header": [
+            4,
+            4
+          ],
+          "split_words": [
+            4,
+            4
+          ],
+          "text_off_page": [
+            0,
+            4
+          ]
+        },
+        "run_id": "qa-test-blackwell-text-20261216T041648Z"
+      },
+      {
+        "claims_rejected": {
+          "no_quote": 3,
+          "quote_not_on_page": 4,
+          "repeated_claim": 1
+        },
+        "failed": [
+          0,
+          116,
+          0.0
+        ],
+        "failure_classes": {},
+        "false_alarm_pages": [
+          "quantitative-trading-2"
+        ],
+        "false_alarms": [
+          1,
+          40,
+          0.025
+        ],
+        "found": [
+          40,
+          44,
+          0.9091
+        ],
+        "found_other_half": [
+          0,
+          32,
+          0.0
+        ],
+        "median_seconds": 2.75,
+        "per_type": {
+          "body_as_heading": [
+            0,
+            4
+          ],
+          "broken_paragraph": [
+            0,
+            4
+          ],
+          "cid_tokens": [
+            4,
+            4
+          ],
+          "dropped_text": [
+            1,
+            4
+          ],
+          "duplicated_paragraph": [
+            4,
+            4
+          ],
+          "font_jump": [
+            0,
+            4
+          ],
+          "garbled_heading": [
+            4,
+            4
+          ],
+          "garbled_words": [
+            4,
+            4
+          ],
+          "heading_as_body": [
+            0,
+            4
+          ],
+          "large_void": [
+            0,
+            4
+          ],
+          "literal_markup": [
+            3,
+            4
+          ],
+          "merged_words": [
+            4,
+            4
+          ],
+          "missing_glyphs": [
+            4,
+            4
+          ],
+          "missing_image": [
+            0,
+            4
+          ],
+          "mojibake": [
+            4,
+            4
+          ],
+          "overlapping_lines": [
+            0,
+            4
+          ],
+          "running_header": [
+            4,
+            4
+          ],
+          "split_words": [
+            4,
+            4
+          ],
+          "text_off_page": [
+            0,
+            4
+          ]
+        },
+        "run_id": "qa-test-blackwell-text-20261216T042231Z"
+      }
+    ],
+    "r9700-layout": [
+      {
+        "claims_rejected": {
+          "words_not_on_page": 4
+        },
+        "failed": [
+          0,
+          116,
+          0.0
+        ],
+        "failure_classes": {},
+        "false_alarm_pages": [
+          "a-world-on-fire-3",
+          "dreyer-s-english-3",
+          "dreyer-s-english-4",
+          "eusebius-3",
+          "quantitative-trading-4",
+          "things-to-come-4",
+          "thinking-3"
+        ],
+        "false_alarms": [
+          7,
+          40,
+          0.175
+        ],
+        "found": [
+          7,
+          32,
+          0.2188
+        ],
+        "found_other_half": [
+          0,
+          44,
+          0.0
+        ],
+        "median_seconds": 4.67,
+        "per_type": {
+          "body_as_heading": [
+            1,
+            4
+          ],
+          "broken_paragraph": [
+            1,
+            4
+          ],
+          "cid_tokens": [
+            0,
+            4
+          ],
+          "dropped_text": [
+            0,
+            4
+          ],
+          "duplicated_paragraph": [
+            0,
+            4
+          ],
+          "font_jump": [
+            1,
+            4
+          ],
+          "garbled_heading": [
+            0,
+            4
+          ],
+          "garbled_words": [
+            0,
+            4
+          ],
+          "heading_as_body": [
+            0,
+            4
+          ],
+          "large_void": [
+            3,
+            4
+          ],
+          "literal_markup": [
+            0,
+            4
+          ],
+          "merged_words": [
+            0,
+            4
+          ],
+          "missing_glyphs": [
+            0,
+            4
+          ],
+          "missing_image": [
+            0,
+            4
+          ],
+          "mojibake": [
+            0,
+            4
+          ],
+          "overlapping_lines": [
+            0,
+            4
+          ],
+          "running_header": [
+            0,
+            4
+          ],
+          "split_words": [
+            0,
+            4
+          ],
+          "text_off_page": [
+            1,
+            4
+          ]
+        },
+        "run_id": "qa-test-r9700-layout-20261216T043158Z"
+      },
+      {
+        "claims_rejected": {
+          "words_not_on_page": 4
+        },
+        "failed": [
+          0,
+          116,
+          0.0
+        ],
+        "failure_classes": {},
+        "false_alarm_pages": [
+          "a-world-on-fire-3",
+          "dreyer-s-english-3",
+          "dreyer-s-english-4",
+          "eusebius-3",
+          "quantitative-trading-4",
+          "things-to-come-4",
+          "thinking-3"
+        ],
+        "false_alarms": [
+          7,
+          40,
+          0.175
+        ],
+        "found": [
+          7,
+          32,
+          0.2188
+        ],
+        "found_other_half": [
+          0,
+          44,
+          0.0
+        ],
+        "median_seconds": 4.84,
+        "per_type": {
+          "body_as_heading": [
+            1,
+            4
+          ],
+          "broken_paragraph": [
+            1,
+            4
+          ],
+          "cid_tokens": [
+            0,
+            4
+          ],
+          "dropped_text": [
+            0,
+            4
+          ],
+          "duplicated_paragraph": [
+            0,
+            4
+          ],
+          "font_jump": [
+            1,
+            4
+          ],
+          "garbled_heading": [
+            0,
+            4
+          ],
+          "garbled_words": [
+            0,
+            4
+          ],
+          "heading_as_body": [
+            0,
+            4
+          ],
+          "large_void": [
+            3,
+            4
+          ],
+          "literal_markup": [
+            0,
+            4
+          ],
+          "merged_words": [
+            0,
+            4
+          ],
+          "missing_glyphs": [
+            0,
+            4
+          ],
+          "missing_image": [
+            0,
+            4
+          ],
+          "mojibake": [
+            0,
+            4
+          ],
+          "overlapping_lines": [
+            0,
+            4
+          ],
+          "running_header": [
+            0,
+            4
+          ],
+          "split_words": [
+            0,
+            4
+          ],
+          "text_off_page": [
+            1,
+            4
+          ]
+        },
+        "run_id": "qa-test-r9700-layout-20261216T044150Z"
+      }
+    ],
+    "r9700-today": [
+      {
+        "claims_rejected": {},
+        "failed": [
+          0,
+          116,
+          0.0
+        ],
+        "failure_classes": {},
+        "false_alarm_pages": [
+          "dreyer-s-english-3",
+          "dreyer-s-english-4",
+          "quantitative-trading-3",
+          "things-to-come-3",
+          "things-to-come-4",
+          "thinking-3",
+          "undaunted-courage-3"
+        ],
+        "false_alarms": [
+          7,
+          40,
+          0.175
+        ],
+        "found": [
+          11,
+          32,
+          0.3438
+        ],
+        "found_other_half": [
+          16,
+          44,
+          0.3636
+        ],
+        "median_seconds": 3.48,
+        "per_type": {
+          "body_as_heading": [
+            0,
+            4
+          ],
+          "broken_paragraph": [
+            2,
+            4
+          ],
+          "cid_tokens": [
+            3,
+            4
+          ],
+          "dropped_text": [
+            0,
+            4
+          ],
+          "duplicated_paragraph": [
+            1,
+            4
+          ],
+          "font_jump": [
+            0,
+            4
+          ],
+          "garbled_heading": [
+            4,
+            4
+          ],
+          "garbled_words": [
+            3,
+            4
+          ],
+          "heading_as_body": [
+            0,
+            4
+          ],
+          "large_void": [
+            1,
+            4
+          ],
+          "literal_markup": [
+            1,
+            4
+          ],
+          "merged_words": [
+            0,
+            4
+          ],
+          "missing_glyphs": [
+            0,
+            4
+          ],
+          "missing_image": [
+            2,
+            4
+          ],
+          "mojibake": [
+            1,
+            4
+          ],
+          "overlapping_lines": [
+            3,
+            4
+          ],
+          "running_header": [
+            1,
+            4
+          ],
+          "split_words": [
+            2,
+            4
+          ],
+          "text_off_page": [
+            3,
+            4
+          ]
+        },
+        "run_id": "qa-test-r9700-today-20261216T041648Z"
+      },
+      {
+        "claims_rejected": {},
+        "failed": [
+          0,
+          116,
+          0.0
+        ],
+        "failure_classes": {},
+        "false_alarm_pages": [
+          "dreyer-s-english-3",
+          "dreyer-s-english-4",
+          "quantitative-trading-3",
+          "things-to-come-3",
+          "things-to-come-4",
+          "thinking-3",
+          "undaunted-courage-3"
+        ],
+        "false_alarms": [
+          7,
+          40,
+          0.175
+        ],
+        "found": [
+          11,
+          32,
+          0.3438
+        ],
+        "found_other_half": [
+          16,
+          44,
+          0.3636
+        ],
+        "median_seconds": 3.45,
+        "per_type": {
+          "body_as_heading": [
+            0,
+            4
+          ],
+          "broken_paragraph": [
+            2,
+            4
+          ],
+          "cid_tokens": [
+            3,
+            4
+          ],
+          "dropped_text": [
+            0,
+            4
+          ],
+          "duplicated_paragraph": [
+            1,
+            4
+          ],
+          "font_jump": [
+            0,
+            4
+          ],
+          "garbled_heading": [
+            4,
+            4
+          ],
+          "garbled_words": [
+            3,
+            4
+          ],
+          "heading_as_body": [
+            0,
+            4
+          ],
+          "large_void": [
+            1,
+            4
+          ],
+          "literal_markup": [
+            1,
+            4
+          ],
+          "merged_words": [
+            0,
+            4
+          ],
+          "missing_glyphs": [
+            0,
+            4
+          ],
+          "missing_image": [
+            2,
+            4
+          ],
+          "mojibake": [
+            1,
+            4
+          ],
+          "overlapping_lines": [
+            3,
+            4
+          ],
+          "running_header": [
+            1,
+            4
+          ],
+          "split_words": [
+            2,
+            4
+          ],
+          "text_off_page": [
+            3,
+            4
+          ]
+        },
+        "run_id": "qa-test-r9700-today-20261216T042444Z"
+      }
+    ],
+    "spark-layout": [
+      {
+        "claims_rejected": {},
+        "failed": [
+          0,
+          116,
+          0.0
+        ],
+        "failure_classes": {},
+        "false_alarm_pages": [],
+        "false_alarms": [
+          0,
+          40,
+          0.0
+        ],
+        "found": [
+          26,
+          32,
+          0.8125
+        ],
+        "found_other_half": [
+          0,
+          44,
+          0.0
+        ],
+        "median_seconds": 8.19,
+        "per_type": {
+          "body_as_heading": [
+            2,
+            4
+          ],
+          "broken_paragraph": [
+            4,
+            4
+          ],
+          "cid_tokens": [
+            0,
+            4
+          ],
+          "dropped_text": [
+            0,
+            4
+          ],
+          "duplicated_paragraph": [
+            0,
+            4
+          ],
+          "font_jump": [
+            4,
+            4
+          ],
+          "garbled_heading": [
+            0,
+            4
+          ],
+          "garbled_words": [
+            0,
+            4
+          ],
+          "heading_as_body": [
+            2,
+            4
+          ],
+          "large_void": [
+            4,
+            4
+          ],
+          "literal_markup": [
+            0,
+            4
+          ],
+          "merged_words": [
+            0,
+            4
+          ],
+          "missing_glyphs": [
+            0,
+            4
+          ],
+          "missing_image": [
+            4,
+            4
+          ],
+          "mojibake": [
+            0,
+            4
+          ],
+          "overlapping_lines": [
+            4,
+            4
+          ],
+          "running_header": [
+            0,
+            4
+          ],
+          "split_words": [
+            0,
+            4
+          ],
+          "text_off_page": [
+            2,
+            4
+          ]
+        },
+        "run_id": "qa-test-spark-layout-20261216T133715Z"
+      },
+      {
+        "claims_rejected": {
+          "words_not_on_page": 1
+        },
+        "failed": [
+          0,
+          116,
+          0.0
+        ],
+        "failure_classes": {},
+        "false_alarm_pages": [],
+        "false_alarms": [
+          0,
+          40,
+          0.0
+        ],
+        "found": [
+          29,
+          32,
+          0.9062
+        ],
+        "found_other_half": [
+          0,
+          44,
+          0.0
+        ],
+        "median_seconds": 8.12,
+        "per_type": {
+          "body_as_heading": [
+            4,
+            4
+          ],
+          "broken_paragraph": [
+            4,
+            4
+          ],
+          "cid_tokens": [
+            0,
+            4
+          ],
+          "dropped_text": [
+            0,
+            4
+          ],
+          "duplicated_paragraph": [
+            0,
+            4
+          ],
+          "font_jump": [
+            4,
+            4
+          ],
+          "garbled_heading": [
+            0,
+            4
+          ],
+          "garbled_words": [
+            0,
+            4
+          ],
+          "heading_as_body": [
+            3,
+            4
+          ],
+          "large_void": [
+            4,
+            4
+          ],
+          "literal_markup": [
+            0,
+            4
+          ],
+          "merged_words": [
+            0,
+            4
+          ],
+          "missing_glyphs": [
+            0,
+            4
+          ],
+          "missing_image": [
+            4,
+            4
+          ],
+          "mojibake": [
+            0,
+            4
+          ],
+          "overlapping_lines": [
+            4,
+            4
+          ],
+          "running_header": [
+            0,
+            4
+          ],
+          "split_words": [
+            0,
+            4
+          ],
+          "text_off_page": [
+            2,
+            4
+          ]
+        },
+        "run_id": "qa-test-spark-layout-20261216T135803Z"
+      }
+    ]
+  },
+  "served": {
+    "blackwell-text": [
+      {
+        "code_sha256": "ed083368966cf9b1e28b61c28daba9a646e156bac168294f8c2ee872f0ec0a26",
+        "identity_sha": "774b2bad9d1d288270f458f3211906bff7afb1c3c6704b649e38a9f76dc7dd06",
+        "model": "Qwen3.8-Flash-Next-heretic-2-IQ4_XS-00001-of-00005.gguf",
+        "prompt_sha256": "a6b8542becaeb723de9f8f7ddc1b7db047479e4fc5bc288e6f810d305c275525",
+        "quiet_attested": null,
+        "run_id": null,
+        "tier": "flash"
+      },
+      {
+        "code_sha256": "ed083368966cf9b1e28b61c28daba9a646e156bac168294f8c2ee872f0ec0a26",
+        "identity_sha": "774b2bad9d1d288270f458f3211906bff7afb1c3c6704b649e38a9f76dc7dd06",
+        "model": "Qwen3.8-Flash-Next-heretic-2-IQ4_XS-00001-of-00005.gguf",
+        "prompt_sha256": "a6b8542becaeb723de9f8f7ddc1b7db047479e4fc5bc288e6f810d305c275525",
+        "quiet_attested": null,
+        "run_id": null,
+        "tier": "flash"
+      }
+    ],
+    "r9700-layout": [
+      {
+        "code_sha256": "5c8dc042c66b1aa71cbe3a5e677012e45670c3fd95f843b91b6aaf8a1840eaa1",
+        "identity_sha": "e7c0e286c2ddb6c98148df3cd8f9173a4ebe854a208aa1e3e1f26e4b45a8c337",
+        "model": "Qwen3VL-30B-A3B-Instruct-Q4_K_M.gguf",
+        "prompt_sha256": "9a8ff9c9da0c52de7f9356cb38f80e3e5e1afae9c3b375e57ac6f18cafacd7ea",
+        "quiet_attested": null,
+        "run_id": null,
+        "tier": null
+      },
+      {
+        "code_sha256": "5c8dc042c66b1aa71cbe3a5e677012e45670c3fd95f843b91b6aaf8a1840eaa1",
+        "identity_sha": "e7c0e286c2ddb6c98148df3cd8f9173a4ebe854a208aa1e3e1f26e4b45a8c337",
+        "model": "Qwen3VL-30B-A3B-Instruct-Q4_K_M.gguf",
+        "prompt_sha256": "9a8ff9c9da0c52de7f9356cb38f80e3e5e1afae9c3b375e57ac6f18cafacd7ea",
+        "quiet_attested": null,
+        "run_id": null,
+        "tier": null
+      }
+    ],
+    "r9700-today": [
+      {
+        "code_sha256": "1be1744d31cf96f20831088fc1e0dad790b8e1fb45ee7bb25c6658f43f4d614e",
+        "identity_sha": "e7c0e286c2ddb6c98148df3cd8f9173a4ebe854a208aa1e3e1f26e4b45a8c337",
+        "model": "Qwen3VL-30B-A3B-Instruct-Q4_K_M.gguf",
+        "prompt_sha256": "b000ce8e38787861c61b33ff48f1d636463b0a463bdd809a461b121c86f0db89",
+        "quiet_attested": null,
+        "run_id": null,
+        "tier": null
+      },
+      {
+        "code_sha256": "1be1744d31cf96f20831088fc1e0dad790b8e1fb45ee7bb25c6658f43f4d614e",
+        "identity_sha": "e7c0e286c2ddb6c98148df3cd8f9173a4ebe854a208aa1e3e1f26e4b45a8c337",
+        "model": "Qwen3VL-30B-A3B-Instruct-Q4_K_M.gguf",
+        "prompt_sha256": "b000ce8e38787861c61b33ff48f1d636463b0a463bdd809a461b121c86f0db89",
+        "quiet_attested": null,
+        "run_id": null,
+        "tier": null
+      }
+    ],
+    "spark-layout": [
+      {
+        "code_sha256": "5c8dc042c66b1aa71cbe3a5e677012e45670c3fd95f843b91b6aaf8a1840eaa1",
+        "identity_sha": "2edc6cd49940caf0805ecdbc98fc331ce6ca1f85fe152f7dfbbd29acc45495b0",
+        "model": "dealignai/Qwen3.8-Flash-Next-ABLITERATED-FP8",
+        "prompt_sha256": "9a8ff9c9da0c52de7f9356cb38f80e3e5e1afae9c3b375e57ac6f18cafacd7ea",
+        "quiet_attested": {
+          "by": "Joe",
+          "utc": "2026-12-16T13:37:15Z"
+        },
+        "run_id": "u20261212-142949-586f7bde",
+        "tier": null
+      },
+      {
+        "code_sha256": "5c8dc042c66b1aa71cbe3a5e677012e45670c3fd95f843b91b6aaf8a1840eaa1",
+        "identity_sha": "2edc6cd49940caf0805ecdbc98fc331ce6ca1f85fe152f7dfbbd29acc45495b0",
+        "model": "dealignai/Qwen3.8-Flash-Next-ABLITERATED-FP8",
+        "prompt_sha256": "9a8ff9c9da0c52de7f9356cb38f80e3e5e1afae9c3b375e57ac6f18cafacd7ea",
+        "quiet_attested": {
+          "by": "Joe",
+          "utc": "2026-12-16T13:58:03Z"
+        },
+        "run_id": "u20261212-142949-586f7bde",
+        "tier": null
+      }
+    ]
+  },
+  "set": "test",
+  "set_sha256": "8c7335360ac4d38406be0fc801aed6994f17acff1815f29a0e7fffbbda28d12a",
+  "stamp": "20261216T141953Z",
+  "ticket": "EB-411",
+  "verdicts": {
+    "layout check (Spark)": "pass",
+    "text check (Blackwell)": "pass"
+  }
+}
