@@ -27,6 +27,7 @@ _SKIP_TAGS = ("script", "style", "svg", "table", "nav")
 _IMAGE_TAGS = ("img", "image", "svg", "table", "math")
 # A page holds 37 lines of about 72 characters. The biggest planted gap or image box takes 10 lines.
 MIN_CHARS, MAX_LINES, CHARS_PER_LINE = 1150, 26, 68
+_NOTE_RE = re.compile(r"\s*\*?\d{1,3}\s*")
 _WS_RE = re.compile(r"\s+")
 _BAD_CHARS_RE = re.compile("[\ufffd\u25a0-\u25ff\u2610\ue000-\uf8ff\u00ad\u200b-\u200f]")
 
@@ -95,7 +96,10 @@ def blocks_of(markup: str | bytes) -> list[Block | None]:
             if type(node) is not NavigableString:  # skips comments, which subclass it
                 continue
             names = {p.name for p in node.parents if p is not el.parent}
-            style = "sup" if "sup" in names else "i" if names & {"i", "em", "cite"} else \
+            # Many books raise their note numbers in the stylesheet, which the test page does not carry: a linked
+            # number that runs straight on from the text is one of these. Left flat it would be damage we added.
+            note = "a" in names and _NOTE_RE.fullmatch(str(node)) and runs and not runs[-1][0][-1:].isspace()
+            style = "sup" if "sup" in names or note else "i" if names & {"i", "em", "cite"} else \
                 "b" if names & {"b", "strong"} and tag not in HEADINGS else ""
             text = str(node) if tag == "pre" else _WS_RE.sub(" ", str(node))
             if runs and runs[-1][1] == style:

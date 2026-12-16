@@ -396,3 +396,24 @@ def test_collapse_is_shared_so_spans_line_up():
     page = "one  two\nthree"
     start, end = qb.needle_spans(page, ["two three"])[0]
     assert text_qa.collapse(page)[start:end] == "two three"
+
+@pytest.mark.parametrize("markup", [
+    '<p>So great was the persecution<span class="ref-footnote"><a href="#n38">38</a></span> against us.</p>',
+    '<p>So great was the persecution<a class="footnote_ref" href="#n38">38</a> against us.</p>',
+])
+def test_a_note_number_raised_by_the_stylesheet_is_still_raised(markup):
+    """Only ``<sup>`` was recognised, so these ran on from the word: damage the test page itself had added."""
+    (block,) = pages.blocks_of(markup)
+    assert block.runs == (("So great was the persecution", ""), ("38", "sup"), (" against us.", ""))
+
+
+def test_a_starred_note_number_is_raised_but_the_number_that_opens_a_note_is_not():
+    (ref,) = pages.blocks_of('<p>beyond normalcy<a href="#f1">*1</a> is an alternative</p>')
+    (note,) = pages.blocks_of('<p><span><a href="#r3">*3</a> </span>Though in styling his name</p>')
+    assert ("*1", "sup") in ref.runs
+    assert note.runs == (("*3 Though in styling his name", ""),)
+
+
+def test_an_ordinary_link_is_not_raised():
+    (block,) = pages.blocks_of('<p>see chapter <a href="#c12">12</a> and <a href="#x">Figure 3</a></p>')
+    assert block.runs == (("see chapter 12 and Figure 3", ""),)
