@@ -142,33 +142,56 @@ def image_claim(category, severity="moderate"):
 
 def test_a_text_claim_must_overlap_the_damage():
     item, twin = ITEMS[1], row("p-1")
-    assert qb.found(item, row(item["id"], [{"span": [15, 30]}]), twin, "text")
-    assert not qb.found(item, row(item["id"], [{"span": [40, 50]}]), twin, "text")
-    assert not qb.found(item, row(item["id"], [{"span": [15, 30]}], "failed"), twin, "text")
+    assert is_found(item, row(item["id"], [text_claim([15, 30])]), twin, "text")
+    assert not is_found(item, row(item["id"], [text_claim([40, 50])]), twin, "text")
+    assert not is_found(item, row(item["id"], [text_claim([15, 30])], "failed"), twin, "text")
+    assert not is_found(item, row(item["id"], [text_claim([15, 30])]), row("p-1", [], "failed"), "text")
+
+
+def test_words_also_claimed_on_the_clean_twin_are_not_a_find():
+    item = ITEMS[1]
+    hit = row(item["id"], [text_claim([15, 30], "had not been asked")])
+    assert not is_found(item, hit, row("p-1", [text_claim([11, 26], "had not been")]), "text")
+    assert is_found(item, hit, row("p-1", [text_claim([60, 70], "elsewhere")]), "text")
+
+
+def test_a_repeated_paragraph_must_be_named_as_a_repeat():
+    """Both copies count as damage, over a third of the page: any claim at all could land there by chance."""
+    item = {"id": "p-1--duplicated_paragraph", "base": "p-1", "defect": "duplicated_paragraph", "spans": [[0, 400]]}
+    assert not is_found(item, row(item["id"], [text_claim([15, 30], kind="split")]), row("p-1"), "text")
+    assert is_found(item, row(item["id"], [text_claim([15, 30], kind="duplicate")]), row("p-1"), "text")
 
 
 def test_an_image_claim_made_about_the_clean_twin_too_is_not_a_find():
     item = ITEMS[2]
     hit = row(item["id"], [image_claim("page_layout")])
-    assert qb.found(item, hit, row("p-1"), "image")
-    assert not qb.found(item, hit, row("p-1", [image_claim("page_layout")]), "image")
-    assert not qb.found(item, hit, row("p-1", [], "failed"), "image")
-    assert not qb.found(item, row(item["id"], [image_claim("page_layout", "minor")]), row("p-1"), "image")
-    assert not qb.found(item, row(item["id"], [image_claim("cover_images")]), row("p-1"), "image")
+    assert is_found(item, hit, row("p-1"), "image")
+    assert not is_found(item, hit, row("p-1", [image_claim("page_layout")]), "image")
+    assert not is_found(item, hit, row("p-1", [], "failed"), "image")
+    assert not is_found(item, row(item["id"], [image_claim("page_layout", "minor")]), row("p-1"), "image")
+    assert not is_found(item, row(item["id"], [image_claim("cover_images")]), row("p-1"), "image")
 
 
 def test_a_layout_claim_must_be_of_the_kind_that_names_the_defect():
     item, twin = ITEMS[2], row("p-1")
-    assert qb.found(item, row(item["id"], [image_claim("gap")]), twin, "layout")
-    assert not qb.found(item, row(item["id"], [image_claim("small_type")]), twin, "layout")
-    assert not qb.found(ITEMS[1], row(ITEMS[1]["id"], [image_claim("gap")]), twin, "layout")
+    assert is_found(item, row(item["id"], [image_claim("gap")]), twin, "layout")
+    assert not is_found(item, row(item["id"], [image_claim("small_type")]), twin, "layout")
+    assert not is_found(ITEMS[1], row(ITEMS[1]["id"], [image_claim("gap")]), twin, "layout")
 
 
 def test_a_failed_clean_page_is_a_false_alarm():
     run = {"run_id": "r", "check": "image",
            "pages": [row("p-1", [], "failed"), row("p-1--garbled_words"), row("p-1--large_void")]}
-    score = qb.score_run({"items": ITEMS}, run)
+    score = qb.score_run({"items": ITEMS, "counts_as_found": qb.counts_as_found()}, run)
     assert score["false_alarms"] == [1, 1, 1.0] and score["failure_classes"] == {"truncated": 1}
+
+
+def is_found(item, hit, twin, check):
+    return qb.found(item, hit, twin, check, qb.counts_as_found())
+
+
+def text_claim(span, quote="SECRET WORDS", kind="garbled"):
+    return {"span": span, "quote": quote, "kind": kind}
 
 
 def a_set():
@@ -176,7 +199,7 @@ def a_set():
     items = [{"id": f"p-{n}", "base": f"p-{n}", "defect": None, "spans": []} for n in range(10)]
     items += [{"id": f"p-{n}--{d}", "base": f"p-{n}", "defect": d, "spans": [[0, 9]] if d in pages.TEXT_DEFECTS else []}
               for n in range(10) for d in pages.ALL_DEFECTS]
-    return {"set": "test", "items": items, "pass_marks": qb.PASS_MARKS,
+    return {"set": "test", "items": items, "pass_marks": qb.PASS_MARKS, "counts_as_found": qb.counts_as_found(),
             "counts": {"clean": 10, "text_defects": 110, "visual_defects": 80}}
 
 
@@ -185,11 +208,13 @@ def a_run(data, arm, *, misses=(), alarms=(), sha="build", n=1):
     rows = []
     for item in data["items"]:
         loud = item["id"] in alarms if item["defect"] is None else item["id"] not in misses
-        claim = {"span": [0, 5], "quote": "SECRET WORDS"} if check == "text" else \
-            image_claim((qb.categories_for(item["defect"] or "", check) or ("none",))[0])
+        kinds = qb.counts_as_found()[check].get(item["defect"]) or ["none"]
+        claim = text_claim([0, 5], f"SECRET {item['id']}", kinds[0]) if check == "text" else image_claim(kinds[0])
         rows.append(row(item["id"], [claim] if loud else []))
-    return {"run_id": f"{arm}-{n}", "arm": arm, **qb.ARMS[arm], "set_sha256": "set", "prompt_sha256": "p",
-            "identity": {"identity_sha": sha, "run_id": "s", "fields": {"model_path": "m.gguf"}},
+    fields = {"model_path": "m.gguf"} | ({"tier": "flash", "backend_model": "b"} if check == "text" else {})
+    return {"run_id": f"{arm}-{n}", "arm": arm, **qb.ARMS[arm], "set": data["set"], "set_sha256": "set",
+            "prompt_sha256": "p", "code_sha256": "c", "status": "complete",
+            "identity": {"identity_sha": sha, "run_id": "s", "fields": fields},
             "quiet_attested": None, "pages": rows}
 
 
@@ -228,6 +253,9 @@ def test_one_good_and_one_bad_run_is_could_not_tell():
     (lambda runs: runs[1]["identity"].update(identity_sha="other"), "served build changed"),
     (lambda runs: runs[1].update(prompt_sha256="other"), "prompt changed"),
     (lambda runs: runs[1].update(set_sha256="other"), "another page set"),
+    (lambda runs: runs[1].update(code_sha256="other"), "code changed"),
+    (lambda runs: runs[1].update(run_id=runs[0]["run_id"]), "the same run twice"),
+    (lambda runs: runs[1]["identity"]["fields"].update(tier="vllm"), "served build changed"),
 ])
 def test_runs_that_cannot_be_compared_decide_nothing(spoil, words):
     data = a_set()
@@ -248,6 +276,67 @@ def test_the_image_check_must_match_the_r9700():
     assert report["verdicts"]["layout check (Spark)"] == "fail"
 
 
+def test_a_failing_r9700_is_no_bar_to_clear():
+    """Its failed pages score as misses and false alarms, so a dead R9700 would let any layout check pass."""
+    data = a_set()
+    dead = [a_run(data, qb.BASELINE_ARM, n=n) for n in (1, 2)]
+    for run in dead:
+        for page in run["pages"]:
+            page.update(status="failed", failure_class="http_500", claims=[])
+    weak = [a_run(data, qb.LAYOUT_ARM, misses=[f"p-{n}--large_void" for n in range(9)], n=n) for n in (1, 2)]
+    report = qb.build_report(data, "set", all_runs(data, **{qb.BASELINE_ARM: dead, qb.LAYOUT_ARM: weak}), "stamp")
+    assert report["verdicts"]["layout check (Spark)"] == "could not tell"
+    assert "r9700-today run 1: 200 of 200 pages failed, so it is no measure for the layout check" in report["problems"]
+
+
+def test_an_exact_tie_with_the_r9700_is_not_worse():
+    """25/32 - 2/40 and 29/32 - 7/40 are both 0.73125; rounded shares called the first one lower."""
+    def score(found, alarms):
+        return {"found": [found, 32, round(found / 32, 4)], "false_alarms": [alarms, 40, round(alarms / 40, 4)],
+                "failed": [0, 72, 0.0], "per_type": {}}
+
+    assert qb.judge(score(25, 2), "layout", qb.PASS_MARKS, score(29, 7))["not_worse_than_r9700"]
+    assert not qb.judge(score(25, 3), "layout", qb.PASS_MARKS, score(29, 7))["not_worse_than_r9700"]
+
+
+def _save(tmp_path, name, *records):
+    (tmp_path / "runs").mkdir(exist_ok=True)
+    for n, record in enumerate(records):
+        (tmp_path / "runs" / f"qa-{name}-{record['arm']}-{n}.json").write_text(json.dumps(record), encoding="utf-8")
+
+
+def test_running_again_until_it_passes_does_not_work(tmp_path):
+    """The test set is scored on the first two complete runs. The dev set, for tuning, on the last two."""
+    data = a_set()
+    runs = [a_run(data, qb.TEXT_ARM, n=n) for n in range(5)]
+    runs[0]["status"] = "interrupted"
+    _save(tmp_path, "test", *runs)
+    every = qb.all_runs(tmp_path, "test", qb.TEXT_ARM)
+    assert [r["run_id"][-1] for r in every] == list("01234")
+    assert [r["run_id"][-1] for r in qb.scored_runs(every, "test", "set")] == ["1", "2"]
+    assert [r["run_id"][-1] for r in qb.scored_runs(every, "dev", "set")] == ["3", "4"]
+
+
+def test_the_report_lists_every_run_scored_or_not():
+    data = a_set()
+    runs = all_runs(data)
+    extra = a_run(data, qb.TEXT_ARM, n=3)
+    unfinished = {**a_run(data, qb.TEXT_ARM, n=0), "status": "interrupted"}
+    history = {**runs, qb.TEXT_ARM: [unfinished, *runs[qb.TEXT_ARM], extra]}
+    text = qb.render_report(qb.build_report(data, "set", runs, "stamp", history))
+    assert "blackwell-text-0: interrupted, not scored" in text
+    assert "blackwell-text-1: complete, scored" in text
+    assert "blackwell-text-3: complete, not scored" in text
+
+
+def test_the_report_shows_dropped_claims_and_the_gateway_tier():
+    data = a_set()
+    runs = all_runs(data)
+    runs[qb.TEXT_ARM][0]["pages"][0]["rejected"] = {"quote_not_on_page": 2}
+    text = qb.render_report(qb.build_report(data, "set", runs, "stamp"))
+    assert "blackwell-text run 1: quote_not_on_page 2" in text and "tier flash" in text
+
+
 # ------------------------------------------------------------------ running
 def identity(sha="build", available=True):
     return SimpleNamespace(available=available, reason=None if available else "stale_status", sha=sha)
@@ -260,10 +349,10 @@ def harness(monkeypatch):
     monkeypatch.setattr(qb, "same_build", lambda a, b: b.available and a.sha == b.sha)
 
 
-def do_run(tmp_path, idents, limit=None, ask=lambda *a: {"status": "ok", "failure_class": None, "claims": []}):
+def do_run(tmp_path, idents, limit=None, arm="spark-layout", ask=lambda *a: {"status": "ok", "failure_class": None, "claims": []}):
     data = {"set": "dev", "items": copy.deepcopy(ITEMS)}
     idents = iter(idents)
-    return qb.run_arm("spark-layout", data, "set", tmp_path, SimpleNamespace(), "prompt", ask=ask,
+    return qb.run_arm(arm, data, "set", tmp_path, SimpleNamespace(), "prompt", ask=ask,
                       read_ident=lambda: next(idents), limit=limit, retry_wait=0)
 
 
@@ -292,6 +381,27 @@ def test_an_interrupted_run_still_leaves_a_record_that_is_not_complete(tmp_path,
         do_run(tmp_path, [identity()] * 4, ask=ask)
     record = json.loads(next((tmp_path / "runs").glob("*.json")).read_text(encoding="utf-8"))
     assert record["status"] == "interrupted"
+
+
+def test_the_text_run_refuses_any_gateway_tier_but_flash(tmp_path, harness):
+    """Another tier is another model on another port, while the identity hash still describes the flash weights."""
+    other = identity()
+    other.machine, other.fields = "blackwell", {"tier": "vllm"}
+    with pytest.raises(qb.BenchError) as err:
+        do_run(tmp_path, [other], arm="blackwell-text")
+    assert err.value.code == "wrong_tier"
+
+
+def test_a_run_records_the_code_that_judges_it(tmp_path, harness):
+    record = do_run(tmp_path, [identity()] * 4)[1]
+    assert record["code_sha256"] == qb.code_sha256("layout") != qb.code_sha256("text")
+
+
+def test_a_proxy_is_refused_before_any_page_is_sent(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(qb, "getproxies", lambda: {"http": "http://elsewhere:1"})
+    code, out = cli(capsys, "run", "--set", "dev", "--arm", "blackwell-text", "--work-dir", str(tmp_path),
+                    "--out-dir", str(tmp_path))
+    assert (code, out["reason"]) == (3, "proxy_set")
 
 
 def test_an_unavailable_machine_is_a_refusal(tmp_path, harness):
@@ -374,6 +484,7 @@ def test_the_frozen_sets_hold_digests_not_book_text():
         assert set(data["items"][0]) == {"id", "base", "defect", "spans", "text_sha256", "png_sha256"}
         assert set(data["passages"][0]) == {"id", "book", "doc", "start", "count", "kind"}
         assert data["pass_marks"] == qb.PASS_MARKS
+        assert data["counts_as_found"] == qb.counts_as_found()
 
 
 def test_random_is_seeded_by_text_not_by_hash():
@@ -387,7 +498,10 @@ def test_every_defect_maps_to_claims_its_checker_can_make():
     from llm_providers.local_provider import _build_detection_schema
 
     issue = _build_detection_schema(1)["properties"]["pages"]["items"]["properties"]["issues"]["items"]
-    assert {c for d in pages.ALL_DEFECTS for c in qb.categories_for(d)} <= set(issue["properties"]["category"]["enum"])
+    rules = qb.counts_as_found()
+    assert {c for kinds in rules["image"].values() for c in kinds} <= set(issue["properties"]["category"]["enum"])
+    assert set(rules["text"]) == set(pages.TEXT_DEFECTS)
+    assert {k for kinds in rules["text"].values() for k in kinds} <= set(text_qa.KINDS)
     assert set(qb.LAYOUT_KINDS) == set(pages.VISUAL_DEFECTS)
     assert {k for kinds in qb.LAYOUT_KINDS.values() for k in kinds} == set(layout_qa.KINDS)
 

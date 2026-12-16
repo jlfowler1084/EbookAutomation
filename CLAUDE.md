@@ -323,6 +323,12 @@ trying prompts. The `test` set uses other books and is committed with its pass m
 tune on it. Pages and answers hold book text and stay in `%LOCALAPPDATA%\EbookAutomation\eb411\`; the tracked files
 in `data/batch_reports/eb411-qa/` hold digests and counts. Scored Spark runs need `--quiet-attested-by NAME`.
 Exit codes are 0/1/2/3 as for `ocr_bench`.
+- The first two complete test runs of an arm are the ones scored, and the report lists every run, so running again
+  cannot turn a fail into a pass. Do not change the checks or the bench between two scored runs: a run records the
+  digest of the code that judges it, and two digests give "could not tell".
+- What counts as a find is read from the set file (`counts_as_found`), not from the code.
+- The clean pages are plain prose. A pass allows the next step, counting false alarms on real converted pages (small
+  notes, figures, tables, contents lists). It does not by itself connect a check to conversions.
 - Calibre starts a new page at every `h1`/`h2`, and shrinks the whole document when one line is wider than the page.
   `draw` refuses a render where an item spills over or the body type is not 15 pt, the size of our real pages.
 

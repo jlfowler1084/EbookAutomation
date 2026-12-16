@@ -137,6 +137,111 @@
       "text_off_page": [
         "cut_off"
       ]
+    },
+    "text": {
+      "cid_tokens": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "dropped_text": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "duplicated_paragraph": [
+        "duplicate"
+      ],
+      "garbled_heading": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "garbled_words": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "literal_markup": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "merged_words": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "missing_glyphs": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "mojibake": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "running_header": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ],
+      "split_words": [
+        "garbled",
+        "missing_glyph",
+        "stray_code",
+        "split",
+        "merged",
+        "running_header",
+        "duplicate",
+        "missing_text"
+      ]
     }
   },
   "items": [
@@ -838,7 +943,7 @@
         "cid_tokens"
       ]
     },
-    "text_of_marks": "Each run must meet every mark. A check passes when both its runs pass, fails when both fail, and is 'could not tell' otherwise, or when a run is missing, incomplete, or answered by a different build. Text check (Blackwell), on the planted text defects: at least 80% found; at least 75% found for each of garbled_heading, garbled_words, mojibake, missing_glyphs and cid_tokens; a verified claim on at most 10% of the clean pages. Layout check (Spark), on the planted visual defects: at least 75% found; a claim on at most 15% of the clean pages; and found share minus false-alarm share at least equal to that of today's page grader on the R9700 in the same-numbered run. Both checks: at most 2% of pages failed. A failed page counts as not found on a planted page, and as a false alarm on a clean page."
+    "text_of_marks": "Each run must meet every mark. A check passes when both its runs pass, fails when both fail, and is 'could not tell' otherwise, or when a run is missing, incomplete, or answered by a different build. The first two complete runs of each arm are the ones scored; every other run is listed. Text check (Blackwell), on the planted text defects: at least 80% found; at least 75% found for each of garbled_heading, garbled_words, mojibake, missing_glyphs and cid_tokens; a verified claim on at most 10% of the clean pages. Layout check (Spark), on the planted visual defects: at least 75% found; a claim on at most 15% of the clean pages; and found share minus false-alarm share at least equal to that of today's page grader on the R9700 in the same-numbered run; if more than 2% of that grader's pages failed, the result is 'could not tell'. Both checks: at most 2% of pages failed. A failed page counts as not found on a planted page, and as a false alarm on a clean page. The clean pages are plain prose, so a pass allows the next step, counting false alarms on real converted pages with notes, figures, tables and contents lists. It does not by itself connect a check to conversions."
   },
   "passages": [
     {

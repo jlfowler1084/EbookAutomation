@@ -34,6 +34,8 @@ MAX_ISSUES = 12
 MAX_TOKENS = 3000
 
 _WS_RE = re.compile(r"\s+")
+# A model often copies a curly quotation mark as a straight one. One character for one, so places stay true.
+_STRAIGHT = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
 
 RequestFn = Callable[..., str]
 
@@ -63,8 +65,9 @@ class InvalidAnswer(ValueError):
 
 
 def collapse(text: str) -> str:
-    """Whitespace runs become one space: line breaks in a page's text layer are only layout."""
-    return _WS_RE.sub(" ", text).strip()
+    """Whitespace runs become one space (line breaks in a page's text layer are only layout), and quotation marks
+    become straight."""
+    return _WS_RE.sub(" ", text).strip().translate(_STRAIGHT)
 
 
 def occurrences(page: str, quote: str) -> list[tuple[int, int]]:
@@ -95,7 +98,8 @@ def load_prompt(path: Path = PROMPT_PATH) -> str:
 
 
 def parse_answer(raw: str) -> list[dict]:
-    """The issue list, or ``InvalidAnswer``. Malformed output is never read as an empty list."""
+    """The issue list, or ``InvalidAnswer``. Malformed output is never read as an empty list, and neither is an
+    issue in the wrong shape: the model was reporting something, so dropping it would make the page look clean."""
     try:
         data = json.loads(raw)
     except (TypeError, ValueError):
@@ -103,6 +107,8 @@ def parse_answer(raw: str) -> list[dict]:
     issues = data.get("issues") if isinstance(data, dict) else None
     if not isinstance(issues, list) or not all(isinstance(i, dict) for i in issues):
         raise InvalidAnswer("no_issue_list")
+    if not all(isinstance(i.get("quote"), str) and i.get("kind") in KINDS for i in issues):
+        raise InvalidAnswer("bad_issue")
     return issues
 
 
@@ -113,16 +119,12 @@ def verify_claims(page_text: str, issues: list[dict]) -> tuple[list[Claim], dict
     rejected: Counter = Counter()
     seen: set[tuple[int, int]] = set()
     for issue in issues:
-        quote = issue.get("quote")
-        quote = collapse(quote) if isinstance(quote, str) else ""
+        quote = collapse(issue["quote"])
         if len(quote) < MIN_QUOTE:
             rejected["no_quote"] += 1
             continue
-        if len(quote) > MAX_QUOTE and issue.get("kind") != "duplicate":
+        if len(quote) > MAX_QUOTE and issue["kind"] != "duplicate":
             rejected["quote_too_long"] += 1
-            continue
-        if issue.get("kind") not in KINDS:
-            rejected["unknown_kind"] += 1
             continue
         places = occurrences(page, quote)
         if not places:
@@ -170,7 +172,10 @@ def check_page(page_text: str, *, request: RequestFn | None = None, prompt: str 
         from llm_providers.text_provider import request_text as request
     try:
         raw: Any = request(system_prompt=prompt or load_prompt(), user_message=page_text, max_tokens=MAX_TOKENS)
-        claims, rejected = verify_claims(page_text, parse_answer(raw)[:MAX_ISSUES])
+        issues = parse_answer(raw)
+        claims, rejected = verify_claims(page_text, issues[:MAX_ISSUES])
+        if len(issues) > MAX_ISSUES:
+            rejected["over_limit"] = len(issues) - MAX_ISSUES
     except Exception as exc:  # noqa: BLE001 - one page's failure is recorded, by class, and the run goes on
         return PageCheck("failed", classify_failure(exc))
     return PageCheck("ok", None, claims, rejected)

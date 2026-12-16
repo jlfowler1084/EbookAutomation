@@ -28,6 +28,7 @@ PROMPT_PATH = Path(__file__).resolve().parent.parent / "agents" / "layout-qa" / 
 SHOWS = ("text", "picture", "empty_box")
 SIZES = ("ordinary", "larger", "smaller")
 READS_AS = ("title", "text", "caption", "none")
+SPACES = ("normal", "huge")
 KINDS = ("title_as_text", "text_as_title", "small_type", "empty_box", "gap", "broken_paragraph", "cut_off",
          "overprinted")
 MAX_BLOCKS = 60
@@ -42,7 +43,7 @@ BLOCK_SCHEMA = {
         "size": {"type": "string", "enum": list(SIZES)},
         "all_bold": {"type": "boolean"},
         "reads_as": {"type": "string", "enum": list(READS_AS)},
-        "space_above": {"type": "string", "enum": ["normal", "huge"]},
+        "space_above": {"type": "string", "enum": list(SPACES)},
         "continues_sentence": {"type": "boolean"},
         "cut_off": {"type": "boolean"},
         "overprinted": {"type": "boolean"},
@@ -109,7 +110,10 @@ def build_request(png: bytes, model: str, prompt: str, max_tokens: int = MAX_TOK
 
 
 def parse_answer(raw: str) -> list[dict]:
-    """The block list, or ``InvalidAnswer``. A page with no blocks is not an answer: no page sent here is blank."""
+    """The block list, or ``InvalidAnswer``. A page with no blocks is not an answer: no page sent here is blank.
+
+    Every field is checked here, because a server may not enforce the schema and ``judge_blocks`` would read an
+    unexpected value as "nothing wrong"."""
     try:
         blocks = json.loads(raw)["pages"][0]["blocks"]
     except (TypeError, ValueError, KeyError, IndexError):
@@ -117,9 +121,12 @@ def parse_answer(raw: str) -> list[dict]:
     if not isinstance(blocks, list) or not blocks:
         raise InvalidAnswer("no_blocks")
     for b in blocks:
-        if not isinstance(b, dict) or set(b) != set(BLOCK_SCHEMA["required"]) or b["shows"] not in SHOWS \
-                or b["size"] not in SIZES or b["reads_as"] not in READS_AS or not isinstance(b["starts"], str):
+        if not isinstance(b, dict) or set(b) != set(BLOCK_SCHEMA["required"]):
             raise InvalidAnswer("bad_block")
+        for name, rule in BLOCK_SCHEMA["properties"].items():
+            if type(b[name]) is not (bool if rule["type"] == "boolean" else str) \
+                    or ("enum" in rule and b[name] not in rule["enum"]):
+                raise InvalidAnswer("bad_block")
     return blocks
 
 

@@ -32,9 +32,7 @@ def test_a_quoted_claim_is_kept_with_its_place():
 @pytest.mark.parametrize("bad, reason", [
     (issue("not printed here"), "quote_not_on_page"),
     (issue(""), "no_quote"),
-    (issue(None), "no_quote"),
     (issue("x" * 161), "quote_too_long"),
-    (issue("first", "ugly"), "unknown_kind"),
     (issue("The first", "duplicate"), "not_repeated"),
 ])
 def test_a_claim_without_evidence_is_dropped_and_counted(bad, reason):
@@ -108,3 +106,21 @@ def test_an_empty_page_is_not_reported_clean():
 def test_the_prompt_lists_every_kind():
     prompt = text_qa.load_prompt()
     assert all(f"- {kind}:" in prompt for kind in text_qa.KINDS)
+
+
+@pytest.mark.parametrize("bad", [issue(None), issue("first", "ugly"), issue("first", "garbled words"),
+                                 {"text": "first", "type": "garbled"}])
+def test_an_issue_in_the_wrong_shape_is_a_failed_check_not_silence(bad):
+    """The model was trying to report something. Dropping it would score the page as clean."""
+    assert (check([bad]).status, check([bad]).failure_class) == ("failed", "invalid_answer")
+
+
+def test_issues_past_the_limit_are_counted():
+    result = check([issue("first", "garbled")] * (text_qa.MAX_ISSUES + 3))
+    assert result.rejected["over_limit"] == 3
+
+
+def test_a_straight_quotation_mark_matches_a_curly_one():
+    page = "He said \u201cthe ship\u2019s hul l\u201d was sound."
+    (claim,) = check([issue("ship's hul l\"", "split")], page).claims
+    assert (claim.start, claim.end) == (13, 26)

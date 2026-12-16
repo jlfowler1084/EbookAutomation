@@ -87,7 +87,10 @@ def test_an_empty_box_needs_no_words():
 
 @pytest.mark.parametrize("raw", ["", "not json", "{}", '{"pages": []}', '{"pages": [{"blocks": []}]}',
                                  '{"pages": [{"blocks": [{"starts": "x"}]}]}', None,
-                                 answer(block(size="enormous")), answer(block(starts=None))])
+                                 answer(block(size="enormous")), answer(block(starts=None)),
+                                 answer(block(space_above="large")), answer(block(space_above=None)),
+                                 answer(block(cut_off="false")), answer(block(overprinted=None)),
+                                 answer(block(continues_sentence=1)), answer(block(all_bold="no"))])
 def test_a_malformed_answer_is_a_failure_not_a_clean_page(raw):
     result = check(raw)
     assert (result.status, result.failure_class) == ("failed", "invalid_answer")
