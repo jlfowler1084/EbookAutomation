@@ -672,7 +672,9 @@ them under the right target and job kind.
 
 ### Stage B: Measure through today's code paths
 
-- [ ] **Unit 4: EB-366 Spark measurement, paired comparison and intake refusal (R2, R12)**
+- [x] **Unit 4: EB-366 Spark measurement, paired comparison and intake refusal (R2, R12)**
+
+**Status:** Done 2026-12-13: the Spark failed the text gate, so conversion text stays off it.
 
 **Goal:**
 - Measure the Spark build on EB-366's ground truth with every private row withheld.
@@ -784,7 +786,9 @@ checked by preflight.
 - Operational: R2 runs only if it can finish before Joe's first EB-402 `move` that touches a key row.
   Otherwise it is recorded on EB-403 as not run.
 
-- [ ] **Unit 5: OCR bench on degraded pages (R3)**
+- [x] **Unit 5: OCR bench on degraded pages (R3)**
+
+**Status:** Done 2026-12-13: no worse than the R9700, accepted by Joe.
 
 **Goal:** An objective answer to whether the Spark reads scan-like pages at least as well as the R9700,
 through the production OCR path.
@@ -857,7 +861,9 @@ degradation and the page set (learning: scrum-283).
 - Three degraded pages are checked by eye against their transcriptions before the verdict is recorded
   on EB-403. The record names who checked them.
 
-- [ ] **Unit 6: Harness pins and the text timeout knob**
+- [x] **Unit 6: Harness pins and the text timeout knob**
+
+**Status:** Done 2026-12-12.
 
 **Goal:** A regression diff can never come from a model switch, and Spark text calls get a timeout
 long enough for their answers.
@@ -964,7 +970,9 @@ who read them.
 Stage C starts only when at least one task type has a passing record: R2 plus R4 for text, or R3 for
 OCR. Each part is built only for the task type that passed.
 
-- [ ] **Unit 8: Resolver, `cleared_for`, and start and end checks**
+- [x] **Unit 8: Resolver, `cleared_for`, and start and end checks**
+
+**Status:** Done 2026-12-15 (EB-407). Joe approved the first OCR entry on 2026-12-16; there is no text list.
 
 **Goal:** One rule, usable from Python and PowerShell, for whether a job may use the Spark for a task,
 and whether the build at the end is the build at the start.
