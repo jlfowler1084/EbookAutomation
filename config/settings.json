@@ -106,7 +106,8 @@
         "max_status_age_s": 30,
         "sb_root": "F:\\Obsidian\\SecondBrain",
         "tunnel_check_script": "F:\\Obsidian\\SecondBrain\\.codex\\spark-setup\\Test-PilotTunnel.ps1",
-        "timeouts": {"text": 300, "intake": 100, "vision": 600}
+        "timeouts": {"text": 300, "intake": 100, "vision": 600},
+        "cleared_for": {"ocr": []}
       }
     },
     "call_log": {
