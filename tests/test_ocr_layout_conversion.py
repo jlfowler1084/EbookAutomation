@@ -76,6 +76,22 @@ def test_the_result_and_the_log_report_the_layout(scan, tmp_path, read_by_ocr):
     assert any("OCR layout" in line for line in lines)
 
 
+def test_a_line_that_was_read_but_not_printed_is_a_warning(monkeypatch):
+    import ocr_page_layout
+    real = ocr_page_layout.layout_book
+
+    def loses_a_line(text):
+        layout = real(text)
+        layout.report["unaccounted_lines"] = 2
+        layout.dropped += [(3, "unaccounted", "the wheel was mended"), (4, "unaccounted", "and sold")]
+        return layout
+    monkeypatch.setattr(ocr_page_layout, "layout_book", loses_a_line)
+    lines: list[str] = []
+    pipeline._layout_ocr_book(f"<<PAGE:1>>\n{BODY}", lines.append)
+    assert [line.strip() for line in lines if "[WARN]" in line] == [
+        "[WARN] OCR layout: 2 lines that were read are not in the book (pages 3, 4)"]
+
+
 def test_skipping_footnotes_leaves_them_out(scan, tmp_path, read_by_ocr):
     _, html = convert(scan, tmp_path, use_gemini=True, skip_footnotes=True)
     assert "See the parish book" not in html and "noteref" not in html

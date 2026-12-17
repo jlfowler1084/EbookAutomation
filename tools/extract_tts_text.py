@@ -2261,6 +2261,11 @@ def _layout_ocr_book(text, log):
             f"contents have their heading")
         for entry in facts['contents_missing']:
             log(f"  [WARN] OCR layout: no heading found for '{entry[:70]}'")
+    lost = facts['unaccounted_lines']
+    if lost:
+        pages = sorted({page for page, reason, _ in layout.dropped if reason == 'unaccounted'})
+        log(f"  [WARN] OCR layout: {lost} lines that were read are not in the book "
+            f"(pages {', '.join(map(str, pages[:20]))}{' ...' if len(pages) > 20 else ''})")
     return plain_paragraphs(layout), 12.0, layout
 
 
