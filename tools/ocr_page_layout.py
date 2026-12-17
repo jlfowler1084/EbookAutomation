@@ -69,6 +69,7 @@ _KEEPS_HYPHEN = frozenset(
     "self ill well half quasi ex vice non anti ultra semi all cross so to co re pre arch pseudo neo mid counter fellow "
     "two three four five six seven eight nine ten twenty thirty forty fifty sixty seventy eighty ninety".split())
 _ENDINGS = frozenset("tion tions sion sions ment ments ness ity ities ous ence ances ences ating ively ically".split())
+_CUT_WORD = re.compile(r"\d|(?:tis|twas|twere|twill|twould|em|gainst|neath|midst|til)\b", re.I)    # 'tis, '69
 _OPENS_A_WORD = frozenset("in un im en em".split())
 _JOINS_PARTS = frozenset("and or to nor but than as und oder bis et ou".split())
 _NEARBY = 8
@@ -1270,12 +1271,46 @@ def _join_pages(pages: list[_Page], words: _Words, report: Counter) -> tuple[lis
     return blocks + held, waiting
 
 
+def _curl_quotes(text: str) -> str:
+    """Curly quotation marks and apostrophes for straight ones; the transcription has either, page by
+    page. A straight mark after a number, with no quotation open, may stand for inches and stays."""
+    unseen = [False] * len(text)                        # markup and marks between a word and its quotation mark
+    for match in re.finditer(f"{_TOKEN.pattern}|\\*+", text):
+        unseen[match.start():match.end()] = [True] * (match.end() - match.start())
+    out: list[str] = []
+    before, is_open, drop_space = "", {'"': False, "'": False}, False
+    for i, char in enumerate(text):
+        if unseen[i] or (drop_space and char == " "):
+            out += [char] if unseen[i] else []
+            drop_space = drop_space and unseen[i]
+            continue
+        if char in "\"'":
+            after = next((text[j] for j in range(i + 1, len(text)) if not unseen[j]), "")
+            opens = not before.strip() or before in "([{“‘—–-/"
+            if opens and not after.strip():             # printed with a space after it, or a closing mark
+                opens = char == '"' and not is_open[char] and after == " "
+                drop_space = opens
+            opening, closing = ("“", "”") if char == '"' else ("‘", "’")
+            if char == "'" and opens and _CUT_WORD.match(text, i + 1):
+                char = "’"
+            elif opens:
+                char, is_open[char] = opening, True
+            elif before.strip() and (is_open[char] or not before.isdigit()):
+                char, is_open[char] = closing, False
+        elif char in "“”":
+            is_open['"'] = char == "“"
+        out.append(char)
+        before = char
+    return "".join(out)
+
+
 def _clean_title(text: str, words: _Words) -> str:
     """Heading text without markup and final stop; all capitals become ordinary title case."""
     text = _TOKEN.sub("", text)
     text = re.sub(r"\s+", " ", re.sub(r"\*+", "", text)).strip()
     if not re.search(r"(?:\b[A-Z]\.){2,}$|\betc\.$", text):
         text = text.rstrip(" .,;:—–")
+    text = re.sub(r"(?<=[.:])\s*([—–])\s+", r"\1", text)
     if not _is_caps(text):
         return text
 
@@ -1494,8 +1529,12 @@ def layout_book(text: str) -> BookLayout:
     blocks = _settle_headings(blocks, words, entries, reader.notes, reader.dropped, report)
     missing = _match_contents(entries, blocks, reader.evidence.offset(), {p.number for p in pages}, words, report)
     _fix_drop_capitals(blocks, words)
-    for piece in [b for b in blocks if b.kind != "table"] + list(reader.notes.values()):
+    pieces = [b for b in blocks if b.kind != "table"] + list(reader.notes.values())
+    both_styles = sum(text.count(mark) for mark in "“”‘’") >= 4
+    for piece in pieces:
         piece.text = words.mend(piece.text)
+        if both_styles:
+            piece.text = _curl_quotes(piece.text)
 
     count = 0
     for block in blocks:
@@ -1529,6 +1568,7 @@ p.contents-section { margin-left: 3em; }
 p.contents-sub { margin-left: 4.5em; }
 p.line { text-indent: -1.5em; margin: 0 0 0 1.5em; text-align: left; }
 p.scene-break { text-align: center; text-indent: 0; margin: 1em 0; }
+sup { line-height: 0; }
 """
 
 _TABLE_TAG = re.compile(r"</?(?:table|thead|tbody|tr|td|th)\b(?:\s+(?:colspan|rowspan)=\"?\d+\"?)*\s*/?>", re.I)

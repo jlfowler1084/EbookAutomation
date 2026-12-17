@@ -403,3 +403,45 @@ def test_a_chapter_title_above_its_first_section_stays():
     html = html_of("## Contents\n\nThe Mill 2\nThe Road 3", f"## The Mill\n\n## § 1. The Mill and its Wheel\n\n{LONG}",
                    f"## The Road\n\n## § 2. The Stones\n\n{LONG}")
     assert headings(html)[1:] == ["The Mill", "§ 1. The Mill and its Wheel", "The Road", "§ 2. The Stones"]
+
+
+# ── One style of quotation mark; small type ───────────────────────────────
+
+
+def curled(text):
+    """The text as printed in a book that has curly marks on another page."""
+    html = html_of(f"He read “The Mill” and the miller’s “Rules.” {LONG}", text)
+    return lines(html)[-1]
+
+
+@pytest.mark.parametrize("read, printed", [
+    ('He said, "It is sold."', "He said, “It is sold.”"),
+    ('The "*Curia*" met; ("so it was").', "The “Curia” met; (“so it was”)."),
+    ('He wrote:—"It is sold," and left.', "He wrote:—“It is sold,” and left."),
+    ("The miller's and the Popes' mills.", "The miller’s and the Popes’ mills."),
+    ("\"He says, 'It is sold.'\" So it was.", "“He says, ‘It is sold.’” So it was."),
+    ("'Tis sold, in '69, they said.", "’Tis sold, in ’69, they said."),
+    ('A board of 5" and 6" was cut.', 'A board of 5" and 6" was cut.'),
+    ('He said, " It is sold." So he left.', "He said, “It is sold.” So he left."),
+    ('He observed—" It is sold," and left.', "He observed—“It is sold,” and left."),
+])
+def test_straight_marks_become_curly_where_the_book_has_both(read, printed):
+    assert curled(read) == printed
+
+
+def test_a_quotation_with_a_note_closes():
+    html = html_of(f"He read “The Mill” and “Rules.” {LONG}", 'He said, "It is sold."[^1]\n\n[^1]: "So" Smith.')
+    assert re.search(r"“It is sold\.”<sup>", html) and "“So” Smith." in strip(html)
+
+
+def test_a_book_with_straight_marks_only_keeps_them():
+    assert '"It is sold."' in strip(html_of(f'He said, "It is sold." {LONG}'))
+
+
+def test_a_table_keeps_its_attributes():
+    html = html_of(f"“The Mill” and “Rules” {LONG}", '<table><tr><td colspan="2">Mill</td></tr></table>')
+    assert 'colspan="2"' in html
+
+
+def test_no_space_after_the_dash_of_a_section_number():
+    assert headings(html_of(f"## § II.— The Wheel\n\n{LONG}")) == ["§ II.—The Wheel"]
