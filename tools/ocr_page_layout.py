@@ -804,6 +804,8 @@ class _Reader:
                 groups[-1][1].append(line)
         for label, texts in groups:
             paragraphs = [text for text, _ in self._paragraphs(texts, keep_lines=False)]
+            if not paragraphs:                          # a bare number that the transcription gave twice
+                continue
             note = Note(len(self.notes) + 1, label, "\n".join(paragraphs), page.number)
             self.notes[note.key] = note
             notes.append(note)

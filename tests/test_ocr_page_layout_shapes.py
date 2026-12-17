@@ -379,3 +379,15 @@ def test_without_the_spelling_list_only_hyphens_the_book_explains_are_taken_out(
     monkeypatch.setattr(ocr_page_layout, "_dictionary", frozenset)
     text = strip(html_of(f"{LONG} The contro-versy sup-plements the other controversy."))
     assert "The controversy sup-plements the other controversy." in text
+
+
+def test_empty_note_numbers_after_the_notes_are_left_out():
+    html = html_of(f"{LONG}[^1] He also sold it.[^2]\n\n[^1] Smith, *Mills*.\n[^2] Jones, *Rivers*.\n\n[^1]: \n[^2]:", LONG)
+    notes = re.findall(r'<p id="footnote_fn_\d+"><a href="#noteref_fn_\d+">(\d+)</a>\. (.*?)</p>', html)
+    assert [(n, strip(t)) for n, t in notes] == [("1", "Smith, Mills."), ("2", "Jones, Rivers.")]
+    assert html.count('id="footnote_') == 2
+
+
+def test_a_reference_to_an_empty_note_is_not_a_link_to_nothing():
+    html = html_of(f"{LONG}[^1]\n\n[^1]:", LONG)
+    assert "footnote_" not in html
