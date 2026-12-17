@@ -260,6 +260,28 @@ def test_text_is_escaped():
     assert "Smith &amp; Son &lt;millers&gt;" in html_of("It was sold to Smith & Son <millers> in the spring of the year.")
 
 
+def test_a_hyphen_from_a_line_end_kept_inside_a_line_is_taken_out():
+    html = html_of("There was a contro-versy about the mill, and the contro-versy was long.",
+                   "The controversy had no end, and no controversy ever had.", "Every controversy ends.")
+    text = " ".join(paragraphs(html))
+    assert "contro-versy" not in text and text.count("controversy") == 5
+
+
+def test_a_bare_ending_after_a_hyphen_is_part_of_the_word():
+    html = html_of("The council made a resolu-tion about the mill. He was a fire-ment of sorts; the fire was out.")
+    assert "a resolution about the mill" in html and "fire-ment" in html
+
+
+@pytest.mark.parametrize("kept,other", [
+    ("to-day", "He came today. It was today."),             # both parts are words: two spellings, not a fault
+    ("co-operate", "They cooperate. We cooperate."),
+    ("Anglo-Saxon", "It was an AngloSaxon mill, an AngloSaxon bridge."),
+])
+def test_a_hyphen_that_belongs_to_the_word_stays(kept, other):
+    html = html_of(f"He said {kept} in the mill, and to the miller a day was a day.", other)
+    assert kept in html
+
+
 TITLE_PAGE = "## THE OLD MILL\n## BY A NEIGHBOUR\n*SECOND EDITION*\nSMITH AND SON\n1870"
 
 
@@ -337,6 +359,22 @@ def test_a_note_that_breaks_off_after_an_abbreviation_is_carried_over():
                    "The bridge fell, and when the\n\nMartin's church. He took it for a year.", "miller came it was gone.")
     assert "vicar of St. Martin's church. He took it for a year." in re.sub(r"<[^>]+>", "", html)
     assert paragraphs(html)[1] == "The bridge fell, and when the miller came it was gone."
+
+
+def test_the_rest_of_a_note_set_straight_under_the_text_is_not_joined_to_it():
+    long = BODY + " It was said in the valley that the whole of it had been let on the grada-"
+    html = html_of("The mill was sold.[^1]\n\n[^1]: The book says that it was let by",
+                   f"{long}\nthe miller, who had it from his father.", "tion of rents that his father had kept.")
+    text = re.sub(r"<[^>]+>", "", html)
+    assert "let on the gradation of rents that his father had kept." in text
+    assert "let by the miller, who had it from his father." in text
+
+
+def test_a_line_break_inside_a_sentence_is_no_note():
+    long = BODY + " It was said in the valley that the whole of it had been let"
+    html = html_of("The mill was sold.[^1]\n\n[^1]: The book says so.", f"{long}\nto the miller, who had it from his father.",
+                   "He kept it for a year.")
+    assert "had been let to the miller, who had it from his father." in re.sub(r"<[^>]+>", "", html)
 
 
 def test_a_quotation_introduced_at_the_foot_of_a_page_starts_its_own_paragraph():

@@ -58,6 +58,7 @@ _SHELF_MARK = re.compile(r"^\d{2,6}\W{0,2}[a-z]{1,2}\W{1,2}\d{1,4}\.?$")
 _WORD = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
 _SMALL_WORDS = frozenset("a an and as at by for from in nor of on or the to with".split())
 _KEEPS_HYPHEN = frozenset("self ill well half quasi ex vice non anti ultra semi all cross so to co re pre".split())
+_ENDINGS = frozenset("tion tions sion sions ment ments ness ity ities ous ence ances ences ating ively ically".split())
 _NEARBY = 8
 
 
@@ -95,6 +96,7 @@ class _Page:
     lines: list[str]
     blocks: list[Block] = field(default_factory=list)
     notes: list[Note] = field(default_factory=list)
+    body: list[str] = field(default_factory=list)       # the lines its blocks were read from
 
 
 @dataclass
@@ -325,6 +327,9 @@ class _Words:
         self.in_text = _vocabulary("\n".join(line for line in text.split("\n") if any(c.islower() for c in line)))
         for word, count in self.seen.items():
             self.lower[word.lower()] += count
+        # Pieces of words cut at a line end or a page turn ("tion of the") are no words of the book.
+        self.standing = {word.lower() for word in _vocabulary(
+            re.sub(r"[^\W\d_]+-(?=\s*\n)|(?<=\n)[^\W\d_A-Z]+", "", text))}
 
     def rejoin(self, first: str, second: str) -> str:
         whole, hyphenated = (first + second).lower(), f"{first}-{second}".lower()
@@ -335,6 +340,25 @@ class _Words:
         if second[:1].isupper() or (first.lower() in _KEEPS_HYPHEN and self.lower[second.lower()]):
             return f"{first}-{second}"
         return first + second
+
+    def mend(self, text: str) -> str:
+        """Take out a hyphen that the OCR carried from a line end into the line (``contro-versy``).
+
+        Only where the book has the word in one piece, and more clearly so when the hyphen could
+        be meant: after a prefix, or between two words."""
+        def piece(match: re.Match) -> str:
+            first, second = match.group(1), match.group(2)
+            whole, hyphenated = self.lower[(first + second).lower()], self.lower[f"{first}-{second}".lower()]
+            needed = 1
+            if first.lower() in _KEEPS_HYPHEN:
+                needed = 3
+            elif first.lower() in self.standing and second in self.standing:
+                needed = 5
+            broken = whole >= needed * hyphenated if whole else (
+                second in _ENDINGS and first.lower() not in self.standing)
+            return first + second if broken else match.group(0)
+
+        return re.sub(r"(?<![\w'’-])([^\W\d_]{2,})-([^\W\d_A-Z][^\W\d_]*)(?![\w-])", piece, text)
 
     def join(self, first: str, second: str, between: str = "") -> str:
         """Two pieces of one paragraph. ``between`` (a page mark) goes before a word split in two."""
@@ -397,6 +421,7 @@ class _Reader:
             self._strip_head(page, recent, unfinished)
             body, note_lines = self._separate_notes(page.lines)
             page.notes = self._read_notes(page, note_lines)
+            page.body = body
             page.blocks = self._read_blocks(page, body)
             recent = [(n, t) for n, t in recent if page.number - n <= 3]
             recent += [(page.number, b.text) for b in page.blocks if b.kind == "heading"]
@@ -765,12 +790,26 @@ def _note_tokens(pages: list[_Page], notes: dict[int, Note], report: Counter) ->
             page.blocks[-1].orphans += loose
 
 
-def _carry_notes_over(pages: list[_Page], notes: dict[int, Note], words: _Words, report: Counter) -> None:
+def _split_off_note_rest(reader: _Reader, note: Note, page: _Page) -> None:
+    """The rest of a note set straight under the text, with no line between, was read as its last
+    line. A page whose lines are whole paragraphs shows it: that text breaks off and the line ends."""
+    filled = _filled(page.body)
+    if len(filled) < 2 or not page.blocks or page.blocks[-1].kind != "para" or page.blocks[-1].wrapped:
+        return
+    before, rest = page.body[filled[-2]].strip(), page.body[filled[-1]].strip()
+    if (filled[-1] - filled[-2] == 1 and len(before) >= 120 and not _is_finished(before) and _is_finished(rest)
+            and (before.endswith("-") or _starts_lower(rest)) and not _is_finished(note.text)
+            and _core(page.blocks[-1].text).endswith(_core(rest))):
+        page.blocks = reader._read_blocks(page, page.body[:filled[-1]]) + [Block("para", rest, page.number)]
+
+
+def _carry_notes_over(reader: _Reader) -> None:
     """A note that runs on to the next page stands there, unnumbered, below the text.
 
     Told by the note breaking off, or (a note may break off after "St.") by the text above and
     the page after continuing each other across the paragraph in between. The OCR may also have
     given the rest a number: one that another note of the page has, or that its text never uses."""
+    pages, notes, words, report = reader.pages, reader.notes, reader.words, reader.report
     for i, (page, following) in enumerate(zip(pages, pages[1:])):
         if page.notes and following.notes:
             first = following.notes[0]
@@ -783,6 +822,8 @@ def _carry_notes_over(pages: list[_Page], notes: dict[int, Note], words: _Words,
                 del notes[first.key]
                 report["notes_carried_over"] += 1
                 continue
+        if page.notes:
+            _split_off_note_rest(reader, page.notes[-1], following)
         if not page.notes or len(following.blocks) < 2 or following.blocks[-1].kind != "para":
             continue
         rest, before = following.blocks[-1], following.blocks[-2]
@@ -997,7 +1038,7 @@ def layout_book(text: str) -> BookLayout:
     report = reader.report
     _display_pages(reader.pages, contents_numbers)
     _drop_repeated_text(reader.pages, reader)
-    _carry_notes_over(reader.pages, reader.notes, words, report)
+    _carry_notes_over(reader)
     _note_tokens(reader.pages, reader.notes, report)
 
     if contents_pages:
@@ -1009,6 +1050,8 @@ def layout_book(text: str) -> BookLayout:
     blocks = _settle_headings(blocks, words, entries, report)
     missing = _match_contents(entries, blocks, reader.evidence.offset(), {p.number for p in pages}, words, report)
     _fix_drop_capitals(blocks, words)
+    for piece in [b for b in blocks if b.kind != "table"] + list(reader.notes.values()):
+        piece.text = words.mend(piece.text)
 
     count = 0
     for block in blocks:
