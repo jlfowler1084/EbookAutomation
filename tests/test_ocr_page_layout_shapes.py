@@ -1050,3 +1050,9 @@ def test_a_quotation_mark_of_markdown_without_a_space():
                    f"as the bridge. {LONG}\n\n>Here lies the miller.", LONG)
     assert lines(html)[0] == f"{LONG} It stood at the old town and was as long as the bridge. {LONG}"
     assert "&gt;" not in html and "<blockquote><p>Here lies the miller.</p></blockquote>" in html
+
+
+@pytest.mark.parametrize("line", [">>> print(a)", ">= is the sign for it", ">5 means more than five"])
+def test_signs_of_a_program_are_no_quotation(line):
+    html = html_of(f"{LONG}\n\n{line}\n\n{LONG}", LONG)
+    assert "<blockquote>" not in html and line.replace(">", "&gt;") in html

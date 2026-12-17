@@ -171,7 +171,7 @@ class BookLayout:
 def _plain(line: str) -> str:
     """The words of a line without markdown."""
     line = re.sub(r"^\s*#{1,6}\s+", "", line.strip())
-    line = re.sub(r"^>\s*", "", line)
+    line = re.sub(r"^>(?:\s+|(?=[^\W\d_]))", "", line)
     return re.sub(r"\s+", " ", re.sub(r"\*+|</?(?:em|strong|i|b|u)>", "", line)).strip()
 
 
@@ -1127,7 +1127,7 @@ class _Reader:
                     i += 1
                     collected.append(lines[i].strip())
                 blocks.append(Block("table", "\n".join(collected), page.number))
-            elif re.match(r">\s*\S", line):
+            elif re.match(r">(?:\s|[^\W\d_])", line):
                 flush()
                 collected = [line[1:].strip()]
                 while i + 1 < len(lines) and lines[i + 1].strip().startswith(">"):
