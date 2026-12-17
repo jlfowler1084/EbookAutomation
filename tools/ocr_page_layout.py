@@ -574,7 +574,13 @@ class _Words:
                 return match.group(0)
             return self.rejoin(first, second)
 
+        def inside(match: re.Match) -> str:             # "pre-exist-ence", but not "mother-in-law"
+            whole, second = (match.group(1) + match.group(2)).lower(), match.group(2)
+            known = self.lower[whole] or _in_dictionary(whole)
+            return match.group(1) + second if known and not self._is_word(second) else match.group(0)
+
         text = re.sub(r"([^\W\d_]+)- ([^\W\d_A-Z][^\W\d_]*)", spaced, text)
+        text = re.sub(r"(?<=[^\W\d_]-)([^\W\d_]{2,})-([^\W\d_A-Z][^\W\d_]*)(?![\w-])", inside, text)
         return re.sub(r"(?<![\w'’-])([^\W\d_]{2,})-([^\W\d_A-Z][^\W\d_]*)(?![\w-])", piece, text)
 
     def join(self, first: str, second: str, between: str = "") -> str:
@@ -947,6 +953,9 @@ class _Reader:
                 in_note = True
             elif in_note and i <= last_heading and (_hashes(line) or not lines[i - 1].strip()):
                 in_note = not line.strip()
+            elif in_note and _is_caption(line) and all(_is_caption(x) for x in lines[i:] if x.strip()):
+                in_note = False                         # a picture at the foot of the page
+                body.append("")
             elif in_note and line.strip() and not lines[i - 1].strip():
                 last_text = next((x for x in reversed(body) if x.strip()), "")
                 last_note = next((x for x in reversed(notes) if x.strip()), "")
@@ -1115,7 +1124,7 @@ class _Reader:
                     if verse and kind == "line":
                         blocks[-1].text += f"\n{text}"
                     else:
-                        blocks.append(Block("quote", text, page.number))
+                        blocks.append(Block("para" if _is_caption(text) else "quote", text, page.number))
                     verse = kind == "line"
             else:
                 buffer.append(line)
@@ -1829,12 +1838,16 @@ def _drop_stray_bold(blocks: list[Block], notes: dict[int, Note], report: Counte
 
 
 def _fix_drop_capitals(blocks: list[Block], words: _Words) -> None:
-    """``I T will`` and ``THE mill`` after a heading: a large initial and small capitals."""
-    for before, block in zip(blocks, blocks[1:]):
-        if before.kind != "heading" or block.kind != "para":
+    """``I T will`` and ``THE mill`` after a heading, or after the summary below it: a large initial
+    and small capitals."""
+    since = 9
+    for block in blocks:
+        since = 0 if block.kind == "heading" else since + 1
+        if block.kind != "para" or since > 2:
             continue
         match = re.match(r"^([\"“‘']?)([A-Z]) ([A-Z]+)\b(?= [a-z])", block.text)
-        if match and words.lower[(match.group(2) + match.group(3)).lower()]:
+        whole = (match.group(2) + match.group(3)).lower() if match else ""
+        if match and (words.lower[whole] or (match.group(2) not in "AIO" and not _in_dictionary(match.group(3).lower()))):
             block.text = match.group(1) + match.group(2) + match.group(3) + block.text[match.end():]
         match = re.match(r"^([\"“‘']?)([A-Z]{2,})\b(?= [a-z])", block.text)
         if match and words.seen[match.group(2).lower()]:

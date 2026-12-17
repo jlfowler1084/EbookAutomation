@@ -965,3 +965,37 @@ def test_the_first_note_lost_its_number_and_stands_below_a_sentence_that_the_pag
     assert all(note.references for note in layout.notes.values())
     if found:
         assert "seen in the town and in the representation of the year." in strip(render_book_body(layout))
+
+
+def test_a_picture_below_the_notes_is_not_part_of_the_last_note():
+    layout = layout_book(book(f"The mill¹ was sold. {LONG}\n\n¹ *Round Towers*, pp. 296-8.\n\n<!-- Image (871, 573, 1371, 941) -->\n"
+                              "FIG. 66.—The Wheel.", LONG))
+    assert [note.text for note in layout.notes.values()] == ["*Round Towers*, pp. 296-8."]
+    assert '<p class="caption">FIG. 66.—The Wheel.</p>' in render_book_body(layout)
+
+
+@pytest.mark.parametrize("read, printed", [
+    ("P ARHELIA is the term for it.", "PARHELIA is the term for it."), ("A MILL is the place for it.", "A MILL is the place for it."),
+    ("I HAVE seen the mill.", "I HAVE seen the mill.")])
+def test_a_large_first_letter_of_a_word_that_the_book_has_only_there(read, printed):
+    html = html_of(PLATE_CONTENTS, f"1\n\n## The Mill\n\n{read} {LONG}", f"5\n\n## The Bridge\n\n{LONG}")
+    assert any(line.startswith(printed) for line in lines(html))
+
+
+def test_a_line_end_hyphen_inside_a_compound_is_taken_out():
+    html = html_of(f"The belief in the pre-exist-ence of the mill. The jack-in-the-box of the mother-in-law. {LONG}")
+    assert lines(html)[0].startswith("The belief in the pre-existence of the mill. The jack-in-the-box of the mother-in-law.")
+
+
+@pytest.mark.parametrize("caption", ["FIG. 8.—The Standard.", "\n> FIG. 8.—The Standard.", "\n> FIG. 8.—The Standard.\n\n> FIG. 9.—The Wheel."])
+def test_a_picture_below_the_notes_does_not_cut_the_sentence(caption):
+    html = html_of(f"The mill¹ was sold. {LONG} It shows the attributes of the old\n¹ *Round Towers*, pp. 296-8.\n{caption}",
+                   f"mill and of the bridge. {LONG}", LONG)
+    assert lines(html)[0].endswith(f"It shows the attributes of the old mill and of the bridge. {LONG}")
+    assert "caption" in html and "&gt;" not in html
+
+
+def test_a_large_first_letter_below_the_summary_of_a_chapter():
+    html = html_of(PLATE_CONTENTS, f"1\n\n## The Mill\n\n*The Wheel.—The Weir.—The Price of the Mill.*\n\nP ARHELIA is the term. {LONG}",
+                   f"5\n\n## The Bridge\n\n{LONG}")
+    assert any(line.startswith("PARHELIA is") for line in lines(html))
