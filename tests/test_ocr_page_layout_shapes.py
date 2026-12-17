@@ -1118,3 +1118,13 @@ def test_a_second_paragraph_of_a_note_above_a_picture_stays_in_the_note():
                    f"river and the valley. {LONG}")
     body, notes = html.split('class="footnotes"')
     assert "He says in the same place" in notes and "The New Wheel." in body
+
+
+def test_a_page_header_that_was_not_read_on_the_pages_around_it():
+    pages = [f"## The Mill\n\n{LONG}"] + [
+        f"{n}\n*Old Towns and Mills.*\n\n{LONG}" if n % 2 == 0 else f"*The Mill.* {n}\n\n{LONG}" for n in range(2, 39)]
+    for n in (28, 32, 34):                              # nothing read at the head of three left pages
+        pages[n - 1] = LONG
+    pages += [f"*Books Consulted.* {n}\n\n{LONG}" for n in range(39, 46)]
+    html = html_of(*pages)
+    assert headings(html) == ["The Mill"] and "Old Towns and Mills" not in html

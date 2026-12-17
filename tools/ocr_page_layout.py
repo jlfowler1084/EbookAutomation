@@ -343,6 +343,7 @@ class _Evidence:
     """What the book as a whole says about its page numbers and page headers."""
 
     def __init__(self, pages: list[_Page]):
+        self.pages = len(pages)
         self.votes: dict[int, set[tuple[str, int]]] = defaultdict(set)
         tops: dict[int, list[str]] = {}
         marked: list[tuple[int, int]] = []              # page, number: a number alone, marked as a heading
@@ -868,7 +869,8 @@ class _Reader:
         before = [page.number - other for other, _ in similar if other < page.number]
         if not _is_marked(line) and len(similar) < 2 and not any(_alike(core, _core(text)) for text in headings):
             return False                                # twice the same line is not yet a header
-        if before and (min(before) <= 2 or len(similar) >= 3):
+        all_through = sum(h.same_as(head) for h in self.evidence.everywhere[core]) >= max(8, self.evidence.pages / 5)
+        if before and (min(before) <= 2 or len(similar) >= 3 or all_through):
             return not (_is_caps(plain) and _hashes(line))
         if before:
             return False                                # a header stands on every page, or every other one
