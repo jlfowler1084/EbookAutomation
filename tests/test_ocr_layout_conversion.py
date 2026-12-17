@@ -69,6 +69,26 @@ def test_the_page_scans_are_not_pasted_into_the_book(scan, tmp_path, read_by_ocr
     assert "<figure>" not in html
 
 
+def test_a_stamp_on_every_page_is_no_illustration_but_a_picture_is(scan, tmp_path, read_by_ocr):
+    fitz = pytest.importorskip("fitz")
+    document = fitz.open(scan)
+
+    def picture(width, height, seed):
+        pixmap = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, width, height), False)
+        for x in range(width):
+            for y in range(height):
+                pixmap.set_pixel(x, y, ((x * 7 + y * seed) % 255, (x * y + seed) % 255, (seed * 40) % 255))
+        return pixmap
+    for n, page in enumerate(document):                 # "Digitized by ...", each with its own specks
+        page.insert_image(fitz.Rect(190 + n % 2, 570, 270 + n % 2, 590), pixmap=picture(240, 110, n + 1))
+    document[2].insert_image(fitz.Rect(100, 200, 250, 350), pixmap=picture(150, 150, 9))
+    stamped = tmp_path / "stamped.pdf"
+    document.save(stamped)
+    _, html = convert(str(stamped), tmp_path, use_gemini=True)
+    assert html.count("<figure>") == 1
+    assert html.index('id="page_3"') < html.index("<figure>") < html.index('id="page_4"')
+
+
 def test_the_result_and_the_log_report_the_layout(scan, tmp_path, read_by_ocr):
     lines: list[str] = []
     result, _ = convert(scan, tmp_path, log=lines.append, use_gemini=True)
@@ -90,6 +110,21 @@ def test_a_line_that_was_read_but_not_printed_is_a_warning(monkeypatch):
     pipeline._layout_ocr_book(f"<<PAGE:1>>\n{BODY}", lines.append)
     assert [line.strip() for line in lines if "[WARN]" in line] == [
         "[WARN] OCR layout: 2 lines that were read are not in the book (pages 3, 4)"]
+
+
+def test_the_result_names_the_pages_of_lines_that_are_not_in_the_book(scan, tmp_path, read_by_ocr, monkeypatch):
+    import ocr_page_layout
+    real = ocr_page_layout.layout_book
+
+    def loses_a_line(text):
+        layout = real(text)
+        layout.report["unaccounted_lines"] = 1
+        layout.dropped.append((3, "unaccounted", "the wheel was mended"))
+        return layout
+    monkeypatch.setattr(ocr_page_layout, "layout_book", loses_a_line)
+    result, _ = convert(scan, tmp_path, use_gemini=True)
+    assert result["ocr_layout"]["unaccounted_lines"] == 1 and result["ocr_layout"]["unaccounted_pages"] == [3]
+    assert "wheel was mended" not in str(result["ocr_layout"])
 
 
 def test_skipping_footnotes_leaves_them_out(scan, tmp_path, read_by_ocr):

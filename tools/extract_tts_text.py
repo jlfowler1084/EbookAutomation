@@ -1209,6 +1209,18 @@ def extract_pdf_links(pdf_path, log):
     return links_by_page
 
 
+def _small_image_places(doc):
+    """Where each page has a picture of less than 3% of its area: one box per page and picture."""
+    places = []
+    for page in doc:
+        area = page.rect.width * page.rect.height
+        for info in page.get_image_info():
+            x0, y0, x1, y1 = info["bbox"]
+            if 0 < (x1 - x0) * (y1 - y0) < area * 0.03:
+                places.append((x0, y0, x1, y1))
+    return places
+
+
 def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
                        min_size_kb=3, skip_full_page=True, max_page_share=None):
     """Extract embedded images from a PDF, saving to output_dir/images/.
@@ -1218,7 +1230,8 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
     images, and duplicate images (same xref appearing on multiple pages).
 
     ``max_page_share`` (books read by OCR, EB-412) also skips an image that covers more than this
-    share of its page: it is the scan of the page whose text we already have.
+    share of its page: it is the scan of the page whose text we already have. It skips stamps too:
+    "Digitized by ..." is a small picture at the same spot on every page, each with its own specks.
 
     Returns:
         dict mapping page_number (1-based) to list of image dicts:
@@ -1237,6 +1250,7 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
 
     images_by_page = {}
     seen_xrefs = set()
+    small_images = []
     total_extracted = 0
     total_skipped = 0
 
@@ -1248,6 +1262,8 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
                 page_height = page.rect.height
                 page_width = page.rect.width
                 page_images = []
+                if max_page_share and page_idx == 0:
+                    small_images = _small_image_places(doc)
 
                 image_list = page.get_images(full=True)
 
@@ -1313,6 +1329,10 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
                         if max_page_share and rect_w * rect_h > page_width * page_height * max_page_share:
                             total_skipped += 1
                             continue
+                    if sum(all(abs(a - b) <= 8 for a, b in zip(place, (r.x0, r.y0, r.x1, r.y1)))
+                           for place in small_images) >= 3:
+                        total_skipped += 1
+                        continue
 
                     # Save image — convert JPEG2000/CMYK to standard JPEG/PNG
                     ext = base_image["ext"]
@@ -2241,6 +2261,11 @@ def extract_text_vision(pdf_path, log, api_key=None, poppler_path=None,
     )
 
 
+def _unaccounted_pages(layout):
+    """Pages with a line that was read but is neither in the book nor left out for a named reason."""
+    return sorted({page for page, reason, _ in layout.dropped if reason == 'unaccounted'})
+
+
 def _layout_ocr_book(text, log):
     """EB-412: lay out a whole book read by vision OCR.
 
@@ -2263,7 +2288,7 @@ def _layout_ocr_book(text, log):
             log(f"  [WARN] OCR layout: no heading found for '{entry[:70]}'")
     lost = facts['unaccounted_lines']
     if lost:
-        pages = sorted({page for page, reason, _ in layout.dropped if reason == 'unaccounted'})
+        pages = _unaccounted_pages(layout)
         log(f"  [WARN] OCR layout: {lost} lines that were read are not in the book "
             f"(pages {', '.join(map(str, pages[:20]))}{' ...' if len(pages) > 20 else ''})")
     return plain_paragraphs(layout), 12.0, layout
@@ -13768,6 +13793,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
         _result['ocr_book'] = _ocr_book
     if _ocr_layout is not None:
         _result['ocr_layout'] = {key: value for key, value in _ocr_layout.report.items() if isinstance(value, int)}
+        _result['ocr_layout']['unaccounted_pages'] = _unaccounted_pages(_ocr_layout)
     if _ocr_remediation is not None:
         _result['ocr_remediation'] = _ocr_remediation
     if '_escalation_info' in dir() and _escalation_info:
@@ -14944,6 +14970,8 @@ Examples:
                         _cli_json["escalation_details"] = _html_result["escalation_details"]
                     if _html_result.get("ocr_book"):
                         _cli_json["ocr_book"] = _html_result["ocr_book"]
+                    if _html_result.get("ocr_layout"):
+                        _cli_json["ocr_layout"] = _html_result["ocr_layout"]
                     if _html_result.get("ocr_remediation"):
                         _cli_json["ocr_remediation"] = _html_result["ocr_remediation"]
                     _html_size = 0

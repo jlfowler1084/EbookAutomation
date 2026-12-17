@@ -678,6 +678,13 @@ class _Reader:
             else:
                 return
 
+    def _shortens(self, plain: str, following: str) -> bool:
+        """Whether a line at a page top is the page header made from the section title right below it."""
+        title = _plain(following)
+        mine, role = _stems(plain), _structure(title)[0]
+        return (role == "section" and bool(_hashes(following)) and len(mine) >= 2 and mine < _stems(title)
+                and not any(_alike(_core(plain), entry, 0.75) for entry in self.contents))
+
     def _is_header(self, page: _Page, line: str, plain: str, below: list[int], expected: set[tuple[str, int]],
                    recent: list[tuple[int, str]], unfinished: bool) -> bool:
         numbered_title = self.evidence._is_numbered_title(plain)
@@ -697,7 +704,7 @@ class _Reader:
                 return False
             if _hashes(line) and _MATTER.match(plain) and not has_number:
                 return False                            # a preface has its own title, once
-            return cuts_sentence or (has_number and unfinished)
+            return cuts_sentence or (has_number and unfinished) or self._shortens(plain, following)
         if cuts_sentence or (unfinished and not _is_caps(plain)):
             return True
         # The same words head other pages. Is this one the title they repeat?

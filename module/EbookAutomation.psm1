@@ -742,17 +742,41 @@ function Stop-EbookOcrTargetJob {
     }
 }
 
-# The result line extract_tts_text.py prints last: {"html_path": ..., "ocr_book": {...}, ...}. $null when there is none.
+# One part of the result line extract_tts_text.py prints last: {"html_path": ..., "ocr_book": {...},
+# "ocr_layout": {...}, ...}. $null when there is none.
 function Get-OcrBookFromLog {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$LogPath)
+    param(
+        [Parameter(Mandatory)][string]$LogPath,
+        [ValidateSet('ocr_book', 'ocr_layout')][string]$Part = 'ocr_book'
+    )
     if (-not (Test-Path -LiteralPath $LogPath)) { return $null }
     try {
         $jsonLine = Get-Content -LiteralPath $LogPath -Tail 50 -Encoding UTF8 -ErrorAction Stop |
             Where-Object { $_.TrimStart().StartsWith('{') } | Select-Object -Last 1
         if (-not $jsonLine) { return $null }
-        return ($jsonLine | ConvertFrom-Json -ErrorAction Stop).ocr_book
+        return ($jsonLine | ConvertFrom-Json -ErrorAction Stop).$Part
     } catch { return $null }
+}
+
+# EB-412: what the page layout of a book read by OCR counted. The child's own log is deleted with its
+# temp folder, so a warning there would never be seen.
+function Write-OcrLayoutSummary {
+    [CmdletBinding()]
+    param([AllowNull()][object]$Layout)
+    if (-not $Layout) { return }
+    $headings = [int]$Layout.h1 + [int]$Layout.h2 + [int]$Layout.h3
+    $missing  = [int]$Layout.contents_entries - [int]$Layout.contents_matched
+    Write-EbookLog ("Kindle: page layout: $headings headings, $([int]$Layout.contents_matched) of " +
+        "$([int]$Layout.contents_entries) printed contents entries matched, $([int]$Layout.notes_linked) of " +
+        "$([int]$Layout.notes) notes linked")
+    if ($missing -gt 0) {
+        Write-EbookLog "Kindle: page layout: $missing printed contents entries have no heading in the book" -Level WARN
+    }
+    if ([int]$Layout.unaccounted_lines -gt 0) {
+        $where = if ($Layout.unaccounted_pages) { " (pages $(@($Layout.unaccounted_pages) -join ', '))" } else { '' }
+        Write-EbookLog "Kindle: page layout: $($Layout.unaccounted_lines) lines that were read are not in the book$where" -Level WARN
+    }
 }
 
 function Convert-ToKindle {
@@ -1379,6 +1403,7 @@ print(json.dumps(output))
                         $stepTimings['TextExtraction'] = [math]::Round($pySw.Elapsed.TotalSeconds, 1)
                         $convertInput = $tempOutput.FullName
                         if ($OcrTarget) { $ocrBook = Get-OcrBookFromLog -LogPath $pyOutFile }
+                        Write-OcrLayoutSummary -Layout (Get-OcrBookFromLog -LogPath $pyOutFile -Part ocr_layout)
                     } elseif ($OcrTarget) {
                         $ocrTargetFailure = 'no_output_file'
                     } else {

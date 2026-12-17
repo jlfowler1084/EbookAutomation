@@ -391,3 +391,15 @@ def test_empty_note_numbers_after_the_notes_are_left_out():
 def test_a_reference_to_an_empty_note_is_not_a_link_to_nothing():
     html = html_of(f"{LONG}[^1]\n\n[^1]:", LONG)
     assert "footnote_" not in html
+
+
+def test_a_page_header_that_shortens_the_section_title_below_it_is_dropped():
+    html = html_of(f"## The Law of the Mill\n\n{LONG}", f"## Custom of the River.\n\n## § II.—*Custom of the River and the Road compared.*\n\n{LONG}",
+                   LONG)
+    assert headings(html) == ["The Law of the Mill", "§ II.—Custom of the River and the Road compared"]
+
+
+def test_a_chapter_title_above_its_first_section_stays():
+    html = html_of("## Contents\n\nThe Mill 2\nThe Road 3", f"## The Mill\n\n## § 1. The Mill and its Wheel\n\n{LONG}",
+                   f"## The Road\n\n## § 2. The Stones\n\n{LONG}")
+    assert headings(html)[1:] == ["The Mill", "§ 1. The Mill and its Wheel", "The Road", "§ 2. The Stones"]
