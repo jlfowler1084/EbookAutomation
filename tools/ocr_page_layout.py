@@ -65,6 +65,7 @@ _SHELF_MARK = re.compile(r"^(?:\d{2,6}[\s.]{0,2}[a-z][\s.]{1,2}\d{1,4}\.?|[A-Z]{
 _BREAK = re.compile(r"^[\s*_⁂•·~=—–-]{1,30}$")
 _CAPTION = re.compile(r"^(?:\d{1,2}\.\s*(?=fig))?(?:fig(?:ure)?s?|plate|illustration|photo(?:graph)?|frontispiece|map|table)\b\.?\s*"
                       r"(?:\d|[ivxlc]+\b|[.:—–-])", re.I)
+_CAPTION_LINE = re.compile(r"^\W*(?:fig(?:ure)?s?|plate|illustration)\b\.?\s*(?:\d+|[ivxlc]+\b)\.?\s*([—–:]|$)", re.I)
 _SHOWS = re.compile(r"\w+\.?\s*[\d.]+\s+[a-z]{3}")               # "Figure 3 shows that", no caption
 _TABLE = re.compile(r"\W*table\b", re.I)
 # The OCR model's own notes on pictures: their place on the page, or what it saw there.
@@ -170,7 +171,7 @@ class BookLayout:
 def _plain(line: str) -> str:
     """The words of a line without markdown."""
     line = re.sub(r"^\s*#{1,6}\s+", "", line.strip())
-    line = re.sub(r"^>\s+", "", line)
+    line = re.sub(r"^>\s*", "", line)
     return re.sub(r"\s+", " ", re.sub(r"\*+|</?(?:em|strong|i|b|u)>", "", line)).strip()
 
 
@@ -1018,7 +1019,10 @@ class _Reader:
         lines = [line.strip() for line in lines]
         runs: list[list[str]] = [[]]
         for line in lines:
-            if line:
+            caption = _CAPTION_LINE.match(_plain(line)) if runs[-1] else None
+            if caption and (caption.group(1) or _is_finished(runs[-1][-1])):
+                runs.append([line])                     # no blank line above the caption
+            elif line:
                 runs[-1].append(line)
             elif runs[-1]:
                 runs.append([])
@@ -1123,9 +1127,9 @@ class _Reader:
                     i += 1
                     collected.append(lines[i].strip())
                 blocks.append(Block("table", "\n".join(collected), page.number))
-            elif line.startswith("> "):
+            elif re.match(r">\s*\S", line):
                 flush()
-                collected = [line[2:]]
+                collected = [line[1:].strip()]
                 while i + 1 < len(lines) and lines[i + 1].strip().startswith(">"):
                     i += 1
                     collected.append(lines[i].strip().lstrip(">").strip())
@@ -1546,7 +1550,9 @@ def _join_pages(pages: list[_Page], words: _Words, report: Counter) -> tuple[lis
                 continue
             size = len(_plain(block.text).split())
             inscription = _is_caps(_plain(block.text)) and size <= 25
-            if not inset_seen and block.kind in ("para", "line") and (size <= 6 or inscription):
+            if block.kind in ("para", "line") and (size <= 6 or inscription) and not (
+                    inset_seen and (_starts_lower(block.text) or not any(
+                        below and is_inset(below) for _, _, below in flat[j + 1:j + 4]))):
                 continue
             if block.kind != "para" or not inset_seen:
                 break

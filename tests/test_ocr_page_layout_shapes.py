@@ -1030,3 +1030,23 @@ def test_a_sentence_goes_on_after_a_short_form_at_the_end_of_a_short_line():
 def test_the_number_of_a_printed_sheet_with_one_figure_misread(mark, kept):
     pages = [f"{n}\n\n{LONG}" + (f"\n\n{mark}" if n == 89 else "") for n in range(80, 100)]
     assert (mark in lines(html_of(*pages))) == kept
+
+
+def test_two_captions_with_an_inscription_between_them_do_not_cut_the_sentence():
+    html = html_of(f"{LONG} Surely this mill must\n\nFIG. 140.—The Ship and Dove.\n\nFIRMIA VICTORIAQVE VIXIT ANNIS\nLXV\n"
+                   "FIG. 141.—Ship and Lighthouse.", f"have been a part of the town also. {LONG}", LONG)
+    assert lines(html)[0] == f"{LONG} Surely this mill must have been a part of the town also. {LONG}"
+    assert html.count('class="caption"') == 2
+
+
+def test_a_caption_that_follows_a_line_directly_stands_by_itself():
+    html = html_of(f"{LONG}\n\nFIG. 145.\n\nCorinthian Coins.\nFIG. 146.", f"{LONG} It is shown in\nFig. 146. It is of the old time.", LONG)
+    assert html.count('class="caption"') == 2
+    assert any("It is shown in Fig. 146. It is of the old time." in line for line in lines(html))
+
+
+def test_a_quotation_mark_of_markdown_without_a_space():
+    html = html_of(f"{LONG} It stood at the old town and was as long\n\n>FIG. 65.—The Wheel.\n\n>FIG. 66.—The Weir.",
+                   f"as the bridge. {LONG}\n\n>Here lies the miller.", LONG)
+    assert lines(html)[0] == f"{LONG} It stood at the old town and was as long as the bridge. {LONG}"
+    assert "&gt;" not in html and "<blockquote><p>Here lies the miller.</p></blockquote>" in html
