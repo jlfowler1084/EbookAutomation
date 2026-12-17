@@ -1963,7 +1963,8 @@ def layout_book(text: str) -> BookLayout:
             b.kind == "para" and _is_caption(b.text) and not _TABLE.match(b.text))})
     result["contents_missing"] = missing
     result["broken_off_pages"] = sorted({_last_page(a) for a, b in zip(blocks, blocks[1:]) if a.kind == b.kind == "para"
-                                         and _stops_short(a.text) and not _is_display_line(a.text)})
+                                         and _stops_short(a.text) and not _is_display_line(a.text)
+                                         and not (a.role == "plate" or _is_caption(a.text) or _is_caps(_plain(a.text)))})
     return BookLayout(blocks, reader.notes, [p.number for p in pages], result, reader.dropped, trailing)
 
 

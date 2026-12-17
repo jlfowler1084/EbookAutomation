@@ -999,3 +999,9 @@ def test_a_large_first_letter_below_the_summary_of_a_chapter():
     html = html_of(PLATE_CONTENTS, f"1\n\n## The Mill\n\n*The Wheel.—The Weir.—The Price of the Mill.*\n\nP ARHELIA is the term. {LONG}",
                    f"5\n\n## The Bridge\n\n{LONG}")
     assert any(line.startswith("PARHELIA is") for line in lines(html))
+
+
+def test_captions_and_inscriptions_are_not_reported_as_broken_off():
+    layout = layout_book(book(f"{LONG}\n\nREFRIGERI IANVARIVS ACATO PVS FELIX AN M LXVII A C F\n\nFIG. 18.—The Wheel and the Weir of the old",
+                              LONG, LONG))
+    assert layout.report["broken_off_pages"] == []
