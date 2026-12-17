@@ -1874,11 +1874,15 @@ def _match_contents(entries: list[Block], blocks: list[Block], evidence: _Eviden
 
 
 def _drop_stray_bold(blocks: list[Block], notes: dict[int, Note], report: Counter) -> None:
-    """Bold type in next to no sentence of a long book is heavy ink, not print."""
+    """Bold type in next to no sentence of a long book is heavy ink, not print.
+
+    A page full of bold between pages without any is the model's own idea: one page of an index."""
     paragraphs = [block for block in blocks if block.kind == "para"]
     inside = [block for block in paragraphs if re.search(r"\*\*[^*]+\*\*", block.text)
               and not re.fullmatch(r"\W*\*\*[^*]+\*\*\W*", block.text)]
-    if len(paragraphs) < 100 or len(inside) * 50 >= len(paragraphs):
+    on_page = Counter(block.page for block in inside)
+    printed = sum(count for page, count in on_page.items() if count < 5 or on_page[page - 1] or on_page[page + 1])
+    if len(paragraphs) < 100 or printed * 50 >= len(paragraphs):
         return
     for piece in inside + list(notes.values()):
         piece.text, count = re.subn(r"\*\*([^*]+)\*\*", r"\1", piece.text)

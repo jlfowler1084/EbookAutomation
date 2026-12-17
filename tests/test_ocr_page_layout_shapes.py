@@ -1128,3 +1128,20 @@ def test_a_page_header_that_was_not_read_on_the_pages_around_it():
     pages += [f"*Books Consulted.* {n}\n\n{LONG}" for n in range(39, 46)]
     html = html_of(*pages)
     assert headings(html) == ["The Mill"] and "Old Towns and Mills" not in html
+
+
+ENTRIES = [f"{name}, {n}; in the old towns, {n + 7}; near the bridge, {n + 30}." for n, name in enumerate(
+    ["Anvil", "Barrow", "Bridge", "Canal", "Dam", "Eel", "Ferry", "Gate", "Hopper", "Iron", "Jetty", "Kiln"], 20)]
+
+
+def bold(entries):
+    return [re.sub(r"^(\w+)", r"**\1**", entry) for entry in entries]
+
+
+@pytest.mark.parametrize("pages_in_bold, kept", [((0, 3), False), ((0, 1, 2, 3, 4), True)])
+def test_bold_on_single_pages_of_an_index_is_not_print(pages_in_bold, kept):
+    text = [f"{LONG}\n\n{LONG} This is page {n} of it.\n\nThe owner of the mill was {'**glad**' if n == 9 else 'glad'} of it."
+            for n in range(1, 61)]
+    index = ["\n\n".join(bold(ENTRIES) if n in pages_in_bold else ENTRIES) for n in range(5)]
+    html = html_of(*text, "## Index\n\n" + index[0], *index[1:])
+    assert ("<strong>Anvil</strong>" in html) == kept and ("<strong>glad</strong>" in html) == kept
