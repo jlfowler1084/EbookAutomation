@@ -334,12 +334,15 @@ Layout of a book read by OCR (EB-412). `tools/ocr_page_layout.py` (`layout_book`
 layout of the whole book once, for either machine; `format_paragraphs_as_html` and `_link_endnotes` do not touch such a
 book. It drops page headers, page numbers and printer's marks by how they repeat and count across pages, joins
 paragraphs, words and notes cut by a page turn, builds the headings from the book's own printed contents, and links
-notes both ways. It never asks a model. To change a rule, add an invented page to `tests/test_ocr_page_layout.py`
-first, then lay the saved pages out again: no new OCR is needed. Do not change the OCR prompt for a layout fault; it
-was measured (EB-406), and a new prompt makes every saved page unusable. The result's `ocr_layout` block holds counts
-only (`contents_entries` against `contents_matched`, `notes` against `notes_linked`); read it first when a book looks
-wrong. A contents page that the model answers with a long run of dots is asked once more without them
-(`local_vlm_ocr.lost_in_dots`). `Convert-ToKindle -Title -Author -Year` override the file's own details.
+notes both ways. It never asks a model. To change a rule, add an invented page to `tests/test_ocr_page_layout.py` (or
+`_shapes.py`, for other shapes of book: endnotes, index, verse, contents without page numbers) first, then lay the saved
+pages out again: no new OCR is needed. Do not change the OCR prompt for a layout fault; it was measured (EB-406), and a
+new prompt makes every saved page unusable. The result's `ocr_layout` block holds counts only; read it first when a book
+looks wrong: `contents_entries` against `contents_matched`, `notes` against `notes_linked`, and `unaccounted_lines`,
+lines that were read but neither printed nor left out for a named reason (the log warns with their pages; it should be
+0). A contents page that the model answers with a long run of dots is asked once more without them and with a frequency
+penalty (`local_vlm_ocr.lost_in_dots`); the first request never changes. `Convert-ToKindle -Title -Author -Year`
+override the file's own details.
 Clearing is Joe's decision: `llm.targets.spark.cleared_for.ocr` lists the approved builds (first entry approved
 2026-12-16 on the R3 report), and no agent adds one without Joe's explicit yes. An entry is
 `{"identity_sha256": "<64 hex>", "fields": {checkpoint, revision, precision, kv_precision, context (int), alias,
