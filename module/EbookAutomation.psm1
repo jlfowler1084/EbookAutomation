@@ -817,6 +817,13 @@ function Convert-ToKindle {
         LOCAL_LLM_* values are set around the extraction child only (not around
         -ValidateVisual) and restored afterwards. The Spark forces a fresh
         conversion (as -NoCache). Requires a PDF input.
+    .PARAMETER Title
+        Title for the finished book and its file name. Overrides the title stored
+        in the file, which is often wrong for scanned PDFs.
+    .PARAMETER Author
+        Author, likewise.
+    .PARAMETER Year
+        Publication year, likewise.
     .EXAMPLE
         PS> Convert-ToKindle -InputFile "F:\Books\mybook.pdf" -UseHtmlExtraction
         Converts a PDF to KFX using the pdfminer HTML extraction path (recommended).
@@ -915,7 +922,17 @@ function Convert-ToKindle {
 
         [Parameter(HelpMessage = 'EB-407: send this conversion''s vision OCR to r9700 or the DGX Spark (checked at start and end).')]
         [ValidateSet('r9700', 'spark')]
-        [string]$OcrTarget
+        [string]$OcrTarget,
+
+        [Parameter(HelpMessage = 'Book title to use instead of the one in the file or its name.')]
+        [string]$Title,
+
+        [Parameter(HelpMessage = 'Author to use instead of the one in the file or its name.')]
+        [string]$Author,
+
+        [Parameter(HelpMessage = 'Publication year to use instead of the one in the file or its name.')]
+        [ValidateRange(0, 2200)]
+        [int]$Year
     )
 
     $cfg        = Get-EbookConfig
@@ -1078,6 +1095,8 @@ function Convert-ToKindle {
     # Cache check — skip conversion if book was already processed successfully
     if ($NoCache) {
         Write-EbookLog "Kindle: cache BYPASSED (-NoCache flag)"
+    } elseif ($Title -or $Author -or $Year) {
+        Write-EbookLog "Kindle: cache BYPASSED (title, author or year given)"
     } else {
         try {
             $python    = $cfg.paths.python
@@ -1205,6 +1224,11 @@ print(json.dumps(output))
             Remove-Item $metaTempFile -Force -ErrorAction SilentlyContinue
         }
     }
+    # What the caller states beats what the file claims about itself (EB-412)
+    if ($Title)  { $meta.Title   = $Title }
+    if ($Author) { $meta.Authors = $Author }
+    if ($Year)   { $meta.Year    = $Year }
+
     $cleanStem = if ($meta.Title) {
         # Sanitize title for filesystem: remove illegal chars, brackets, colons
         ($meta.Title -replace '[\\/:*?"<>|]', '' -replace '[\(\)\[\]\{\}]', '' -replace '\s+', ' ').Trim()
@@ -2004,8 +2028,12 @@ else:
         }
         $argString += $tocArgs
 
-        # Start reading at first non-front-matter h2
-        if ($hasH2) {
+        # Start reading where the OCR page layout says the text begins (EB-412), else at the first
+        # non-front-matter h2
+        if ($htmlContent -match '<h[1-6][^>]* class="start-reading"') {
+            $argString += " --start-reading-at `"//*[@class='start-reading']`""
+            Write-EbookLog "Kindle: start reading at the heading marked by the OCR page layout"
+        } elseif ($hasH2) {
             $fmPatterns = @('Front Matter', 'Contents', 'Table of Contents', 'Acknowledg', 'Foreword', 'Preface', 'Dedication', 'Copyright', 'Title', 'Notes', 'Further reading', 'Bibliography', 'Index', 'Appendix')
             $h2Matches = [regex]::Matches($htmlContent, '<h2[^>]*>([^<]+)</h2>')
             # Collect all h2 texts to detect duplicates (TOC entries repeat as real chapters)
