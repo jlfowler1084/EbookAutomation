@@ -57,11 +57,13 @@ faults:
 | Layout check (Spark, page images), first book, 259 pages | 132 claims, none of them a real fault; 8 pages not answered |
 | Text check (Blackwell), first book, 259 pages | 9 claims; 5 compared with the scan, all 5 real (3 misread words, 2 faults of the old print) |
 | Text check (Blackwell), first 270 pages of the second book | 53 claims: 4 layout faults that the counts had missed, about 15 misspelt words (misread, or so in the print), 14 about one page whose edge the scanner cut off, the rest harmless or wrong |
+| Text check, the whole second book when finished, 502 pages | 104 claims, no layout fault left; single misread words, the two pages with a cut edge, captions of fold-out plates cut in two |
+| Layout check, the second book when finished, 63 pages | 4 claims: 2 false, 2 about the labels of one picture |
 
 The one real layout fault left at that point, a footnote split in two, was on one of the 8 pages the
 layout check could not answer. **A page that a check cannot answer must be looked at.** It is not a pass.
-The text check is worth running on every book. The layout check is not ready for real pages: it takes
-small notes and captions for faults (see EB-411).
+The text check is worth running on every book. The layout check cannot decide anything on its own yet: how often
+it is wrong depends on the book (132 false claims on one, 2 on the other), so a person has to look (see EB-411).
 
 **5. Test on a book you did not tune on.** The rules were finished on the first book and looked complete.
 The second one (1876, almost 200 pictures) broke them at once: captions inside sentences, fold-out plates,
