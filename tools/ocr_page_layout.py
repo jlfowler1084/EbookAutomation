@@ -175,6 +175,14 @@ def _plain(line: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"\*+|</?(?:em|strong|i|b|u)>", "", line)).strip()
 
 
+def _is_picture_text(lines: list[str]) -> bool:
+    """Captions only, or the short labels of one picture and the caption below them."""
+    filled = [line for line in lines if line.strip()]
+    above = next((n for n, line in enumerate(filled) if _is_caption(line)), 5)
+    return above <= 4 and all(map(_is_caption, filled[above:])) and all(
+        len(_plain(line).split()) <= 6 and not _starts_lower(line) for line in filled[:above])
+
+
 def _is_caption(text: str) -> bool:
     plain = _plain(text)
     return bool(_CAPTION.match(plain)) and not _SHOWS.match(plain)
@@ -977,7 +985,8 @@ class _Reader:
                 in_note = True
             elif in_note and i <= last_heading and (_hashes(line) or not lines[i - 1].strip()):
                 in_note = not line.strip()
-            elif in_note and _is_caption(line) and all(_is_caption(x) for x in lines[i:] if x.strip()):
+            elif in_note and line.strip() and _is_picture_text(lines[i:]) and (
+                    _is_caption(line) or not lines[i - 1].strip()):
                 in_note = False                         # a picture at the foot of the page
                 body.append("")
             elif in_note and line.strip() and not lines[i - 1].strip():

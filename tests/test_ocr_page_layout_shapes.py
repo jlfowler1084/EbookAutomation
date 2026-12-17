@@ -1101,3 +1101,20 @@ def test_the_name_of_a_picture_in_the_list_of_illustrations_is_no_heading():
     html = html_of(contents, *pages)
     assert "Wheels in old Windows" not in headings(html)
     assert "old towns of the river and of the valley." in " ".join(lines(html))
+
+
+def test_the_labels_of_a_picture_below_the_notes_go_with_it():
+    html = html_of(*NOTED, f"The mill¹ was sold. {LONG} It was seen in all of the old towns of the\n\n"
+                   "¹ Smith, p. 4.\n\nThe Old Wheel.\nThe Weir.\nFIG. 3.—The New Wheel.", f"river and the valley. {LONG}")
+    body, notes = html.split('class="footnotes"')
+    assert "The Old Wheel." in body and "The Weir." in body and "The New Wheel." in body
+    assert "The Old Wheel." not in notes and "The Weir." not in notes
+    assert "old towns of the river and the valley." in " ".join(lines(body))
+
+
+def test_a_second_paragraph_of_a_note_above_a_picture_stays_in_the_note():
+    html = html_of(*NOTED, f"The mill¹ was sold. {LONG} It was seen in all of the old towns of the\n\n¹ Smith, p. 4.\n\n"
+                   "He says in the same place that the wheel was taken down by the new owner.\n\nFIG. 3.—The New Wheel.",
+                   f"river and the valley. {LONG}")
+    body, notes = html.split('class="footnotes"')
+    assert "He says in the same place" in notes and "The New Wheel." in body
