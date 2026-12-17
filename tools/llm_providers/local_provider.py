@@ -683,6 +683,9 @@ class LocalVisionProvider:
                 "cloud_model='qwen/qwen3-vl-30b-a3b-instruct') and set OPENROUTER_API_KEY."
             )
         self._base_url = base_url
+        # A caller that has another request to fall back on (OCR of a contents page that runs away
+        # into dots) sets this to False: the same request would time out again, three more times.
+        self.retry_timeouts = True
         # EB-392 Unit 1: the id of the model this caller asked for (used to
         # pick the matching /v1/models entry during the probe; visual_qa.py
         # passes this once the model is known). None is valid -- the probe
@@ -1226,6 +1229,8 @@ class LocalVisionProvider:
                 if "extra_body" not in payload and extra_body is not None:
                     payload["extra_body"] = extra_body
                 last_exc = exc
+                if isinstance(exc, openai.APITimeoutError) and not self.retry_timeouts:
+                    raise RuntimeError(f"Local provider timed out: {exc}") from exc
                 if attempt < max_retries:
                     logger.warning(
                         "  Connection error (attempt %d/%d): %s — retrying in %ds...",

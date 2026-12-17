@@ -248,6 +248,7 @@ def _local_pages(
             log(f"  Local OCR: page {page_number} ({index}/{len(requested_pages)})")
             without_dots = False
             for attempt in range(1, attempts + 1):
+                provider.retry_timeouts = attempt == attempts
                 try:
                     response = provider.call(_page_request(
                         safe_pdf, page_number, model, max_tokens, effective_dpi, poppler_path, without_dots))
@@ -266,7 +267,7 @@ def _local_pages(
                     log(f"  Local OCR: page {page_number} failed"
                         f"{f' (attempt {attempt} of {attempts})' if attempts > 1 else ''}: {exc}")
                     failure = classify_page_failure(exc)
-                    without_dots = without_dots or failure == "truncated"
+                    without_dots = without_dots or failure in ("truncated", "timeout")
             if page_number in pages:
                 if store and not store.save(page_number, pages[page_number]) and not save_failed:
                     save_failed = True

@@ -153,9 +153,10 @@ def test_a_directed_remediation_that_repairs_nothing_stops(book, tmp_path, monke
 class DottedServer(FakeServer):
     """Page 2 is a contents page. Until told to leave the dots out, the answer drowns in them."""
 
-    def __init__(self, learns=True, cut_off=False):
+    def __init__(self, learns=True, cut_off=""):
         super().__init__()
         self.learns, self.cut_off = learns, cut_off
+        self.retried_timeouts = []
 
     def call(self, payload):
         page = int(payload["messages"][1]["content"][0]["text"].split()[2])
@@ -167,17 +168,27 @@ class DottedServer(FakeServer):
                 and 0 < payload.get("frequency_penalty", 0) <= 0.3)
         if told and self.learns:
             return VisionResponse("<<PAGE:2>>\nPreface 1\nThe Mill 5\nThe Bridge 9", 100, 20)
-        if self.cut_off:
+        if self.cut_off == "length":
             raise ocr.OutputTruncatedError("finish_reason length", 8192, 8192)
+        if self.cut_off == "timeout":                   # the Spark's model is still writing dots after 120 s
+            self.retried_timeouts.append(self.retry_timeouts)
+            raise RuntimeError("no answer") from TimeoutError()
         return VisionResponse("<<PAGE:2>>\nPreface" + " ." * 800, 100, 20)
 
 
-@pytest.mark.parametrize("cut_off", [False, True])
+@pytest.mark.parametrize("cut_off", ["", "length", "timeout"])
 def test_a_contents_page_lost_in_dots_is_asked_again_without_them(book, cut_off):
     server = DottedServer(cut_off=cut_off)
     result = book(server)
     assert server.asked == [1, 2, 2, 3, 4]
     assert "The Bridge 9" in result["pages"][2]
+
+
+def test_a_first_request_that_times_out_is_not_sent_again_as_it_was(book):
+    """The same request would run into the same 120 s, four times over."""
+    server = DottedServer(cut_off="timeout", learns=False)
+    assert book(server) is None
+    assert server.retried_timeouts == [False, True]
 
 
 def test_the_first_request_for_a_page_is_the_measured_one(book):

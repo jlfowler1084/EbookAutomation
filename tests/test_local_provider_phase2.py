@@ -90,6 +90,21 @@ def test_local_call_bounds_sdk_timeout_without_nested_retries(provider):
     )
 
 
+@pytest.mark.parametrize("error, retry_timeouts, requests", [
+    ("APITimeoutError", True, 4), ("APITimeoutError", False, 1), ("APIConnectionError", False, 4)])
+def test_a_caller_may_turn_off_the_retries_of_a_timeout(provider, monkeypatch, error, retry_timeouts, requests):
+    import httpx
+    import openai
+    monkeypatch.setattr("llm_providers.local_provider.time.sleep", lambda seconds: None)
+    payload = provider.build_detection_request([(62, PNG_FIXTURE)], RUBRIC_FIXTURE, MODEL_FIXTURE)
+    client = MagicMock()
+    client.chat.completions.create.side_effect = getattr(openai, error)(request=httpx.Request("POST", "http://x"))
+    provider.retry_timeouts = retry_timeouts
+    with patch("openai.OpenAI", return_value=client), pytest.raises(RuntimeError):
+        provider.call(payload)
+    assert client.chat.completions.create.call_count == requests
+
+
 @pytest.mark.parametrize("builder_name", ["build_request", "build_detection_request"])
 def test_grading_groups_repeated_glyph_defects_and_bounds_schema(provider, builder_name):
     payload = getattr(provider, builder_name)([(62, PNG_FIXTURE)], RUBRIC_FIXTURE, MODEL_FIXTURE)
