@@ -1024,3 +1024,9 @@ def test_a_sentence_goes_on_after_a_short_form_at_the_end_of_a_short_line():
     page = "\n".join(["The mill that stood by the river for", "many years was sold in the end to Sts.", "Paul and Peter, as the miller had it", "from the old",
                       "owner of the bridge and of the house,", "who went away and never came to it."])
     assert len(lines(html_of(page, LONG))) == 2
+
+
+@pytest.mark.parametrize("mark, kept", [("12", False), ("72", False), ("75", True), ("7", True)])
+def test_the_number_of_a_printed_sheet_with_one_figure_misread(mark, kept):
+    pages = [f"{n}\n\n{LONG}" + (f"\n\n{mark}" if n == 89 else "") for n in range(80, 100)]
+    assert (mark in lines(html_of(*pages))) == kept

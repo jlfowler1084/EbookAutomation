@@ -761,9 +761,14 @@ class _Reader:
                 return
 
     def _numbers_sheet(self, plain: str, page: int) -> bool:
-        """The second sheet of 16 pages has a small 2 at the foot of its first page, page 17."""
-        return plain.isdigit() and int(plain) >= 2 and any(
-            ("arabic", size * (int(plain) - 1) + 1) in self.evidence.expected(page) for size in (8, 12, 16))
+        """The second sheet of 16 pages has a small 2 at the foot of its first page, page 17. Of two
+        small figures one may be misread."""
+        if not re.fullmatch(r"\d{1,3}", plain):
+            return False
+        sheets = [str((number - 1) // size + 1) for kind, number in self.evidence.expected(page) for size in (8, 12, 16)
+                  if kind == "arabic" and number > size and number % size == 1]
+        return any(len(sheet) == len(plain) and sum(a != b for a, b in zip(sheet, plain)) <= (len(plain) > 1)
+                   for sheet in sheets)
 
     # Head: page number and running header, in either order, on one line or two.
 
