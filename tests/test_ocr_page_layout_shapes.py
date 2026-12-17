@@ -334,3 +334,48 @@ def test_a_thousand_index_pages_take_seconds():
 def test_text_that_is_neither_printed_nor_listed_as_dropped_is_counted():
     layout = layout_book(book(f"12 *The Old Mill.*\n\n{LONG}", f"*The Old Mill.* 13\n\n{LONG}", f"14 *The Old Mill.*\n\n{LONG}"))
     assert layout.report["unaccounted_lines"] == 0
+
+
+# ── Found on pages 140 to 320 of the first scan ───────────────────────────
+
+
+@pytest.mark.parametrize("cut", ["The repair of the thirty-sixth wheel of the", "In the spring of that year the miller,",
+                                 "The mill was let that year to Johann"])
+def test_a_short_last_line_goes_on_in_the_next_page_though_that_starts_with_a_capital(cut):
+    html = html_of(f"{LONG}\n\n{cut}", f"Council of the parish met twice. {LONG}")
+    assert f"{cut} Council of the parish met twice." in strip(html)
+
+
+@pytest.mark.parametrize("last", ["The Old Mill by the River", "JOHN SMITH"])
+def test_a_short_display_line_at_a_page_end_stays_alone(last):
+    html = html_of(f"{LONG}\n\n{last}", f"Council of the parish met twice. {LONG}")
+    assert f"{last} Council" not in strip(html)
+
+
+def test_the_rest_of_a_note_in_two_paragraphs_does_not_cut_the_sentence():
+    html = html_of(
+        f"{LONG}[^1]\n\n[^1]: Smith wrote of the decay of the",
+        f"{LONG} It had made every English mill\n\nChurch through gifts bought in the town.\nCf. *Archiv*, xx. 140. He confirms it."
+        f"\n[^1] Jones, *Mills*, p. 3.",
+        f"tributary to the town; and that was that. {LONG}")
+    text = strip(html)
+    assert "every English mill tributary to the town" in text
+    assert "the decay of the Church through gifts bought in the town. Cf. Archiv, xx. 140. He confirms it." in text
+
+
+@pytest.mark.parametrize("read, meant", [
+    ("the story was in- vented by the miller", "invented"), ("a miracle-mon- gering crowd", "miracle-mongering"),
+    ("he sup-plements the account", "supplements"), ("multa in-veni spiritui", "inveni"),
+    ("a two- and three-storied mill", "two- and three-storied"), ("a like-minded man", "like-minded"),
+    ("the arch-miller of the town", "arch-miller"), ("the dungeon-air of the cellar", "dungeon-air"),
+    ("helter-skelter they ran", "helter-skelter"), ("see pages lxxxiii-xc there", "lxxxiii-xc"),
+    ("the kretisch-mykenische Kunst", "kretisch-mykenische")])
+def test_a_line_end_hyphen_inside_a_line(read, meant):
+    assert meant in strip(html_of(f"{LONG} And {read}. Every man of a like mind was minded to say so."))
+
+
+def test_without_the_spelling_list_only_hyphens_the_book_explains_are_taken_out(monkeypatch):
+    import ocr_page_layout
+    monkeypatch.setattr(ocr_page_layout, "_dictionary", frozenset)
+    text = strip(html_of(f"{LONG} The contro-versy sup-plements the other controversy."))
+    assert "The controversy sup-plements the other controversy." in text

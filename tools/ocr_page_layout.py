@@ -9,7 +9,7 @@ page should carry, what the printed contents lists) and only then decides.
 HTML. The result is final: it does not pass through ``format_paragraphs_as_html``, whose guesses
 (font sizes, repeated headings, bookmark lists) were made for other kinds of source.
 
-Used for whole-book vision OCR only. Pure functions, no model calls, no files.
+Used for whole-book vision OCR only. No model calls; the one file read is the spelling list.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+from functools import cache
 
 # Marks carried inside a text until it is rendered: page turn, linked note, plain superscript.
 _OPEN, _CLOSE = "", ""
@@ -64,8 +65,12 @@ _AFTER_UNIT = re.compile(r"\d\s?(?:[kcmd]?m|ft|yd|in)$")          # 40 m² is an
 _SIGNS = {"*": "∗", "†": "†", "‡": "‡"}
 _WORD = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
 _SMALL_WORDS = frozenset("a an and as at by for from in nor of on or the to with".split())
-_KEEPS_HYPHEN = frozenset("self ill well half quasi ex vice non anti ultra semi all cross so to co re pre".split())
+_KEEPS_HYPHEN = frozenset(
+    "self ill well half quasi ex vice non anti ultra semi all cross so to co re pre arch pseudo neo mid counter fellow "
+    "two three four five six seven eight nine ten twenty thirty forty fifty sixty seventy eighty ninety".split())
 _ENDINGS = frozenset("tion tions sion sions ment ments ness ity ities ous ence ances ences ating ively ically".split())
+_OPENS_A_WORD = frozenset("in un im en em".split())
+_JOINS_PARTS = frozenset("and or to nor but than as und oder bis et ou".split())
 _NEARBY = 8
 
 
@@ -412,6 +417,20 @@ def _vocabulary(text: str) -> Counter:
 # ── Joining words and lines ───────────────────────────────────────────────
 
 
+@cache
+def _dictionary() -> frozenset[str]:
+    """English words, or nothing where the spelling package is not installed."""
+    try:
+        from spellchecker import SpellChecker
+        return frozenset(SpellChecker(language="en", distance=1).word_frequency.words())
+    except (ImportError, OSError, ValueError):          # only hyphens the book itself explains are mended then
+        return frozenset()
+
+
+def _in_dictionary(word: str) -> bool:
+    return word.lower() in _dictionary()
+
+
 class _Words:
     """Decides whether a hyphen at a line end belongs to the word."""
 
@@ -424,7 +443,7 @@ class _Words:
             self.lower[word.lower()] += count
         # Pieces of words cut at a line end or a page turn ("tion of the") are no words of the book.
         self.standing = {word.lower() for word in _vocabulary(
-            re.sub(r"[^\W\d_]+-(?=\s*\n)|(?<=\n)[^\W\d_A-Z]+", "", text))}
+            re.sub(r"[^\W\d_]+(?:-[ \t]?[^\W\d_]+)+|[^\W\d_]+-(?=\s*\n)|(?<=\n)[^\W\d_A-Z]+", " ", text))}
 
     def rejoin(self, first: str, second: str) -> str:
         whole, hyphenated = (first + second).lower(), f"{first}-{second}".lower()
@@ -436,6 +455,32 @@ class _Words:
             return f"{first}-{second}"
         return first + second
 
+    def _is_word(self, word: str) -> bool:
+        return word in self.standing or _in_dictionary(word)
+
+    def _is_cut(self, first: str, second: str, whole: int, hyphenated: int) -> bool:
+        """``whole`` and ``hyphenated``: how often the book has the word either way."""
+        if whole:
+            needed = 1
+            if first in _KEEPS_HYPHEN:
+                needed = 3
+            elif first in self.standing and second in self.standing:
+                needed = 5
+            return whole >= needed * hyphenated
+        if second in _ENDINGS and first not in self.standing:
+            return True
+        if first in _KEEPS_HYPHEN:
+            return False
+        known = _in_dictionary(first + second)
+        if first in _OPENS_A_WORD:
+            return known or not self._is_word(second)
+        if known:
+            return not (self._is_word(first) and self._is_word(second))     # to-day is meant, sup-plements is not
+        # No English word: a name or another language, cut where neither half is a word. Not pell-mell.
+        return (bool(_dictionary()) and hyphenated == 1 and first[-3:] != second[-3:]
+                and len(first + second) <= 14 and not (_roman(first) and _roman(second))
+                and not self._is_word(first) and not self._is_word(second))
+
     def mend(self, text: str) -> str:
         """Take out a hyphen that the OCR carried from a line end into the line (``contro-versy``).
 
@@ -444,15 +489,16 @@ class _Words:
         def piece(match: re.Match) -> str:
             first, second = match.group(1), match.group(2)
             whole, hyphenated = self.lower[(first + second).lower()], self.lower[f"{first}-{second}".lower()]
-            needed = 1
-            if first.lower() in _KEEPS_HYPHEN:
-                needed = 3
-            elif first.lower() in self.standing and second in self.standing:
-                needed = 5
-            broken = whole >= needed * hyphenated if whole else (
-                second in _ENDINGS and first.lower() not in self.standing)
-            return first + second if broken else match.group(0)
+            return first + second if self._is_cut(first.lower(), second, whole, hyphenated) else match.group(0)
 
+        def spaced(match: re.Match) -> str:             # "in- vented", but not "two- and three-fold"
+            first, second = match.group(1), match.group(2)
+            if second in _JOINS_PARTS or (not self.lower[(first + second).lower()] and not _in_dictionary(first + second)
+                                          and self._is_word(first.lower()) and self._is_word(second)):
+                return match.group(0)
+            return self.rejoin(first, second)
+
+        text = re.sub(r"([^\W\d_]+)- ([^\W\d_A-Z][^\W\d_]*)", spaced, text)
         return re.sub(r"(?<![\w'’-])([^\W\d_]{2,})-([^\W\d_A-Z][^\W\d_]*)(?![\w-])", piece, text)
 
     def join(self, first: str, second: str, between: str = "") -> str:
@@ -1132,20 +1178,24 @@ def _carry_notes_over(reader: _Reader) -> None:
                 continue
         if page.notes:
             _split_off_note_rest(reader, page.notes[-1], following)
-        if not page.notes or len(following.blocks) < 2 or following.blocks[-1].kind != "para":
+        if not page.notes or _is_closed_note(page.notes[-1].text):
             continue
-        rest, before = following.blocks[-1], following.blocks[-2]
-        if _is_closed_note(page.notes[-1].text) or _CAPTION.match(_plain(rest.text)):
-            continue
-        breaks_off = (not _is_finished(page.notes[-1].text) and _starts_lower(rest.text)
-                      and before.kind not in ("heading", "break"))
+        breaks_off = not _is_finished(page.notes[-1].text)
         after = next((p.blocks[0] for p in pages[i + 2:i + 4] if p.blocks), None)
-        stands_between = (before.kind == "para" and not _is_finished(before.text) and _is_finished(rest.text)
-                          and after is not None and after.kind == "para" and _starts_lower(after.text))
-        if breaks_off or stands_between:
-            page.notes[-1].text = words.join(page.notes[-1].text, rest.text)
-            following.blocks.remove(rest)
-            report["notes_carried_over"] += 1
+        goes_on = after is not None and after.kind == "para" and _starts_lower(after.text)
+        for count in range(1, min(4 if breaks_off else 2, len(following.blocks))):
+            before, rest = following.blocks[-count - 1], following.blocks[-count:]
+            if rest[0].kind not in ("para", "line") or _CAPTION.match(_plain(rest[0].text)):
+                break
+            stands_between = (goes_on and before.kind == "para" and not _is_finished(before.text)
+                              and _is_finished(rest[-1].text))
+            if stands_between or (count == 1 and breaks_off and _starts_lower(rest[0].text)
+                                  and before.kind not in ("heading", "break")):
+                for block in rest:
+                    page.notes[-1].text = words.join(page.notes[-1].text, block.text)
+                del following.blocks[-count:]
+                report["notes_carried_over"] += 1
+                break
 
 
 def _drop_repeated_text(pages: list[_Page], reader: _Reader) -> None:
@@ -1160,6 +1210,14 @@ def _drop_repeated_text(pages: list[_Page], reader: _Reader) -> None:
                 page.blocks.remove(block)
                 reader.dropped.append((page.number, "repeated_text", block.text))
                 reader.report["dropped_repeated_text"] += 1
+
+
+def _is_display_line(text: str) -> bool:
+    """A short line that stands by itself, as a name or an address does, not the start of a sentence."""
+    words = _plain(_TOKEN.sub("", text)).split()
+    if len(words) > 8 or words[-1].lower() in _SMALL_WORDS or words[-1].endswith(","):
+        return False
+    return len(words) <= 4 or not any(word[0].islower() for word in words if word.lower() not in _SMALL_WORDS)
 
 
 def _join_pages(pages: list[_Page], words: _Words, report: Counter) -> tuple[list[Block], list[int]]:
@@ -1185,7 +1243,7 @@ def _join_pages(pages: list[_Page], words: _Words, report: Counter) -> tuple[lis
         if (position == 0 or held) and last is not None and last.kind == block.kind and block.kind in ("para", "quote"):
             split_word = re.search(r"[^\W\d_]-\*{0,3}$", _TOKEN.sub("", last.text[-200:])) and re.match(
                 r"\*{0,3}[^\W\d_]", block.text)
-            short_line = len(last.text.split()) <= 8 and not _starts_lower(block.text)
+            short_line = _is_display_line(last.text) and not _starts_lower(block.text)
             quotation = re.search(r"[:—–]$", _bare_end(last.text)) and re.match(r"[*\s]*[\"“‘]", block.text)
             items = _LIST_ITEM.match(last.text) and _LIST_ITEM.match(block.text)
             if split_word or _starts_lower(block.text) or (
