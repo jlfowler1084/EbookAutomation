@@ -626,3 +626,33 @@ def test_a_description_in_the_contents_does_not_make_a_heading():
         f"1\n\nCHAPTER I.\n\nTHE WHEEL.\n\nOf wheels.—Of the men who made them.\n\n{LONG}", f"2\n\n{LONG}",
         f"3\n\nCHAPTER II.\n\nTHE STONES.\n\nOf the stones.—Their price.\n\n{LONG}", f"4\n\n{LONG}")
     assert headings(html) == ["Contents", "Chapter I. The Wheel", "Chapter II. The Stones"]
+
+
+@pytest.mark.parametrize("pages", [
+    [f"{LONG} It stood by the\n\nFIG. 7.—The Mill.\n\nRiver Ouse at York and was sold."],
+    [f"{LONG} It stood by the", "FIG. 7.—The Mill.\n\nRiver Ouse at York and was sold."],
+    [f"{LONG} It stood by the\n\nFIG. 7.—The Mill.\n\nFIG. 8.—The Wheel.", "River Ouse at York and was sold."],
+])
+def test_captions_inside_a_sentence_follow_its_paragraph(pages):
+    got = lines(html_of(*pages, LONG))
+    assert got[0] == f"{LONG} It stood by the River Ouse at York and was sold."
+    assert got[1] == "FIG. 7.—The Mill."
+
+
+def test_the_text_below_captions_goes_on_where_it_stopped_above_them():
+    got = lines(html_of("The mill had two\n\nFIG. 7.—The Mill.\n\nFIG. 8.—The Wheel.", "rows of windows.", LONG))
+    assert got[:3] == ["The mill had two rows of windows.", "FIG. 7.—The Mill.", "FIG. 8.—The Wheel."]
+
+
+@pytest.mark.parametrize("title, below", [
+    ("The Mill after 1840 (simplified)", "Figure 3. The Mill.\n\nNote: The wheel is not shown."),  # a title, not a sentence
+    (f"{LONG} It stood by the", "Figure 3.1.\n\nMills, Wheels and Stones, 1840–50"),             # a title below it
+    (f"{LONG} It stood by the", "Figure 3.1 shows that the wheel was sold.\n\nThe mill was sold."),  # no caption
+])
+def test_text_around_a_figure_that_is_no_interrupted_sentence(title, below):
+    assert lines(html_of(f"{title}\n\n{below}", LONG))[:3] == [title, *below.split("\n\n")]
+
+
+def test_a_caption_after_a_finished_paragraph_stays_where_it_is():
+    got = lines(html_of("The mill stood by the river.\n\nFIG. 7.—The Mill.\n\nIt was sold.", LONG))
+    assert got[:3] == ["The mill stood by the river.", "FIG. 7.—The Mill.", "It was sold."]

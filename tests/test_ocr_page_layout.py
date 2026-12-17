@@ -361,6 +361,21 @@ def test_a_note_that_breaks_off_after_an_abbreviation_is_carried_over():
     assert paragraphs(html)[1] == "The bridge fell, and when the miller came it was gone."
 
 
+def test_the_rest_of_a_note_that_goes_on_with_a_capital_as_the_next_page_does():
+    html = html_of("The mill was sold.[^1]\n\n[^1]: *Book of Mills* (York, 1583), p. 17; *Book of*",
+                   "The bridge fell.[^1] In the valley, as late as 1713, Miller\n\n*Stones* (York, 1561), p. 171, and in "
+                   "other places.\n\n[^1] See the parish book.", "**Andrews** of York sold the stones.")
+    assert "p. 17; Book of Stones (York, 1561), p. 171, and in other places." in re.sub(r"<[^>]+>", "", html)
+    assert paragraphs(html)[1] == "The bridge fell.2 In the valley, as late as 1713, Miller Andrews of York sold the stones."
+
+
+def test_the_report_names_the_pages_where_a_paragraph_stops_in_mid_sentence():
+    layout = layout_book(book("The mill was sold by the old\n\n* * *\n\nIt rained.", f"He said:\n\n“{BODY}”", "The End"))
+    assert layout.report["broken_off_pages"] == []
+    layout = layout_book(book("The bridge fell.", "The mill was sold by the old\n\nIt rained all day.", BODY))
+    assert layout.report["broken_off_pages"] == [2]
+
+
 def test_the_rest_of_a_note_set_straight_under_the_text_is_not_joined_to_it():
     long = BODY + " It was said in the valley that the whole of it had been let on the grada-"
     html = html_of("The mill was sold.[^1]\n\n[^1]: The book says that it was let by",

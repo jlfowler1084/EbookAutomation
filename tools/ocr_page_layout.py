@@ -560,6 +560,11 @@ def _is_finished(text: str) -> bool:
     return not end or end[-1] in ".!?:"
 
 
+def _stops_short(text: str) -> bool:
+    """Whether a text breaks off in mid-sentence, at a word, a comma or a hyphen."""
+    return bool(re.search(r"[^\W\d_][,-]?$", _bare_end(text)))
+
+
 def _is_closed_note(text: str) -> bool:
     """Notes often end without a stop: at a page number, a date or a bracket. One that ends after a
     short word and a stop ("St.", "vol.") may go on."""
@@ -1334,8 +1339,9 @@ def _carry_notes_over(reader: _Reader) -> None:
             before, rest = following.blocks[-count - 1], following.blocks[-count:]
             if rest[0].kind not in ("para", "line") or _CAPTION.match(_plain(rest[0].text)):
                 break
-            stands_between = (goes_on and before.kind == "para" and not _is_finished(before.text)
-                              and _is_finished(rest[-1].text))
+            both_stop_short = _stops_short(page.notes[-1].text) and _stops_short(before.text)
+            stands_between = ((goes_on or both_stop_short) and before.kind == "para"
+                              and not _is_finished(before.text) and _is_finished(rest[-1].text))
             if stands_between or (count == 1 and breaks_off and _starts_lower(rest[0].text)
                                   and before.kind not in ("heading", "break")):
                 for block in rest:
@@ -1371,6 +1377,11 @@ def _join_pages(pages: list[_Page], words: _Words, report: Counter) -> tuple[lis
     """One list of blocks; a paragraph cut by a page turn is whole, with the mark inside it.
 
     A caption or table that stands inside a sentence follows the paragraph it interrupted."""
+    def is_inset(block: Block) -> bool:
+        plain = _plain(block.text)
+        return block.kind == "table" or (block.kind in ("para", "heading") and bool(_CAPTION.match(plain))
+                                         and not re.match(r"\w+\.?\s*[\d.]+\s+[a-z]{3}", plain))     # Figure 3 shows that
+
     blocks: list[Block] = []
     held: list[Block] = []
     waiting: list[int] = []
@@ -1381,10 +1392,11 @@ def _join_pages(pages: list[_Page], words: _Words, report: Counter) -> tuple[lis
         if block is None:
             continue
         last = blocks[-1] if blocks else None
-        if last is not None and last.kind == "para" and not _is_finished(last.text) and (
-                block.kind == "table" or (block.kind in ("para", "heading") and _CAPTION.match(_plain(block.text)))):
-            after = next((b for _, _, b in flat[i + 1:i + 4] if b is not None), None)
-            if after is not None and after.kind == "para" and _starts_lower(after.text):
+        if last is not None and last.kind == "para" and not _is_finished(last.text) and is_inset(block):
+            after = next((b for _, _, b in flat[i + 1:i + 7] if b is not None and not is_inset(b)), None)
+            if after is not None and after.kind == "para" and (_starts_lower(after.text) or (
+                    _stops_short(last.text) and len(last.text.split()) > 12
+                    and _is_finished(after.text) and not _is_display_line(after.text))):
                 held.append(block)
                 continue
         if (position == 0 or held) and last is not None and last.kind == block.kind and block.kind in ("para", "quote"):
@@ -1709,6 +1721,8 @@ def layout_book(text: str) -> BookLayout:
     report["unaccounted_lines"] = len(lost)
     result = dict(report)
     result["contents_missing"] = missing
+    result["broken_off_pages"] = sorted({a.page for a, b in zip(blocks, blocks[1:]) if a.kind == b.kind == "para"
+                                         and _stops_short(a.text) and not _is_display_line(a.text)})
     return BookLayout(blocks, reader.notes, [p.number for p in pages], result, reader.dropped, trailing)
 
 

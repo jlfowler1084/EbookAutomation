@@ -777,6 +777,10 @@ function Write-OcrLayoutSummary {
         $where = if ($Layout.unaccounted_pages) { " (pages $(@($Layout.unaccounted_pages) -join ', '))" } else { '' }
         Write-EbookLog "Kindle: page layout: $($Layout.unaccounted_lines) lines that were read are not in the book$where" -Level WARN
     }
+    $broken = @($Layout.broken_off_pages | Where-Object { $_ })
+    if ($broken.Count -gt 0) {
+        Write-EbookLog "Kindle: page layout: $($broken.Count) paragraphs stop in mid-sentence (pages $($broken -join ', '))" -Level WARN
+    }
 }
 
 function Convert-ToKindle {
