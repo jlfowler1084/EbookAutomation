@@ -337,12 +337,15 @@ paragraphs, words and notes cut by a page turn, builds the headings from the boo
 notes both ways. It never asks a model. To change a rule, add an invented page to `tests/test_ocr_page_layout.py` (or
 `_shapes.py`, for other shapes of book: endnotes, index, verse, contents without page numbers) first, then lay the saved
 pages out again: no new OCR is needed. Do not change the OCR prompt for a layout fault; it was measured (EB-406), and a
-new prompt makes every saved page unusable. The result's `ocr_layout` block holds counts only; read it first when a book
-looks wrong: `contents_entries` against `contents_matched`, `notes` against `notes_linked`, and `unaccounted_lines`,
-lines that were read but neither printed nor left out for a named reason (the log warns with their pages; it should be
-0). A contents page that the model answers with a long run of dots is asked once more without them and with a frequency
-penalty (`local_vlm_ocr.lost_in_dots`); the first request never changes. `Convert-ToKindle -Title -Author -Year`
-override the file's own details.
+new prompt makes every saved page unusable. The result's `ocr_layout` block holds counts and page numbers only, and the
+log repeats them; read it first when a book looks wrong: `contents_entries` against `contents_matched`, `notes` against
+`notes_linked`, `unaccounted_lines` (read, but neither printed nor left out for a named reason; should be 0),
+`broken_off_pages` (a paragraph stops in mid-sentence there: look at the page) and `picture_pages` (pictures of a scan
+are not put into the book yet). The scanner's stamp ("Digitized by ...") and the page scans themselves are kept out of the
+book's images (`extract_pdf_images`). A contents page that the model loses in a long run of dots, or that times out over
+them, is asked once more without them and with a frequency penalty (`local_vlm_ocr.lost_in_dots`); the first request never
+changes. `Convert-ToKindle -Title -Author -Year` override the file's own details. For a scan with footnotes or pictures
+use `-OcrTarget spark`: on the same book the R9700 missed most of the small note numbers.
 Clearing is Joe's decision: `llm.targets.spark.cleared_for.ocr` lists the approved builds (first entry approved
 2026-12-16 on the R3 report), and no agent adds one without Joe's explicit yes. An entry is
 `{"identity_sha256": "<64 hex>", "fields": {checkpoint, revision, precision, kv_precision, context (int), alias,
