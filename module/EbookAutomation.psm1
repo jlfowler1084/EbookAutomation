@@ -727,6 +727,34 @@ function Restore-EbookOcrTargetEnv {
     }
 }
 
+# EB-413: end a job that named its OCR machine without publishing. Everything written so far is in the temp folder.
+function Stop-EbookOcrTargetJob {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Target,
+        [Parameter(Mandatory)][ValidateSet('refused', 'failed')][string]$Outcome,
+        [Parameter(Mandatory)][string]$Reason,
+        [AllowNull()][AllowEmptyString()][string[]]$CleanupPath
+    )
+    Write-EbookLog "Kindle: ocr-target end target=$Target result=$Outcome reason=$Reason -- nothing published" -Level ERROR
+    foreach ($path in $CleanupPath) {
+        if ($path -and (Test-Path -LiteralPath $path)) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+# The result line extract_tts_text.py prints last: {"html_path": ..., "ocr_book": {...}, ...}. $null when there is none.
+function Get-OcrBookFromLog {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$LogPath)
+    if (-not (Test-Path -LiteralPath $LogPath)) { return $null }
+    try {
+        $jsonLine = Get-Content -LiteralPath $LogPath -Tail 50 -Encoding UTF8 -ErrorAction Stop |
+            Where-Object { $_.TrimStart().StartsWith('{') } | Select-Object -Last 1
+        if (-not $jsonLine) { return $null }
+        return ($jsonLine | ConvertFrom-Json -ErrorAction Stop).ocr_book
+    } catch { return $null }
+}
+
 function Convert-ToKindle {
     <#
     .SYNOPSIS
@@ -994,6 +1022,10 @@ function Convert-ToKindle {
     # With no -OcrTarget nothing below runs and nothing is logged.
     $ocrTargetPin = $null    # set for a cleared Spark only: the pin the end check must match
     $ocrTargetEnv = $null    # the LOCAL_LLM_* values for the extraction child only
+    $ocrTargetFailure = $null   # EB-413: why the named machine did not produce the text
+    $ocrBook      = $null    # EB-413: what the child says about whole-book OCR (pages, reused)
+    # Only the caller's own -NoCache asks for every page to be read again; OCR switches and the Spark set $NoCache themselves.
+    $ocrFresh     = $PSBoundParameters.ContainsKey('NoCache') -and [bool]$PSBoundParameters['NoCache']
     if ($OcrTarget) {
         if ($ext -ne 'pdf') {
             Write-EbookLog 'Kindle: -OcrTarget requires a PDF input' -Level ERROR
@@ -1026,12 +1058,15 @@ function Convert-ToKindle {
                 LOCAL_LLM_VISION_MODEL = [string]$resolution.model
                 LOCAL_LLM_N_CTX        = [string]$resolution.n_ctx
                 EBOOK_OCR_PROVIDER     = 'local'   # a .env file must not turn the Spark job into a paid one
+                EBOOK_OCR_TARGET       = 'spark'   # EB-413: the child stops instead of using other text
+                EBOOK_OCR_TARGET_IDENTITY = [string]$resolution.identity_sha   # saved pages belong to this build
             }
             $NoCache = $true   # a cache hit would silently skip the machine that was asked for
             Write-EbookLog "Kindle: ocr-target start target=spark identity_sha=$($resolution.identity_sha) run_id=$($resolution.run_id) base_url=$($resolution.base_url) model=$($resolution.model) n_ctx=$($resolution.n_ctx)"
         } else {
             $seenSha = if ($resolution.identity_sha) { $resolution.identity_sha } else { 'unknown' }
             $seenWhy = if ($resolution.identity_reason) { " identity_reason=$($resolution.identity_reason)" } else { '' }
+            $ocrTargetEnv = [ordered]@{ EBOOK_OCR_TARGET = 'r9700' }   # routing is unchanged; a failure must not be hidden
             Write-EbookLog "Kindle: ocr-target start target=r9700 identity_sha=$seenSha$seenWhy"
         }
     }
@@ -1265,6 +1300,7 @@ print(json.dumps(output))
                 }
                 if ($NoCache) {
                     $pyArgs += " --no-cache"
+                    if (-not $ocrFresh) { $pyArgs += " --reuse-ocr-pages" }
                 }
                 if ($UseVision) {
                     $pyArgs += " --use-vision --vision-cost-limit $VisionCostLimit"
@@ -1318,11 +1354,19 @@ print(json.dumps(output))
                         Write-EbookLog "Kindle: extracted $txtSizeKB KB of clean $extType in $([math]::Round($pySw.Elapsed.TotalSeconds, 1))s" -Level SUCCESS
                         $stepTimings['TextExtraction'] = [math]::Round($pySw.Elapsed.TotalSeconds, 1)
                         $convertInput = $tempOutput.FullName
+                        if ($OcrTarget) { $ocrBook = Get-OcrBookFromLog -LogPath $pyOutFile }
+                    } elseif ($OcrTarget) {
+                        $ocrTargetFailure = 'no_output_file'
                     } else {
                         Write-EbookLog "Kindle: extraction produced no output file -- using raw PDF" -Level WARN
                     }
                 } else {
-                    Write-EbookLog "Kindle: text extraction failed (exit $($pyProc.ExitCode)) -- using raw PDF" -Level WARN
+                    if ($OcrTarget) {
+                        $ocrTargetFailure = "extraction_exit_$($pyProc.ExitCode)"
+                        Write-EbookLog "Kindle: text extraction failed (exit $($pyProc.ExitCode))" -Level WARN
+                    } else {
+                        Write-EbookLog "Kindle: text extraction failed (exit $($pyProc.ExitCode)) -- using raw PDF" -Level WARN
+                    }
                     if (Test-Path $pyErrFile) {
                         $lastLines = Get-Content $pyErrFile -Tail 3 -ErrorAction SilentlyContinue
                         foreach ($line in $lastLines) { if ($line.Trim()) { Write-EbookLog "Kindle:   $line" -Level WARN } }
@@ -1330,8 +1374,22 @@ print(json.dumps(output))
                 }
             }
             catch {
-                Write-EbookLog "Kindle: text extraction exception -- $_ -- using raw PDF" -Level WARN
+                if ($OcrTarget) {
+                    $ocrTargetFailure = 'extraction_exception'
+                    Write-EbookLog "Kindle: text extraction exception -- $_" -Level WARN
+                } else {
+                    Write-EbookLog "Kindle: text extraction exception -- $_ -- using raw PDF" -Level WARN
+                }
             }
+        }
+
+        # EB-413: a job that named its OCR machine never goes on with text from somewhere else.
+        if ($OcrTarget -and -not $ocrTargetFailure -and ($UseGemini -or $UseVision) -and -not ($ocrBook.pages -gt 0)) {
+            $ocrTargetFailure = 'no_ocr_result'
+        }
+        if ($ocrTargetFailure) {
+            Stop-EbookOcrTargetJob -Target $OcrTarget -Outcome failed -Reason $ocrTargetFailure -CleanupPath $tempDir
+            return $failResult
         }
 
         # Pass 2: Claude-assisted chapter detection (works with all extraction paths)
@@ -1481,6 +1539,10 @@ with open(r'$rawTextFile', 'w', encoding='utf-8') as f:
                     $pass2Args = "$toolPath --input `"$InputFile`" --mode kindle --output-dir `"$tempDir`" --quiet --chapter-hints `"$hintsJson`""
                     if ($UseHtmlExtraction) { $pass2Args += " --html-extraction" }
                     if ($ForceColumns)      { $pass2Args += " --force-columns" }
+                    # EB-413: without these a directed job's second pass would rebuild the book with Tesseract.
+                    # Pass 1 has just saved the pages, so this reads nothing again.
+                    if ($ocrTargetEnv -and $UseGemini) { $pass2Args += " --use-gemini --reuse-ocr-pages" }
+                    elseif ($ocrTargetEnv -and $UseVision) { $pass2Args += " --use-vision --reuse-ocr-pages" }
 
                     # EB-407: the same scoping for the re-extraction child.
                     $ocrEnvPrior2 = if ($ocrTargetEnv) { Set-EbookOcrTargetEnv -Values $ocrTargetEnv } else { $null }
@@ -1874,14 +1936,16 @@ else:
         $endCheck = Invoke-LlmTargetCli -Command 'check' -CliArgs @(
             '--target', 'spark', '--pin-sha', $ocrTargetPin.Sha, '--pin-run-id', $ocrTargetPin.RunId)
         if ($endCheck.ExitCode -ne 0 -or -not $endCheck.Result -or $endCheck.Result.ok -ne $true) {
-            Write-EbookLog "Kindle: ocr-target end target=spark result=refused reason=$(Get-LlmTargetRefusalReason $endCheck) -- nothing published" -Level ERROR
-            if ($tempDir -and (Test-Path $tempDir)) { Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue }
-            if ($hintsJson -and (Test-Path $hintsJson)) { Remove-Item $hintsJson -Force -ErrorAction SilentlyContinue }
-            if ($rawTextFile -and (Test-Path $rawTextFile)) { Remove-Item $rawTextFile -Force -ErrorAction SilentlyContinue }
-            if ($coverImage -and (Test-Path $coverImage)) { Remove-Item $coverImage -Force -ErrorAction SilentlyContinue }
+            Stop-EbookOcrTargetJob -Target spark -Outcome refused -Reason (Get-LlmTargetRefusalReason $endCheck) `
+                                   -CleanupPath @($tempDir, $hintsJson, $rawTextFile, $coverImage)
             return $failResult
         }
-        Write-EbookLog "Kindle: ocr-target end target=spark result=ok identity_sha=$($ocrTargetPin.Sha) run_id=$($ocrTargetPin.RunId)"
+        Write-EbookLog "Kindle: ocr-target end target=spark result=ok identity_sha=$($ocrTargetPin.Sha) run_id=$($ocrTargetPin.RunId)$(if ($ocrBook) { " pages=$($ocrBook.pages) reused=$($ocrBook.reused)" })"
+    } elseif ($OcrTarget -and $ocrBook) {
+        Write-EbookLog "Kindle: ocr-target end target=$OcrTarget result=ok pages=$($ocrBook.pages) reused=$($ocrBook.reused)"
+    }
+    if ($OcrTarget -and -not $ocrBook) {
+        Write-EbookLog "Kindle: ocr-target $OcrTarget was named, but no whole-book OCR ran: the text is the PDF's own or Tesseract's" -Level WARN
     }
 
     # Run Calibre conversion

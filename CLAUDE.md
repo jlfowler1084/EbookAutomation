@@ -308,8 +308,8 @@ counts, hashes and fixed codes only.
   ("worse" or "closed"), never a crash. The pilot prints no JSON line yet.
 Per-job Spark OCR (EB-407, Stage C). OCR passed R3 and conversion text failed R2, so only
 `Convert-ToKindle -OcrTarget r9700|spark` exists; there is no `-TextTarget` and no `conversion_text` list, and
-the resolver refuses that task with `not_cleared`. `r9700` is the same as giving nothing apart from logging the
-identity. `spark` directs the vision OCR the conversion does anyway (it does not switch OCR on; Tesseract is
+the resolver refuses that task with `not_cleared`. `r9700` logs the identity and changes no
+routing. `spark` directs the vision OCR the conversion does anyway (it does not switch OCR on; Tesseract is
 unaffected) and forces a fresh conversion. It needs a PDF input. Before any work, `tools/intake_input_check.py`
 refuses an input under an intake source root, then `tools/llm_targets/cli.py resolve --task ocr --target spark`
 must pass. The parent then sets `LOCAL_LLM_BASE_URL`, `LOCAL_LLM_VISION_MODEL`, `LOCAL_LLM_N_CTX` (and pins
@@ -318,11 +318,18 @@ restores them in `finally`, so `-ValidateVisual` never sees them. Just before Ca
 to the output folder, `cli.py check` must still see the pinned identity hash and `run_id`; otherwise nothing is
 published. PowerShell only calls the CLIs: it never computes a hash or reads `/tier-status`. Refusals are fixed
 codes (`unavailable:<reason>`, `not_cleared`, `reopen_eligible`, `conflict:<switch>`, `changed:<field>`,
-`intake_source:<why>`) and nothing ever falls back to another machine or to a cloud provider. Known gap
-(EB-413): one failed page discards the whole OCR and the conversion goes on with Tesseract, still logging
-`result=ok`, so confirm the page count in the call log before trusting who read a book. A paid switch
+`intake_source:<why>`) and nothing ever falls back to another machine or to a cloud provider. A paid switch
 (`EBOOK_OCR_PROVIDER=gemini`, `EBOOK_TEXT_PROVIDER=claude`, or `llm.ocr.provider` not `local`) with the Spark is a
 `conflict`. Exit codes of `cli.py`: 0 allowed, 2 refused, 3 usage or config error; stdout is one JSON line.
+Failures and saved pages (EB-413). Whole-book OCR (`local_vlm_ocr.extract_text_ocr`) asks a failed page once more,
+then rejects the book. With either `-OcrTarget`, the child sees `EBOOK_OCR_TARGET` and stops (`DirectedOcrFailed`,
+exit 1); PowerShell then logs `ocr-target end ... result=failed reason=<code>` and publishes nothing: no Tesseract, no
+raw-PDF conversion. `result=ok` carries `pages=` and `reused=`; a warning says when no whole-book OCR ran. Without
+`-OcrTarget` a failure still falls back to the other extractors. Each page is saved as it is read in
+`%LOCALAPPDATA%\EbookAutomation\ocr-pages\` (book text, never tracked; `EBOOK_OCR_PAGE_DIR` overrides) by
+`tools/ocr_page_store.py`, and reused only for the same file, DPI, prompt, model and serving build, so a rerun reads
+only what is missing and a layout fix needs no new OCR. An explicit `-NoCache` reads every page again. Measurement
+runs never use saved pages.
 Clearing is Joe's decision: `llm.targets.spark.cleared_for.ocr` lists the approved builds (first entry approved
 2026-12-16 on the R3 report), and no agent adds one without Joe's explicit yes. An entry is
 `{"identity_sha256": "<64 hex>", "fields": {checkpoint, revision, precision, kv_precision, context (int), alias,

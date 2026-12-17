@@ -93,9 +93,10 @@ def test_full_book_rejects_partial_coverage(local, monkeypatch):
     provider.call.side_effect = [
         VisionResponse("<<PAGE:1>>\nFirst page.", 100, 20),
         RuntimeError("lost connection"),
+        RuntimeError("lost connection"),
     ]
     assert ocr.extract_text_ocr("book.pdf", quiet) is None
-    assert provider.call.call_count == 2
+    assert provider.call.call_count == 3   # EB-413: a failed page is asked once more, then the book is rejected
     cloud.assert_not_called()
 
 
@@ -353,7 +354,8 @@ def test_failure_sink_is_filled_on_success_too(local):
 def test_full_book_path_still_rejects_partial_coverage_with_classes_recorded(local, monkeypatch):
     provider, _, _, _, cloud = local
     monkeypatch.setattr(ocr, "_get_page_count", lambda path: 3)
-    provider.call.side_effect = [VisionResponse("<<PAGE:1>>\nFirst page.", 100, 20), _requests_timeout()]
+    provider.call.side_effect = [
+        VisionResponse("<<PAGE:1>>\nFirst page.", 100, 20), _requests_timeout(), _requests_timeout()]
     assert ocr.extract_text_ocr("book.pdf", quiet) is None
     cloud.assert_not_called()
 

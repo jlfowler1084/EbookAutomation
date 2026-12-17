@@ -2205,8 +2205,24 @@ def ocr_text_to_para_dicts(ocr_text, log):
     return para_dicts, body_size
 
 
+def _stop_if_directed(exc):
+    """EB-413: a job that named its OCR machine (Convert-ToKindle -OcrTarget) must not go on with other text.
+
+    Called first in every handler that would otherwise treat an OCR failure as "use another extractor".
+    """
+    if (os.environ.get('EBOOK_OCR_TARGET') or '').strip():
+        raise exc
+
+
+def _ocr_book_facts(result):
+    """Who transcribed the whole book, for the caller's log: provider, page count, pages reused."""
+    return {'provider': result.get('provider', 'local'),
+            'pages': result.get('pages_processed', 0),
+            'reused': result.get('pages_reused', 0)}
+
+
 def extract_text_vision(pdf_path, log, api_key=None, poppler_path=None,
-                        dpi=200, batch_size=3, cost_limit=15.0):
+                        dpi=200, batch_size=3, cost_limit=15.0, reuse_pages=True):
     """Legacy vision entry point using configured OCR (local by default).
 
     api_key is retained for compatibility with the former Claude-only API;
@@ -2216,7 +2232,7 @@ def extract_text_vision(pdf_path, log, api_key=None, poppler_path=None,
 
     return extract_text_vlm_ocr(
         pdf_path, log, poppler_path=poppler_path, dpi=dpi,
-        batch_size=batch_size, cost_limit=cost_limit,
+        batch_size=batch_size, cost_limit=cost_limit, reuse_pages=reuse_pages,
     )
 
 
@@ -12816,7 +12832,8 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                         _pending_corrections=None, export_corrections=False,
                         chunk_size=200, chunk_threshold=500,
                         use_pymupdf_tables=False,
-                        classifier_verdict=None, ocr_pages=None):
+                        classifier_verdict=None, ocr_pages=None,
+                        reuse_ocr_pages=True):
     """
     HTML-based Kindle extraction using pdfminer font metadata.
     Produces semantic HTML with heading levels, blockquotes, and attributions
@@ -12827,6 +12844,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
 
     If use_vision=True or use_gemini=True, transcribes with the configured OCR
     provider (local by default). ocr_pages selects exact source pages to repair.
+    reuse_ocr_pages=False reads every page again instead of using saved ones (EB-413).
     """
     import time as _time_mod
     _extraction_start = _time_mod.time()
@@ -12840,6 +12858,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
     vision_cost = 0
     quality = None
     _ocr_remediation = None
+    _ocr_book = None   # EB-413: set when whole-book OCR produced the text
     _pdf_producer = None
     _pdf_creator = None
 
@@ -12874,12 +12893,14 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
             dpi=200,
             batch_size=3,
             cost_limit=vision_cost_limit,
+            reuse_pages=reuse_ocr_pages,
         )
 
         if vision_result and vision_result.get('text'):
             vision_text, _ = normalize_encoding(vision_result['text'], log=log)
             para_dicts, body_size = vision_text_to_para_dicts(vision_text, log)
             tier_used = 3
+            _ocr_book = _ocr_book_facts(vision_result)
             extraction_method = vision_result.get('extraction_method', 'local_vision')
             vision_cost = vision_result.get('cost_usd', 0)
 
@@ -12957,6 +12978,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                 batch_size=5,
                 cost_limit=gemini_cost_limit,
                 model=gemini_model,
+                reuse_pages=reuse_ocr_pages,
             )
 
             if gemini_result and gemini_result.get('text'):
@@ -12964,6 +12986,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                 para_dicts, body_size = vision_text_to_para_dicts(
                     gemini_text, log)
                 tier_used = 2
+                _ocr_book = _ocr_book_facts(gemini_result)
                 extraction_method = gemini_result.get('extraction_method', 'local_vision')
                 gemini_cost = gemini_result.get('cost_usd', 0)
 
@@ -12981,10 +13004,12 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                 use_gemini = False
 
         except RuntimeError as e:
+            _stop_if_directed(e)
             log(f"  OCR not available: {e}")
             log(f"  Falling back to standard extraction")
             use_gemini = False
         except Exception as e:
+            _stop_if_directed(e)
             log(f"  OCR error (non-blocking): {e}")
             use_gemini = False
 
@@ -13075,6 +13100,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                     gemini_cost += _rem_result.get('cost_usd', 0)
                     log(f"  Targeted OCR: repaired {len(_applied_pages)}/{len(pages_to_fix)} source pages before formatting")
             except Exception as exc:
+                _stop_if_directed(exc)
                 log(f"  Targeted OCR failed; preserving original page text: {exc}")
 
         # ── Text layer quality scoring ──────────────────────────────────
@@ -13118,19 +13144,23 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                     batch_size=5,
                     cost_limit=gemini_cost_limit,
                     model=gemini_model,
+                    reuse_pages=reuse_ocr_pages,
                 )
                 if _esc_result and _esc_result.get('text'):
                     _esc_text, _ = normalize_encoding(_esc_result['text'], log=log)
                     para_dicts, body_size = vision_text_to_para_dicts(_esc_text, log)
                     tier_used = 2
+                    _ocr_book = _ocr_book_facts(_esc_result)
                     extraction_method = _esc_result.get('extraction_method', 'local_vision')
                     gemini_cost = _esc_result.get('cost_usd', 0)
                     log(f"  OCR escalation succeeded — cost: ${gemini_cost:.4f}")
                 else:
                     log("  OCR escalation returned no text — continuing with pdfminer output")
             except RuntimeError as e:
+                _stop_if_directed(e)
                 log(f"  OCR escalation not available: {e} — continuing with pdfminer output")
             except Exception as e:
+                _stop_if_directed(e)
                 log(f"  OCR escalation error (non-blocking): {e}")
 
         log("\n-- STEP 1a: Fixing word merges in extraction output ----")
@@ -13284,6 +13314,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                         batch_size=5,
                         cost_limit=gemini_cost_limit,
                         model=gemini_model,
+                        reuse_pages=reuse_ocr_pages,
                     )
                     if _g_result and _g_result.get('text'):
                         _g_text, _ = normalize_encoding(_g_result['text'], log=log)
@@ -13292,6 +13323,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                             log(f"  [EB-349] OCR fallback: {_g_wc} words (was {_post_ocr_wc}) — switching")
                             para_dicts, body_size = vision_text_to_para_dicts(_g_text, log)
                             tier_used = 2
+                            _ocr_book = _ocr_book_facts(_g_result)
                             extraction_method = _g_result.get('extraction_method', 'local_vision')
                             gemini_cost += _g_result.get('cost_usd', 0)
                             quality = score_text_layer_quality(_g_text, log=log)
@@ -13300,8 +13332,10 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                     else:
                         log("  [EB-349] OCR fallback returned no text")
                 except RuntimeError as _ge:
+                    _stop_if_directed(_ge)
                     log(f"  [EB-349] OCR fallback not available: {_ge}")
                 except Exception as _ge:
+                    _stop_if_directed(_ge)
                     log(f"  [EB-349] OCR fallback error (non-blocking): {_ge}")
 
         # ── STEP 1d2: Multi-extractor comparison for borderline quality ──
@@ -13623,8 +13657,10 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                         log(f"  Remediated HTML written: {word_count:,} words")
 
             except RuntimeError as e:
+                _stop_if_directed(e)
                 log(f"  OCR remediation not available: {e}")
             except Exception as e:
+                _stop_if_directed(e)
                 log(f"  OCR remediation error (non-blocking): {e}")
         else:
             log("  No pages identified for remediation — quality is uniform")
@@ -13677,6 +13713,8 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
 
     # Build result dict with extraction metadata for CLI JSON output
     _result = {"html_path": html_path}
+    if _ocr_book is not None:
+        _result['ocr_book'] = _ocr_book
     if _ocr_remediation is not None:
         _result['ocr_remediation'] = _ocr_remediation
     if '_escalation_info' in dir() and _escalation_info:
@@ -14532,6 +14570,9 @@ Examples:
     ap.add_argument("--use-gemini", action="store_true",
                     help="Legacy flag for full-book OCR using the configured provider "
                          "(local by default; EBOOK_OCR_PROVIDER=gemini selects paid Gemini).")
+    ap.add_argument("--reuse-ocr-pages", action="store_true",
+                    help="With --no-cache: still start from the pages this OCR build already "
+                         "transcribed for this file (EB-413). Without --no-cache this is the default.")
     ap.add_argument("--ocr-remediate", "--gemini-remediate", dest="gemini_remediate", action="store_true",
                     help="Repair low-quality pages with the configured OCR provider (local by default).")
     ap.add_argument("--ocr-pages", type=_parse_ocr_pages, default=None,
@@ -14600,6 +14641,8 @@ Examples:
         ap.error('--ocr-pages targets individual pages; omit full-book OCR flags')
     if args.ocr_pages and not (args.html_extraction and args.mode == 'kindle'):
         ap.error('--ocr-pages requires --mode kindle --html-extraction')
+    # Before OCR flags force no_cache below: only an explicit --no-cache asks for a fresh transcription.
+    reuse_ocr_pages = args.reuse_ocr_pages or not args.no_cache
     if args.ocr_pages or args.gemini_remediate or args.use_gemini or args.use_vision:
         args.no_cache = True
 
@@ -14836,12 +14879,15 @@ Examples:
                                     chunk_size=args.chunk_size,
                                     chunk_threshold=args.chunk_threshold,
                                     use_pymupdf_tables=args.pymupdf_tables,
-                                    ocr_pages=args.ocr_pages)
+                                    ocr_pages=args.ocr_pages,
+                                    reuse_ocr_pages=reuse_ocr_pages)
                 # Emit JSON result for PSM1 caller (FU-2: includes escalation_details)
                 if isinstance(_html_result, dict):
                     _cli_json = {"html_path": _html_result.get("html_path", html_output)}
                     if _html_result.get("escalation_details"):
                         _cli_json["escalation_details"] = _html_result["escalation_details"]
+                    if _html_result.get("ocr_book"):
+                        _cli_json["ocr_book"] = _html_result["ocr_book"]
                     if _html_result.get("ocr_remediation"):
                         _cli_json["ocr_remediation"] = _html_result["ocr_remediation"]
                     _html_size = 0
