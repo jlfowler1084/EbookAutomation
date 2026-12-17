@@ -1,0 +1,336 @@
+"""EB-412: books of other shapes than the one the page layout was built on.
+
+Each case lost, moved or broke text before. All text is invented."""
+
+import re
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+
+from ocr_page_layout import layout_book, render_book_body  # noqa: E402
+
+LONG = ("The mill stood by the river for a hundred years and nobody in the valley could say who had built it. "
+        "Some held that it was older than the bridge.")
+
+
+def book(*pages):
+    return "\n\n".join(f"<<PAGE:{n}>>\n{text}" for n, text in enumerate(pages, 1))
+
+
+def html_of(*pages):
+    return render_book_body(layout_book(book(*pages)))
+
+
+def strip(html):
+    return re.sub(r"<[^>]+>", "", html)
+
+
+def headings(html):
+    return [strip(m) for m in re.findall(r"<h[1-6]\b[^>]*>(.*?)</h[1-6]>", html, re.S)]
+
+
+def lines(html):
+    """Text of every paragraph and heading, in order."""
+    return [strip(m[1]).strip() for m in re.findall(r"<(p|h[1-6])\b[^>]*>(.*?)</\1>", html, re.S)]
+
+
+# ── Scene breaks ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("stars", ["***", "* * *", "*", "⁂", "---"])
+@pytest.mark.parametrize("page", ["He went home.\n\n{}", "{}\n\nHe went home.", "He went home.\n\n{}\n\nIt rained."])
+def test_a_scene_break_is_kept_and_does_not_stop_the_book(stars, page):
+    html = html_of(page.format(stars), LONG)
+    assert 'class="scene-break"' in html
+    assert "He went home." in lines(html)
+
+
+# ── Notes ─────────────────────────────────────────────────────────────────
+
+
+def test_a_page_of_endnotes_is_printed_in_order():
+    html = html_of("The mill was sold.", "## Notes\n\n[^1]: Smith, p. 4.\n[^2]: Jones, p. 9.\n[^3]: Ibid.",
+                   "[^4]: Brown, p. 2.\n[^5]: Green, p. 7.", "[^6]: White, p. 1.\n\n## Index\n\n" + LONG)
+    got = lines(html)
+    assert got[1:8] == ["Notes", "1. Smith, p. 4.", "2. Jones, p. 9.", "3. Ibid.", "4. Brown, p. 2.",
+                        "5. Green, p. 7.", "6. White, p. 1."]
+    assert got[8] == "Index"
+
+
+def test_endnotes_keep_their_chapters():
+    html = html_of(LONG, "## Notes\n\n## The Mill\n\n[^1]: Smith.\n[^2]: Jones.\n\n## The Road\n\n[^1]: Brown.\n[^2]: Green.")
+    assert lines(html)[1:] == ["Notes", "The Mill", "1. Smith.", "2. Jones.", "The Road", "1. Brown.", "2. Green."]
+
+
+def test_verse_numbers_at_the_start_of_a_line_are_text():
+    html = html_of("## The First Book\n\n" + LONG, "¹ In the beginning was the mill.\n\n² And the mill stood by the river.")
+    text = strip(html)
+    assert "In the beginning was the mill." in text and "And the mill stood by the river." in text
+
+
+def test_a_paragraph_under_a_heading_is_no_rest_of_a_note():
+    html = html_of("The mill was sold.[^1]\n\n[^1]: Ibid., p. 4", "## Chapter 2\n\nThe bridge was begun in the spring.")
+    got = lines(html)
+    assert "1. Ibid., p. 4" in got
+    assert got.index("The bridge was begun in the spring.") == got.index("Chapter 2") + 1
+
+
+def test_the_next_page_is_no_rest_of_a_note_without_a_final_stop():
+    html = html_of("The mill was sold.[^1]\n\n[^1]: Ibid., p. 4",
+                   f"{LONG}\n\nHe asked what it was worth, and they said,\n\nThe bridge fell.")
+    assert "1. Ibid., p. 4" in lines(html)
+
+
+def test_text_below_a_finished_note_is_text():
+    html = html_of("One thing was sure.[^1]\n\n[^1]: See the parish book.\n\nThe bridge fell.", LONG)
+    assert "The bridge fell." in lines(html) and "1. See the parish book." in lines(html)
+
+
+def test_a_note_to_a_chapter_title_is_printed():
+    layout = layout_book(book("## CHAPTER I.[^1]\n\nThe mill was sold.\n\n[^1]: First printed in 1860."))
+    html = render_book_body(layout)
+    assert headings(html) == ["Chapter I"]
+    assert "1. First printed in 1860." in lines(html)
+
+
+@pytest.mark.parametrize("sign", ["*", "†", "‡"])
+@pytest.mark.parametrize("form", ["{0} See the book.", "{0}See the book.", "[^{0}]: See the book."])
+def test_a_note_with_a_sign_for_a_number(sign, form):
+    ref = f"[^{sign}]" if form.startswith("[") else sign
+    html = html_of(f"It was sold{ref} and the\n\n{form.format(sign)}", "bridge fell.")
+    assert lines(html) == ["It was sold1 and the bridge fell.", "1. See the book."]
+
+
+def test_a_star_in_italics_is_no_note():
+    html = html_of("It was *sold* and the\n\n*See* the book.", "The bridge fell.")
+    assert "footnote" not in html and "<em>sold</em>" in html
+
+
+def test_a_note_cited_in_two_chapters_is_printed_once():
+    html = html_of("The mill was sold.[^1]\n\n## Chapter 2\n\nThe bridge fell.[^1]\n\n[^1]: See the parish book.")
+    ids = re.findall(r'id="([^"]+)"', html)
+    assert len(ids) == len(set(ids))
+    assert html.count("See the parish book.") == 1
+
+
+@pytest.mark.parametrize("unit", ["m²", "km²", "cm³"])
+def test_a_squared_unit_is_no_note(unit):
+    html = html_of(f"The yard had 40 {unit} of stone.[^2]\n\n[^2]: See the parish book.")
+    assert f"40 {unit} of stone" in html
+
+
+def test_a_note_in_a_table_is_linked():
+    html = html_of("| Corn | 4[^1] |\n| Rye | 5 |\n\n[^1]: By weight.\n")
+    assert "[^" not in html and 'href="#footnote_fn_1"' in html
+
+
+# ── Titles that only look like page headers ───────────────────────────────
+
+
+def test_chapters_close_together_keep_their_titles():
+    html = html_of("## Chapter 1\n\nThe mill was sold.", "It burned.", "## Chapter 2\n\nThe bridge fell.", LONG,
+                   "## Chapter 3\n\nThe road was closed.")
+    assert headings(html) == ["Chapter 1", "Chapter 2", "Chapter 3"]
+
+
+@pytest.mark.parametrize("title", ["Figure {}. The mill from the south", "## Table {}", "## January {}", "## Psalm {}"])
+def test_numbered_lines_at_page_tops_are_not_headers(title):
+    pages = [f"{title.format(n)}\n\n{LONG}" for n in (4, 5, 8, 9, 12)]
+    text = strip(html_of(LONG, LONG, *pages))
+    for n in (4, 5, 8, 9, 12):
+        assert title.format(n).lstrip("# ") in text
+
+
+def test_a_speaker_at_the_top_of_a_page_is_not_a_header():
+    scene = "{}.\n\nWho is there?\n\n{}.\n\nIt is the miller.\n\n{}.\n\nCome in."
+    html = html_of(*[scene.format(*names) for names in (
+        ("MILLER", "SMITH", "MILLER"), ("SMITH", "MILLER", "SMITH"), ("MILLER", "SMITH", "MILLER"),
+        ("SMITH", "MILLER", "SMITH"), ("MILLER", "SMITH", "MILLER"))])
+    assert len(re.findall(r"miller\.?<|smith\.?<", html, re.I)) >= 15
+
+
+def test_a_header_is_still_dropped_when_its_number_was_misread():
+    pages = [f"*The Old Mill.* {n}\n\n{LONG}" for n in range(101, 112)]
+    pages[5] = f"*The Old Mill.* 1066\n\n{LONG}"
+    assert "The Old Mill" not in html_of(*pages)
+
+
+def test_chapters_headed_by_a_number_alone():
+    pages = ["## 1\n\nThe mill was sold.", "It burned.\n\n2", "It rained.\n\n3", "## 2\n\nIt froze.\n\n4", "It thawed.\n\n5"]
+    html = html_of(*pages)
+    assert headings(html) == ["1", "2"]
+
+
+def test_a_marked_page_number_in_mid_sentence_is_dropped():
+    pages = [f"{n}\n\n{LONG}" for n in range(11, 18)]
+    pages[3] = "14\n\nThe mill was sold and the"
+    pages[4] = "## 15\n\nbridge fell."
+    html = html_of(*pages)
+    assert "The mill was sold and the bridge fell." in lines(html) and headings(html) == []
+
+
+def test_an_italic_sentence_at_a_page_top_is_not_a_header():
+    html = html_of("The mill was sold and the", "*The miller said that he would never leave the valley again.*\n\nbridge fell.", LONG)
+    assert "he would never leave the valley again" in html
+
+
+def test_titles_that_differ_in_one_word_are_two_titles():
+    pages = ["## Understanding bits\n\nThe mill was sold.", LONG, "## Understanding lists\n\nIt burned.", LONG, "## Understanding bins\n\nIt rained."]
+    assert headings(html_of(LONG, *pages, LONG)) == ["Understanding bits", "Understanding lists", "Understanding bins"]
+
+
+def test_a_title_before_a_text_that_starts_in_lower_case_stays():
+    html = html_of(LONG, "## The Old Mill\n\nthe mill stood by the river for a hundred years.", f"The Old Mill\n\n{LONG}", LONG)
+    assert headings(html) == ["The Old Mill"]
+
+
+def test_an_introduction_after_a_list_without_a_stop_stays():
+    html = html_of(LONG, "SSP Secretary of Public Mills", f"## Introduction\n\nit began with a mill. {LONG}", LONG, LONG)
+    assert headings(html) == ["Introduction"]
+
+
+def test_a_section_named_like_its_chapter_some_pages_on_stays():
+    html = html_of(LONG, f"## The Old Mill\n\n{LONG}", LONG, LONG, LONG, f"## The Old Mill\n\n{LONG}", LONG)
+    assert headings(html) == ["The Old Mill", "The Old Mill"]
+
+
+def test_a_line_repeated_at_two_page_tops_is_text():
+    line = "price = ask( 'What does the mill cost' )"
+    html = html_of(LONG, f"{line}\n\n{LONG}", LONG, f"{line}\n\n{LONG}", LONG)
+    assert strip(html).count("What does the mill cost") == 2
+
+
+def test_a_numeral_at_a_page_foot_is_not_a_printers_mark():
+    pages = [LONG] * 30
+    for at, numeral in ((3, "II"), (9, "IV"), (14, "VI"), (27, "IX")):
+        pages[at] = f"{LONG}\n\n{numeral}"
+    text = lines(html_of(*pages))
+    assert [x for x in text if x in ("II", "IV", "VI", "IX")] == ["II", "IV", "VI", "IX"]
+
+
+def test_printers_marks_follow_the_sheets():
+    pages = [LONG] * 70
+    for at, letter in ((16, "B"), (32, "C"), (48, "D"), (64, "E")):
+        pages[at] = f"{LONG}\n\n{letter}"
+    assert not [x for x in lines(html_of(*pages)) if len(x) == 1]
+
+
+def test_a_list_repeated_on_the_next_page_is_kept():
+    steps = "Wake the miller in the morning = Open the sluice of the mill = Carry up the first of the corn = Start the wheel"
+    html = html_of(f"{steps}\n\n{LONG}", f"{steps} = Sweep the floor of the mill once the corn is ground\n\n{LONG}")
+    assert strip(html).count("Open the sluice") == 2
+
+
+def test_section_numbers_set_apart_from_their_titles():
+    html = html_of("## SECTION I.\n\n## Definitions\n\nThe mill was sold.", LONG, "## SECTION II.\n\n## Terms\n\nIt burned.")
+    text = " ".join(headings(html))
+    assert "Section I" in text and "Definitions" in text and "Section II" in text
+
+
+# ── Contents ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("gap", ["\n", "\n\n"])
+def test_contents_without_page_numbers(gap):
+    html = html_of(gap.join(["## Contents", "The Old Mill", "The Long Road", "The Bridge"]),
+                   "## The Old Mill\n\nThe mill was sold.", "The Old Mill\n\nIt burned.",
+                   "## The Long Road\n\nThe road was closed.", "The Long Road\n\nIt rained.", f"## The Bridge\n\n{LONG}")
+    assert headings(html) == ["Contents", "The Old Mill", "The Long Road", "The Bridge"]
+    assert len(re.findall(r'class="contents-entry"><a href="#sec_', html)) == 3
+
+
+def test_contents_with_a_numeral_above_each_title():
+    html = html_of("## The Mill and Other Tales\n\n## by A. Neighbour\n\n## Contents\n\nI.\n\nThe Old Mill\n\nII.\n\nThe Long Road",
+                   f"## I. THE OLD MILL\n\n{LONG}", f"## II. THE LONG ROAD\n\n{LONG}")
+    assert re.findall(r'class="contents-entry"><a href="#sec_\d+">([^<]+)<', html) == ["I. The Old Mill", "II. The Long Road"]
+    assert lines(html)[:3] == ["The Mill and Other Tales", "by A. Neighbour", "Contents"]
+
+
+def test_unnumbered_chapters_under_numbered_parts():
+    html = html_of("## Contents\n\nPART ONE\n\nThe Old Mill 2\n\nThe Long Road 4\n\nPART TWO\n\nThe Bridge 6",
+                   "## The Old Mill\n\nThe mill was sold.", f"The Old Mill\n\n{LONG}", "## The Long Road\n\nIt was closed.",
+                   f"The Long Road\n\n{LONG}", "## The Bridge\n\nIt fell.", f"The Bridge\n\n{LONG}")
+    assert headings(html) == ["Contents", "The Old Mill", "The Long Road", "The Bridge"]
+
+
+def test_text_on_the_contents_page_is_not_contents():
+    html = html_of(f"## Contents\n\nThe Mill 1\nThe Road 2\n\n## The Mill\n\nIt was sold.[^1]\n\n{LONG}\n\n[^1]: A note.",
+                   f"## The Road\n\n{LONG}")
+    assert headings(html) == ["Contents", "The Mill", "The Road"]
+    assert LONG in lines(html) and "1. A note." in lines(html)
+
+
+def test_contents_over_several_pages_are_one_list():
+    html = html_of("## TABLE OF CONTENTS.\n\nPREFACE, 4\n\n## CHAPTER I.\n\nTHE MILL.\n\nOf its Owners, 5",
+                   "vi\n## *Table of Contents.*\n\n## CHAPTER II.\n\nTHE ROAD.\n\nOf its Tolls.\nOf its Bridges, 6",
+                   "## *Table of Contents.*\n\n## CHAPTER III.\n\nTHE BRIDGE, 7", f"## PREFACE.\n\n{LONG}",
+                   f"## CHAPTER I.\n\n## THE MILL.\n\n{LONG}", f"## CHAPTER II.\n\n## THE ROAD.\n\n{LONG}",
+                   f"## CHAPTER III.\n\n## THE BRIDGE.\n\n{LONG}")
+    assert headings(html) == ["Contents", "Preface", "Chapter I. The Mill", "Chapter II. The Road", "Chapter III. The Bridge"]
+    assert len(re.findall(r'class="contents-entry"', html)) == 4
+
+
+def test_a_year_that_ends_a_contents_line_is_part_of_the_title():
+    html = html_of("## Contents\n\nThe Crash of 1929\nThe Long Road 4\nThe Bridge 5", LONG, LONG,
+                   f"## The Long Road\n\n{LONG}", f"## The Bridge\n\n{LONG}")
+    assert "The Crash of 1929" in lines(html)
+
+
+def test_a_subtitle_of_years_is_not_a_shelf_mark():
+    assert "1914 to 1918" in lines(html_of("## THE GREAT WAR\n\n1914 to 1918", f"## PREFACE\n\n{LONG}"))
+
+
+# ── Short lines, lists and repeated sentences ─────────────────────────────
+
+
+def test_index_lines_stay_lines():
+    html = html_of("## INDEX\n\nMill, 4, 17\nMiller, 5\nmoney, 8\nRiver, 5\nRoad, 9", "Rye, 4\nSalt, 11\nstone, 3")
+    assert lines(html) == ["Index", "Mill, 4, 17", "Miller, 5", "money, 8", "River, 5", "Road, 9", "Rye, 4", "Salt, 11",
+                           "stone, 3"]
+
+
+def test_verse_keeps_its_lines():
+    html = html_of(f"{LONG}\n\nThe mill stood by the water,\nand the wheel went round;\nThe miller had a daughter\n"
+                   f"whom nobody had found.\n\n{LONG}")
+    assert re.search(r"by the water,\s*(<br/>|</p>)", html)
+
+
+def test_the_same_source_in_two_notes_is_kept_twice():
+    source = "Police officer of the town, interview by the author, in the mill by the river, March 2011."
+    html = html_of(f"63. {source}\n\n64. Smith, Mills.", f"71. {source}\n\n72. Jones, Rivers, and a good deal more about it.")
+    assert html.count(source) == 2
+
+
+def test_a_caption_on_a_page_of_its_own_does_not_cut_a_sentence():
+    html = html_of("The mill was sold and the", "Fig. 3. The mill.", "bridge fell.")
+    assert lines(html) == ["The mill was sold and the bridge fell.", "Fig. 3. The mill."]
+
+
+# ── Markup, size, accounting ──────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("text", ["**The *mill** was* sold.", "*The **mill* was** sold.", "***The mill* was** sold."])
+def test_crossed_emphasis_gives_nested_tags(text):
+    stack = []
+    for closing, name in re.findall(r"<(/?)(em|strong)>", html_of(text)):
+        if closing:
+            assert stack and stack.pop() == name
+        else:
+            stack.append(name)
+    assert not stack
+
+
+def test_a_thousand_index_pages_take_seconds():
+    pages = ["\n".join(f"Entry {n} {i}, {n + i}" for i in range(60)) for n in range(1000)]
+    began = time.time()
+    layout_book(book(*pages))
+    assert time.time() - began < 20
+
+
+def test_text_that_is_neither_printed_nor_listed_as_dropped_is_counted():
+    layout = layout_book(book(f"12 *The Old Mill.*\n\n{LONG}", f"*The Old Mill.* 13\n\n{LONG}", f"14 *The Old Mill.*\n\n{LONG}"))
+    assert layout.report["unaccounted_lines"] == 0
