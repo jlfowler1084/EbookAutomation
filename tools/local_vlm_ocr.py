@@ -22,6 +22,7 @@ from gemini_ocr import (
     _render_pages,
 )
 from llm_providers.local_provider import LocalVisionProvider, OutputTruncatedError
+from ocr_page_store import open_store
 from visual_qa import (
     default_n_ctx_from_env,
     load_settings_json,
@@ -41,6 +42,23 @@ def get_ocr_provider(settings: Mapping[str, Any] | None = None) -> str:
             "EBOOK_OCR_PROVIDER or llm.ocr.provider"
         )
     return provider
+
+
+ENV_TARGET = "EBOOK_OCR_TARGET"   # set by Convert-ToKindle -OcrTarget around the extraction child
+WHOLE_BOOK_ATTEMPTS = 2           # per page, on top of the provider's own transport retries
+
+
+class DirectedOcrFailed(RuntimeError):
+    """EB-413: the job named its OCR machine and that machine did not produce the text.
+
+    The conversion must stop. Callers that treat an OCR failure as "use another extractor" have to let
+    this one through.
+    """
+
+
+def directed_target() -> str | None:
+    """The machine this job was told to use (``-OcrTarget``), or ``None`` for an ordinary job."""
+    return (os.environ.get(ENV_TARGET) or "").strip() or None
 
 
 class EmptyOCRResponse(ValueError):
@@ -101,6 +119,39 @@ def _page_text(raw_text: str, page_number: int) -> str:
     return text
 
 
+def _page_request(
+    safe_pdf: str, page_number: int, model: str, max_tokens: int, dpi: int, poppler_path: str | None,
+) -> dict[str, Any]:
+    """Render one page and build its transcription request.
+
+    The provider supplies the local transport, retry policy and finish_reason truncation guard,
+    without VQA's JSON grading schema.
+    """
+    images = _render_pages(safe_pdf, [page_number], dpi=dpi, poppler_path=poppler_path)
+    if len(images) != 1 or images[0][0] != page_number:
+        raise ValueError(f"Renderer did not return page {page_number}")
+    image_data = base64.b64encode(images[0][1]).decode("ascii")
+    return {
+        "model": model,
+        "temperature": 0,
+        "max_tokens": max_tokens,
+        "extra_body": {"chat_template_kwargs": {"enable_thinking": False}},
+        "messages": [
+            {"role": "system", "content": _GEMINI_TRANSCRIPTION_PROMPT},
+            {"role": "user", "content": [
+                {"type": "text", "text": f"--- Page {page_number} ---"},
+                {"type": "image_url", "image_url": {
+                    "url": f"data:image/png;base64,{image_data}",
+                }},
+                {"type": "text", "text": (
+                    f"Transcribe only this page. Begin with <<PAGE:{page_number}>>. "
+                    "Return that marker alone if the page has no text."
+                )},
+            ]},
+        ],
+    }
+
+
 def _local_pages(
     pdf_path: str,
     page_numbers: Sequence[int],
@@ -109,6 +160,8 @@ def _local_pages(
     dpi: int,
     require_complete: bool,
     failure_sink: dict[str, Any] | None = None,
+    keep_pages: bool = False,
+    reuse_pages: bool = True,
 ) -> dict[str, Any] | None:
     """Transcribe pages serially, preserving coverage and resolved identity.
 
@@ -116,6 +169,10 @@ def _local_pages(
     as ``result["failure_class"]`` (``{page: class}``). A caller that needs the classes even when no
     page succeeded (the result is then ``None``) passes ``failure_sink``; it is filled with
     ``failure_class`` and, once resolved, ``provider_resolved``. Nothing else changes.
+
+    EB-413: ``keep_pages`` (whole-book OCR) saves each page as it is read and, unless ``reuse_pages`` is
+    false, starts from the pages this same build already read. ``require_complete`` asks a failed page
+    once more before giving up.
     """
     if dpi <= 0:
         raise ValueError("OCR DPI must be positive")
@@ -145,6 +202,16 @@ def _local_pages(
     log(f"  Local OCR: {model} at {target['base_url']} "
         f"(n_ctx={resolved['n_ctx']}, {effective_dpi} DPI, one page/request; $0)")
 
+    store = open_store(
+        pdf_path, dpi=effective_dpi, prompt=_GEMINI_TRANSCRIPTION_PROMPT, model=model, resolved=resolved,
+    ) if keep_pages else None
+    saved = store.load() if store and reuse_pages else {}
+    reused = {page: saved[page] for page in requested_pages if page in saved}
+    if reused:
+        log(f"  Local OCR: {len(reused)} of {len(requested_pages)} pages already read by this build")
+    save_failed = False
+    attempts = WHOLE_BOOK_ATTEMPTS if require_complete else 1
+
     pages: dict[int, str] = {}
     failed_pages: list[int] = []
     failure_class: dict[int, str] = {}
@@ -155,50 +222,38 @@ def _local_pages(
     safe_pdf, temporary_dir = _ensure_safe_path(str(pdf_path))
     try:
         for index, page_number in enumerate(requested_pages, start=1):
+            if page_number in reused:
+                pages[page_number] = reused[page_number]
+                continue
             log(f"  Local OCR: page {page_number} ({index}/{len(requested_pages)})")
-            try:
-                images = _render_pages(
-                    safe_pdf, [page_number], dpi=effective_dpi,
-                    poppler_path=poppler_path,
-                )
-                if len(images) != 1 or images[0][0] != page_number:
-                    raise ValueError(f"Renderer did not return page {page_number}")
-                image_data = base64.b64encode(images[0][1]).decode("ascii")
-                payload = {
-                    "model": model,
-                    "temperature": 0,
-                    "max_tokens": max_tokens,
-                    "extra_body": {"chat_template_kwargs": {"enable_thinking": False}},
-                    "messages": [
-                        {"role": "system", "content": _GEMINI_TRANSCRIPTION_PROMPT},
-                        {"role": "user", "content": [
-                            {"type": "text", "text": f"--- Page {page_number} ---"},
-                            {"type": "image_url", "image_url": {
-                                "url": f"data:image/png;base64,{image_data}",
-                            }},
-                            {"type": "text", "text": (
-                                f"Transcribe only this page. Begin with <<PAGE:{page_number}>>. "
-                                "Return that marker alone if the page has no text."
-                            )},
-                        ]},
-                    ],
-                }
-                # Reuse the local transport, retry policy and finish_reason
-                # truncation guard, without VQA's JSON grading schema.
-                response = provider.call(payload)
-                input_tokens += response.input_tokens
-                output_tokens += response.output_tokens
-                pages[page_number] = _page_text(response.raw_text, page_number)
-            except Exception as exc:
-                # Page remediation can preserve successful local pages while
-                # leaving failures in their original form. Full-book OCR must
-                # never replace a book with only a successful subset.
-                log(f"  Local OCR: page {page_number} failed: {exc}")
-                failed_pages.append(page_number)
-                failure_class[page_number] = classify_page_failure(exc)
-                if require_complete:
-                    log("  Local OCR: incomplete transcription rejected; paid fallback disabled")
-                    return None
+            for attempt in range(1, attempts + 1):
+                try:
+                    response = provider.call(_page_request(
+                        safe_pdf, page_number, model, max_tokens, effective_dpi, poppler_path))
+                    input_tokens += response.input_tokens
+                    output_tokens += response.output_tokens
+                    pages[page_number] = _page_text(response.raw_text, page_number)
+                    break
+                except Exception as exc:
+                    log(f"  Local OCR: page {page_number} failed"
+                        f"{f' (attempt {attempt} of {attempts})' if attempts > 1 else ''}: {exc}")
+                    failure = classify_page_failure(exc)
+            if page_number in pages:
+                if store and not store.save(page_number, pages[page_number]) and not save_failed:
+                    save_failed = True
+                    log("  Local OCR: could not save this page; a later run would have to read it again")
+                continue
+            # Page remediation can preserve successful local pages while
+            # leaving failures in their original form. Full-book OCR must
+            # never replace a book with only a successful subset.
+            failed_pages.append(page_number)
+            failure_class[page_number] = failure
+            if require_complete:
+                log(f"  Local OCR: incomplete transcription rejected at page {page_number}; "
+                    "paid fallback disabled")
+                if failure_sink is not None:
+                    failure_sink["pages_read"] = len(pages)
+                return None
     finally:
         _cleanup_safe_path(temporary_dir)
 
@@ -212,6 +267,7 @@ def _local_pages(
     return {
         "pages": pages,
         "pages_processed": len(pages),
+        "pages_reused": len(reused),
         "failed_pages": failed_pages,
         "failure_class": failure_class,
         "input_tokens": input_tokens,
@@ -223,6 +279,15 @@ def _local_pages(
     }
 
 
+def _refuse_paid_provider(target: str) -> None:
+    if get_ocr_provider() != "local":
+        raise DirectedOcrFailed(f"OCR on {target} refused: a paid OCR provider is selected")
+
+
+def _failed_list(sink: Mapping[str, Any]) -> str:
+    return ", ".join(f"page {page} ({why})" for page, why in sink.get("failure_class", {}).items()) or "no page"
+
+
 def extract_text_ocr(
     pdf_path: str,
     log: Callable[[str], None],
@@ -232,14 +297,21 @@ def extract_text_ocr(
     batch_size: int = 5,
     cost_limit: float = 5.0,
     model: str | None = None,
+    reuse_pages: bool = True,
 ) -> dict[str, Any] | None:
     """Extract a complete book locally, or with explicitly selected Gemini.
 
     ``model``, ``api_key``, ``batch_size`` and ``cost_limit`` retain their
     Gemini meanings. Local target selection shares the VQA resolver, and
     local inference always uses one page per request.
+
+    EB-413: returns ``None`` for an incomplete book, except in a job that named its machine
+    (``directed_target``), which raises ``DirectedOcrFailed`` instead.
     """
-    if get_ocr_provider() == "gemini":
+    target = directed_target()
+    if target:
+        _refuse_paid_provider(target)
+    elif get_ocr_provider() == "gemini":
         from gemini_ocr import extract_text_gemini
 
         log("  OCR: explicitly selected paid Gemini provider")
@@ -254,11 +326,24 @@ def extract_text_ocr(
     total_pages = _get_page_count(pdf_path)
     if total_pages == 0:
         log("  Local OCR: PDF has no readable pages")
+        if target:
+            raise DirectedOcrFailed(f"OCR on {target} failed: the PDF has no readable pages")
         return None
-    result = _local_pages(
-        pdf_path, list(range(1, total_pages + 1)), log,
-        poppler_path, dpi, require_complete=True,
-    )
+    sink: dict[str, Any] = {}
+    try:
+        result = _local_pages(
+            pdf_path, list(range(1, total_pages + 1)), log,
+            poppler_path, dpi, require_complete=True, failure_sink=sink,
+            keep_pages=True, reuse_pages=reuse_pages,
+        )
+    except Exception as exc:
+        if target:
+            raise DirectedOcrFailed(f"OCR on {target} failed: {type(exc).__name__}") from exc
+        raise
+    if result is None and target:
+        raise DirectedOcrFailed(
+            f"OCR on {target} failed at {_failed_list(sink)}; {sink.get('pages_read', 0)} of {total_pages} "
+            "pages read and kept for the next run")
     if result is not None:
         result["total_pages"] = total_pages
         result["text"] = "\n\n".join(
@@ -277,7 +362,10 @@ def remediate_pages_ocr(
     model: str | None = None,
 ) -> dict[str, Any] | None:
     """Re-extract selected pages with the configured OCR provider."""
-    if get_ocr_provider() == "gemini":
+    target = directed_target()
+    if target:
+        _refuse_paid_provider(target)
+    elif get_ocr_provider() == "gemini":
         from gemini_ocr import remediate_pages_gemini
 
         log("  OCR remediation: explicitly selected paid Gemini provider")
@@ -288,6 +376,15 @@ def remediate_pages_ocr(
         if result:
             result.update(provider="gemini", extraction_method="gemini_flash")
         return result
-    return _local_pages(
-        pdf_path, page_numbers, log, poppler_path, dpi, require_complete=False,
-    )
+    sink: dict[str, Any] = {}
+    try:
+        result = _local_pages(
+            pdf_path, page_numbers, log, poppler_path, dpi, require_complete=False, failure_sink=sink,
+        )
+    except Exception as exc:
+        if target:
+            raise DirectedOcrFailed(f"OCR on {target} failed: {type(exc).__name__}") from exc
+        raise
+    if result is None and target:
+        raise DirectedOcrFailed(f"OCR on {target} repaired no page; failed at {_failed_list(sink)}")
+    return result

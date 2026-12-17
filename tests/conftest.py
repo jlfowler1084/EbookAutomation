@@ -67,6 +67,15 @@ def _isolate_llm_call_log(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_ocr_pages(monkeypatch, tmp_path):
+    """EB-413: no test may read or write the real saved OCR pages, or inherit a job's OCR target."""
+    monkeypatch.setenv("EBOOK_OCR_PAGE_DIR", str(tmp_path / "ocr-pages"))
+    monkeypatch.delenv("EBOOK_OCR_TARGET", raising=False)
+    monkeypatch.delenv("EBOOK_OCR_TARGET_IDENTITY", raising=False)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _disable_rate_limiter():
     """EB-324 Unit 8: disable slowapi rate limiting by default in tests.
 

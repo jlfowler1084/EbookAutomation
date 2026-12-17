@@ -10,7 +10,8 @@ Import-Module (Join-Path $PSScriptRoot '..\module\EbookAutomation.psm1') -Force
 Describe 'Convert-ToKindle -OcrTarget' {
     InModuleScope EbookAutomation {
         BeforeAll {
-            $script:EnvNames = @('LOCAL_LLM_BASE_URL', 'LOCAL_LLM_VISION_MODEL', 'LOCAL_LLM_N_CTX', 'EBOOK_OCR_PROVIDER')
+            $script:EnvNames = @('LOCAL_LLM_BASE_URL', 'LOCAL_LLM_VISION_MODEL', 'LOCAL_LLM_N_CTX', 'EBOOK_OCR_PROVIDER',
+                                  'EBOOK_OCR_TARGET', 'EBOOK_OCR_TARGET_IDENTITY')
             $script:SparkSha = ('ab' * 32)
             $script:SparkRun = 'u20261025-221040-17cadc49'
 
@@ -74,7 +75,8 @@ Describe 'Convert-ToKindle -OcrTarget' {
             $script:CalibreRuns = 0
             $script:VqaView = $null
             $script:CliPlan = $script:DefaultPlan
-            $script:ChildMode = 'ok'   # ok | throw | fail
+            $script:ChildMode = 'ok'   # ok | throw | fail | nofile
+            $script:ChildJson = $null  # the result line the extraction child prints, if any
 
             $cfgObject = [pscustomobject]@{
                 paths         = [pscustomobject]@{ calibre = $script:Calibre; python = 'ebook-test-no-python'; tesseract = $null; poppler = $null; kindle = $script:OutDir; logs = $TestDrive }
@@ -107,6 +109,9 @@ Describe 'Convert-ToKindle -OcrTarget' {
                     if ($script:ChildMode -eq 'ok' -and $argText -match '--output-dir "([^"]+)"') {
                         Set-Content -LiteralPath (Join-Path $Matches[1] 'book_kindle.html') -Value '<html><body><h1>One</h1></body></html>'
                     }
+                    if ($script:ChildJson -and $RedirectStandardOutput) {
+                        Set-Content -LiteralPath $RedirectStandardOutput -Value $script:ChildJson -Encoding utf8
+                    }
                     $proc = & $script:NewFakeProc
                     if ($script:ChildMode -eq 'fail') { $proc.ExitCode = 1 }
                     return $proc
@@ -134,6 +139,10 @@ Describe 'Convert-ToKindle -OcrTarget' {
             $view['LOCAL_LLM_VISION_MODEL'] | Should -Be 'sb-flash-unc'
             $view['LOCAL_LLM_N_CTX'] | Should -Be '131072'
             $view['EBOOK_OCR_PROVIDER'] | Should -Be 'local'
+            $view['EBOOK_OCR_TARGET'] | Should -Be 'spark'
+            $view['EBOOK_OCR_TARGET_IDENTITY'] | Should -Be $script:SparkSha
+            (Test-Path Env:EBOOK_OCR_TARGET) | Should -BeFalse
+            (Test-Path Env:EBOOK_OCR_TARGET_IDENTITY) | Should -BeFalse
             (Get-Item Env:LOCAL_LLM_BASE_URL).Value | Should -Be 'http://prior.example/v1'
             (Test-Path Env:LOCAL_LLM_N_CTX) | Should -BeTrue
             (Get-Item Env:LOCAL_LLM_N_CTX).Value | Should -Be ''
@@ -244,30 +253,64 @@ Describe 'Convert-ToKindle -OcrTarget' {
             @(Get-ChildItem $script:TempDir -Directory -Filter 'ebook_kindle_*').Count | Should -Be 0
         }
 
-        It 'restores the variables when the child launch throws, and the raw-PDF fallback still gets the end check' {
+        It 'publishes nothing when the extraction <mode>, for <target> (EB-413)' -ForEach @(
+            @{ mode = 'throw'; target = 'spark' }
+            @{ mode = 'fail'; target = 'spark' }
+            @{ mode = 'nofile'; target = 'spark' }
+            @{ mode = 'fail'; target = 'r9700' }
+        ) {
             $env:LOCAL_LLM_N_CTX = '8192'
-            $script:ChildMode = 'throw'
-            $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark
-            (Get-Item Env:LOCAL_LLM_N_CTX).Value | Should -Be '8192'
-            (Test-Path Env:LOCAL_LLM_BASE_URL) | Should -BeFalse
-            ($script:CliCalls | Where-Object { $_ -like 'check --target spark*' }).Count | Should -Be 1
-            ($script:Logs | Where-Object { $_ -like '*text extraction exception*' }).Count | Should -Be 1
-            $result.Success | Should -BeTrue   # raw PDF went to Calibre, after the end check passed
-            $script:CalibreRuns | Should -Be 1
-        }
-
-        It 'refuses to publish the raw-PDF fallback when the end check fails' {
-            $script:ChildMode = 'fail'   # extraction exits non-zero: Calibre would get the raw PDF
-            $script:CliPlan = {
-                param($command, $cliArgs)
-                if ($command -eq 'check') { & $script:Refused 'unavailable' 'unavailable:stale' }
-                else { & $script:DefaultPlan $command $cliArgs }
-            }
-            $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark
+            $script:ChildMode = $mode
+            $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget $target
             $result.Success | Should -BeFalse
             $script:CalibreRuns | Should -Be 0
             @(Get-ChildItem $script:OutDir -Force).Count | Should -Be 0
+            @(Get-ChildItem $script:TempDir -Directory -Filter 'ebook_kindle_*').Count | Should -Be 0
+            ($script:Logs | Where-Object { $_ -like "*[[]ERROR]*ocr-target end target=$target result=failed*nothing published*" }).Count | Should -Be 1
+            ($script:Logs | Where-Object { $_ -like '*using raw PDF*' }).Count | Should -Be 0
+            (Get-Item Env:LOCAL_LLM_N_CTX).Value | Should -Be '8192'
             (Test-Path Env:LOCAL_LLM_BASE_URL) | Should -BeFalse
+            (Test-Path Env:EBOOK_OCR_TARGET) | Should -BeFalse
+        }
+
+        It 'publishes nothing when whole-book OCR was asked for and the child does not say it was done (EB-413)' {
+            $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark -UseGemini
+            $result.Success | Should -BeFalse
+            $script:CalibreRuns | Should -Be 0
+            ($script:Logs | Where-Object { $_ -like '*result=failed reason=no_ocr_result*' }).Count | Should -Be 1
+        }
+
+        It 'logs how many pages the machine read and how many were already saved (EB-413)' {
+            $script:ChildJson = '{"html_path": "x", "ocr_book": {"provider": "local", "pages": 458, "reused": 449}}'
+            $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark -UseGemini
+            $result.Success | Should -BeTrue
+            ($script:Logs | Where-Object { $_ -like '*ocr-target end target=spark result=ok*pages=458 reused=449*' }).Count | Should -Be 1
+        }
+
+        It 'says so when the named machine had nothing to read (EB-413)' {
+            $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark
+            $result.Success | Should -BeTrue
+            ($script:Logs | Where-Object { $_ -like '*[[]WARN]*no whole-book OCR ran*' }).Count | Should -Be 1
+        }
+
+        It 'starts from saved pages unless -NoCache was given (EB-413)' {
+            $script:ChildJson = '{"html_path": "x", "ocr_book": {"provider": "local", "pages": 9, "reused": 0}}'
+            Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark -UseGemini | Out-Null
+            Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark -UseGemini -NoCache | Out-Null
+            $script:ChildArgs[0] | Should -Match '--reuse-ocr-pages'
+            $script:ChildArgs[1] | Should -Not -Match '--reuse-ocr-pages'
+            $script:ChildArgs[1] | Should -Match '--no-cache'
+        }
+
+        It 'keeps the OCR in the chapter-hints second pass of a directed job (EB-413)' {
+            $script:ChildJson = '{"html_path": "x", "ocr_book": {"provider": "local", "pages": 9, "reused": 0}}'
+            $hints = Join-Path $TestDrive 'hints2.json'
+            Set-Content -LiteralPath $hints -Value '[]'
+            Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark -UseGemini -NoCache -ChapterHintsFile $hints | Out-Null
+            $script:ChildArgs.Count | Should -Be 2
+            $script:ChildArgs[1] | Should -Match '--chapter-hints'
+            $script:ChildArgs[1] | Should -Match '--use-gemini'
+            $script:ChildArgs[1] | Should -Match '--reuse-ocr-pages'   # pass 1 has just read them
         }
 
         It 'refuses an input under an intake source root before the resolver is called' {
@@ -282,13 +325,16 @@ Describe 'Convert-ToKindle -OcrTarget' {
             $script:ChildViews.Count | Should -Be 0
         }
 
-        It 'for r9700 only logs the identity: nothing is set, nothing is checked at the end' {
+        It 'for r9700 logs the identity and names the target to the child: no routing is set, nothing is checked at the end' {
             $env:LOCAL_LLM_BASE_URL = 'http://prior.example/v1'
             $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget r9700
             $result.Success | Should -BeTrue
             $script:ChildViews[0]['LOCAL_LLM_BASE_URL'] | Should -Be 'http://prior.example/v1'
             $script:ChildViews[0]['LOCAL_LLM_N_CTX'] | Should -Be '<absent>'
             $script:ChildViews[0]['EBOOK_OCR_PROVIDER'] | Should -Be '<absent>'
+            $script:ChildViews[0]['EBOOK_OCR_TARGET'] | Should -Be 'r9700'
+            $script:ChildViews[0]['EBOOK_OCR_TARGET_IDENTITY'] | Should -Be '<absent>'
+            (Test-Path Env:EBOOK_OCR_TARGET) | Should -BeFalse
             $script:CliCalls.Count | Should -Be 1
             $script:CliCalls[0] | Should -Be 'resolve --task ocr --target r9700'
             ($script:Logs | Where-Object { $_ -like "*ocr-target start target=r9700*identity_sha=$('cd' * 32)*" }).Count | Should -Be 1
@@ -304,6 +350,22 @@ Describe 'Convert-ToKindle -OcrTarget' {
             ($script:Logs | Where-Object { $_ -like '*ocr-target*' }).Count | Should -Be 0
             $script:ChildViews[0]['LOCAL_LLM_BASE_URL'] | Should -Be 'http://prior.example/v1'
             $script:ChildViews[0]['LOCAL_LLM_N_CTX'] | Should -Be '<absent>'
+            $script:ChildViews[0]['EBOOK_OCR_TARGET'] | Should -Be '<absent>'
+            $script:ChildArgs[0] | Should -Not -Match '--reuse-ocr-pages'
+        }
+
+        It 'lets an ordinary OCR job start from saved pages too, unless -NoCache was given (EB-413)' {
+            Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -UseGemini | Out-Null
+            Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -UseGemini -NoCache | Out-Null
+            $script:ChildArgs[0] | Should -Match '--reuse-ocr-pages'
+            $script:ChildArgs[1] | Should -Not -Match '--reuse-ocr-pages'
+        }
+
+        It 'with no target still converts the raw PDF when the extraction fails (unchanged)' {
+            $script:ChildMode = 'fail'
+            (Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir).Success | Should -BeTrue
+            $script:CalibreRuns | Should -Be 1
+            ($script:Logs | Where-Object { $_ -like '*using raw PDF*' }).Count | Should -Be 1
         }
 
         It 'requires a PDF input' {
