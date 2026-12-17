@@ -1571,7 +1571,6 @@ p.contents-section { margin-left: 3em; }
 p.contents-sub { margin-left: 4.5em; }
 p.line { text-indent: -1.5em; margin: 0 0 0 1.5em; text-align: left; }
 p.scene-break { text-align: center; text-indent: 0; margin: 1em 0; }
-sup { line-height: 0; }
 """
 
 _TABLE_TAG = re.compile(r"</?(?:table|thead|tbody|tr|td|th)\b(?:\s+(?:colspan|rowspan)=\"?\d+\"?)*\s*/?>", re.I)
