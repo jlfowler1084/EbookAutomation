@@ -28,7 +28,7 @@ _TOKEN = re.compile(f"{_OPEN}([pns])([^{_CLOSE}]*){_CLOSE}")
 _SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
 _SUPER_CHARS = "⁰¹²³⁴⁵⁶⁷⁸⁹"
 _CONFUSED_DIGITS = str.maketrans({"O": "0", "o": "0", "Q": "0", "I": "1", "l": "1", "|": "1", "i": "1",
-                                  "S": "5", "s": "5", "B": "8", "Z": "2", "z": "2"})
+                                  "S": "5", "s": "5", "B": "8", "Z": "2", "z": "2", "r": "1"})
 _NUMBER_WORDS = {word: n for n, word in enumerate(
     "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
     "seventeen eighteen nineteen twenty".split(), 1)}
@@ -53,8 +53,14 @@ _NOTE_LINE = (re.compile(r"^\[\^([^\]\s]{1,4})\]\s*:?\s*(.*)$"),
               re.compile(rf"^([{_SUPER_CHARS}]{{1,3}})\s*(\S.*)$"),
               re.compile(r"^<sup>([^<]{1,4})</sup>\s*:?\s*(.*)$"),
               re.compile(r"^\^(\d{1,2})\s+(\S.*)$"))
+# Notes whose small number was lost ("^ Smith, p. 4.") or read as a plain figure ("2 Smith, p. 4.").
+_CARET_NOTE = re.compile(r"^\^\s*(?=[^\W\d_]|[\"“'‘*])(?=.*\d|\S+\s+\S+\s+\S)(.+)$")
+_FIGURE_NOTE = re.compile(r"^(\d{1,2})\s+(?=[A-ZÀ-Þ\"“'‘*]|[cp]{1,2}\. ?\d)(?!(?:Cor|Tim|Thess?|Pet|Jo?hn|Jno|Jn|Sam|Kings|Chron|Macc|Esd)[a-z]*\b)(.+)$")
 _NOTE_REF = re.compile(rf"\[\^([^\]\s]{{1,4}})\]|<sup>([^<]{{1,4}})</sup>|([{_SUPER_CHARS}]{{1,3}})"
                        r"|\$\^\{?(\d{1,3})\}?\$|(?<=[^\s\[$])\^(\d{1,2})(?!\w)")
+_BEFORE_NOTE = re.compile(rf"(?<=\S)\s+(?=[{_SUPER_CHARS}]|\^\d|\[\^\d|<sup>\d)")
+# An apostrophe after a word or stop: a note number too small to read, or the end of a quotation.
+_STRAY_MARK = re.compile(r"(?P<opens>(?<!\w)['‘](?=\w))|(?<=[^\W\d_s]|[.,;:!?)”\"])(?P<stray>['’])(?=[\s—–]|$)")
 _SHELF_MARK = re.compile(r"^\d{2,6}[\s.]{0,2}[a-z][\s.]{1,2}\d{1,4}\.?$")
 _BREAK = re.compile(r"^[\s*_⁂•·~=—–-]{1,30}$")
 _CAPTION = re.compile(r"^(?:fig(?:ure)?s?|plate|illustration|photo(?:graph)?|frontispiece|map|table)\b\.?\s*"
@@ -203,7 +209,7 @@ def _as_page_numbers(token: str) -> set[tuple[str, int]]:
     """Every printed page number a token may stand for: ``IO`` is 10, ``xi`` is xi."""
     token = token.strip(" .,;:—–-[]()*")
     found: set[tuple[str, int]] = set()
-    if re.fullmatch(r"[0-9OoQIl|iSsBZz]{1,4}", token):
+    if re.fullmatch(r"[0-9OoQIl|iSsBZz]{1,4}|(?=.*\d)[0-9r]{2,4}", token):
         found.add(("arabic", int(token.translate(_CONFUSED_DIGITS))))
     roman = _roman(token)
     if roman:
@@ -301,15 +307,23 @@ class _Evidence:
                 if len(plain) > 90:
                     break
                 top.append(plain)
-                self._vote(page.number, plain)
+                self._vote(page.number, plain, self.votes)
                 if _hashes(page.lines[i]) and _is_numeral(plain):
                     marked.append((page.number, _numeral(plain)))
             for i in filled[-2:]:
                 plain = _plain(page.lines[i])
                 if len(plain) <= 6:
-                    self._vote(page.number, plain)
+                    self._vote(page.number, plain, self.votes)
             self.first.update(_core(plain) for plain in top[:1])
             self.inside.update(_core(page.lines[i]) for i in filled[2:] if len(page.lines[i]) <= 60)
+        # Votes of lines that are the page number, or a page header with it, and not just text with a number.
+        rests = Counter(_core(self._without_number(plain)) for top in tops.values() for plain in top)
+        self.sure: dict[int, set[tuple[str, int]]] = defaultdict(set)
+        for number, top in tops.items():
+            for plain in top:
+                rest = self._without_number(plain)
+                if _as_page_numbers(plain) or (rest != plain and rests[_core(rest)] > 1):
+                    self._vote(number, plain, self.sure)
         self.heads = {number: [h for h in (self.head(plain, number) for plain in top) if len(h.core) >= 3]
                       for number, top in tops.items()}
         self.everywhere: dict[str, list[_Head]] = defaultdict(list)
@@ -317,6 +331,7 @@ class _Evidence:
             for head in set(heads):
                 self.everywhere[head.core].append(head)
         self.chapter_numbers = self._chapters_among(marked)
+        self.located: dict[tuple[str, int], int] | None = None      # printed number -> page, when asked for
         self.sheets = self._sheets(pages)
 
     @staticmethod
@@ -377,29 +392,41 @@ class _Evidence:
             return " ".join(words[:-1])
         return plain
 
-    def _vote(self, page: int, plain: str) -> None:
+    def _vote(self, page: int, plain: str, votes: dict[int, set[tuple[str, int]]]) -> None:
         """Only clean numbers vote; misread ones are then judged against the result."""
         words = plain.split()
         for token in words[:1] + words[1:][-1:]:
             token = token.strip(" .,—–-[]()")
             if re.fullmatch(r"\d{1,4}", token):
-                self.votes[page].add(("arabic", page - int(token)))
+                votes[page].add(("arabic", page - int(token)))
             elif re.fullmatch(r"[ivxlc]{2,7}", token) and _roman(token):
-                self.votes[page].add(("roman", page - _roman(token)))
+                votes[page].add(("roman", page - _roman(token)))
 
     def expected(self, page: int) -> set[tuple[str, int]]:
         """The number this page should carry, going by the pages around it."""
         tally = Counter(vote for p in range(page - 25, page + 26) for vote in self.votes.get(p, ()))
-        best = [vote for vote, count in tally.most_common(2) if count >= 3]
+        best = {vote for vote, count in tally.most_common(2) if count >= 3}
+        # Unnumbered plates shift the numbers every few pages; the nearest pages know the latest shift.
+        beside = Counter(vote for p in range(page - 3, page + 4) if p != page for vote in self.sure.get(p, ()))
+        best.update(vote for vote, count in beside.items() if count >= 2)
+        for kind, offset in self.sure.get(page, ()):    # between two plates: it fits its neighbours' count
+            before, after = ([o for p in near for k, o in self.sure.get(p, ()) if k == kind]
+                             for near in (range(page - 5, page), range(page + 1, page + 6)))
+            if any(low <= offset <= high <= low + 5 for low in before for high in after):
+                best.add((kind, offset))
         return {(kind, page - offset) for kind, offset in best if page - offset > 0}
 
-    def offset(self) -> dict[str, int]:
-        tally = Counter(vote for votes in self.votes.values() for vote in votes)
-        result: dict[str, int] = {}
-        for (kind, offset), count in tally.most_common():
-            if count >= 3 and kind not in result:
-                result[kind] = offset
-        return result
+    def page_of(self, kind: str, number: int) -> int | None:
+        """The page that carries a printed number, going by the nearest page that shows its own."""
+        if self.located is None:
+            self.located = {}
+            for page, votes in sorted(self.votes.items()):
+                for own_kind, offset in votes:
+                    if (own_kind, page - offset) in self.expected(page):
+                        self.located.setdefault((own_kind, page - offset), page)
+        shown = [(abs(other - number), page - other) for (own_kind, other), page in self.located.items()
+                 if own_kind == kind]
+        return min(shown)[1] + number if len(shown) >= 3 else None
 
     def similar_pages(self, page: int, head: _Head) -> list[tuple[int, bool]]:
         """Nearby pages with the same header, and whether it is in capitals there."""
@@ -595,6 +622,7 @@ class _Reader:
         self.words = _Words(text)
         self.evidence = _Evidence(pages)
         self.contents = [_core(e.title) for e in contents if e.role != "sub"]
+        self.has_notes = sum(bool(self._note_start(line)) for page in pages for line in page.lines) >= 10
         self.dropped: list[tuple[int, str, str]] = []
         self.notes: dict[int, Note] = {}
         self.report = Counter()
@@ -612,7 +640,7 @@ class _Reader:
         for page in self.pages:
             self._strip_foot(page)
             self._strip_head(page, recent, unfinished)
-            page.lines = _sign_notes(page.lines)
+            page.lines = self._number_notes(_sign_notes(page.lines))
             self._strip_rule(page)
             if self._lists_notes(page, open_refs, last_listed):
                 body, note_lines = self._as_list(page.lines), []
@@ -668,6 +696,8 @@ class _Reader:
             line, plain = page.lines[first], _plain(page.lines[first])
             if _CREDIT.search(plain) and len(plain) < 60:
                 self._drop(page, first, "credit")
+            elif re.fullmatch(r"[.,;:'’`]{1,3}", plain):
+                self._drop(page, first, "speck")
             elif len(plain) <= 6 and _as_page_numbers(plain) and " " not in plain:
                 if not _as_page_numbers(plain) & expected:
                     return
@@ -714,6 +744,8 @@ class _Reader:
         # The same words head other pages. Is this one the title they repeat?
         if _is_caps(plain) and similar and not all(caps for _, caps in similar):
             return False
+        if has_number and similar and not _hashes(line):
+            return True                                 # a title has its text below it, not the page number
         headings = [text for _, text in recent] + [
             page.lines[i] for i in below if _hashes(page.lines[i]) or _is_standalone_title(_plain(page.lines[i]))]
         before = [page.number - other for other, _ in similar if other < page.number]
@@ -741,6 +773,32 @@ class _Reader:
             if match:
                 return match.group(1).translate(_SUPERSCRIPTS), match.group(2)
         return None
+
+    def _number_notes(self, lines: list[str]) -> list[str]:
+        """Give notes whose number was lost or read as a plain figure the number that is next in the count.
+
+        A line that only starts with a figure is a note in a book with notes at the foot of its pages,
+        where the count goes on, or begins right at the end of the page."""
+        pieces: list[str] = []
+        for line in lines:
+            is_note = self._note_start(line) or _CARET_NOTE.match(line.strip())
+            pieces += re.split(r"(?<=\S)\s+(?=\^\s*[^\W\d_])", line) if is_note else [line]
+        filled = _filled(pieces)
+        count = 0
+        for position, i in enumerate(filled):
+            line = pieces[i].strip()
+            start, caret, figure = self._note_start(line), _CARET_NOTE.match(line), _FIGURE_NOTE.match(line)
+            if start:
+                count = int(start[0]) if start[0].isdigit() else count
+            elif caret:
+                count += 1
+                pieces[i] = f"[^{count}]: {caret.group(1)}"
+            elif figure and self.has_notes and int(figure.group(1)) == count + 1:
+                below = [pieces[j].strip() for j in filled[position + 1:]]
+                if count or len(below) <= 2 or any(re.match(r"(?:2\s|\^|²|\[\^2)", text) for text in below[:4]):
+                    count += 1
+                    pieces[i] = f"[^{count}]: {figure.group(2)}"
+        return pieces
 
     def _strip_rule(self, page: _Page) -> None:
         """The line the OCR draws between text and notes is not a scene break."""
@@ -804,10 +862,27 @@ class _Reader:
             (notes if in_note else body).append(line)
         return body, notes
 
+    def _one_note_a_line(self, lines: list[str]) -> list[str]:
+        """Short notes stand side by side: a line is cut where the next number in the count begins."""
+        starts = {start[0] for start in map(self._note_start, lines) if start}
+        result: list[str] = []
+        label = ""
+        for line in lines:
+            start = self._note_start(line)
+            label = start[0] if start else label
+            begin = 0
+            for gap in _BEFORE_NOTE.finditer(line):
+                inner = self._note_start(line[gap.end():])
+                if inner and label.isdigit() and inner[0] == str(int(label) + 1) and inner[0] not in starts:
+                    result.append(line[begin:gap.start()])
+                    begin, label = gap.end(), inner[0]
+            result.append(line[begin:])
+        return result
+
     def _read_notes(self, page: _Page, lines: list[str]) -> list[Note]:
         notes: list[Note] = []
         groups: list[tuple[str, list[str]]] = []
-        for line in lines:
+        for line in self._one_note_a_line(lines):
             start = self._note_start(line)
             if start:
                 groups.append((start[0], [start[1]]))
@@ -1043,34 +1118,46 @@ def _read_contents(pages: list[_Page], last_page: int) -> list[Block]:
 
     def page_at_end(plain: str) -> re.Match | None:
         """The line's page number, unless it is a year in the title ("The Crash of 1929")."""
-        match = _PAGE_AT_END.match(plain)
+        match = _PAGE_AT_END.match(re.sub(r"(?<=\d)\s*[–—-]\s*\d{1,4}\.?$", "", plain))      # 29-47: from page 29
         if (match and re.fullmatch(r"1\d{3}|20\d\d", match.group(2)) and int(match.group(2)) > last_page + 60
                 and not _LEADERS.search(plain)):
             return None
         return match
 
+    def is_entry(plain: str) -> bool:
+        """Not the page's own heading, number or column title."""
+        return not (not plain or plain.strip(".").lower() in ("page", "pages") or re.fullmatch(r"[ivxlc\d]{1,6}", plain)
+                    or {_core(plain), _core(_Evidence._without_number(plain))} & {"contents", "tableofcontents"})
+
     texts = [_plain(line) for page in pages for line in _contents_lines(page)]
     texts = [plain for plain in texts if _core(plain) not in ("", "contents", "tableofcontents")]
     has_numbers = sum(bool(page_at_end(plain)) for plain in texts) * 3 >= len(texts)
+    last, width = "", 0                                 # the printed line before this one; the longest on the page
 
-    for page in pages:
+    def runs_on() -> bool:
+        """A description below a chapter title goes on where its line was full."""
+        return (len(last) >= max(60, 0.75 * width) and entries and entries[-1].role in ("part", "chapter", "section")
+                and bool(entries[-1].title) and ("—" in buffer or not buffer.endswith(".")))
+
+    for page, following in zip(pages, pages[1:] + [None]):
+        width = max((len(_plain(line)) for line in _contents_lines(page)), default=0)
         for line in _contents_lines(page):
             plain = _plain(line)
-            if not plain or plain.strip(".").lower() in ("page", "pages") or _core(plain) in (
-                    "contents", "tableofcontents") or re.fullmatch(r"[ivxlc\d]{1,6}", plain):
-                continue
-            if _core(_Evidence._without_number(plain)) in ("contents", "tableofcontents"):
+            if not is_entry(plain):
                 continue
             role = _structure(plain)[0]
             if buffer and (role in ("part", "chapter", "section") or _structure(buffer)[0] == "matter" or not (
-                    has_numbers or _is_numeral(buffer) or _starts_lower(plain) or re.search(r"[,—–-]$", buffer))):
+                    has_numbers or _is_numeral(buffer) or _starts_lower(plain) or re.search(r"[,—–-]$", buffer)
+                    or runs_on())):
                 add(buffer, page.number)
                 buffer = ""
+            last = plain
             if _is_numeral(plain):                       # a chapter number above its title
                 buffer = plain
                 continue
             match = page_at_end(plain)
-            joined = f"{buffer[:-1]}" if re.search(r"[^\W\d_]-$", buffer) else f"{buffer} " if buffer else ""
+            joined = buffer[:-1] if re.search(r"[^\W\d_]-$", buffer) else buffer if (
+                not buffer or buffer[-1] in "—–" or plain[0] in "—–") else f"{buffer} "
             if match and (role != "chapter" or match.group(1).strip(" .,").lower() not in ("chapter", "part", "book")):
                 add(joined + match.group(1), page.number, match.group(2))
                 buffer = ""
@@ -1083,12 +1170,20 @@ def _read_contents(pages: list[_Page], last_page: int) -> list[Block]:
                 buffer = ""
             else:
                 buffer = joined + plain
-        if buffer:
+        next_entry = next(filter(is_entry, map(_plain, _contents_lines(following))), "") if following else ""
+        if buffer and not _starts_lower(next_entry):
             add(buffer, page.number)
             buffer = ""
     if any(e.role in ("chapter", "section") for e in entries):
-        for entry in entries:                           # below numbered chapters, unnumbered lines are details
-            entry.role = "sub" if entry.role == "named" else entry.role
+        for above, entry in zip([None] + entries, entries):
+            if entry.role != "named":
+                continue
+            entry.role = "sub"                          # below numbered chapters, unnumbered lines are details
+            if len(entry.text.split()) > 15 or re.search(r"\w[.?!]\s?—", entry.text):
+                # A description; its page is the chapter's.
+                if above is not None and above.role in ("part", "chapter", "section") and above.printed_page is None:
+                    above.printed_page, above.anchor = entry.printed_page, entry.anchor
+                entry.printed_page, entry.anchor = None, ""
     return entries
 
 
@@ -1126,8 +1221,46 @@ def _display_pages(reader: _Reader) -> None:
                                  hashes=_hashes(line)) for line in lines]
 
 
+def _find_misread_marks(page: _Page, report: Counter) -> None:
+    """Small note numbers read as apostrophes ("He sold the mill.'") are note marks again, where
+    between two marks that were read there are as many of them as notes without a mark."""
+    labels = [note.label for note in page.notes]
+    if not labels or not all(label.isdigit() for label in labels) or [*map(int, labels)] != sorted({*map(int, labels)}):
+        return
+    read: list[tuple[int, int | None, int]] = []       # block, number read there (none: an apostrophe), position
+    for i, block in enumerate(page.blocks):
+        found = [(m.start(), int(_label(m))) for m in _NOTE_REF.finditer(block.text)
+                 if _label(m) in labels and not _is_unit(m)]
+        quoted = False
+        for match in _STRAY_MARK.finditer(block.text):
+            if match.group("opens"):
+                quoted = not _CUT_WORD.match(block.text, match.end())
+            elif quoted:
+                quoted = False
+            else:
+                found.append((match.start(), None))
+        read += [(i, number, position) for position, number in sorted(found, key=lambda item: item[0])]
+    known = [number for _, number, _ in read if number is not None]
+    if known != sorted(set(known)):
+        return
+    edges = [-1] + [at for at, (_, number, _) in enumerate(read) if number is not None] + [len(read)]
+    marks: list[tuple[int, int, int]] = []
+    for start, end in zip(edges, edges[1:]):
+        low = read[start][1] if start >= 0 else 0
+        high = read[end][1] if end < len(read) else 10 ** 6
+        wanted = [number for number in map(int, labels) if low < number < high]
+        if len(wanted) == end - start - 1:
+            marks += [(i, position, number) for (i, _, position), number in zip(read[start + 1:end], wanted)]
+    for i, position, number in reversed(marks):
+        text = page.blocks[i].text
+        page.blocks[i].text = f"{text[:position]}[^{number}]{text[position + 1:]}"
+        report["misread_note_marks"] += 1
+
+
 def _note_tokens(pages: list[_Page], notes: dict[int, Note], report: Counter) -> None:
     """Replace the note numbers in the text with marks that name the note."""
+    for page in pages:
+        _find_misread_marks(page, report)
     for page, following in zip(pages, pages[1:] + [None]):
         own = {note.label: note for note in page.notes}
         after = {note.label: note for note in following.notes} if following else {}
@@ -1322,16 +1455,32 @@ def _clean_title(text: str, words: _Words) -> str:
         starts = not re.search(r"[^\s.:—–]\s*$", text[:match.start()])
         if word.lower() in _SMALL_WORDS and not starts:
             return word.lower()
-        ordinary = words.in_text[word.lower()] + words.in_text[word.capitalize()]
+        ordinary = words.in_text[word.lower()] + words.in_text[word.capitalize()] or (
+            starts and _structure(text)[0] in ("part", "chapter"))
         return word if _roman(word) or (words.in_text[word] and not ordinary) else word.capitalize()
 
     return re.sub(r"[^\W\d_]+(?:['’][^\W\d_]+)*", recase, text)
 
 
+def _names_chapter(above: Block, block: Block, entries: list[Block]) -> bool:
+    """Whether a line the transcription left as text is the title of the bare chapter number above it."""
+    if (block.kind != "para" or above.kind != "heading" or above.page != block.page or above.title
+            or above.role not in ("part", "chapter", "section")):
+        return False
+    plain = _plain(_TOKEN.sub("", block.text))
+    if len(plain.split()) > 15 or plain.endswith((",", ";")):
+        return False
+    return (_is_caps(plain) and any(len(word) >= 3 for word in _WORD.findall(plain))) or any(
+        entry.role == above.role and entry.number == above.number and entry.title
+        and _alike(_core(plain), _core(entry.title)) for entry in entries)
+
+
 def _settle_headings(blocks: list[Block], words: _Words, entries: list[Block], notes: dict[int, Note],
                      dropped: list[tuple[int, str, str]], report: Counter) -> list[Block]:
     """Merge a chapter number with its title, drop a title given twice, and set the levels."""
-    for block in blocks:
+    for above, block in zip([None] + blocks, blocks):
+        if above is not None and _names_chapter(above, block, entries):
+            block.kind = "heading"
         if block.kind == "heading":
             # A note to a title is printed with the section; a mark in the title would show in the contents.
             for kind, key in _TOKEN.findall(block.text):
@@ -1394,7 +1543,7 @@ def _settle_headings(blocks: list[Block], words: _Words, entries: list[Block], n
     return result
 
 
-def _match_contents(entries: list[Block], blocks: list[Block], offsets: dict[str, int], pages: set[int],
+def _match_contents(entries: list[Block], blocks: list[Block], evidence: _Evidence, pages: set[int],
                     words: _Words, report: Counter) -> list[str]:
     """Point every entry of the printed contents at its heading, or at least at its page.
 
@@ -1404,8 +1553,8 @@ def _match_contents(entries: list[Block], blocks: list[Block], offsets: dict[str
     floor = -1
     for entry in entries:
         page = None
-        if entry.printed_page is not None and entry.anchor in offsets:
-            page = entry.printed_page + offsets[entry.anchor]
+        if entry.printed_page is not None and entry.anchor:
+            page = evidence.page_of(entry.anchor, entry.printed_page)
         entry.anchor = ""
         core = _core(entry.title)
         best = None
@@ -1530,7 +1679,7 @@ def layout_book(text: str) -> BookLayout:
             page.blocks = []
     blocks, trailing = _join_pages(pages, words, report)
     blocks = _settle_headings(blocks, words, entries, reader.notes, reader.dropped, report)
-    missing = _match_contents(entries, blocks, reader.evidence.offset(), {p.number for p in pages}, words, report)
+    missing = _match_contents(entries, blocks, reader.evidence, {p.number for p in pages}, words, report)
     _fix_drop_capitals(blocks, words)
     pieces = [b for b in blocks if b.kind != "table"] + list(reader.notes.values())
     both_styles = sum(text.count(mark) for mark in "“”‘’") >= 4
@@ -1683,7 +1832,9 @@ def render_book_body(layout: BookLayout, page_images: dict | None = None, with_n
         out.append('<hr class="footnote-separator">\n<div class="footnotes">\n')
         for key in waiting:
             paragraphs = [_TOKEN.sub("", _inline(p)) for p in layout.notes[key].text.split("\n")]
-            label = f'<a href="#noteref_fn_{key}">{numbers[key]}</a>' if used[key] else str(numbers[key])
+            # A note whose mark was not read leads back to its page.
+            back = f"noteref_fn_{key}" if used[key] else f"page_{layout.notes[key].page}"
+            label = f'<a href="#{back}">{numbers[key]}</a>'
             out.append(f'<p id="footnote_fn_{key}">{label}. {paragraphs[0]}</p>\n')
             out.extend(f"<p>{p}</p>\n" for p in paragraphs[1:])
         out.append("</div>\n")

@@ -446,3 +446,176 @@ def test_a_table_keeps_its_attributes():
 
 def test_no_space_after_the_dash_of_a_section_number():
     assert headings(html_of(f"## § II.— The Wheel\n\n{LONG}")) == ["§ II.—The Wheel"]
+
+
+# ── A book with unnumbered plates, bare chapter numbers and notes set close together ──────────────────
+
+
+def test_page_numbers_are_dropped_where_unnumbered_plates_shift_them_often():
+    pages, number = [], 0
+    for leaf in range(60):
+        if leaf % 6 == 5:                               # a plate, counted by nobody
+            pages.append("")
+            continue
+        number += 1
+        pages.append(f"{number}\nThe Old Mills.\n\n{LONG}" if number % 2 == 0 else f"The Wheel.\n{number}\n\n{LONG}")
+    assert not [line for line in lines(html_of(*pages)) if re.fullmatch(r"\d+|The Old Mills\.|The Wheel\.", line)]
+
+
+def test_a_page_number_between_two_plates_fits_between_its_neighbours():
+    pages, number = [], 0
+    for leaf in range(60):
+        if leaf in (20, 22, 24, 26, 28, 30, 32):        # every other leaf is a plate
+            pages.append("")
+            continue
+        number += 1
+        pages.append(f"{number}\nThe Old Mills.\n\n{LONG}")
+    assert not [line for line in lines(html_of(*pages)) if re.fullmatch(r"\d+|The Old Mills\.", line)]
+
+
+def test_a_page_header_and_number_above_the_chapter_that_gives_the_header():
+    html = html_of("## Contents\n\nCHAPTER I.\nTHE WHEEL.\nOn wheels. 1-4\n\nCHAPTER II.\nTHE STONES.\nOn stones. 5-9",
+                   *(f"{n}\nThe Old Mills.\n\n{LONG}" if n % 2 == 0 else f"The Wheel.\n{n}\n\n{LONG}" for n in range(1, 5)),
+                   f"The Stones.\n5\n\nCHAPTER II.\n\nTHE STONES.\n\n{LONG}",
+                   *(f"{n}\nThe Old Mills.\n\n{LONG}" if n % 2 == 0 else f"The Stones.\n{n}\n\n{LONG}" for n in range(6, 10)))
+    assert "The Stones." not in lines(html) and "5" not in lines(html)
+    assert "Chapter II. The Stones" in headings(html)
+
+
+@pytest.mark.parametrize("title, merged", [
+    ("THE WHEEL AND THE STONES.", "Chapter I. The Wheel and the Stones"),
+    ("INTRODUCTORY.", "Chapter I. Introductory"),
+])
+def test_a_title_in_capitals_below_a_bare_chapter_number(title, merged):
+    html = html_of(f"CHAPTER I.\n\n{title}\n\nOf wheels.—Of stones.—Of the river.\n\n{LONG}\n\n{LONG}", LONG)
+    assert headings(html) == [merged]
+    assert lines(html)[1] == "Of wheels.—Of stones.—Of the river."
+
+
+def test_a_title_below_a_bare_chapter_number_that_the_contents_names():
+    html = html_of("## Contents\n\nCHAPTER I. The Wheel 1\nCHAPTER II. The Stones 2",
+                   f"CHAPTER I.\n\nThe Wheel.\n\n{LONG}", f"CHAPTER II.\n\nThe Stones.\n\n{LONG}")
+    assert headings(html)[1:] == ["Chapter I. The Wheel", "Chapter II. The Stones"]
+
+
+@pytest.mark.parametrize("first", ["The miller was old.", LONG, "IN THE YEAR 1840,"])
+def test_the_text_below_a_bare_chapter_number_is_no_title(first):
+    html = html_of(f"CHAPTER I.\n\n{first}\n\n{LONG}", LONG)
+    assert headings(html) == ["Chapter I"]
+
+
+def test_contents_descriptions_run_on_over_lines_and_pages():
+    html = html_of(
+        "## Contents\n\nCHAPTER I.\nTHE WHEEL.\n"
+        "Of wheels great and small, and of the men who made them for the Millers of the\n"
+        "Valley.—The oldest wheel of all.—Why it stopped, and how it was set going by the\n"
+        "Miller's Daughter . . . . . . 1–28\n\nCHAPTER II.\nTHE STONES.\n"
+        "Of the stones; from where they",
+        "came to the valley.—Their price. . . . . 29-47\n\nCHAPTER III.\nTHE RIVER.\nOf the river. . . . 48-61",
+        f"CHAPTER I.\n\nTHE WHEEL.\n\n{LONG}", f"CHAPTER II.\n\nTHE STONES.\n\n{LONG}", f"CHAPTER III.\n\nTHE RIVER.\n\n{LONG}")
+    got = [strip(m) for m in re.findall(r'<p class="contents-entry[^>]*>(.*?)</p>', html)]
+    assert got == [
+        "Chapter I. The Wheel",
+        "Of wheels great and small, and of the men who made them for the Millers of the Valley.—The oldest wheel of "
+        "all.—Why it stopped, and how it was set going by the Miller's Daughter",
+        "Chapter II. The Stones", "Of the stones; from where they came to the valley.—Their price",
+        "Chapter III. The River", "Of the river"]
+
+
+def test_contents_descriptions_are_judged_by_the_lines_of_their_own_page():
+    html = html_of(
+        "## Contents\n\nCHAPTER I.\nTHE WHEEL.\n" + "Of wheels great and small, and of the men who made them.—" * 5 + "Why. 1-28",
+        "vi\nTable of Contents.\n\nCHAPTER II.\nTHE STONES.\nOf the stones, and of the carts that brought them over the bridge in the year of the\n"
+        "Flood.—Their price.—Who paid it. . . . . 29-47\n\nCHAPTER III.\nTHE RIVER.\nOf the river. . . . . 48-61",
+        f"CHAPTER I.\n\nTHE WHEEL.\n\n{LONG}", f"CHAPTER II.\n\nTHE STONES.\n\n{LONG}", f"CHAPTER III.\n\nTHE RIVER.\n\n{LONG}")
+    assert ("Of the stones, and of the carts that brought them over the bridge in the year of the Flood.—Their price.—"
+            "Who paid it") in lines(html)
+
+
+@pytest.mark.parametrize("second", ["² Jones, p. 9.", "^2 Jones, p. 9.", "[^2]: Jones, p. 9."])
+def test_two_notes_on_one_line(second):
+    html = html_of(f"The mill¹ was sold.² {LONG}\n\n¹ Smith, p. 4. {second}\n³ Brown, p. 1.", LONG)
+    assert "1. Smith, p. 4." in lines(html) and "2. Jones, p. 9." in lines(html)
+    assert html.count('href="#footnote_fn_') == 2
+
+
+def test_a_number_within_a_note_that_is_not_the_next_one_stays():
+    html = html_of(f"The mill¹ was sold. {LONG}\n\n¹ Smith, p. 4, ed. ³ Jones, p. 9.", LONG)
+    assert html.count('id="footnote_fn_') == 1
+
+
+def test_note_marks_read_as_apostrophes_are_links():
+    html = html_of(f"The mill was sold.' The millers' wheel stood still.' {LONG}\n\n¹ Smith, p. 4.\n² Jones, p. 9.", LONG)
+    assert html.count('href="#footnote_fn_') == 2
+    assert "The mill was sold.1 The millers' wheel stood still.2" in strip(html)
+
+
+def test_note_marks_read_as_apostrophes_between_marks_that_were_read():
+    html = html_of(f"The mill¹ was sold.' It stood³ still. {LONG}\n\n¹ Smith, p. 4.\n² Jones, p. 9.\n³ Brown.", LONG)
+    assert html.count('href="#footnote_fn_') == 3
+
+
+@pytest.mark.parametrize("text", [
+    "He said, 'The mill is sold.' It was not.",         # a closing quotation mark
+    "The mill was sold.' It stood still.' It rained.'",  # three marks, two notes
+])
+def test_apostrophes_that_need_not_be_note_marks_stay(text):
+    html = html_of(f"{text} {LONG}\n\n¹ Smith, p. 4.\n² Jones, p. 9.", LONG)
+    assert 'href="#footnote_fn_' not in html and text in strip(html)
+
+
+def test_a_note_without_a_mark_leads_to_its_page():
+    html = html_of(LONG, f"{LONG}\n\n¹ Smith, p. 4.", LONG)
+    assert '<a href="#page_2">1</a>. Smith, p. 4.' in html and 'id="page_2"' in html
+
+
+def test_notes_whose_number_was_read_as_a_caret():
+    html = html_of(f"The mill¹ was sold.² It stood³ still. {LONG}\n\n^ Smith, p. 4. ^ Jones, p. 9.\n^ Brown, p. 1.", LONG)
+    assert html.count('href="#footnote_fn_') == 3
+    assert lines(html)[-3:] == ["1. Smith, p. 4.", "2. Jones, p. 9.", "3. Brown, p. 1."]
+
+
+NOTED = [f"The mill¹ was sold. {LONG}\n\n¹ Smith, p. {n}." for n in range(12)]       # a book with notes at the foot
+
+
+@pytest.mark.parametrize("foot, found", [
+    ("1 Smith, p. 4.\n2 Jones, p. 9.", ["1. Smith, p. 4.", "2. Jones, p. 9."]),
+    ("1 Smith, p. 4.", ["1. Smith, p. 4."]),
+    ("1 Smith, p. 4.\n2 c. 9.", ["1. Smith, p. 4.", "2. c. 9."]),
+    ("¹ Smith, p. 4.\n2 Jones, p. 9.", ["1. Smith, p. 4.", "2. Jones, p. 9."]),
+])
+def test_notes_with_a_plain_number_in_a_book_with_notes(foot, found):
+    html = html_of(*NOTED, f"The mill¹ was sold. {LONG} It was\n{foot}", "old. The new owner took the wheel down.")
+    assert "It was old." in strip(html)
+    notes = [strip(m) for m in re.findall(r'<p id="footnote_fn_\d+">(.*?)</p>', html)][12:]
+    assert [re.sub(r"^\d+", "", n) for n in notes] == [re.sub(r"^\d+", "", n) for n in found]
+
+
+@pytest.mark.parametrize("pages", [
+    [f"{LONG}\n\n^py"],                                                               # a line of code
+    [f"{LONG}\n\n1 Smith, p. 4."],                                                    # no book with notes
+    NOTED + [f"{LONG}\n\n1 Cor. xv. 22."],                                            # a book of the Bible
+    NOTED + [f"{LONG}\n\n1 wheel was sold, and\n\n{LONG}\n\n{LONG}\n\n{LONG}"],       # text goes on below
+])
+def test_a_line_with_a_number_that_is_no_note(pages):
+    html = html_of(*pages)
+    assert html.count('id="footnote_fn_') == (12 if len(pages) > 1 else 0)
+
+
+def test_a_speck_above_the_page_header():
+    html = html_of(*(f"{'.' if n == 5 else ''}\nThe Old Mills.\n{n}\n\n{LONG}" for n in range(1, 9)))
+    assert "The Old Mills." not in lines(html) and "." not in lines(html)
+
+
+def test_a_page_number_with_a_letter_in_it():
+    html = html_of(*(f"{'r38' if n == 138 else n}\nThe Old Mills.\n\n{LONG}" for n in range(132, 144)))
+    assert not [line for line in lines(html) if "Old Mills" in line]
+
+
+def test_a_description_in_the_contents_does_not_make_a_heading():
+    html = html_of(
+        "## Contents\n\nCHAPTER I.\nTHE WHEEL.\nOf wheels.—Of the men who made them. . . . 1-2\n\n"
+        "CHAPTER II.\nTHE STONES.\nOf the stones.—Their price. . . . 3-4",
+        f"1\n\nCHAPTER I.\n\nTHE WHEEL.\n\nOf wheels.—Of the men who made them.\n\n{LONG}", f"2\n\n{LONG}",
+        f"3\n\nCHAPTER II.\n\nTHE STONES.\n\nOf the stones.—Their price.\n\n{LONG}", f"4\n\n{LONG}")
+    assert headings(html) == ["Contents", "Chapter I. The Wheel", "Chapter II. The Stones"]
