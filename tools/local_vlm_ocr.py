@@ -124,6 +124,9 @@ def _page_text(raw_text: str, page_number: int) -> str:
 _RUNAWAY_DOTS = re.compile(r"(?:[ \t]*[.·…]){150,}")
 _WITHOUT_DOTS = (" Where rows of dots lead to a page number, leave the dots out and write one space "
                  "instead; transcribe every line of the page.")
+# The sentence is enough for the Spark's model, not for the R9700's: there the same page ran to the
+# output limit again, and came back whole with this penalty. On both machines, only on a second try.
+_AGAINST_REPEATS = 0.2
 
 
 def lost_in_dots(text: str) -> bool:
@@ -138,8 +141,8 @@ def _page_request(
     """Render one page and build its transcription request.
 
     The provider supplies the local transport, retry policy and finish_reason truncation guard,
-    without VQA's JSON grading schema. ``without_dots`` (second try only) adds one sentence; the
-    measured prompt stays as it is for every first try.
+    without VQA's JSON grading schema. ``without_dots`` (second try only) adds one sentence and a
+    small penalty on repeats; every first try is the request that was measured.
     """
     images = _render_pages(safe_pdf, [page_number], dpi=dpi, poppler_path=poppler_path)
     if len(images) != 1 or images[0][0] != page_number:
@@ -149,6 +152,7 @@ def _page_request(
         "model": model,
         "temperature": 0,
         "max_tokens": max_tokens,
+        **({"frequency_penalty": _AGAINST_REPEATS} if without_dots else {}),
         "extra_body": {"chat_template_kwargs": {"enable_thinking": False}},
         "messages": [
             {"role": "system", "content": _GEMINI_TRANSCRIPTION_PROMPT},

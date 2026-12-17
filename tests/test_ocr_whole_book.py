@@ -162,7 +162,9 @@ class DottedServer(FakeServer):
         if page != 2:
             return super().call(payload)
         self.asked.append(page)
-        told = "dots" in payload["messages"][1]["content"][-1]["text"]
+        # The R9700's model runs on in spite of the sentence alone; a small penalty on repeats stops it.
+        told = ("dots" in payload["messages"][1]["content"][-1]["text"]
+                and 0 < payload.get("frequency_penalty", 0) <= 0.3)
         if told and self.learns:
             return VisionResponse("<<PAGE:2>>\nPreface 1\nThe Mill 5\nThe Bridge 9", 100, 20)
         if self.cut_off:
@@ -176,6 +178,15 @@ def test_a_contents_page_lost_in_dots_is_asked_again_without_them(book, cut_off)
     result = book(server)
     assert server.asked == [1, 2, 2, 3, 4]
     assert "The Bridge 9" in result["pages"][2]
+
+
+def test_the_first_request_for_a_page_is_the_measured_one(book):
+    server, sent = DottedServer(), []
+    answer = server.call
+    server.call = lambda payload: (sent.append(payload), answer(payload))[1]
+    book(server)
+    changed = ["frequency_penalty" in p or "dots" in p["messages"][1]["content"][-1]["text"] for p in sent]
+    assert changed == [False, False, True, False, False]
 
 
 def test_a_saved_page_lost_in_dots_is_read_again(book):
