@@ -996,8 +996,9 @@ class _Reader:
             elif in_note and line.strip() and not lines[i - 1].strip():
                 last_text = next((x for x in reversed(body) if x.strip()), "")
                 last_note = next((x for x in reversed(notes) if x.strip()), "")
-                in_note = not (_is_closed_note(last_note) and last_text
-                               and _is_finished(last_text) != _starts_lower(line)) or (
+                below = next((x for x in lines[i:] if x.strip() and not _is_caption(x)), line)
+                in_note = not (_is_closed_note(last_note) and last_text and any(
+                    _is_finished(last_text) != _starts_lower(x) for x in (line, below))) or (
                     text_goes_on and ends and _stops_short(last_text))
             (notes if in_note else body).append(line)
         return body, notes

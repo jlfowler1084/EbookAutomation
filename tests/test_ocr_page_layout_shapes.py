@@ -1155,3 +1155,11 @@ def test_the_list_of_the_books_used_is_no_part_of_the_last_chapter(title, level)
                    f"## {title}\n\n*Smith.* Round Towers. York, 1832.\n*Jones.* Old Mills. Bath, 1841.", LONG)
     found = re.search(r"<h(\d)[^>]*>(?:<[^>]+>)*" + title, html, re.I)
     assert found and int(found[1]) == level
+
+
+def test_a_picture_between_the_notes_and_the_rest_of_the_sentence():
+    html = html_of(*NOTED, f"The mill¹ was sold. {LONG} It was seen in all of the old towns,\n\n¹ Smith, p. 4.\n\n"
+                   f"FIG. 3.—The New Wheel.\n\nsome of which are on the river. {LONG}", LONG)
+    body, notes = html.split('class="footnotes"')
+    assert '<p class="caption">FIG. 3.—The New Wheel.</p>' in body and "New Wheel" not in notes
+    assert "old towns, some of which are on the river." in " ".join(lines(body))
