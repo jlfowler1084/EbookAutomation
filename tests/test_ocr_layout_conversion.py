@@ -21,6 +21,7 @@ PAGES = [
     f"*The Mill.* 3\n\nrity of the parish.\n\n## § I.—*The Wheel.*\n\n{BODY}",
     f"4 *The Mill.*\n\n{BODY}",
 ]
+PAGES_READ = dict(enumerate(PAGES, 1))
 
 
 @pytest.fixture
@@ -43,9 +44,8 @@ def scan(tmp_path):
 
 @pytest.fixture
 def read_by_ocr(monkeypatch):
-    text = "\n\n".join(f"<<PAGE:{n}>>\n{page}" for n, page in enumerate(PAGES, 1))
     monkeypatch.setattr(ocr, "extract_text_ocr", lambda *a, **k: {
-        "text": text, "pages_processed": 4, "pages_reused": 0, "provider": "local",
+        "text": "\n\n".join(f"<<PAGE:{n}>>\n{page}" for n, page in PAGES_READ.items()), "pages_processed": 4, "pages_reused": 0, "provider": "local",
         "extraction_method": "local_vision", "cost_usd": 0.0})
 
 
@@ -125,6 +125,24 @@ def test_the_result_names_the_pages_of_lines_that_are_not_in_the_book(scan, tmp_
     result, _ = convert(scan, tmp_path, use_gemini=True)
     assert result["ocr_layout"]["unaccounted_lines"] == 1 and result["ocr_layout"]["unaccounted_pages"] == [3]
     assert "wheel was mended" not in str(result["ocr_layout"])
+
+
+def test_the_result_names_pages_that_need_a_look(scan, tmp_path, read_by_ocr, monkeypatch):
+    """Lists of pages reach the caller, not only counts; text of the book does not."""
+    monkeypatch.setitem(PAGES_READ, 3, f"*The Mill.* 3\n\n{BODY} It was sold to a man from the\n\n"
+                                       f"The Parish of York bought the wheel.\n\nFIG. 1.—The Wheel.")
+    result, _ = convert(scan, tmp_path, use_gemini=True)
+    assert result["ocr_layout"]["broken_off_pages"] == [3]
+    assert result["ocr_layout"]["picture_pages"] == [3]
+    assert not [value for value in result["ocr_layout"].values() if "Wheel" in str(value)]
+
+
+def test_a_picture_that_is_in_the_book_is_not_missing(scan, tmp_path, read_by_ocr, monkeypatch):
+    monkeypatch.setitem(PAGES_READ, 3, f"*The Mill.* 3\n\n{BODY}\n\nFIG. 1.—The Wheel.")
+    monkeypatch.setattr(pipeline, "extract_pdf_images",
+                        lambda *a, **k: {3: [{"path": "images/wheel.png", "caption": ""}]})
+    result, html = convert(scan, tmp_path, use_gemini=True)
+    assert html.count("<figure>") == 1 and result["ocr_layout"]["picture_pages"] == []
 
 
 def test_skipping_footnotes_leaves_them_out(scan, tmp_path, read_by_ocr):

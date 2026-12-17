@@ -781,6 +781,10 @@ function Write-OcrLayoutSummary {
     if ($broken.Count -gt 0) {
         Write-EbookLog "Kindle: page layout: $($broken.Count) paragraphs stop in mid-sentence (pages $($broken -join ', '))" -Level WARN
     }
+    $pictures = @($Layout.picture_pages | Where-Object { $_ })
+    if ($pictures.Count -gt 0) {
+        Write-EbookLog "Kindle: page layout: pictures on $($pictures.Count) pages are not in the book (pages $($pictures -join ', '))" -Level WARN
+    }
 }
 
 function Convert-ToKindle {

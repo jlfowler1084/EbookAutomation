@@ -656,3 +656,205 @@ def test_text_around_a_figure_that_is_no_interrupted_sentence(title, below):
 def test_a_caption_after_a_finished_paragraph_stays_where_it_is():
     got = lines(html_of("The mill stood by the river.\n\nFIG. 7.—The Mill.\n\nIt was sold.", LONG))
     assert got[:3] == ["The mill stood by the river.", "FIG. 7.—The Mill.", "It was sold."]
+
+
+# ── Pictures ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("picture", ["<!-- Image (268, 413, 461, 471) -->", "[Image of a mill with a wheel]",
+                                     "[Illustration: a mill]"])
+def test_a_picture_note_of_the_model_is_not_printed(picture):
+    layout = layout_book(book(f"The mill stood by the river.\n\n{picture}\n\nIt was sold.", LONG))
+    assert lines(render_book_body(layout)) == ["The mill stood by the river.", "It was sold.", LONG]
+    assert layout.report["picture_pages"] == [1] and layout.report["unaccounted_lines"] == 0
+
+
+@pytest.mark.parametrize("cut, rest, whole", [
+    ("It stood by the", "river in York.", "It stood by the river in York."),
+    ("It was a corn-", "mill in York.", "It was a corn-mill in York."),
+])
+def test_a_picture_does_not_cut_a_sentence(cut, rest, whole):
+    html = html_of(f"{cut}\n\n<!-- Image (1, 2, 3, 4) -->\n\n{rest}", f"A corn-mill is a mill. {LONG}")
+    assert lines(html)[0] == whole
+
+
+def test_a_picture_mark_above_the_page_header_does_not_hide_it():
+    pages = [f"{n}\n*The Old Mills.*\n\n{LONG}" for n in range(1, 9)]
+    pages[4] = f"<!-- Image (1, 2, 3, 4) -->\n{pages[4]}"
+    assert not [line for line in lines(html_of(*pages)) if "Old Mills" in line]
+
+
+def test_a_caption_marked_as_a_title_is_no_heading():
+    html = html_of(f"## CHAPTER I.\n\n{LONG}\n\n### FIG. 7.—The Mill.\n\n{LONG}", LONG)
+    assert headings(html) == ["Chapter I"]
+    assert '<p class="caption">FIG. 7.—The Mill.</p>' in html
+
+
+def test_captions_are_counted_as_pictures_that_are_missing_but_tables_are_not():
+    layout = layout_book(book(f"{LONG}\n\nFIG. 7.—The Mill.", LONG, f"{LONG}\n\nTable 3. Prices of corn."))
+    assert layout.report["picture_pages"] == [1]
+
+
+def test_a_label_and_an_inscription_beside_a_picture_do_not_cut_the_sentence():
+    html = html_of(f"{LONG} It was built by the\n\nThe Mill.\n\nFIG. 7.—The Mill.\n\n“Built in the year of the flood.”\n\n"
+                   "river in York.", LONG)
+    assert lines(html)[:4] == [f"{LONG} It was built by the river in York.", "The Mill.", "FIG. 7.—The Mill.",
+                               "“Built in the year of the flood.”"]
+
+
+def test_a_note_goes_on_below_its_pictures_when_the_text_goes_on_over_the_page():
+    html = html_of(f"{LONG} This wheel¹ was made by the\n\n¹ Smith, p. 9.\n\nHere are two wheels :\n\n"
+                   "FIG. 6.—The wheel and its stones.\n\nand the wheel of York. It is the older one, p. 12.",
+                   f"miller of York, when he was young. {LONG}")
+    assert lines(html)[0] == f"{LONG} This wheel1 was made by the miller of York, when he was young. {LONG}"
+    assert "and the wheel of York" in html.split('class="footnotes"')[1]
+
+
+# ── The list of illustrations ─────────────────────────────────────────────
+
+
+def _book_with_a_list_of_illustrations():
+    return ("## TABLE OF CONTENTS.\n\n## CHAPTER I.\n### THE WHEEL.\nOf wheels.—Of their makers. 1-3\n\n"
+            "## CHAPTER II.\n### THE STONES.\nOf the stones.—Their price. 4-6",
+            "## LIST OF ILLUSTRATIONS.\n\n1. The old Mill. . . . . *Smith*. 1\n2. Wheel and Axle. . . . . *Jones*. 2",
+            "## List of Illustrations.\n\n3. The Stone of York. . . . . *Smith*. 5\n4. The Miller. . . . . *Jones*. 6",
+            f"1\n\n## CHAPTER I.\n\n## THE WHEEL.\n\n{LONG}", f"2\n\n{LONG}\n\nFIG. 2.—Wheel and Axle.\n\n{LONG}",
+            f"3\n\n{LONG}", f"4\n\n## CHAPTER II.\n\n## THE STONES.\n\n{LONG}", f"5\n\n{LONG}", f"6\n\n{LONG}")
+
+
+def test_the_list_of_illustrations_has_one_heading_and_links():
+    layout = layout_book(book(*_book_with_a_list_of_illustrations()))
+    html = render_book_body(layout)
+    assert headings(html) == ["Contents", "List of Illustrations", "Chapter I. The Wheel", "Chapter II. The Stones"]
+    assert layout.report["contents_entries"] == layout.report["contents_matched"] == 2
+    assert '<p class="contents-entry"><a href="#page_5">2. Wheel and Axle Jones</a></p>' in html
+
+
+# ── Page numbers and marks ────────────────────────────────────────────────
+
+
+def test_two_numbered_pages_near_each_other_are_enough_to_know_the_count():
+    pages = [LONG] * 30
+    pages[10], pages[14] = f"56\n*The Old Mills.*\n\n{LONG}", f"60\n*The Old Mills.*\n\n{LONG}"
+    assert not {"56", "60"} & set(lines(html_of(*pages)))
+
+
+def test_the_roman_numbers_of_a_short_preface():
+    html = html_of("## PREFACE.\n\nThe mill stood by the river and", "XVI\n*Preface.*\n\nnobody could say",
+                   "*Preface.*\nxvii\n\nwho had built it, or when, for the", "xviii\n## *Preface.*\n\nbooks were burned.",
+                   f"## CHAPTER I.\n\n{LONG}", LONG)
+    assert lines(html)[:2] == ["Preface", "The mill stood by the river and nobody could say who had built it, or when, "
+                                          "for the books were burned."]
+
+
+def test_the_number_of_a_printed_sheet_is_no_text():
+    pages = [f"*The Old Mills.* {n}\n\n{LONG}" for n in range(1, 41)]
+    pages[16] = f"17\n*The Old Mills.*\n\n{LONG} It was a\n3"      # sheets of eight pages
+    pages[17] = f"*The Old Mills.* 18\n\nlarge mill. {LONG}"
+    pages[19] = f"*The Old Mills.* 20\n\n{LONG}\n\n3"               # no sheet begins here
+    got = lines(html_of(*pages))
+    assert f"{LONG} It was a large mill. {LONG}" in got and "3" in got
+
+
+@pytest.mark.parametrize("text", ["It was sold.” ^1", "It was sold.” [^1]", "It was sold.”^1"])
+def test_a_note_mark_after_a_space(text):
+    html = html_of(f"“{LONG} {text}\n\n^1 Smith, *Mills of York*, p. 9.", LONG)
+    assert html.count('href="#footnote_fn_') == 1
+    assert "sold.”<sup>" in html
+
+
+# ── Title pages ───────────────────────────────────────────────────────────
+
+
+def test_the_book_title_above_the_first_chapter_is_not_given_again():
+    pages = ["## THE OLD MILLS\n\nBY\n\nJOHN SMITH\n\n1876", f"## PREFACE.\n\n{LONG}",
+             f"## THE OLD MILLS.\n\n---\n\n## CHAPTER I.\n\n## THE WHEEL.\n\n{LONG}"]
+    pages += [f"{n}\n*The Old Mills.*\n\n{LONG}" for n in range(2, 9)]
+    assert headings(html_of(*pages)) == ["Preface", "Chapter I. The Wheel"]
+
+
+def test_a_part_title_above_its_first_chapter_stays():
+    pages = ["## MILLS OF YORK\n\nBY\n\nJOHN SMITH\n\n1876", f"## PREFACE.\n\n{LONG}",
+             f"## THE OLD MILLS.\n\n## CHAPTER I.\n\n## THE WHEEL.\n\n{LONG}"]
+    pages += [f"{n}\n*The Old Mills.*\n\n{LONG}" for n in range(2, 9)]
+    assert "The Old Mills" in headings(html_of(*pages))
+
+
+def test_a_dedication_in_capitals_is_set_in_lines():
+    html = html_of("## THE OLD MILLS\n\nBY\n\nJOHN SMITH\n\n1876",
+                   "TO THE\n\nHONOUR OF THE MILLERS OF YORK:\n\nIN MEMORY OF\n\nLUCIUS H. STONE,\n\nLATE OF YORK;\n\n"
+                   "AND IN GRATITUDE TO\n\nOTHER BELOVED MEMBERS OF HIS FAMILY,\n\nWHO HAVE AIDED THE LABOUR OF MANY YEARS\n\n"
+                   "AND OF MANY LONG NIGHTS AT THE OLD MILL,\n\nTHIS WORK IS DEDICATED,\n\nBY THE AUTHOR.",
+                   f"## CHAPTER I.\n\n{LONG}", LONG)
+    assert html.count('class="display"') == 15
+
+
+# ── Emphasis the model made up ────────────────────────────────────────────
+
+
+def test_bold_in_a_few_sentences_of_a_long_book_is_a_misreading():
+    html = html_of("He was a **poor** miller.¹\n\n¹ **Smith**, p. 9.", *[f"{LONG}\n\n{LONG}"] * 60)
+    assert "<strong>" not in html and "He was a poor miller." in html
+
+
+@pytest.mark.parametrize("pages", [
+    ["He was a **poor** miller."] + [LONG] * 5,                     # too short a book to tell
+    [f"The **wheel** turns. {LONG}"] * 10 + [LONG] * 110,           # a book that sets its terms in bold
+])
+def test_bold_that_may_be_printed_stays(pages):
+    assert "<strong>" in html_of(*pages)
+
+
+# ── More of a book with pictures ──────────────────────────────────────────
+
+
+def test_a_caption_in_two_lines_is_one():
+    html = html_of(f"{LONG}\n\nFig. 30.—The old form\nof the Mill.\n“Built in 1640.”", LONG)
+    assert '<p class="caption">Fig. 30.—The old form of the Mill.</p>' in html
+    assert "“Built in 1640.”" in lines(html)
+
+
+def test_a_caption_after_the_number_of_its_picture():
+    html = html_of(f"{LONG}\n\nFIG. 26.\n\n3. FIG. 27.—The Wheel and its Stones.\n\n{LONG}", LONG)
+    assert '<p class="caption">3. FIG. 27.—The Wheel and its Stones.</p>' in html
+
+
+def test_text_set_beside_a_picture_is_one_paragraph():
+    html = html_of(f"{LONG} The wheel and the two stones extended as\n\nfar as the old bridge.\n\nIt was sold.", LONG)
+    assert lines(html)[:2] == [f"{LONG} The wheel and the two stones extended as far as the old bridge.", "It was sold."]
+
+
+def test_short_lines_on_one_page_are_not_run_together():
+    got = lines(html_of(f"The wheel,\n\nthe stones,\n\nthe bridge.\n\n{LONG}", LONG))
+    assert got[:3] == ["The wheel,", "the stones,", "the bridge."]
+
+
+def test_a_sentence_goes_on_below_labels_and_a_caption_and_over_the_page():
+    below = f"OF THE MILL and of the bridge. {LONG} {LONG} It was the"
+    html = html_of(f"{LONG} In all of them there is the BURNING\n\nI\n\nII\n\nIV\n\nFIG. 38.—The Fire.\n\n{below}",
+                   "last of its kind.", LONG)
+    assert lines(html)[0] == f"{LONG} In all of them there is the BURNING {below} last of its kind."
+
+
+def test_the_title_page_keeps_the_title_that_the_page_headers_repeat():
+    pages = ["## THE OLD MILLS\n\nOR THE\n\n## Wheels and Stones of York\n\nBY\n\nJOHN SMITH\n\n1876",
+             "KF 14940\n\nC\n\nCOPYRIGHTED BY JOHN SMITH, 1875.", "TO THE\n\nMILLERS OF YORK\n\nBY THE AUTHOR.",
+             f"## TABLE OF CONTENTS.\n\nCHAPTER I.\nTHE WHEEL. . . . 1\n\nCHAPTER II.\nTHE STONES. . . . 5"]
+    pages += [f"{n}\n*The Old Mills.*\n\n{'## CHAPTER ' + {1: 'I.', 5: 'II.'}[n] if n in (1, 5) else ''}\n\n{LONG}"
+              for n in range(1, 25)]
+    html = html_of(*pages)
+    assert lines(html)[:10] == ["THE OLD MILLS", "OR THE", "Wheels and Stones of York", "BY", "JOHN SMITH", "1876",
+                                "C", "COPYRIGHTED BY JOHN SMITH, 1875.", "TO THE", "MILLERS OF YORK"]
+    assert html.count('class="display"') == 11
+    assert "The Old Mills." not in lines(html)
+
+
+def test_descriptions_in_a_contents_without_sections_are_not_set_in_twice():
+    html = html_of(*_book_with_a_list_of_illustrations())
+    assert 'contents-section">Of wheels' in html and "contents-sub" not in html
+
+
+@pytest.mark.parametrize("code", ["print( ‘Hello World!’ )", "a = 8 b = 2", "python.org/downloads", "enctype=”multipart/form-data”"])
+def test_program_code_below_a_sentence_without_a_stop_stays_alone(code):
+    text = f"{LONG} Next, precisely type the following statement into the empty text editor window"
+    assert lines(html_of(f"{text}\n\n{code}\n\nIt was sold.", LONG))[:2] == [text, code]

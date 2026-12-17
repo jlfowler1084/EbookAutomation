@@ -13794,6 +13794,8 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
     if _ocr_layout is not None:
         _result['ocr_layout'] = {key: value for key, value in _ocr_layout.report.items() if isinstance(value, int)}
         _result['ocr_layout']['unaccounted_pages'] = _unaccounted_pages(_ocr_layout)
+        _result['ocr_layout']['broken_off_pages'] = _ocr_layout.report['broken_off_pages']
+        _result['ocr_layout']['picture_pages'] = [n for n in _ocr_layout.report['picture_pages'] if n not in page_images]
     if _ocr_remediation is not None:
         _result['ocr_remediation'] = _ocr_remediation
     if '_escalation_info' in dir() and _escalation_info:
