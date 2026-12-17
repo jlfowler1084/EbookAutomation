@@ -1845,11 +1845,11 @@ def _fix_drop_capitals(blocks: list[Block], words: _Words) -> None:
         since = 0 if block.kind == "heading" else since + 1
         if block.kind != "para" or since > 2:
             continue
-        match = re.match(r"^([\"“‘']?)([A-Z]) ([A-Z]+)\b(?= [a-z])", block.text)
+        match = re.match(r"^([\"“‘']?)([A-Z]) ([A-Z]+)\b(?= [A-Z]?[a-z])", block.text)
         whole = (match.group(2) + match.group(3)).lower() if match else ""
         if match and (words.lower[whole] or (match.group(2) not in "AIO" and not _in_dictionary(match.group(3).lower()))):
             block.text = match.group(1) + match.group(2) + match.group(3) + block.text[match.end():]
-        match = re.match(r"^([\"“‘']?)([A-Z]{2,})\b(?= [a-z])", block.text)
+        match = re.match(r"^([\"“‘']?)([A-Z]{2,})\b(?= [A-Z]?[a-z])", block.text)
         if match and words.seen[match.group(2).lower()]:
             block.text = match.group(1) + match.group(2).capitalize() + block.text[match.end():]
 

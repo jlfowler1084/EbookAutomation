@@ -1005,3 +1005,10 @@ def test_captions_and_inscriptions_are_not_reported_as_broken_off():
     layout = layout_book(book(f"{LONG}\n\nREFRIGERI IANVARIVS ACATO PVS FELIX AN M LXVII A C F\n\nFIG. 18.—The Wheel and the Weir of the old",
                               LONG, LONG))
     assert layout.report["broken_off_pages"] == []
+
+
+@pytest.mark.parametrize("read, printed", [("EARLY Roman mills were", "Early Roman mills were"), ("I N Rome they were", "In Rome they were"),
+                                           ("NATO Council mills were", "NATO Council mills were")])
+def test_small_capitals_before_a_word_with_a_capital(read, printed):
+    html = html_of(PLATE_CONTENTS, f"1\n\n## The Mill\n\n{read} early in the valley. {LONG}", f"5\n\n## The Bridge\n\n{LONG}")
+    assert any(line.startswith(printed) for line in lines(html))
