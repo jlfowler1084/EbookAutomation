@@ -884,3 +884,66 @@ def test_other_short_lines_are_no_sub_headings(line, after, before):
 
 def test_a_title_has_no_space_before_its_colon():
     assert headings(html_of(f"## CHAPTER IV.\n\n## THE MILL : ITS WHEEL.\n\n{LONG}", LONG)) == ["Chapter IV. The Mill: Its Wheel"]
+
+
+def test_a_header_made_of_a_chapter_title_that_was_read_as_bold_text():
+    contents = ("## Contents\n\n## CHAPTER I.\n### THE MILL.\nOf mills. 1\n\n## CHAPTER II.\n### THE BRIDGE: ITS STONES.\nOf bridges. 5")
+    title = "## CHAPTER II.\n\n**THE BRIDGE: ITS STONES.**\n\n*Of bridges and their makers.*"
+    html = html_of(contents, f"1\n\n## CHAPTER I.\n\n## THE MILL.\n\n{LONG}", LONG, LONG, LONG, f"{title}\n\n{LONG}", LONG,
+                   "FIG. 2.—The Bridge.", *[f"*The Bridge: its Stones.*\n\n{LONG}", LONG] * 5)
+    assert "The Bridge: its Stones." not in lines(html)
+    assert headings(html)[1:] == ["Chapter I. The Mill", "Chapter II. The Bridge: Its Stones"]
+
+
+def test_a_sentence_goes_on_for_two_lines_below_a_caption_and_then_over_the_page():
+    html = html_of(f"{LONG} This is the tenth letter of the\n\nFIG. 45.—The Letter.\n\nHebrew alphabet, and stood for the old and",
+                   "venerated name of the mill.", LONG)
+    assert lines(html)[0] == (f"{LONG} This is the tenth letter of the Hebrew alphabet, and stood for the old and venerated "
+                              "name of the mill.")
+
+
+def test_an_inscription_above_its_caption_does_not_cut_the_sentence():
+    html = html_of(f"{LONG} The inscription tells the story of the newly\n\nFL. IOVINA. QVAE. VIXIT.\nANNIS. TRIBVS. D. XXXII. DEPOS\n"
+                   "NEOFITA. IN PACE. XI. KAL. OCTOB\n\nFIG. 48.—The Stone.", "built mill. It was sold.", LONG)
+    assert lines(html)[0] == f"{LONG} The inscription tells the story of the newly built mill. It was sold."
+
+
+@pytest.mark.parametrize("line, found", [("*Of the Wheel and the great Stones.*", True), ("*The Wheel of Fortune.*", False),
+                                         ("Of the Wheel and the great Stones.", False)])
+def test_an_italic_line_that_mostly_agrees_with_a_topic_is_a_sub_heading(line, found):
+    contents = ("## Contents\n\n## CHAPTER I.\n### THE MILL.\nOf mills.—The Wheel and the Stones.—The Price. 1-2\n\n"
+                "## CHAPTER II.\n### THE BRIDGE.\nOf bridges. 3")
+    html = html_of(contents, f"1\n\n## CHAPTER I.\n\n## THE MILL.\n\n{LONG}", f"2\n\n{LONG}\n\n{line}\n\nIt turned. {LONG}",
+                   f"3\n\n## CHAPTER II.\n\n## THE BRIDGE.\n\n{LONG}")
+    assert ("<h3" in html) == found
+
+
+PLATE_CONTENTS = "## Contents\n\n" + "\n".join(f"{word} {i * 4 + 1}" for i, word in enumerate(
+    ["The Mill", "The Bridge", "The Weir", "The Ford", "The Lock"]))
+
+
+def test_a_title_alone_on_a_page_of_plates_is_not_a_heading_and_does_not_cut_the_sentence():
+    html = html_of(PLATE_CONTENTS, f"1\n\n## The Mill\n\n{LONG}", f"{LONG} The wheel was found during the",
+                   "FIG. 4.—The great Whee", "ANNO DOMINI MDCC\n\n## 8 The Wheel. Its Paddles shown",
+                   f"Great Flood of the year. {LONG}", f"5\n\n## The Bridge\n\n{LONG}")
+    assert headings(html) == ["Contents", "The Mill", "The Bridge"]
+    assert any("found during the Great Flood of the year." in line for line in lines(html))
+    assert html.count('class="caption"') == 3
+
+
+def test_a_short_last_page_with_a_title_of_its_own_keeps_it():
+    html = html_of(PLATE_CONTENTS, f"1\n\n## The Mill\n\n{LONG}", "## What became of it\n\nThe mill was sold to the miller.",
+                   f"5\n\n## The Bridge\n\n{LONG}")
+    assert headings(html) == ["Contents", "The Mill", "What became of it", "The Bridge"]
+
+
+def test_a_title_page_inside_the_book_that_the_contents_words_differently_is_not_a_plate():
+    html = html_of(PLATE_CONTENTS, f"1\n\n## The Mill\n\n{LONG}", "## THE FUNDAMENTALS\n\n## Why small Wheels turn",
+                   f"5\n\n## The Bridge\n\n{LONG}")
+    assert len(headings(html)) == 5
+
+
+def test_a_part_title_after_a_last_line_without_a_stop_is_not_a_plate():
+    html = html_of(PLATE_CONTENTS, f"1\n\n## The Mill\n\n{LONG}\n\nYou can read the whole of the old account of it at the house of the miller: mill.com/old",
+                   "## THE 2ND LAW: Build it twice", f"5\n\n## The Bridge\n\n{LONG}")
+    assert len(headings(html)) == 4

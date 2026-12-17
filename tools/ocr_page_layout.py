@@ -99,7 +99,7 @@ class Block:
     wrapped: bool = False                               # its lines were the printed ones
     hashes: int = 0                                     # markdown heading level as transcribed
     level: int = 0                                      # decided heading level
-    role: str = ""                                      # part, chapter, section, matter or named
+    role: str = ""                                      # part, chapter, section, matter, named; plate (a picture's words)
     number: int | None = None
     title: str = ""
     anchor: str = ""
@@ -717,7 +717,8 @@ class _Reader:
             page.body = body
             page.blocks = self._read_blocks(page, body)
             recent = [(n, t) for n, t in recent if page.number - n <= 3]
-            recent += [(page.number, b.text) for b in page.blocks if b.kind == "heading"]
+            recent += [(page.number, b.text) for b in page.blocks if b.kind == "heading" or (
+                _is_caps(_plain(b.text)) and len(b.text.split()) <= 15)]
             if page.blocks:
                 unfinished = page.blocks[-1].kind == "para" and not _is_finished(page.blocks[-1].text)
 
@@ -1326,6 +1327,27 @@ def _display_pages(reader: _Reader) -> None:
                                  hashes=_hashes(line)) for line in lines]
 
 
+def _find_plates(reader: _Reader) -> None:
+    """A page of a picture and its few words, inside a sentence of the text. A title there that the
+    printed contents does not know belongs to the picture."""
+    cut = False                                         # the last paragraph runs on over this page
+    for i, page in enumerate(reader.pages if len(reader.contents) >= 5 else []):
+        titles = [_plain(b.text) for b in page.blocks if b.kind == "heading"]
+        below = next((b for p in reader.pages[i + 1:i + 4] for b in p.blocks
+                      if re.search(r"[^\W\d_]{2}", b.text) and not _is_caption(b.text)), None)
+        if (cut and titles and below is not None and below.kind == "para" and not page.notes and sum(len(b.text.split()) for b in page.blocks) < 30
+                and all(_structure(title)[0] == "named" and not _is_numeral(title)
+                        and not any(_alike(_core(title), entry, 0.75) for entry in reader.contents) for title in titles)
+                and not any(b.kind not in ("heading", "para") or (
+                    b.kind == "para" and (_starts_lower(b.text) or (_is_finished(b.text) and not _is_caption(b.text))))
+                    for b in page.blocks)):
+            for block in page.blocks:
+                block.kind, block.role = "para", "plate"
+        text = [b for b in page.blocks if b.role != "plate" and not _is_caption(b.text)]
+        if text:
+            cut = text[-1].kind == "para" and len(text[-1].text.split()) > 12 and _stops_short(text[-1].text)
+
+
 def _find_misread_marks(page: _Page, report: Counter) -> None:
     """Small note numbers read as apostrophes ("He sold the mill.'") are note marks again, where
     between two marks that were read there are as many of them as notes without a mark."""
@@ -1480,7 +1502,8 @@ def _join_pages(pages: list[_Page], words: _Words, report: Counter) -> tuple[lis
     flat = [(page, position, block) for page in pages for position, block in enumerate(page.blocks or [None])]
 
     def is_inset(block: Block) -> bool:
-        return block.kind == "table" or (block.kind in ("para", "heading") and _is_caption(block.text))
+        return block.kind == "table" or block.role == "plate" or (
+            block.kind in ("para", "heading") and _is_caption(block.text))
 
     def where_it_goes_on(text: str, start: int) -> int:
         """Where the sentence that ``text`` breaks off in is taken up again below a caption, or ``start``."""
@@ -1492,18 +1515,23 @@ def _join_pages(pages: list[_Page], words: _Words, report: Counter) -> tuple[lis
                 inset_seen = True
                 continue
             size = len(_plain(block.text).split())
-            if block.kind != "para" or (not inset_seen and size > 6):
+            inscription = _is_caps(_plain(block.text)) and size <= 25
+            if not inset_seen and block.kind in ("para", "line") and (size <= 6 or inscription):
+                continue
+            if block.kind != "para" or not inset_seen:
                 break
-            if inset_seen and _starts_lower(block.text):
+            if _starts_lower(block.text):
                 return j
-            if inset_seen and first is None:
-                first = j
-            if size > 40 or not (_is_finished(block.text) or not inset_seen):
+            first = j if first is None else first
+            if size > 40 or not _is_finished(block.text):
                 break
         if first is None or not _stops_short(text) or len(text.split()) <= 12:
             return start
-        below = _plain(flat[first][2].text)
-        return first if len(below.split()) > 40 or (_is_finished(below) and not _is_display_line(below)) else start
+        page, position, block = flat[first]
+        goes_over = position == len(page.blocks) - 1    # it stops because the page does
+        below = _plain(block.text)
+        return first if len(below.split()) > 40 or (
+            (goes_over or _is_finished(below)) and not _is_display_line(below)) else start
 
     blocks: list[Block] = []
     held: list[Block] = []
@@ -1614,20 +1642,26 @@ def _names_chapter(above: Block, block: Block, entries: list[Block]) -> bool:
         and _alike(_core(plain), _core(entry.title)) for entry in entries)
 
 
-def _is_listed_topic(above: Block, block: Block, below: Block, topics: str) -> bool:
+def _is_listed_topic(above: Block, block: Block, below: Block, topics: list[str]) -> bool:
     """Whether a short line between two paragraphs is a topic that the contents names in a chapter's
-    description, set in the middle of the page as a sub-heading."""
-    plain = _plain(_TOKEN.sub("", block.text))
-    core = _core(plain)
-    return (block.kind == above.kind == below.kind == "para" and len(plain.split()) <= 8 and len(core) >= 6
-            and plain[0].isupper() and not re.search(r"\d", plain) and core in topics
-            and _is_finished(above.text) and not _starts_lower(below.text))
+    description, set in the middle of the page as a sub-heading. An italic one may be worded a little
+    differently there."""
+    text = _TOKEN.sub("", block.text)
+    plain, core, mine = _plain(text), _core(text), _stems(text)
+    if not (block.kind == above.kind == below.kind == "para" and len(plain.split()) <= 8 and len(core) >= 6
+            and plain[0].isupper() and not re.search(r"\d", plain)
+            and _is_finished(above.text) and not _starts_lower(below.text)):
+        return False
+    return any(core in _core(topic) for topic in topics) or (
+        bool(re.fullmatch(r"\*[^*]+\*\.?", text.strip()))
+        and any(len(mine & _stems(topic)) >= max(2, 0.6 * len(mine)) for topic in topics))
 
 
 def _settle_headings(blocks: list[Block], words: _Words, entries: list[Block], notes: dict[int, Note],
                      dropped: list[tuple[int, str, str]], report: Counter) -> list[Block]:
     """Merge a chapter number with its title, drop a title given twice, and set the levels."""
-    topics = " ".join(_core(entry.text) for entry in entries if entry.role == "sub" and not entry.level)
+    topics = [topic for entry in entries if entry.role == "sub" and not entry.level
+              for topic in re.split(r"\s*[—–]\s*", entry.text)]
     for above, block, below in zip([None] + blocks, blocks, blocks[1:] + [None]):
         if above is not None and _names_chapter(above, block, entries):
             block.kind = "heading"
@@ -1858,6 +1892,7 @@ def layout_book(text: str) -> BookLayout:
     reader.read()
     report = reader.report
     _display_pages(reader)
+    _find_plates(reader)
     _drop_repeated_text(reader.pages, reader)
     _carry_notes_over(reader)
     _note_tokens(reader.pages, reader.notes, report)
@@ -1899,7 +1934,8 @@ def layout_book(text: str) -> BookLayout:
     report["unaccounted_lines"] = len(lost)
     result = dict(report)
     result["picture_pages"] = sorted({page for page, _, _ in pictures} | {
-        b.page for b in blocks if b.kind == "para" and _is_caption(b.text) and not _TABLE.match(b.text)})
+        b.page for b in blocks if b.role == "plate" or (
+            b.kind == "para" and _is_caption(b.text) and not _TABLE.match(b.text))})
     result["contents_missing"] = missing
     result["broken_off_pages"] = sorted({_last_page(a) for a, b in zip(blocks, blocks[1:]) if a.kind == b.kind == "para"
                                          and _stops_short(a.text) and not _is_display_line(a.text)})
@@ -2075,7 +2111,8 @@ def render_book_body(layout: BookLayout, page_images: dict | None = None, with_n
             text = rendered(block.text)
             out.append(f'<p class="display">{f"<strong>{text}</strong>" if block.hashes else text}</p>\n')
         else:
-            css = ' class="caption"' if _is_caption(block.text) and len(block.text.split()) <= 40 else ""
+            css = ' class="caption"' if block.role == "plate" or (
+                _is_caption(block.text) and len(block.text.split()) <= 40) else ""
             out.append(f"<p{css}>{rendered(block.text)}</p>\n")
         for key in block.orphans:
             if with_notes and key not in numbers and key not in printed:
