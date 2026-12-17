@@ -54,6 +54,7 @@ _NOTE_LINE = (re.compile(r"^\[\^([^\]\s]{1,4})\]\s*:?\s*(.*)$"),
               re.compile(r"^\^(\d{1,2})\s+(\S.*)$"))
 _NOTE_REF = re.compile(rf"\[\^([^\]\s]{{1,4}})\]|<sup>([^<]{{1,4}})</sup>|([{_SUPER_CHARS}]{{1,3}})"
                        r"|\$\^\{?(\d{1,3})\}?\$|(?<=[^\s\[$])\^(\d{1,2})(?!\w)")
+_SHELF_MARK = re.compile(r"^\d{2,6}\W{0,2}[a-z]{1,2}\W{1,2}\d{1,4}\.?$")
 _WORD = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
 _SMALL_WORDS = frozenset("a an and as at by for from in nor of on or the to with".split())
 _KEEPS_HYPHEN = frozenset("self ill well half quasi ex vice non anti ultra semi all cross so to co re pre".split())
@@ -717,7 +718,8 @@ def _display_pages(pages: list[_Page], contents: set[int]) -> None:
         structured = any(b.kind == "heading" and _structure(_plain(b.text))[0] != "named" for b in page.blocks)
         prose = any(b.kind == "para" and n >= 12 and _is_finished(b.text) and not _LEADERS.search(b.text)
                     for b, n in zip(page.blocks, words))
-        return has_title and not structured and not prose and sum(words) < 80
+        imprint = sum(words) < 40 and all(_is_caps(_plain(b.text)) for b in page.blocks)
+        return not structured and (imprint or (has_title and not prose and sum(words) < 80))
 
     for ordered in (pages, pages[::-1]):
         for page in ordered:
@@ -725,7 +727,7 @@ def _display_pages(pages: list[_Page], contents: set[int]) -> None:
                 continue
             if not is_display(page):
                 break
-            lines = [line for line in page.lines if line.strip()]
+            lines = [line for line in page.lines if line.strip() and not _SHELF_MARK.match(_plain(line))]
             page.blocks = [Block("display", re.sub(r"^#{1,6}\s+", "", _LEADERS.sub(" ", line).strip()), page.number,
                                  hashes=_hashes(line)) for line in lines]
 

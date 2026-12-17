@@ -260,6 +260,24 @@ def test_text_is_escaped():
     assert "Smith &amp; Son &lt;millers&gt;" in html_of("It was sold to Smith & Son <millers> in the spring of the year.")
 
 
+TITLE_PAGE = "## THE OLD MILL\n## BY A NEIGHBOUR\n*SECOND EDITION*\nSMITH AND SON\n1870"
+
+
+def display(html):
+    return [re.sub(r"<[^>]+>", "", p) for p in re.findall(r'<p class="display">(.*?)</p>', html)]
+
+
+def test_a_library_shelf_mark_on_the_title_page_is_not_part_of_the_book():
+    html = html_of(f"{TITLE_PAGE}\n110 j 273", f"## PREFACE.\n\n{BODY}")
+    assert display(html)[-1] == "1870"
+    assert "273" not in re.sub(r"<[^>]+>", "", html)
+
+
+def test_the_printers_imprint_behind_the_title_page_is_set_line_by_line():
+    html = html_of(TITLE_PAGE, "LEEDS : T. MASON,\nPRINTER TO THE TOWN, AND TO THE COLLEGE.", f"## PREFACE.\n\n{BODY}")
+    assert display(html)[-2:] == ["LEEDS : T. MASON,", "PRINTER TO THE TOWN, AND TO THE COLLEGE."]
+
+
 # ── Notes ─────────────────────────────────────────────────────────────────
 
 
