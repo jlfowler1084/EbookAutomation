@@ -119,13 +119,27 @@ def _page_text(raw_text: str, page_number: int) -> str:
     return text
 
 
+# EB-412: a printed contents line can send the model into hundreds of dots, after which it stops
+# and the rest of the page is missing. A real line of leaders has some 60 at most.
+_RUNAWAY_DOTS = re.compile(r"(?:[ \t]*[.·…]){150,}")
+_WITHOUT_DOTS = (" Where rows of dots lead to a page number, leave the dots out and write one space "
+                 "instead; transcribe every line of the page.")
+
+
+def lost_in_dots(text: str) -> bool:
+    """Whether a transcribed page breaks down into dots, so that part of it is missing."""
+    return bool(_RUNAWAY_DOTS.search(text))
+
+
 def _page_request(
     safe_pdf: str, page_number: int, model: str, max_tokens: int, dpi: int, poppler_path: str | None,
+    without_dots: bool = False,
 ) -> dict[str, Any]:
     """Render one page and build its transcription request.
 
     The provider supplies the local transport, retry policy and finish_reason truncation guard,
-    without VQA's JSON grading schema.
+    without VQA's JSON grading schema. ``without_dots`` (second try only) adds one sentence; the
+    measured prompt stays as it is for every first try.
     """
     images = _render_pages(safe_pdf, [page_number], dpi=dpi, poppler_path=poppler_path)
     if len(images) != 1 or images[0][0] != page_number:
@@ -146,6 +160,7 @@ def _page_request(
                 {"type": "text", "text": (
                     f"Transcribe only this page. Begin with <<PAGE:{page_number}>>. "
                     "Return that marker alone if the page has no text."
+                    + (_WITHOUT_DOTS if without_dots else "")
                 )},
             ]},
         ],
@@ -206,7 +221,8 @@ def _local_pages(
         pdf_path, dpi=effective_dpi, prompt=_GEMINI_TRANSCRIPTION_PROMPT, model=model, resolved=resolved,
     ) if keep_pages else None
     saved = store.load() if store and reuse_pages else {}
-    reused = {page: saved[page] for page in requested_pages if page in saved}
+    reused = {page: saved[page] for page in requested_pages
+              if page in saved and not lost_in_dots(saved[page])}
     if reused:
         log(f"  Local OCR: {len(reused)} of {len(requested_pages)} pages already read by this build")
     save_failed = False
@@ -226,18 +242,27 @@ def _local_pages(
                 pages[page_number] = reused[page_number]
                 continue
             log(f"  Local OCR: page {page_number} ({index}/{len(requested_pages)})")
+            without_dots = False
             for attempt in range(1, attempts + 1):
                 try:
                     response = provider.call(_page_request(
-                        safe_pdf, page_number, model, max_tokens, effective_dpi, poppler_path))
+                        safe_pdf, page_number, model, max_tokens, effective_dpi, poppler_path, without_dots))
                     input_tokens += response.input_tokens
                     output_tokens += response.output_tokens
-                    pages[page_number] = _page_text(response.raw_text, page_number)
-                    break
+                    text = _page_text(response.raw_text, page_number)
+                    dotted = lost_in_dots(text)
+                    if not dotted or page_number not in pages:
+                        pages[page_number] = text
+                    if not dotted or not keep_pages:
+                        break
+                    without_dots = True
+                    log(f"  Local OCR: page {page_number} breaks down into dots; "
+                        f"{'asking again without them' if attempt < attempts else 'part of it may be missing'}")
                 except Exception as exc:
                     log(f"  Local OCR: page {page_number} failed"
                         f"{f' (attempt {attempt} of {attempts})' if attempts > 1 else ''}: {exc}")
                     failure = classify_page_failure(exc)
+                    without_dots = without_dots or failure == "truncated"
             if page_number in pages:
                 if store and not store.save(page_number, pages[page_number]) and not save_failed:
                     save_failed = True

@@ -147,3 +147,57 @@ def test_a_directed_remediation_that_repairs_nothing_stops(book, tmp_path, monke
     monkeypatch.setattr(ocr, "LocalVisionProvider", lambda **kw: FakeServer(bad={2: 9}))
     with pytest.raises(ocr.DirectedOcrFailed):
         ocr.remediate_pages_ocr(str(tmp_path / "book.pdf"), [2], lambda m: None)
+
+
+# -- EB-412: dotted leaders that run away --------------------------------------------------------
+class DottedServer(FakeServer):
+    """Page 2 is a contents page. Until told to leave the dots out, the answer drowns in them."""
+
+    def __init__(self, learns=True, cut_off=False):
+        super().__init__()
+        self.learns, self.cut_off = learns, cut_off
+
+    def call(self, payload):
+        page = int(payload["messages"][1]["content"][0]["text"].split()[2])
+        if page != 2:
+            return super().call(payload)
+        self.asked.append(page)
+        told = "dots" in payload["messages"][1]["content"][-1]["text"]
+        if told and self.learns:
+            return VisionResponse("<<PAGE:2>>\nPreface 1\nThe Mill 5\nThe Bridge 9", 100, 20)
+        if self.cut_off:
+            raise ocr.OutputTruncatedError("finish_reason length", 8192, 8192)
+        return VisionResponse("<<PAGE:2>>\nPreface" + " ." * 800, 100, 20)
+
+
+@pytest.mark.parametrize("cut_off", [False, True])
+def test_a_contents_page_lost_in_dots_is_asked_again_without_them(book, cut_off):
+    server = DottedServer(cut_off=cut_off)
+    result = book(server)
+    assert server.asked == [1, 2, 2, 3, 4]
+    assert "The Bridge 9" in result["pages"][2]
+
+
+def test_a_saved_page_lost_in_dots_is_read_again(book):
+    book(DottedServer(learns=False))
+    server = DottedServer()
+    result = book(server)
+    assert set(server.asked) == {2}
+    assert "The Bridge 9" in result["pages"][2]
+    later = DottedServer()
+    assert book(later)["pages_reused"] == 4 and later.asked == []
+
+
+def test_dots_that_do_not_go_away_keep_the_first_answer(book):
+    result = book(DottedServer(learns=False))
+    assert result["pages"][2].startswith("Preface")
+    assert any("page 2" in line and "dots" in line for line in book.logs)
+
+
+def test_ordinary_leaders_are_not_a_fault(book, monkeypatch):
+    server = FakeServer()
+    plain = server.call
+    server.call = lambda payload: VisionResponse(
+        plain(payload).raw_text + "\nThe Mill" + " ." * 30 + " 5", 100, 20)
+    book(server)
+    assert server.asked == [1, 2, 3, 4]

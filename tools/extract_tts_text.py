@@ -43,14 +43,13 @@ SUPPORTED_FORMATS = ['pdf', 'epub', 'mobi', 'azw', 'azw3', 'djvu']
 
 
 # Pipeline version hash — computed once at import time.
-# Any code change to this file auto-invalidates the extraction cache.
+# Any code change to this file or the OCR page layout auto-invalidates the extraction cache.
 def _compute_pipeline_hash():
-    """SHA-256 of this file's contents, truncated to 16 hex chars."""
+    """SHA-256 of the extraction code, truncated to 16 hex chars."""
     import hashlib
-    _this_file = os.path.abspath(__file__)
     h = hashlib.sha256()
-    with open(_this_file, 'rb') as f:
-        h.update(f.read())
+    for source in (Path(__file__).resolve(), Path(__file__).resolve().with_name('ocr_page_layout.py')):
+        h.update(source.read_bytes())
     return h.hexdigest()[:16]
 
 _PIPELINE_HASH = _compute_pipeline_hash()
@@ -1211,12 +1210,15 @@ def extract_pdf_links(pdf_path, log):
 
 
 def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
-                       min_size_kb=3, skip_full_page=True):
+                       min_size_kb=3, skip_full_page=True, max_page_share=None):
     """Extract embedded images from a PDF, saving to output_dir/images/.
 
     Uses PyMuPDF for reliable image extraction with bounding box positions.
     Filters out tiny decorative images, very small files, page-spanning scan
     images, and duplicate images (same xref appearing on multiple pages).
+
+    ``max_page_share`` (books read by OCR, EB-412) also skips an image that covers more than this
+    share of its page: it is the scan of the page whose text we already have.
 
     Returns:
         dict mapping page_number (1-based) to list of image dicts:
@@ -1306,6 +1308,9 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
                         rect_w = r.x1 - r.x0
                         rect_h = r.y1 - r.y0
                         if rect_w > page_width * 0.9 and rect_h > page_height * 0.9:
+                            total_skipped += 1
+                            continue
+                        if max_page_share and rect_w * rect_h > page_width * page_height * max_page_share:
                             total_skipped += 1
                             continue
 
@@ -2234,6 +2239,29 @@ def extract_text_vision(pdf_path, log, api_key=None, poppler_path=None,
         pdf_path, log, poppler_path=poppler_path, dpi=dpi,
         batch_size=batch_size, cost_limit=cost_limit, reuse_pages=reuse_pages,
     )
+
+
+def _layout_ocr_book(text, log):
+    """EB-412: lay out a whole book read by vision OCR.
+
+    Returns ``(para_dicts, body_size, layout)``. The paragraphs serve the quality score and the
+    reports; the HTML is rendered from ``layout`` itself (see tools/ocr_page_layout.py).
+    """
+    from ocr_page_layout import layout_book, plain_paragraphs
+
+    layout = layout_book(text)
+    facts = layout.report
+    log(f"  OCR layout: {facts['h1']} h1, {facts['h2']} h2, {facts['h3']} h3; "
+        f"{facts.get('dropped_header', 0)} page headers, {facts.get('dropped_number', 0)} page numbers and "
+        f"{facts.get('dropped_printers_mark', 0)} printer's marks left out")
+    log(f"  OCR layout: {facts.get('joined_words', 0)} words and {facts.get('joined_sentences', 0)} sentences "
+        f"joined across page turns; {facts['notes_linked']} of {facts['notes']} notes linked")
+    if facts['contents_entries']:
+        log(f"  OCR layout: {facts['contents_matched']} of {facts['contents_entries']} entries of the printed "
+            f"contents have their heading")
+        for entry in facts['contents_missing']:
+            log(f"  [WARN] OCR layout: no heading found for '{entry[:70]}'")
+    return plain_paragraphs(layout), 12.0, layout
 
 
 def vision_text_to_para_dicts(vision_text, log):
@@ -6850,6 +6878,38 @@ def _strip_page_number_debris(para_dicts, log):
         log(f"  Page-number debris (EB-212): {stripped} standalone, {prefixed} prefix-stripped")
 
 
+def _kindle_html_head(title):
+    """Document head and styles of a Kindle HTML book, up to and including ``<body>``."""
+    return f'''<!DOCTYPE html>
+<html><head>
+<meta charset="utf-8">
+<title>{title}</title>
+<style>
+body {{ font-family: serif; line-height: 1.6; }}
+p {{ text-indent: 1.5em; margin: 0; padding: 0; }}
+h1 {{ font-size: 1.8em; text-align: center; page-break-before: always; margin-top: 2em; }}
+h2 {{ font-size: 1.4em; text-align: center; margin-top: 1.5em; }}
+h3 {{ font-size: 1.2em; margin-top: 2em; }}
+blockquote {{ margin: 1em 2em; }}
+blockquote p {{ text-indent: 0; }}
+.attribution {{ font-style: italic; text-align: right; margin-bottom: 1.5em; }}
+.section-break {{ font-weight: bold; font-size: 1.1em; margin-top: 2em; }}
+hr.footnote-separator {{ border: none; border-top: 1px solid #999; width: 30%; margin: 1.5em 0 0.5em 0; }}
+.footnotes {{ font-size: 0.85em; line-height: 1.4; color: #555; }}
+.footnotes p {{ text-indent: 0; margin: 0.3em 0; }}
+figure {{ margin: 1.5em auto; text-align: center; page-break-inside: avoid; }}
+figure img {{ max-width: 100%; height: auto; }}
+figcaption {{ font-size: 0.85em; font-style: italic; color: #555; margin-top: 0.5em; }}
+table {{ border-collapse: collapse; margin: 1em 0; width: auto; }}
+th, td {{ border: 1px solid #999; padding: 4px 8px; vertical-align: top; }}
+th {{ background-color: #f0f0f0; font-weight: bold; }}
+pre {{ font-family: monospace; white-space: pre-wrap; background: #f8f8f8; padding: 0.8em 1em; margin: 1em 0; border-left: 3px solid #ccc; font-size: 0.9em; }}
+code {{ font-family: monospace; font-size: 0.9em; }}
+</style>
+</head><body>
+'''
+
+
 def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Untitled',
                               skip_footnotes=False, page_images=None):
     """
@@ -7318,35 +7378,7 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             _in_mono_run = False
             _pp.pop('_pre_group_id', None)
 
-    html_parts = []
-    html_parts.append(f'''<!DOCTYPE html>
-<html><head>
-<meta charset="utf-8">
-<title>{title}</title>
-<style>
-body {{ font-family: serif; line-height: 1.6; }}
-p {{ text-indent: 1.5em; margin: 0; padding: 0; }}
-h1 {{ font-size: 1.8em; text-align: center; page-break-before: always; margin-top: 2em; }}
-h2 {{ font-size: 1.4em; text-align: center; margin-top: 1.5em; }}
-h3 {{ font-size: 1.2em; margin-top: 2em; }}
-blockquote {{ margin: 1em 2em; }}
-blockquote p {{ text-indent: 0; }}
-.attribution {{ font-style: italic; text-align: right; margin-bottom: 1.5em; }}
-.section-break {{ font-weight: bold; font-size: 1.1em; margin-top: 2em; }}
-hr.footnote-separator {{ border: none; border-top: 1px solid #999; width: 30%; margin: 1.5em 0 0.5em 0; }}
-.footnotes {{ font-size: 0.85em; line-height: 1.4; color: #555; }}
-.footnotes p {{ text-indent: 0; margin: 0.3em 0; }}
-figure {{ margin: 1.5em auto; text-align: center; page-break-inside: avoid; }}
-figure img {{ max-width: 100%; height: auto; }}
-figcaption {{ font-size: 0.85em; font-style: italic; color: #555; margin-top: 0.5em; }}
-table {{ border-collapse: collapse; margin: 1em 0; width: auto; }}
-th, td {{ border: 1px solid #999; padding: 4px 8px; vertical-align: top; }}
-th {{ background-color: #f0f0f0; font-weight: bold; }}
-pre {{ font-family: monospace; white-space: pre-wrap; background: #f8f8f8; padding: 0.8em 1em; margin: 1em 0; border-left: 3px solid #ccc; font-size: 0.9em; }}
-code {{ font-family: monospace; font-size: 0.9em; }}
-</style>
-</head><body>
-''')
+    html_parts = [_kindle_html_head(title)]
 
     # Pre-pass: for each bookmark page, find the paragraph with the largest
     # heading-like font. This allows page-based bookmark matching to tag the
@@ -12859,6 +12891,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
     quality = None
     _ocr_remediation = None
     _ocr_book = None   # EB-413: set when whole-book OCR produced the text
+    _ocr_layout = None   # EB-412: its decided page layout
     _pdf_producer = None
     _pdf_creator = None
 
@@ -12898,7 +12931,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
 
         if vision_result and vision_result.get('text'):
             vision_text, _ = normalize_encoding(vision_result['text'], log=log)
-            para_dicts, body_size = vision_text_to_para_dicts(vision_text, log)
+            para_dicts, body_size, _ocr_layout = _layout_ocr_book(vision_text, log)
             tier_used = 3
             _ocr_book = _ocr_book_facts(vision_result)
             extraction_method = vision_result.get('extraction_method', 'local_vision')
@@ -12983,8 +13016,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
 
             if gemini_result and gemini_result.get('text'):
                 gemini_text, _ = normalize_encoding(gemini_result['text'], log=log)
-                para_dicts, body_size = vision_text_to_para_dicts(
-                    gemini_text, log)
+                para_dicts, body_size, _ocr_layout = _layout_ocr_book(gemini_text, log)
                 tier_used = 2
                 _ocr_book = _ocr_book_facts(gemini_result)
                 extraction_method = gemini_result.get('extraction_method', 'local_vision')
@@ -13148,7 +13180,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                 )
                 if _esc_result and _esc_result.get('text'):
                     _esc_text, _ = normalize_encoding(_esc_result['text'], log=log)
-                    para_dicts, body_size = vision_text_to_para_dicts(_esc_text, log)
+                    para_dicts, body_size, _ocr_layout = _layout_ocr_book(_esc_text, log)
                     tier_used = 2
                     _ocr_book = _ocr_book_facts(_esc_result)
                     extraction_method = _esc_result.get('extraction_method', 'local_vision')
@@ -13321,7 +13353,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                         _g_wc = len(_g_text.split())
                         if _g_wc > _post_ocr_wc:
                             log(f"  [EB-349] OCR fallback: {_g_wc} words (was {_post_ocr_wc}) — switching")
-                            para_dicts, body_size = vision_text_to_para_dicts(_g_text, log)
+                            para_dicts, body_size, _ocr_layout = _layout_ocr_book(_g_text, log)
                             tier_used = 2
                             _ocr_book = _ocr_book_facts(_g_result)
                             extraction_method = _g_result.get('extraction_method', 'local_vision')
@@ -13462,14 +13494,26 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
     if extract_images:
         try:
             html_dir = os.path.dirname(output_path) or '.'
-            page_images = extract_pdf_images(pdf_path, html_dir, log)
+            page_images = extract_pdf_images(pdf_path, html_dir, log,
+                                             max_page_share=0.6 if _ocr_layout else None)
         except Exception as e:
             log(f"  Image extraction failed (non-blocking): {e}")
             page_images = {}
 
-    html, heading_registry = format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title=title,
-                                                       skip_footnotes=skip_footnotes,
-                                                       page_images=page_images)
+    if _ocr_layout is not None:
+        # Decided page by page for the whole book; none of the guesses below apply to it (EB-412).
+        from ocr_page_layout import BOOK_CSS, render_book_body
+        html = (_kindle_html_head(title).replace('</style>', f'{BOOK_CSS}</style>', 1)
+                + render_book_body(_ocr_layout, page_images, with_notes=not skip_footnotes)
+                + '</body></html>\n')
+        heading_registry = {}
+        for _block in _ocr_layout.blocks:
+            if _block.kind == 'heading':
+                heading_registry.setdefault(_block.page, []).append(_block.anchor)
+    else:
+        html, heading_registry = format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title=title,
+                                                           skip_footnotes=skip_footnotes,
+                                                           page_images=page_images)
 
     # ── Fix double spaces from inline tag boundaries ──────────────
     # pdfminer wraps individual italic/bold words in separate <em>/<strong>
@@ -13485,7 +13529,9 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
     # Belt-and-suspenders: collapse double spaces in text content between tags
     html = re.sub(r'(?<=>)([^<]*)', lambda m: re.sub(r'  +', ' ', m.group(0)), html)
 
-    if not skip_footnotes:
+    if _ocr_layout is not None and _ocr_layout.report['notes_linked']:
+        log("\n-- STEP 2b: Notes already linked by the OCR page layout -")
+    elif not skip_footnotes:
         log("\n-- STEP 2b: Linking footnote references to endnotes ---")
         html = _link_endnotes(html, log)
     else:
@@ -13715,6 +13761,8 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
     _result = {"html_path": html_path}
     if _ocr_book is not None:
         _result['ocr_book'] = _ocr_book
+    if _ocr_layout is not None:
+        _result['ocr_layout'] = {key: value for key, value in _ocr_layout.report.items() if isinstance(value, int)}
     if _ocr_remediation is not None:
         _result['ocr_remediation'] = _ocr_remediation
     if '_escalation_info' in dir() and _escalation_info:
@@ -14809,7 +14857,10 @@ Examples:
                         if not args.no_images:
                             try:
                                 _html_dir = os.path.dirname(html_output) or '.'
-                                _page_images = extract_pdf_images(input_path, _html_dir, log_fn)
+                                _page_images = extract_pdf_images(
+                                    input_path, _html_dir, log_fn,
+                                    max_page_share=0.6 if str(_cached['extraction_method']).startswith(
+                                        ('local_vision', 'gemini')) else None)
                                 if _page_images:
                                     _cached_html = _inject_images_into_html(_cached_html, _page_images, log_fn)
                             except Exception as _img_err:

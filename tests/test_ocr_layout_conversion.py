@@ -1,0 +1,93 @@
+"""EB-412: a whole book read by vision OCR goes through the page-layout step, and only such a book does."""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+
+import extract_tts_text as pipeline
+import local_vlm_ocr as ocr
+
+BODY = ("The mill stood by the river for a hundred years and nobody in the valley could say who had built it. "
+        "Some held that it was older than the bridge.")
+PAGES = [
+    f"## CHAPTER I.\n\n## THE MILL.\n\n{BODY}",
+    f"2 *The Mill.*\n\n{BODY}[^1] It was let to the miller under the autho-\n\n[^1]: See the parish book.",
+    f"*The Mill.* 3\n\nrity of the parish.\n\n## § I.—*The Wheel.*\n\n{BODY}",
+    f"4 *The Mill.*\n\n{BODY}",
+]
+
+
+@pytest.fixture
+def scan(tmp_path):
+    """Four pages, each one picture that covers 87% of the width, as the real scans do."""
+    fitz = pytest.importorskip("fitz")
+    document = fitz.open()
+    for shade in range(4):
+        page = document.new_page(width=400, height=600)
+        pixmap = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 348, 600), False)
+        pixmap.set_rect(pixmap.irect, (200 + shade, 190, 180))
+        for x in range(0, 348, 3):
+            for y in range(0, 600, 7):
+                pixmap.set_pixel(x, y, ((x * 7 + y) % 255, (x * y) % 255, shade * 40))
+        page.insert_image(fitz.Rect(0, 0, 348, 600), pixmap=pixmap)
+    path = tmp_path / "scan.pdf"
+    document.save(path)
+    return str(path)
+
+
+@pytest.fixture
+def read_by_ocr(monkeypatch):
+    text = "\n\n".join(f"<<PAGE:{n}>>\n{page}" for n, page in enumerate(PAGES, 1))
+    monkeypatch.setattr(ocr, "extract_text_ocr", lambda *a, **k: {
+        "text": text, "pages_processed": 4, "pages_reused": 0, "provider": "local",
+        "extraction_method": "local_vision", "cost_usd": 0.0})
+
+
+def convert(pdf, tmp_path, log=lambda m: None, **kwargs):
+    result = pipeline.process_kindle_html(pdf, str(tmp_path / "out.txt"), log, no_cache=True, **kwargs)
+    return result, Path(result["html_path"]).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("route", [{"use_gemini": True}, {"use_vision": True}])
+def test_the_book_has_its_headings_and_no_page_furniture(scan, tmp_path, read_by_ocr, route):
+    _, html = convert(scan, tmp_path, **route)
+    heads = [(m[0], re.sub(r"<[^>]+>", "", m[1])) for m in re.findall(r"<(h[1-6])[^>]*>(.*?)</\1>", html)]
+    assert heads == [("h1", "Chapter I. The Mill"), ("h2", "§ I.—The Wheel")]
+    assert "authority of the parish" in re.sub(r"<[^>]+>", "", html)
+    assert re.findall(r'id="page_(\d)"', html) == ["1", "2", "3", "4"]
+    assert html.count('href="#footnote_fn_1"') == 1
+
+
+def test_the_page_scans_are_not_pasted_into_the_book(scan, tmp_path, read_by_ocr):
+    _, html = convert(scan, tmp_path, use_gemini=True)
+    assert "<figure>" not in html
+
+
+def test_the_result_and_the_log_report_the_layout(scan, tmp_path, read_by_ocr):
+    lines: list[str] = []
+    result, _ = convert(scan, tmp_path, log=lines.append, use_gemini=True)
+    assert result["ocr_layout"]["h1"] == 1 and result["ocr_layout"]["joined_words"] == 1
+    assert any("OCR layout" in line for line in lines)
+
+
+def test_skipping_footnotes_leaves_them_out(scan, tmp_path, read_by_ocr):
+    _, html = convert(scan, tmp_path, use_gemini=True, skip_footnotes=True)
+    assert "See the parish book" not in html and "noteref" not in html
+
+
+def test_a_pdf_with_its_own_text_does_not_use_the_step(tmp_path, monkeypatch):
+    fitz = pytest.importorskip("fitz")
+    document = fitz.open()
+    for _ in range(3):
+        document.new_page().insert_textbox(fitz.Rect(60, 60, 540, 780), f"{BODY} " * 8, fontsize=11)
+    document.save(tmp_path / "text.pdf")
+    import ocr_page_layout
+    monkeypatch.setattr(ocr_page_layout, "layout_book", lambda text: pytest.fail("layout step used"))
+    result, _ = convert(str(tmp_path / "text.pdf"), tmp_path, extract_images=False)
+    assert "ocr_layout" not in result
