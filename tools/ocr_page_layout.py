@@ -50,9 +50,10 @@ _LEADERS = re.compile(r"(?:\s*[.·…]){4,}")
 _PAGE_AT_END = re.compile(r"^(.*?)(?:(?:\s*[.·…]){2,}|[,\s])\s*(\d{1,4}|[ivxlc]{1,7})\.?$")
 _NOTE_LINE = (re.compile(r"^\[\^([^\]\s]{1,4})\]\s*:?\s*(.*)$"),
               re.compile(rf"^([{_SUPER_CHARS}]{{1,3}})\s*(\S.*)$"),
-              re.compile(r"^<sup>([^<]{1,4})</sup>\s*:?\s*(.*)$"))
+              re.compile(r"^<sup>([^<]{1,4})</sup>\s*:?\s*(.*)$"),
+              re.compile(r"^\^(\d{1,2})\s+(\S.*)$"))
 _NOTE_REF = re.compile(rf"\[\^([^\]\s]{{1,4}})\]|<sup>([^<]{{1,4}})</sup>|([{_SUPER_CHARS}]{{1,3}})"
-                       r"|\$\^\{?(\d{1,3})\}?\$")
+                       r"|\$\^\{?(\d{1,3})\}?\$|(?<=[^\s\[$])\^(\d{1,2})(?!\w)")
 _WORD = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
 _SMALL_WORDS = frozenset("a an and as at by for from in nor of on or the to with".split())
 _KEEPS_HYPHEN = frozenset("self ill well half quasi ex vice non anti ultra semi all cross so to co re pre".split())
@@ -762,12 +763,24 @@ def _note_tokens(pages: list[_Page], notes: dict[int, Note], report: Counter) ->
             page.blocks[-1].orphans += loose
 
 
-def _carry_notes_over(pages: list[_Page], words: _Words, report: Counter) -> None:
+def _carry_notes_over(pages: list[_Page], notes: dict[int, Note], words: _Words, report: Counter) -> None:
     """A note that runs on to the next page stands there, unnumbered, below the text.
 
     Told by the note breaking off, or (a note may break off after "St.") by the text above and
-    the page after continuing each other across the paragraph in between."""
+    the page after continuing each other across the paragraph in between. The OCR may also have
+    given the rest a number: one that another note of the page has, or that its text never uses."""
     for i, (page, following) in enumerate(zip(pages, pages[1:])):
+        if page.notes and following.notes:
+            first = following.notes[0]
+            used = {next(g for g in m.groups() if g).translate(_SUPERSCRIPTS)
+                    for block in following.blocks for m in _NOTE_REF.finditer(block.text)}
+            spare = first.label in {n.label for n in following.notes[1:]} or first.label not in used
+            if spare and _starts_lower(first.text) and not _is_finished(page.notes[-1].text):
+                page.notes[-1].text = words.join(page.notes[-1].text, first.text)
+                following.notes.remove(first)
+                del notes[first.key]
+                report["notes_carried_over"] += 1
+                continue
         if not page.notes or len(following.blocks) < 2 or following.blocks[-1].kind != "para":
             continue
         rest, before = following.blocks[-1], following.blocks[-2]
@@ -982,7 +995,7 @@ def layout_book(text: str) -> BookLayout:
     report = reader.report
     _display_pages(reader.pages, contents_numbers)
     _drop_repeated_text(reader.pages, reader)
-    _carry_notes_over(reader.pages, words, report)
+    _carry_notes_over(reader.pages, reader.notes, words, report)
     _note_tokens(reader.pages, reader.notes, report)
 
     if contents_pages:

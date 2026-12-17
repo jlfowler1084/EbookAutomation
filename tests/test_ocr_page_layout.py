@@ -268,6 +268,8 @@ def test_text_is_escaped():
     ("[^1]", "[^1] See the parish book, p. 4."),
     ("¹", "¹ See the parish book, p. 4."),
     ("<sup>1</sup>", "[^1]: See the parish book, p. 4."),
+    ("^1", "[^1] See the parish book, p. 4."),
+    ("^1", "^1 See the parish book, p. 4."),
 ])
 def test_a_note_is_linked_both_ways(ref, note):
     html = html_of(f"The mill was sold.{ref} Then it burned.\n\n{note}")
@@ -296,6 +298,20 @@ def test_a_note_that_runs_on_to_the_next_page_is_one_note():
                    "The bridge fell.\n\ncousin of the miller for a year.")
     assert "let to a cousin of the miller for a year." in re.sub(r"<[^>]+>", "", html)
     assert paragraphs(html)[1] == "The bridge fell."
+
+
+def test_a_carried_over_note_that_was_given_a_number_of_its_own_is_still_one_note():
+    html = html_of("The mill was sold.[^1]\n\n[^1]: The book says that it was let to a cou-",
+                   "The bridge fell.[^1]\n\n[^1]: sin of the miller for a year.\n[^1] See the parish book.")
+    text = re.sub(r"<[^>]+>", "", html)
+    assert "let to a cousin of the miller for a year." in text
+    assert [p for p in paragraphs(html) if "parish book" in p] == ["2. See the parish book."]
+
+
+def test_a_note_in_lower_case_after_a_finished_note_keeps_its_own_number():
+    html = html_of("The mill was sold.[^1]\n\n[^1]: The book says so.",
+                   "The bridge fell.[^1]\n\n[^1]: ibid. p. 4.")
+    assert [p for p in paragraphs(html) if "ibid" in p] == ["2. ibid. p. 4."]
 
 
 def test_a_note_that_breaks_off_after_an_abbreviation_is_carried_over():
