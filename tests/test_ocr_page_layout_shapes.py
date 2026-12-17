@@ -1094,8 +1094,7 @@ def test_a_hyphen_between_two_words_that_make_no_word_together_stays():
 
 
 def test_the_name_of_a_picture_in_the_list_of_illustrations_is_no_heading():
-    contents = (PLATE_CONTENTS + "\n\n## LIST OF ILLUSTRATIONS.\n\n1. The Wheel. *Smith*. 1\n2. Wheels in old Windows. *Art Journal*. 3\n"
-                "3. The Weir. *Jones*. 7")
+    contents = PLATE_CONTENTS + "\n\n## LIST OF ILLUSTRATIONS.\n\n1. The Wheel. 1\n2. Wheels in old Windows. 3\n3. The Weir. 7"
     pages = [f"1\n\n## The Mill\n\n{LONG}", f"2\n\n{LONG} It was seen in all of the old towns of the",
              "3\n\nWheels in old Windows.", f"4\n\nriver and of the valley. {LONG}", f"5\n\n## The Bridge\n\n{LONG}",
              *[f"{n}\n\n{LONG}" for n in range(6, 12)]]
