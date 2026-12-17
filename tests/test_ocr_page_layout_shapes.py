@@ -612,6 +612,13 @@ def test_a_page_number_with_a_letter_in_it():
     assert not [line for line in lines(html) if "Old Mills" in line]
 
 
+def test_the_column_title_pages_is_no_part_of_an_entry():
+    html = html_of("## Contents\n\n## CHAPTER I.\n### THE WHEEL.\nOf wheels.—Of the men who made them. PAGES 1-2\n\n"
+                   "## CHAPTER II.\n### THE STONES.\nOf the stones.—Their price. 3-4", f"1\n\n{LONG}", f"2\n\n{LONG}")
+    assert lines(html)[1:5] == ["Chapter I. The Wheel", "Of wheels.—Of the men who made them",
+                                "Chapter II. The Stones", "Of the stones.—Their price"]
+
+
 def test_a_description_in_the_contents_does_not_make_a_heading():
     html = html_of(
         "## Contents\n\nCHAPTER I.\nTHE WHEEL.\nOf wheels.—Of the men who made them. . . . 1-2\n\n"

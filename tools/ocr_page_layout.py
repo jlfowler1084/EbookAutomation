@@ -1097,6 +1097,7 @@ def _read_contents(pages: list[_Page], last_page: int) -> list[Block]:
 
     def add(text: str, page: int, printed: str = "") -> None:
         text = re.sub(r"\*+", "", _LEADERS.sub("", text)).strip(" ,.·…")
+        text = re.sub(r"[\s.]+(?:PAGES?|Pages?)$", "", text) if printed else text
         text = re.sub(r"[,.]([”\"’])$", r"\1", text)
         if not text:
             return
