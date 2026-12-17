@@ -1056,3 +1056,49 @@ def test_a_quotation_mark_of_markdown_without_a_space():
 def test_signs_of_a_program_are_no_quotation(line):
     html = html_of(f"{LONG}\n\n{line}\n\n{LONG}", LONG)
     assert "<blockquote>" not in html and line.replace(">", "&gt;") in html
+
+
+def test_the_name_of_a_picture_without_a_number_does_not_cut_the_sentence():
+    contents = ("## Contents\n\n## CHAPTER I.\n### THE MILL.\nOf mills.—Wheels in old Windows.—The Price. 1-2\n\n"
+                "## CHAPTER II.\n### THE BRIDGE.\nOf bridges. 3")
+    contents += "\n\n## LIST OF ILLUSTRATIONS.\n\n1. The Wheel. *Smith*. 1\n2. Wheels in old Windows. *Art Journal*. 2\n3. The Weir. *Jones*. 3"
+    html = html_of(contents, f"{LONG} It was seen in all of the old towns of the",
+                   "Wheels in old Windows.", "river and of the valley. The bridge was built by another hand in a later year.",
+                   "When the flood came to the house of the miller it was said that he turned the water into the wine of",
+                   "FIG. 20.—The Miller.", "eter. The Weir and the Wheel.",
+                   "the valley. Nobody has ever seen a wheel of that age in any of the other countries.")
+    text = " ".join(lines(html))
+    assert headings(html) == ["Contents", "List of Illustrations"]
+    assert "old towns of the river and of the valley." in text and "wine of the valley." in text
+    assert html.count('class="caption"') == 3
+
+
+def test_a_short_page_that_belongs_to_the_text_stays_in_it():
+    html = html_of(LONG, f"{LONG} It was seen in all of the old towns of the", "river. It stood there for a year, and then in the",
+                   f"valley. {LONG}", LONG)
+    assert "old towns of the river. It stood there for a year, and then in the valley." in " ".join(lines(html))
+
+
+def test_the_edge_of_the_next_page_in_the_picture_of_an_empty_one_is_left_out():
+    layout = layout_book(book(LONG, f"{LONG} It was seen in the", "ristia\ninting\ncovers\neds\nld r\nied t\nexist\nIf t\ny, a\neath\nols",
+                              f"old towns. {LONG}", LONG))
+    html = render_book_body(layout)
+    assert "ristia" not in html and "It was seen in the old towns." in " ".join(lines(html))
+    assert layout.report["dropped_page_edge"] == 11 and layout.report["unaccounted_lines"] == 0
+
+
+def test_a_hyphen_between_two_words_that_make_no_word_together_stays():
+    html = html_of(f"{LONG} The child was newly-\nbaptized and the peo-\nple were glad of the sup-\nport of it.", f"It was the newly-", f"baptized one. {LONG}")
+    text = " ".join(lines(html))
+    assert "newly-baptized and the people were glad of the support" in text and "the newly-baptized one" in text
+
+
+def test_the_name_of_a_picture_in_the_list_of_illustrations_is_no_heading():
+    contents = (PLATE_CONTENTS + "\n\n## LIST OF ILLUSTRATIONS.\n\n1. The Wheel. *Smith*. 1\n2. Wheels in old Windows. *Art Journal*. 3\n"
+                "3. The Weir. *Jones*. 7")
+    pages = [f"1\n\n## The Mill\n\n{LONG}", f"2\n\n{LONG} It was seen in all of the old towns of the",
+             "3\n\nWheels in old Windows.", f"4\n\nriver and of the valley. {LONG}", f"5\n\n## The Bridge\n\n{LONG}",
+             *[f"{n}\n\n{LONG}" for n in range(6, 12)]]
+    html = html_of(contents, *pages)
+    assert "Wheels in old Windows" not in headings(html)
+    assert "old towns of the river and of the valley." in " ".join(lines(html))

@@ -527,6 +527,9 @@ class _Words:
             return first + second
         if second[:1].isupper() or (first.lower() in _KEEPS_HYPHEN and self.lower[second.lower()]):
             return f"{first}-{second}"
+        if min(len(first), len(second)) > 2 and _in_dictionary(first) and _in_dictionary(second) and (
+                not _in_dictionary(whole)):
+            return f"{first}-{second}"                  # newly-baptized
         return first + second
 
     def _is_word(self, word: str) -> bool:
@@ -711,6 +714,7 @@ class _Reader:
         open_refs: set[str] = set()                     # of the page before, with no note there
         last_listed: int | None = None                  # number of the last endnote, on a page of them
         for page, following in zip(self.pages, self.pages[1:] + [None]):
+            self._strip_edge(page)
             self._strip_foot(page)
             self._strip_head(page, recent, unfinished)
             page.lines = self._number_notes(_sign_notes(page.lines))
@@ -733,6 +737,15 @@ class _Reader:
                 _is_caps(_plain(b.text)) and len(b.text.split()) <= 15)]
             if page.blocks:
                 unfinished = page.blocks[-1].kind == "para" and not _is_finished(page.blocks[-1].text)
+
+    def _strip_edge(self, page: _Page) -> None:
+        """An empty page can show the edge of the next one: a column of line beginnings."""
+        filled = _filled(page.lines)
+        pieces = [page.lines[i].strip() for i in filled]
+        if len(pieces) >= 8 and max(map(len, pieces)) <= 8 and sum(map(_starts_lower, pieces)) >= len(pieces) / 2 and (
+                sum(not _in_dictionary(word) for piece in pieces for word in _WORD.findall(piece)) >= len(pieces) / 3):
+            for i in filled:
+                self._drop(page, i, "page_edge")
 
     # Foot: page number, printer's signature, scanner's credit.
 
@@ -1362,19 +1375,27 @@ def _display_pages(reader: _Reader) -> None:
 
 
 def _find_plates(reader: _Reader) -> None:
-    """A page of a picture and its few words, inside a sentence of the text. A title there that the
-    printed contents does not know belongs to the picture."""
+    """A page of a picture and its few words, inside a sentence of the text. They belong to the picture
+    if the sentence does not go on in them but on the page after, or if they have a title that the
+    printed contents does not know."""
+
+    def has_unknown_title(page: _Page, titles: list[str]) -> bool:
+        return len(reader.contents) >= 5 and all(
+            _structure(title)[0] == "named" and not _is_numeral(title)
+            and not any(_alike(_core(title), entry, 0.75) for entry in reader.contents) for title in titles) and not any(
+            b.kind == "para" and (_starts_lower(b.text) or (_is_finished(b.text) and not _is_caption(b.text)))
+            for b in page.blocks)
+
     cut = False                                         # the last paragraph runs on over this page
-    for i, page in enumerate(reader.pages if len(reader.contents) >= 5 else []):
+    for i, page in enumerate(reader.pages):
         titles = [_plain(b.text) for b in page.blocks if b.kind == "heading"]
         below = next((b for p in reader.pages[i + 1:i + 4] for b in p.blocks
                       if re.search(r"[^\W\d_]{2}", b.text) and not _is_caption(b.text)), None)
-        if (cut and titles and below is not None and below.kind == "para" and not page.notes and sum(len(b.text.split()) for b in page.blocks) < 30
-                and all(_structure(title)[0] == "named" and not _is_numeral(title)
-                        and not any(_alike(_core(title), entry, 0.75) for entry in reader.contents) for title in titles)
-                and not any(b.kind not in ("heading", "para") or (
-                    b.kind == "para" and (_starts_lower(b.text) or (_is_finished(b.text) and not _is_caption(b.text))))
-                    for b in page.blocks)):
+        if (cut and page.blocks and not page.notes and below is not None and below.kind == "para"
+                and sum(len(b.text.split()) for b in page.blocks) < 30
+                and all(b.kind in ("heading", "para") for b in page.blocks)
+                and (has_unknown_title(page, titles) if titles else
+                     _is_finished(page.blocks[-1].text) and _starts_lower(below.text))):
             for block in page.blocks:
                 block.kind, block.role = "para", "plate"
         text = [b for b in page.blocks if b.role != "plate" and not _is_caption(b.text)]
@@ -1685,7 +1706,7 @@ def _is_listed_topic(above: Block, block: Block, below: Block, topics: list[str]
     differently there."""
     text = _TOKEN.sub("", block.text)
     plain, core, mine = _plain(text), _core(text), _stems(text)
-    if not (block.kind == above.kind == below.kind == "para" and len(plain.split()) <= 8 and len(core) >= 6
+    if not (block.kind == above.kind == below.kind == "para" and block.role != "plate" and len(plain.split()) <= 8 and len(core) >= 6
             and plain[0].isupper() and not re.search(r"\d", plain)
             and _is_finished(above.text) and not _starts_lower(below.text)):
         return False
@@ -1819,7 +1840,7 @@ def _match_contents(entries: list[Block], blocks: list[Block], evidence: _Eviden
         if best is None and page is not None and core:
             for i, block in enumerate(blocks):
                 plain = _plain(_TOKEN.sub("", block.text))
-                if (block.kind == "para" and abs(block.page - page) <= 1 and len(plain.split()) <= 15
+                if (block.kind == "para" and block.role != "plate" and abs(block.page - page) <= 1 and len(plain.split()) <= 15
                         and not _is_caption(plain)
                         and _alike(core, _core(_structure(plain)[2]), 0.8)):
                     block.kind, block.level = "heading", 3 if entry.role == "sub" else 2
