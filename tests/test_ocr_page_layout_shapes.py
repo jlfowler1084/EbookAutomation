@@ -858,3 +858,29 @@ def test_descriptions_in_a_contents_without_sections_are_not_set_in_twice():
 def test_program_code_below_a_sentence_without_a_stop_stays_alone(code):
     text = f"{LONG} Next, precisely type the following statement into the empty text editor window"
     assert lines(html_of(f"{text}\n\n{code}\n\nIt was sold.", LONG))[:2] == [text, code]
+
+
+def _topic_book(line, after=f"It turned all day. {LONG}", before=LONG):
+    return html_of("## Contents\n\n## CHAPTER I.\n### THE MILL.\nOf mills.—The great Wheel.—The Stones and their Price.\n—The Acts of the parish. 1-2\n\n"
+                   "## CHAPTER II.\n### THE BRIDGE.\nOf bridges. 3", f"1\n\n## CHAPTER I.\n\n## THE MILL.\n\n{LONG}",
+                   f"2\n\n{before}\n\n{line}\n\n{after}", f"3\n\n## CHAPTER II.\n\n## THE BRIDGE.\n\n{LONG}")
+
+
+@pytest.mark.parametrize("line", ["*The great Wheel.*", "The great Wheel.", "*The Stones.*"])
+def test_a_line_that_the_contents_names_as_a_topic_is_a_sub_heading(line):
+    assert f'">{line.strip("*.")}</h3>' in _topic_book(line)
+
+
+@pytest.mark.parametrize("line, after, before", [
+    ("*Acts, xvii. 23.*", "It was sold. " + LONG, LONG),                # a source, not a topic
+    ("*John Smith.*", "It was sold. " + LONG, LONG),                    # the contents does not name it
+    ("*The great Wheel.*", "turned all day.", LONG),                     # inside a sentence
+    ("The great Wheel.", "It turned all day. " + LONG, f"{LONG} He saw"),
+    ("Mills.", "It was sold. " + LONG, LONG),                            # too little to tell
+])
+def test_other_short_lines_are_no_sub_headings(line, after, before):
+    assert "<h3" not in _topic_book(line, after, before)
+
+
+def test_a_title_has_no_space_before_its_colon():
+    assert headings(html_of(f"## CHAPTER IV.\n\n## THE MILL : ITS WHEEL.\n\n{LONG}", LONG)) == ["Chapter IV. The Mill: Its Wheel"]

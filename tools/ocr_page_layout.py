@@ -1585,6 +1585,7 @@ def _clean_title(text: str, words: _Words) -> str:
     if not re.search(r"(?:\b[A-Z]\.){2,}$|\betc\.$", text):
         text = text.rstrip(" .,;:—–")
     text = re.sub(r"(?<=[.:])\s*([—–])\s+", r"\1", text)
+    text = re.sub(r"(?<=\w)\s+(?=[:;]\s)", "", text)
     if not _is_caps(text):
         return text
 
@@ -1613,12 +1614,25 @@ def _names_chapter(above: Block, block: Block, entries: list[Block]) -> bool:
         and _alike(_core(plain), _core(entry.title)) for entry in entries)
 
 
+def _is_listed_topic(above: Block, block: Block, below: Block, topics: str) -> bool:
+    """Whether a short line between two paragraphs is a topic that the contents names in a chapter's
+    description, set in the middle of the page as a sub-heading."""
+    plain = _plain(_TOKEN.sub("", block.text))
+    core = _core(plain)
+    return (block.kind == above.kind == below.kind == "para" and len(plain.split()) <= 8 and len(core) >= 6
+            and plain[0].isupper() and not re.search(r"\d", plain) and core in topics
+            and _is_finished(above.text) and not _starts_lower(below.text))
+
+
 def _settle_headings(blocks: list[Block], words: _Words, entries: list[Block], notes: dict[int, Note],
                      dropped: list[tuple[int, str, str]], report: Counter) -> list[Block]:
     """Merge a chapter number with its title, drop a title given twice, and set the levels."""
-    for above, block in zip([None] + blocks, blocks):
+    topics = " ".join(_core(entry.text) for entry in entries if entry.role == "sub" and not entry.level)
+    for above, block, below in zip([None] + blocks, blocks, blocks[1:] + [None]):
         if above is not None and _names_chapter(above, block, entries):
             block.kind = "heading"
+        elif above is not None and below is not None and _is_listed_topic(above, block, below, topics):
+            block.kind, block.hashes = "heading", 3
         if block.kind == "heading":
             # A note to a title is printed with the section; a mark in the title would show in the contents.
             for kind, key in _TOKEN.findall(block.text):
