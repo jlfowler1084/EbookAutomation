@@ -20,7 +20,7 @@
       "name": "Convert-ToKindle",
       "file": "module/EbookAutomation.psm1",
       "description": "PDF → clean text → KFX via Calibre",
-      "key_parameters": ["InputFile", "OutputDir", "UseHtmlExtraction", "ValidateQuality", "UseClaudeChapters", "ForceColumns", "UseOCR", "DirectConversion", "ValidateVisual", "NoCache", "UseVision", "UseGemini", "GeminiRemediate", "OcrPages", "ProduceEpub", "Profile", "ApplyAIFixes", "CompareExtractors", "SkipPreflight", "ValidateAlignment", "OcrTarget"]
+      "key_parameters": ["InputFile", "OutputDir", "UseHtmlExtraction", "ValidateQuality", "UseClaudeChapters", "ForceColumns", "UseOCR", "DirectConversion", "ValidateVisual", "NoCache", "UseVision", "UseGemini", "GeminiRemediate", "OcrPages", "ProduceEpub", "Profile", "ApplyAIFixes", "CompareExtractors", "SkipPreflight", "ValidateAlignment", "OcrTarget", "Title", "Author", "Year"]
     },
     {
       "name": "Send-ToKindle",
@@ -245,6 +245,7 @@
     {"path": "tools/visual_qa.py", "type": "python_script", "min_lines": 1100},
     {"path": "tools/local_vlm_ocr.py", "type": "python_script", "min_lines": 200},
     {"path": "tools/ocr_page_store.py", "type": "python_script", "min_lines": 60},
+    {"path": "tools/ocr_page_layout.py", "type": "python_script", "min_lines": 900},
     {"path": "tools/llm_providers/text_provider.py", "type": "python_script", "min_lines": 100},
     {"path": "tools/vqa_determinism_check.py", "type": "python_script", "min_lines": 300},
     {"path": "tools/llm_targets/resolve.py", "type": "python_script", "min_lines": 250},
