@@ -1012,3 +1012,15 @@ def test_captions_and_inscriptions_are_not_reported_as_broken_off():
 def test_small_capitals_before_a_word_with_a_capital(read, printed):
     html = html_of(PLATE_CONTENTS, f"1\n\n## The Mill\n\n{read} early in the valley. {LONG}", f"5\n\n## The Bridge\n\n{LONG}")
     assert any(line.startswith(printed) for line in lines(html))
+
+
+@pytest.mark.parametrize("short", ["Sts.", "St.", "Dr.", "Mrs.", "(Fig."])
+def test_a_sentence_goes_on_after_a_short_form_at_the_end_of_a_page(short):
+    assert lines(html_of(f"{LONG} It was sold in that year to {short}", f"Nereus the miller. {LONG}", LONG))[0].endswith(
+        f"sold in that year to {short} Nereus the miller. {LONG}")
+
+
+def test_a_sentence_goes_on_after_a_short_form_at_the_end_of_a_short_line():
+    page = "\n".join(["The mill that stood by the river for", "many years was sold in the end to Sts.", "Paul and Peter, as the miller had it", "from the old",
+                      "owner of the bridge and of the house,", "who went away and never came to it."])
+    assert len(lines(html_of(page, LONG))) == 2

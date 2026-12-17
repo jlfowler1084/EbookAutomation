@@ -606,14 +606,19 @@ def _bare_end(text: str) -> str:
     return re.sub(r"[\s*\"'”’)\]]+$", "", text)
 
 
+# A name or number follows these; their stop does not end a sentence.
+_SHORT_FORM = re.compile(r"(?<![^\W\d_])(?:Sts?|Mrs?|Messrs|Drs?|Rev|Revd|Prof|Figs?|viz|i\. ?e|e\. ?g)\.$")
+
+
 def _is_finished(text: str) -> bool:
     end = _bare_end(text)
-    return not end or end[-1] in ".!?:"
+    return not end or (end[-1] in ".!?:" and not _SHORT_FORM.search(end))
 
 
 def _stops_short(text: str) -> bool:
-    """Whether a text breaks off in mid-sentence, at a word, a comma or a hyphen."""
-    return bool(re.search(r"[^\W\d_][,-]?$", _bare_end(text)))
+    """Whether a text breaks off in mid-sentence, at a word, a comma, a hyphen or "St."."""
+    end = _bare_end(text)
+    return bool(re.search(r"[^\W\d_][,-]?$", end) or _SHORT_FORM.search(end))
 
 
 def _is_closed_note(text: str) -> bool:
