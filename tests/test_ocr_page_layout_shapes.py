@@ -368,7 +368,8 @@ def test_the_rest_of_a_note_in_two_paragraphs_does_not_cut_the_sentence():
     ("he sup-plements the account", "supplements"), ("multa in-veni spiritui", "inveni"),
     ("a two- and three-storied mill", "two- and three-storied"), ("a like-minded man", "like-minded"),
     ("the arch-miller of the town", "arch-miller"), ("the dungeon-air of the cellar", "dungeon-air"),
-    ("helter-skelter they ran", "helter-skelter"), ("see pages lxxxiii-xc there", "lxxxiii-xc"),
+    ("helter-skelter they ran", "helter-skelter"), ("the ex-pectatives of the town", "expectatives"),
+    ("the ex-miller and his co-heirs", "ex-miller"), ("the re-paganizing of the town", "re-paganizing"), ("see pages lxxxiii-xc there", "lxxxiii-xc"),
     ("the kretisch-mykenische Kunst", "kretisch-mykenische")])
 def test_a_line_end_hyphen_inside_a_line(read, meant):
     assert meant in strip(html_of(f"{LONG} And {read}. Every man of a like mind was minded to say so."))

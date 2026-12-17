@@ -470,6 +470,9 @@ class _Words:
             return whole >= needed * hyphenated
         if second in _ENDINGS and first not in self.standing:
             return True
+        if first in ("ex", "co", "re", "pre"):          # ex-pope, but expectatives
+            begins = first + second[:5]
+            return not self._is_word(second) and any(word.startswith(begins) for word in _dictionary())
         if first in _KEEPS_HYPHEN:
             return False
         known = _in_dictionary(first + second)
