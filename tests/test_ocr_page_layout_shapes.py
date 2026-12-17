@@ -1145,3 +1145,13 @@ def test_bold_on_single_pages_of_an_index_is_not_print(pages_in_bold, kept):
     index = ["\n\n".join(bold(ENTRIES) if n in pages_in_bold else ENTRIES) for n in range(5)]
     html = html_of(*text, "## Index\n\n" + index[0], *index[1:])
     assert ("<strong>Anvil</strong>" in html) == kept and ("<strong>glad</strong>" in html) == kept
+
+
+@pytest.mark.parametrize("title, level", [
+    ("SOME BOOKS", 1), ("BOOKS CONSULTED", 1), ("LIST OF AUTHORITIES", 1), ("WORKS CITED IN THIS VOLUME", 1),
+    ("SOME BOOKS OF THE MILLER", 3), ("THE BOOKS", 3)])
+def test_the_list_of_the_books_used_is_no_part_of_the_last_chapter(title, level):
+    html = html_of(PLATE_CONTENTS, f"1\n\n## The Mill\n\n## CHAPTER I.\n\n{LONG}", LONG, f"5\n\n## CHAPTER II.\n\n{LONG}", LONG,
+                   f"## {title}\n\n*Smith.* Round Towers. York, 1832.\n*Jones.* Old Mills. Bath, 1841.", LONG)
+    found = re.search(r"<h(\d)[^>]*>(?:<[^>]+>)*" + title, html, re.I)
+    assert found and int(found[1]) == level

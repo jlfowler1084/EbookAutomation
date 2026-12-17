@@ -44,7 +44,9 @@ _PART = re.compile(rf"^(part|book|volume|vol\.)\s+({_NUMERAL})\b\s*[.:,]?\s*[—
 _MATTER = re.compile(
     r"^(table of )?contents$|^(translator'?s |author'?s |editor'?s |publisher'?s )?(preface|foreword|introduction|"
     r"prologue|epilogue|afterword|conclusion|appendix|appendices|index|bibliography|glossary|notes|errata|corrigenda|"
-    r"addenda|dedication|acknowledge?ments|postscript|advertisement|notice|list of illustrations)\b", re.I)
+    r"addenda|dedication|acknowledge?ments|postscript|advertisement|notice|list of illustrations)\b|"
+    r"^(list of |some )?(books|works|authorities) (consulted|cited|quoted|used|referred to)\b|"
+    r"^list of (books|works|authorities)\b|^some books$", re.I)
 _CREDIT = re.compile(r"digiti[sz]ed by|internet archive|archive\.org|google books|^google$", re.I)
 _PRINTERS_MARK = re.compile(r"^(?:[A-Za-z]{1,2}\s?\d{0,2}|\d{1,3}\s?[A-Z]{1,2}\d?)\.?$")
 _LEADERS = re.compile(r"(?:\s*[.·…]){4,}")
