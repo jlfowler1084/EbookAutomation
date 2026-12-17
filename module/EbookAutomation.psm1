@@ -742,17 +742,49 @@ function Stop-EbookOcrTargetJob {
     }
 }
 
-# The result line extract_tts_text.py prints last: {"html_path": ..., "ocr_book": {...}, ...}. $null when there is none.
+# One part of the result line extract_tts_text.py prints last: {"html_path": ..., "ocr_book": {...},
+# "ocr_layout": {...}, ...}. $null when there is none.
 function Get-OcrBookFromLog {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$LogPath)
+    param(
+        [Parameter(Mandatory)][string]$LogPath,
+        [ValidateSet('ocr_book', 'ocr_layout')][string]$Part = 'ocr_book'
+    )
     if (-not (Test-Path -LiteralPath $LogPath)) { return $null }
     try {
         $jsonLine = Get-Content -LiteralPath $LogPath -Tail 50 -Encoding UTF8 -ErrorAction Stop |
             Where-Object { $_.TrimStart().StartsWith('{') } | Select-Object -Last 1
         if (-not $jsonLine) { return $null }
-        return ($jsonLine | ConvertFrom-Json -ErrorAction Stop).ocr_book
+        return ($jsonLine | ConvertFrom-Json -ErrorAction Stop).$Part
     } catch { return $null }
+}
+
+# EB-412: what the page layout of a book read by OCR counted. The child's own log is deleted with its
+# temp folder, so a warning there would never be seen.
+function Write-OcrLayoutSummary {
+    [CmdletBinding()]
+    param([AllowNull()][object]$Layout)
+    if (-not $Layout) { return }
+    $headings = [int]$Layout.h1 + [int]$Layout.h2 + [int]$Layout.h3
+    $missing  = [int]$Layout.contents_entries - [int]$Layout.contents_matched
+    Write-EbookLog ("Kindle: page layout: $headings headings, $([int]$Layout.contents_matched) of " +
+        "$([int]$Layout.contents_entries) printed contents entries matched, $([int]$Layout.notes_linked) of " +
+        "$([int]$Layout.notes) notes linked")
+    if ($missing -gt 0) {
+        Write-EbookLog "Kindle: page layout: $missing printed contents entries have no heading in the book" -Level WARN
+    }
+    if ([int]$Layout.unaccounted_lines -gt 0) {
+        $where = if ($Layout.unaccounted_pages) { " (pages $(@($Layout.unaccounted_pages) -join ', '))" } else { '' }
+        Write-EbookLog "Kindle: page layout: $($Layout.unaccounted_lines) lines that were read are not in the book$where" -Level WARN
+    }
+    $broken = @($Layout.broken_off_pages | Where-Object { $_ })
+    if ($broken.Count -gt 0) {
+        Write-EbookLog "Kindle: page layout: $($broken.Count) paragraphs stop in mid-sentence (pages $($broken -join ', '))" -Level WARN
+    }
+    $pictures = @($Layout.picture_pages | Where-Object { $_ })
+    if ($pictures.Count -gt 0) {
+        Write-EbookLog "Kindle: page layout: pictures on $($pictures.Count) pages are not in the book (pages $($pictures -join ', '))" -Level WARN
+    }
 }
 
 function Convert-ToKindle {
@@ -817,6 +849,13 @@ function Convert-ToKindle {
         LOCAL_LLM_* values are set around the extraction child only (not around
         -ValidateVisual) and restored afterwards. The Spark forces a fresh
         conversion (as -NoCache). Requires a PDF input.
+    .PARAMETER Title
+        Title for the finished book and its file name. Overrides the title stored
+        in the file, which is often wrong for scanned PDFs.
+    .PARAMETER Author
+        Author, likewise.
+    .PARAMETER Year
+        Publication year, likewise.
     .EXAMPLE
         PS> Convert-ToKindle -InputFile "F:\Books\mybook.pdf" -UseHtmlExtraction
         Converts a PDF to KFX using the pdfminer HTML extraction path (recommended).
@@ -915,7 +954,17 @@ function Convert-ToKindle {
 
         [Parameter(HelpMessage = 'EB-407: send this conversion''s vision OCR to r9700 or the DGX Spark (checked at start and end).')]
         [ValidateSet('r9700', 'spark')]
-        [string]$OcrTarget
+        [string]$OcrTarget,
+
+        [Parameter(HelpMessage = 'Book title to use instead of the one in the file or its name.')]
+        [string]$Title,
+
+        [Parameter(HelpMessage = 'Author to use instead of the one in the file or its name.')]
+        [string]$Author,
+
+        [Parameter(HelpMessage = 'Publication year to use instead of the one in the file or its name.')]
+        [ValidateRange(0, 2200)]
+        [int]$Year
     )
 
     $cfg        = Get-EbookConfig
@@ -1078,6 +1127,8 @@ function Convert-ToKindle {
     # Cache check — skip conversion if book was already processed successfully
     if ($NoCache) {
         Write-EbookLog "Kindle: cache BYPASSED (-NoCache flag)"
+    } elseif ($Title -or $Author -or $Year) {
+        Write-EbookLog "Kindle: cache BYPASSED (title, author or year given)"
     } else {
         try {
             $python    = $cfg.paths.python
@@ -1205,6 +1256,11 @@ print(json.dumps(output))
             Remove-Item $metaTempFile -Force -ErrorAction SilentlyContinue
         }
     }
+    # What the caller states beats what the file claims about itself (EB-412)
+    if ($Title)  { $meta.Title   = $Title }
+    if ($Author) { $meta.Authors = $Author }
+    if ($Year)   { $meta.Year    = $Year }
+
     $cleanStem = if ($meta.Title) {
         # Sanitize title for filesystem: remove illegal chars, brackets, colons
         ($meta.Title -replace '[\\/:*?"<>|]', '' -replace '[\(\)\[\]\{\}]', '' -replace '\s+', ' ').Trim()
@@ -1355,6 +1411,7 @@ print(json.dumps(output))
                         $stepTimings['TextExtraction'] = [math]::Round($pySw.Elapsed.TotalSeconds, 1)
                         $convertInput = $tempOutput.FullName
                         if ($OcrTarget) { $ocrBook = Get-OcrBookFromLog -LogPath $pyOutFile }
+                        Write-OcrLayoutSummary -Layout (Get-OcrBookFromLog -LogPath $pyOutFile -Part ocr_layout)
                     } elseif ($OcrTarget) {
                         $ocrTargetFailure = 'no_output_file'
                     } else {
@@ -2004,8 +2061,12 @@ else:
         }
         $argString += $tocArgs
 
-        # Start reading at first non-front-matter h2
-        if ($hasH2) {
+        # Start reading where the OCR page layout says the text begins (EB-412), else at the first
+        # non-front-matter h2
+        if ($htmlContent -match '<h[1-6][^>]* class="start-reading"') {
+            $argString += " --start-reading-at `"//*[@class='start-reading']`""
+            Write-EbookLog "Kindle: start reading at the heading marked by the OCR page layout"
+        } elseif ($hasH2) {
             $fmPatterns = @('Front Matter', 'Contents', 'Table of Contents', 'Acknowledg', 'Foreword', 'Preface', 'Dedication', 'Copyright', 'Title', 'Notes', 'Further reading', 'Bibliography', 'Index', 'Appendix')
             $h2Matches = [regex]::Matches($htmlContent, '<h2[^>]*>([^<]+)</h2>')
             # Collect all h2 texts to detect duplicates (TOC entries repeat as real chapters)

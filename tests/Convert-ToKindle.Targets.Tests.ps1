@@ -287,6 +287,22 @@ Describe 'Convert-ToKindle -OcrTarget' {
             ($script:Logs | Where-Object { $_ -like '*ocr-target end target=spark result=ok*pages=458 reused=449*' }).Count | Should -Be 1
         }
 
+        It 'logs what the page layout counted, with no warning when all is well (EB-412)' {
+            $script:ChildJson = '{"html_path": "x", "ocr_book": {"provider": "local", "pages": 458, "reused": 458}, "ocr_layout": {"h1": 9, "h2": 33, "h3": 1, "contents_entries": 39, "contents_matched": 39, "notes": 532, "notes_linked": 527, "unaccounted_lines": 0, "broken_off_pages": [], "picture_pages": []}}'
+            Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -UseGemini | Out-Null
+            ($script:Logs | Where-Object { $_ -like '*[[]INFO]*page layout: 43 headings, 39 of 39 printed contents entries matched, 527 of 532 notes linked*' }).Count | Should -Be 1
+            ($script:Logs | Where-Object { $_ -like '*[[]WARN]*page layout*' }).Count | Should -Be 0
+        }
+
+        It 'warns about contents entries without a heading and lines that are not in the book (EB-412)' {
+            $script:ChildJson = '{"html_path": "x", "ocr_book": {"provider": "local", "pages": 9, "reused": 0}, "ocr_layout": {"h1": 2, "contents_entries": 5, "contents_matched": 4, "notes": 0, "notes_linked": 0, "unaccounted_lines": 3, "unaccounted_pages": [4, 7], "broken_off_pages": [5, 6], "picture_pages": [2, 8, 9]}}'
+            Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -UseGemini | Out-Null
+            ($script:Logs | Where-Object { $_ -like '*[[]WARN]*page layout: 1 printed contents entries have no heading*' }).Count | Should -Be 1
+            ($script:Logs | Where-Object { $_ -like '*[[]WARN]*page layout: 3 lines that were read are not in the book (pages 4, 7)*' }).Count | Should -Be 1
+            ($script:Logs | Where-Object { $_ -like '*[[]WARN]*page layout: 2 paragraphs stop in mid-sentence (pages 5, 6)*' }).Count | Should -Be 1
+            ($script:Logs | Where-Object { $_ -like '*[[]WARN]*page layout: pictures on 3 pages are not in the book (pages 2, 8, 9)*' }).Count | Should -Be 1
+        }
+
         It 'says so when the named machine had nothing to read (EB-413)' {
             $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark
             $result.Success | Should -BeTrue
