@@ -947,3 +947,21 @@ def test_a_part_title_after_a_last_line_without_a_stop_is_not_a_plate():
     html = html_of(PLATE_CONTENTS, f"1\n\n## The Mill\n\n{LONG}\n\nYou can read the whole of the old account of it at the house of the miller: mill.com/old",
                    "## THE 2ND LAW: Build it twice", f"5\n\n## The Bridge\n\n{LONG}")
     assert len(headings(html)) == 4
+
+
+def test_one_paragraph_is_interrupted_by_two_pictures():
+    html = html_of(f"{LONG} It was the pride of the valley and of the\n\nFIG. 73.—The Wheel.\n\n"
+                   f"Miller who had it built. {LONG} To what other\n\nFIG. 74.—The Weir.", "old mill can it be compared?", LONG)
+    assert lines(html)[0] == (f"{LONG} It was the pride of the valley and of the Miller who had it built. {LONG} To what other "
+                              "old mill can it be compared?")
+    assert html.count('class="caption"') == 2
+
+
+@pytest.mark.parametrize("last, found", [("and in the repre-", True), ("and in the end.", False)])
+def test_the_first_note_lost_its_number_and_stands_below_a_sentence_that_the_page_cuts(last, found):
+    layout = layout_book(book(f"The mill¹ was sold² to the miller. {LONG} It was seen in the town {last}\n\n"
+                              "Smith's *Mills*, pt. I. pl. 6.\n² *Old Mills*, p. 311.", f"sentation of the year. {LONG}", LONG))
+    assert [note.label for note in layout.notes.values()] == (["1", "2"] if found else ["2"])
+    assert all(note.references for note in layout.notes.values())
+    if found:
+        assert "seen in the town and in the representation of the year." in strip(render_book_body(layout))

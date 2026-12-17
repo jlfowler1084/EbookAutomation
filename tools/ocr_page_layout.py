@@ -877,6 +877,17 @@ class _Reader:
                 if count or len(below) <= 2 or any(re.match(r"(?:2\s|\^|²|\[\^2)", text) for text in below[:4]):
                     count += 1
                     pieces[i] = f"[^{count}]: {figure.group(2)}"
+        # "¹" is in the text and the notes begin with "²": a short line above them, below a sentence that
+        # the page cuts, is the first note.
+        first = next((n for n, i in enumerate(filled) if self._note_start(pieces[i])), 0)
+        if first >= 2:
+            label, line = self._note_start(pieces[filled[first]])[0], pieces[filled[first - 1]].strip()
+            lost = str(int(label) - 1) if label.isdigit() else ""
+            refs = {_label(m) for i in filled[:first - 1] for m in _NOTE_REF.finditer(pieces[i])}
+            labels = {(self._note_start(pieces[i]) or ("",))[0] for i in filled}
+            if (lost in refs - labels and len(line.split()) <= 25 and not _starts_lower(line) and not _hashes(line)
+                    and not _NOTE_REF.search(line) and not _is_caption(line) and _stops_short(pieces[filled[first - 2]])):
+                pieces[filled[first - 1]] = f"[^{lost}]: {line}"
         return pieces
 
     def _strip_rule(self, page: _Page) -> None:
@@ -1528,7 +1539,7 @@ def _join_pages(pages: list[_Page], words: _Words, report: Counter) -> tuple[lis
         if first is None or not _stops_short(text) or len(text.split()) <= 12:
             return start
         page, position, block = flat[first]
-        goes_over = position == len(page.blocks) - 1    # it stops because the page does
+        goes_over = all(map(is_inset, page.blocks[position + 1:][:1]))  # the page or the next picture cuts it
         below = _plain(block.text)
         return first if len(below.split()) > 40 or (
             (goes_over or _is_finished(below)) and not _is_display_line(below)) else start
@@ -1543,15 +1554,16 @@ def _join_pages(pages: list[_Page], words: _Words, report: Counter) -> tuple[lis
         if block is None:
             continue
         last = blocks[-1] if blocks else None
-        if i >= resume and not held and last is not None and last.kind == "para" and not _is_finished(last.text) and (
-                not _starts_lower(block.text)):
+        goes_on_here = bool(held) and i == resume       # below what stood inside the sentence
+        if i >= resume and not goes_on_here and last is not None and last.kind == "para" and (
+                not _is_finished(last.text) and not _starts_lower(block.text)):
             resume = where_it_goes_on(last.text, i)
         if i < resume:
             held.append(block)
             continue
         beside_picture = (last is not None and _starts_lower(block.text) and _opens_like_prose(block.text)
                           and _stops_short(last.text) and len(last.text.split()) > 12)  # lines end early there
-        if (position == 0 or held or beside_picture) and last is not None and (
+        if (position == 0 or goes_on_here or beside_picture) and last is not None and not is_inset(block) and (
                 last.kind == block.kind and block.kind in ("para", "quote")):
             split_word = re.search(r"[^\W\d_]-\*{0,3}$", _TOKEN.sub("", last.text[-200:])) and re.match(
                 r"\*{0,3}[^\W\d_]", block.text)
