@@ -2014,8 +2014,7 @@ def layout_book(text: str) -> BookLayout:
     report["unaccounted_lines"] = len(lost)
     result = dict(report)
     result["picture_pages"] = sorted({page for page, _, _ in pictures} | {
-        b.page for b in blocks if b.role == "plate" or (
-            b.kind == "para" and _is_caption(b.text) and not _TABLE.match(b.text))})
+        b.page for b in blocks if b.role == "plate" or (_is_caption_block(b) and not _TABLE.match(b.text))})
     result["contents_missing"] = missing
     result["broken_off_pages"] = sorted({_last_page(a) for a, b in zip(blocks, blocks[1:]) if a.kind == b.kind == "para"
                                          and _stops_short(a.text) and not _is_display_line(a.text)
@@ -2107,9 +2106,44 @@ def plain_paragraphs(layout: BookLayout) -> list[dict]:
     return result
 
 
+def _is_caption_block(block: Block) -> bool:
+    return block.kind == "para" and (block.role == "plate" or (_is_caption(block.text) and len(block.text.split()) <= 40))
+
+
+def _figure(image: dict) -> str:
+    caption = html_lib.escape(re.sub(r"<[^>]+>", "", image.get("caption", "") or ""))
+    tail = f"<figcaption>{caption}</figcaption>" if caption else ""
+    return f'<figure><img src="{image["path"]}" alt="{caption}"/>{tail}</figure>\n'
+
+
+def _pictures_before_captions(layout: BookLayout, images: dict) -> dict[int, list[dict]]:
+    """A page's pictures go just before its captions (EB-414): each before its own when there are as
+    many captions as pictures, else all before the first. Those pages leave ``images``."""
+    captions: dict[int, list[Block]] = {}
+    for block in layout.blocks:
+        if _is_caption_block(block):
+            captions.setdefault(block.page, []).append(block)
+    before: dict[int, list[dict]] = {}
+    for page in [p for p in images if p in captions]:
+        pictures, under = images.pop(page), captions[page]
+        if len(pictures) == len(under):
+            for image, caption in zip(pictures, under):
+                before.setdefault(id(caption), []).append(image)
+        else:
+            before.setdefault(id(under[0]), []).extend(pictures)
+    return before
+
+
+def first_text_page(layout: BookLayout) -> int | None:
+    """The page where the book's own text begins: its introduction or first chapter."""
+    start = _start_of_reading(layout.blocks)
+    return start.page if start is not None else None
+
+
 def render_book_body(layout: BookLayout, page_images: dict | None = None, with_notes: bool = True) -> str:
     """The book as HTML, without the document head. Notes stand at the end of their section."""
     images = dict(page_images or {})
+    before_caption = _pictures_before_captions(layout, images)
     out: list[str] = []
     waiting: list[int] = []                             # notes of this section, by key
     numbers: dict[int, int] = {}                        # their numbers
@@ -2157,10 +2191,7 @@ def render_book_body(layout: BookLayout, page_images: dict | None = None, with_n
 
     def flush_images(up_to: int) -> None:
         for page in sorted(p for p in images if p < up_to):
-            for image in images.pop(page):
-                caption = html_lib.escape(re.sub(r"<[^>]+>", "", image.get("caption", "") or ""))
-                tail = f"<figcaption>{caption}</figcaption>" if caption else ""
-                out.append(f'<figure><img src="{image["path"]}" alt="{caption}"/>{tail}</figure>\n')
+            out.extend(map(_figure, images.pop(page)))
 
     sub = " contents-sub" if any(b.kind == "contents" and b.role == "section" for b in layout.blocks) else " contents-section"
     start = _start_of_reading(layout.blocks)
@@ -2170,6 +2201,7 @@ def render_book_body(layout: BookLayout, page_images: dict | None = None, with_n
         if block.kind == "heading" and block.level <= 2:
             flush_notes()
         out.extend(anchor(n) + "\n" for n in block.marks)
+        out.extend(map(_figure, before_caption.pop(id(block), [])))
         if block.kind == "heading":
             css = ' class="start-reading"' if block is start else ""
             out.append(f'<h{block.level} id="{block.anchor}"{css}>{html_lib.escape(block.text, quote=False)}'
@@ -2192,8 +2224,7 @@ def render_book_body(layout: BookLayout, page_images: dict | None = None, with_n
             text = rendered(block.text)
             out.append(f'<p class="display">{f"<strong>{text}</strong>" if block.hashes else text}</p>\n')
         else:
-            css = ' class="caption"' if block.role == "plate" or (
-                _is_caption(block.text) and len(block.text.split()) <= 40) else ""
+            css = ' class="caption"' if _is_caption_block(block) else ""
             out.append(f"<p{css}>{rendered(block.text)}</p>\n")
         for key in block.orphans:
             if with_notes and key not in numbers and key not in printed:

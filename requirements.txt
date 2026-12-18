@@ -24,6 +24,11 @@ pyspellchecker==0.9.0
 # Optional — coordinate-based heading resolution (degrades gracefully if missing)
 pdfplumber==0.11.9
 
+# Optional - cuts the pictures out of the page scans of a book read by OCR (EB-414);
+# without them the pictures are left out and the log says so
+numpy==2.4.4
+scipy==1.17.1
+
 # Optional — Kokoro neural TTS (SCRUM-325)
 # Install via scripts\install-kokoro.ps1, which handles onnxruntime-gpu/cpu conflict.
 # kokoro-onnx       # core synthesis library (installs own onnxruntime dep)

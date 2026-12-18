@@ -145,6 +145,51 @@ def test_a_picture_that_is_in_the_book_is_not_missing(scan, tmp_path, read_by_oc
     assert html.count("<figure>") == 1 and result["ocr_layout"]["picture_pages"] == []
 
 
+def engraved_scan(tmp_path, on_page):
+    """Four page scans of paper only, but one holds a framed engraving filled with hatching (EB-414)."""
+    fitz = pytest.importorskip("fitz")
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("scipy")
+    document = fitz.open()
+    for n in range(1, 5):
+        gray = np.full((600, 348), 235, np.uint8)
+        if n == on_page:
+            gray[200:202, 80:240] = gray[338:340, 80:240] = gray[200:340, 80:82] = gray[200:340, 238:240] = 20
+            for y in range(200, 340):
+                gray[y, 80 + (y % 5):240:5] = 20
+        pixmap = fitz.Pixmap(fitz.csGRAY, 348, 600, gray.tobytes(), False)
+        document.new_page(width=400, height=600).insert_image(fitz.Rect(0, 0, 348, 600), pixmap=pixmap)
+    document.save(tmp_path / "engraved.pdf")
+    return str(tmp_path / "engraved.pdf")
+
+
+def figures(html):
+    return re.findall(r'<figure><img src="([^"]+)"', html)
+
+
+def test_a_picture_in_the_page_scan_is_cut_out_and_set_before_its_caption(tmp_path, read_by_ocr, monkeypatch):
+    monkeypatch.setitem(PAGES_READ, 3, f"*The Mill.* 3\n\n{BODY}\n\nFIG. 1.—The Wheel.")
+    result, html = convert(engraved_scan(tmp_path, 3), tmp_path, use_gemini=True)
+    assert figures(html) == ["images/scan_003_01.jpg"]
+    assert (tmp_path / "images" / "scan_003_01.jpg").is_file()
+    assert html.index('id="page_3"') < html.index("<figure>") < html.index("FIG. 1")
+    assert result["ocr_layout"]["pictures_cut"] == 1 and result["ocr_layout"]["picture_pages"] == []
+
+
+def test_a_page_with_a_picture_of_its_own_is_not_cut_as_well(tmp_path, read_by_ocr, monkeypatch):
+    monkeypatch.setattr(pipeline, "extract_pdf_images",
+                        lambda *a, **k: {3: [{"path": "images/wheel.png", "caption": ""}]})
+    _, html = convert(engraved_scan(tmp_path, 3), tmp_path, use_gemini=True)
+    assert figures(html) == ["images/wheel.png"]
+
+
+def test_a_small_picture_before_the_text_begins_is_not_cut(tmp_path, read_by_ocr, monkeypatch):
+    monkeypatch.setitem(PAGES_READ, 1, "THE MILL\n\nA HISTORY")
+    monkeypatch.setitem(PAGES_READ, 2, "CONTENTS\n\nChapter I. The Mill . . . 3")
+    result, html = convert(engraved_scan(tmp_path, 2), tmp_path, use_gemini=True)
+    assert figures(html) == [] and result["ocr_layout"]["pictures_cut"] == 0
+
+
 def test_skipping_footnotes_leaves_them_out(scan, tmp_path, read_by_ocr):
     _, html = convert(scan, tmp_path, use_gemini=True, skip_footnotes=True)
     assert "See the parish book" not in html and "noteref" not in html
