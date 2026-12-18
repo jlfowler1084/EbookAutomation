@@ -13529,6 +13529,18 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
         except Exception as e:
             log(f"  Image extraction failed (non-blocking): {e}")
             page_images = {}
+        if _ocr_layout is not None:
+            # A scanned book's pictures are inside its page scans: cut them out (EB-414).
+            try:
+                from ocr_page_layout import first_text_page
+                from scan_pictures import cut_scan_pictures
+                _cut = cut_scan_pictures(pdf_path, os.path.dirname(output_path) or '.', log,
+                                         first_text_page=first_text_page(_ocr_layout),
+                                         skip_pages=set(page_images))
+                page_images.update(_cut)
+                _ocr_layout.report['pictures_cut'] = sum(map(len, _cut.values()))
+            except Exception as e:
+                log(f"  Cutting pictures from the page scans failed (non-blocking): {e}")
 
     if _ocr_layout is not None:
         # Decided page by page for the whole book; none of the guesses below apply to it (EB-412).

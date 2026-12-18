@@ -695,6 +695,12 @@ def test_captions_are_counted_as_pictures_that_are_missing_but_tables_are_not():
     assert layout.report["picture_pages"] == [1]
 
 
+def test_a_paragraph_that_talks_about_a_figure_is_no_caption():
+    """EB-414: the text may begin a paragraph with a figure it discusses; a caption is a short label."""
+    layout = layout_book(book(LONG, f"Fig. 32 is from a Greek miniature of the tenth century. {LONG}"))
+    assert layout.report["picture_pages"] == []
+
+
 def test_a_label_and_an_inscription_beside_a_picture_do_not_cut_the_sentence():
     html = html_of(f"{LONG} It was built by the\n\nThe Mill.\n\nFIG. 7.—The Mill.\n\n“Built in the year of the flood.”\n\n"
                    "river in York.", LONG)
@@ -1163,3 +1169,50 @@ def test_a_picture_between_the_notes_and_the_rest_of_the_sentence():
     body, notes = html.split('class="footnotes"')
     assert '<p class="caption">FIG. 3.—The New Wheel.</p>' in body and "New Wheel" not in notes
     assert "old towns, some of which are on the river." in " ".join(lines(body))
+
+
+# ── Pictures cut from the scans (EB-414) ──────────────────────────────────────
+
+
+def picture(name):
+    return {"path": f"images/{name}.jpg", "width": 300, "height": 200}
+
+
+def figures_and_lines(html):
+    """Each picture as [name] and the text of each paragraph and heading, in order."""
+    found = re.findall(r'<figure><img src="images/([^"]+)\.jpg".*?</figure>|<(p|h[1-6])\b[^>]*>(.*?)</\2>', html, re.S)
+    return [f"[{name}]" if name else strip(text).strip() for name, _, text in found]
+
+
+def test_a_picture_goes_just_before_its_caption():
+    layout = layout_book(book(f"The mill was sold. {LONG}\n\nFIG. 3.—The Mill.\n\nIt stood on the river.", LONG))
+    html = render_book_body(layout, {1: [picture("mill")]})
+    assert figures_and_lines(html)[:4] == [f"The mill was sold. {LONG}", "[mill]", "FIG. 3.—The Mill.", "It stood on the river."]
+
+
+def test_two_pictures_on_a_page_each_go_before_their_own_caption():
+    layout = layout_book(book(f"The mill was sold. {LONG}\n\nFIG. 3.—The Mill.\n\nIt stood on the river.\n\n"
+                              "FIG. 4.—The Wheel.\n\nIt turned all day.", LONG))
+    html = render_book_body(layout, {1: [picture("mill"), picture("wheel")]})
+    assert figures_and_lines(html)[1:6] == ["[mill]", "FIG. 3.—The Mill.", "It stood on the river.", "[wheel]",
+                                            "FIG. 4.—The Wheel."]
+
+
+def test_more_pictures_than_captions_all_go_before_the_first_caption():
+    layout = layout_book(book(f"The mill was sold. {LONG}\n\nFIGS. 3, 4.—The Mill and its Wheel.\n\nIt stood on the river.", LONG))
+    html = render_book_body(layout, {1: [picture("mill"), picture("wheel")]})
+    assert figures_and_lines(html)[1:4] == ["[mill]", "[wheel]", "FIGS. 3, 4.—The Mill and its Wheel."]
+
+
+def test_a_picture_without_a_caption_never_cuts_a_paragraph():
+    layout = layout_book(book(f"The mill was sold. {LONG} It stood", f"on the river. {LONG}", LONG))
+    html = render_book_body(layout, {1: [picture("mill")]})
+    assert "[mill]" in figures_and_lines(html)
+    assert f"The mill was sold. {LONG} It stood on the river. {LONG}" in figures_and_lines(html)
+
+
+def test_the_page_where_the_text_begins():
+    from ocr_page_layout import first_text_page
+
+    layout = layout_book(book("THE MILL\n\nA HISTORY", "CONTENTS\n\nChapter I. The River . . . 3", f"CHAPTER I.\n\nTHE RIVER\n\n{LONG}", LONG))
+    assert first_text_page(layout) == 3
