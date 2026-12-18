@@ -340,9 +340,16 @@ pages out again: no new OCR is needed. Do not change the OCR prompt for a layout
 new prompt makes every saved page unusable. The result's `ocr_layout` block holds counts and page numbers only, and the
 log repeats them; read it first when a book looks wrong: `contents_entries` against `contents_matched`, `notes` against
 `notes_linked`, `unaccounted_lines` (read, but neither printed nor left out for a named reason; should be 0),
-`broken_off_pages` (a paragraph stops in mid-sentence there: look at the page) and `picture_pages` (pictures of a scan
-are not put into the book yet). The scanner's stamp ("Digitized by ...") and the page scans themselves are kept out of the
-book's images (`extract_pdf_images`). A contents page that the model loses in a long run of dots, or that times out over
+`broken_off_pages` (a paragraph stops in mid-sentence there: look at the page), `pictures_cut`, and `picture_pages` (the
+OCR saw a picture, a plate or a caption there, but no picture of that page is in the book: look at the page). The scanner's
+stamp ("Digitized by ...") and the page scans themselves are kept out of the book's images (`extract_pdf_images`).
+Pictures of a scan (EB-414): `tools/scan_pictures.py` (`cut_scan_pictures`) cuts them out of the page scans by fixed rules,
+never by a model (the OCR's own image boxes were wrong on most pages), and `render_book_body` sets each just before its
+caption. Every size is measured in the page's letter height. Page 1 (the cover) and pages with images of their own are
+left alone; before the text begins only a plate (a quarter of the page or more) counts. To change a rule, add an invented
+page to `tests/test_scan_pictures.py` first, then cut again: no OCR is needed. It needs numpy and scipy (optional; without
+them no picture is cut and the log says so). Known limits: a ruled table could be taken for a picture, and a crop can
+carry the top of its caption. A contents page that the model loses in a long run of dots, or that times out over
 them, is asked once more without them and with a frequency penalty (`local_vlm_ocr.lost_in_dots`); the first request never
 changes. `Convert-ToKindle -Title -Author -Year` override the file's own details. For a scan with footnotes or pictures
 use `-OcrTarget spark`: on the same book the R9700 missed most of the small note numbers.
