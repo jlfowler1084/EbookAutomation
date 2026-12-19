@@ -286,7 +286,7 @@ function Write-EbookLog {
         PS> Write-EbookLog "Calibre not found" -Level ERROR
     #>
     param(
-        [Parameter(Mandatory)][string]$Message,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Message,
         [ValidateSet('INFO','WARN','ERROR','SUCCESS')][string]$Level = 'INFO'
     )
 
