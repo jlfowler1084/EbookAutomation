@@ -1,0 +1,178 @@
+{
+ "__metadata__": {
+  "ticket": "EB-394",
+  "date": "2026-12-19",
+  "what": "The EB-394 routing rule measured on every PDF under the library root, de-duplicated by size and page count. Counts only: no names, no text.",
+  "row_shape": "[low_text_share, pages, under_intake_root]",
+  "low_text_page": "PyMuPDF len(page.get_text().strip()) < 50"
+ },
+ "pdfs_distinct": 435,
+ "errors_or_encrypted": 7,
+ "seconds": 207.1,
+ "rule_share_ge_0_90": 21,
+ "alt_rule_text_pages_le_max1_10pct": 22,
+ "band_0_00_0_05": 351,
+ "band_0_05_0_20": 53,
+ "band_0_20_0_50": 7,
+ "band_0_50_0_90": 3,
+ "mid_band_rows": [
+  [
+   0.2069,
+   29,
+   false
+  ],
+  [
+   0.2598,
+   204,
+   true
+  ],
+  [
+   0.2986,
+   144,
+   true
+  ],
+  [
+   0.299,
+   388,
+   true
+  ],
+  [
+   0.3043,
+   23,
+   true
+  ],
+  [
+   0.3333,
+   3,
+   true
+  ],
+  [
+   0.3868,
+   879,
+   true
+  ],
+  [
+   0.5,
+   2,
+   true
+  ],
+  [
+   0.6522,
+   23,
+   true
+  ],
+  [
+   0.7015,
+   67,
+   false
+  ]
+ ],
+ "routed_rows": [
+  [
+   0.96,
+   25,
+   false
+  ],
+  [
+   0.9956,
+   225,
+   true
+  ],
+  [
+   0.9976,
+   417,
+   true
+  ],
+  [
+   1.0,
+   1,
+   true
+  ],
+  [
+   1.0,
+   1,
+   true
+  ],
+  [
+   1.0,
+   1,
+   true
+  ],
+  [
+   1.0,
+   1,
+   true
+  ],
+  [
+   1.0,
+   1,
+   true
+  ],
+  [
+   1.0,
+   2,
+   true
+  ],
+  [
+   1.0,
+   6,
+   true
+  ],
+  [
+   1.0,
+   12,
+   true
+  ],
+  [
+   1.0,
+   19,
+   false
+  ],
+  [
+   1.0,
+   145,
+   false
+  ],
+  [
+   1.0,
+   185,
+   false
+  ],
+  [
+   1.0,
+   255,
+   true
+  ],
+  [
+   1.0,
+   311,
+   false
+  ],
+  [
+   1.0,
+   458,
+   true
+  ],
+  [
+   1.0,
+   480,
+   true
+  ],
+  [
+   1.0,
+   585,
+   false
+  ],
+  [
+   1.0,
+   654,
+   false
+  ],
+  [
+   1.0,
+   765,
+   true
+  ]
+ ],
+ "short_docs_le_12_pages": 107
+}
