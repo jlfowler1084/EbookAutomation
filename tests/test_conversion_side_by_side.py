@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import conversion_side_by_side as sbs  # noqa: E402
+import llm_calllog  # noqa: E402
 from llm_targets.identity import TargetConfig, TargetIdentity  # noqa: E402
 from llm_targets.pins import CLOUD_PIN_VARS, TEXT_PIN_VARS, VISION_PIN_VARS  # noqa: E402
 
@@ -318,6 +319,15 @@ class FakeWorld:
             p.write_bytes(b"%PDF")
         self.headings = {"blackwell": BASE_HEADINGS, "spark": BASE_HEADINGS}
         self.chapters = {"blackwell": [[1, "P"]], "spark": [[1, "P"]]}
+        # The call log the chapter child writes, as Write-EbookLlmCall would: one line per attempt.
+        self.call_log = tmp_path / "calls" / "llm-calls.jsonl"
+        self.call_outcomes: dict[tuple[str, str, int], list[str]] = {}  # (book, machine, n) -> outcomes
+        self.null_chapters: set[tuple[str, str, int]] = set()  # (book, machine, n): the answer was null
+
+    def log_call(self, env, outcome: str, status=None) -> None:
+        line = llm_calllog.build_line("chapter_structure", env["LOCAL_LLM_TEXT_BASE_URL"], outcome,
+                                      1.0, 10, 5, status, env=env)
+        llm_calllog.append_line(self.call_log, line)
 
     def machine_of(self, env) -> str:
         return "spark" if env["LOCAL_LLM_TEXT_MODEL"] == "sb-flash-unc" else "blackwell"
@@ -344,9 +354,14 @@ class FakeWorld:
             html = out_dir / "book_sbs.html"
             html.write_text(html_of(self.headings[machine]), encoding="utf-8")
             return subprocess.CompletedProcess(cmd, 0, json.dumps({"html_path": str(html)}) + "\n", log_of(rejoin=4))
+        for outcome in self.call_outcomes.get((book, machine, n), ["ok"]):
+            self.log_call(env, outcome, "OutputTruncatedError" if outcome == "failed" else 200)
         out = Path(cmd[cmd.index("-OutFile") + 1])
-        items = [{"title": t, "level": lv} for lv, t in self.chapters[machine]]
-        out.write_text(json.dumps({"returned": True, "chapters": items}), encoding="utf-8")
+        if (book, machine, n) in self.null_chapters:
+            out.write_text(json.dumps({"returned": False, "chapters": []}), encoding="utf-8")
+        else:
+            items = [{"title": t, "level": lv} for lv, t in self.chapters[machine]]
+            out.write_text(json.dumps({"returned": True, "chapters": items}), encoding="utf-8")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     def read_identity(self, machine):
@@ -367,6 +382,7 @@ class FakeWorld:
             raw_pdf_text=lambda p: "RAW TEXT", find_source=lambda e: self.sources[
                 "Beta Book" if "Beta" in e["pdf_pattern"] else "Alpha Book"],
             now=lambda: NOW, pwsh=lambda: "pwsh", base_env={"PATH": "x", "ANTHROPIC_API_KEY": "sk-leak"},
+            call_log=lambda env: self.call_log,
         )
 
 
@@ -500,6 +516,138 @@ def test_a_failed_chapter_stage_fails_the_run(tmp_path):
     result, _ = do_run(world, tmp_path)
     assert result.tracked["books"][1]["status"] == "could_not_assess"
     assert result.tracked["books"][0]["status"] == "assessed"
+
+
+# --------------------------------------------------------------------------- the arm's model calls (EB-418)
+def test_an_arm_with_one_failed_model_call_could_not_assess_and_names_machine_and_count(tmp_path):
+    world = FakeWorld(tmp_path)
+    # the chapter call failed (a truncated answer), yet the stage still produced a list, as a fallback would
+    world.call_outcomes[("Alpha Book", "spark", 1)] = ["failed"]
+    result, _ = do_run(world, tmp_path)
+    alpha, beta = result.tracked["books"]
+    assert alpha["status"] == "could_not_assess" and alpha["flagged"] is None
+    assert alpha["reasons"] == ["model_call_failed:spark:1"]
+    assert alpha["runs"]["spark-1"] == {"ok": False, "reason": "model_call_failed",
+                                        "calls": {"ok": 0, "waited": 0, "skipped": 0, "failed": 1}}
+    assert alpha["runs"]["blackwell-1"]["calls"] == {"ok": 1, "waited": 0, "skipped": 0, "failed": 0}
+    assert beta["status"] == "assessed"
+    assert result.exit_code == sbs.EXIT_INCOMPLETE
+    for path in (result.json_path, result.md_path):  # counts only: the logged status never reaches the report
+        assert "OutputTruncatedError" not in path.read_text(encoding="utf-8")
+
+
+def test_a_skipped_call_is_a_failed_call(tmp_path):
+    world = FakeWorld(tmp_path)
+    world.call_outcomes[("Alpha Book", "blackwell", 2)] = ["waited", "skipped"]
+    result, _ = do_run(world, tmp_path, books=["Alpha Book"])
+    assert result.tracked["books"][0]["reasons"] == ["model_call_failed:blackwell:1"]
+
+
+def test_a_wait_then_an_answer_is_not_a_failure(tmp_path):
+    world = FakeWorld(tmp_path)
+    world.call_outcomes[("Alpha Book", "spark", 2)] = ["waited", "ok"]
+    result, _ = do_run(world, tmp_path, books=["Alpha Book"])
+    book = result.tracked["books"][0]
+    assert book["status"] == "assessed"
+    assert book["runs"]["spark-2"]["calls"] == {"ok": 1, "waited": 1, "skipped": 0, "failed": 0}
+
+
+def test_a_null_chapter_list_on_both_machines_could_not_assess_not_agreement(tmp_path):
+    """The R4 smoke run: every arm's chapter list was null, and null == null counted as agreement."""
+    world = FakeWorld(tmp_path)
+    for machine in ("blackwell", "spark"):
+        for n in (1, 2):
+            world.null_chapters.add(("Alpha Book", machine, n))
+    result, _ = do_run(world, tmp_path, books=["Alpha Book"])
+    book = result.tracked["books"][0]
+    assert book["status"] == "could_not_assess" and book["flagged"] is None
+    assert book["reasons"] == ["chapters_null:blackwell"]
+    assert result.tracked["totals"]["assessed"] == 0
+
+
+def test_a_failed_call_and_a_null_list_name_the_failed_call(tmp_path):
+    world = FakeWorld(tmp_path)
+    world.call_outcomes[("Alpha Book", "spark", 1)] = ["failed"]
+    world.null_chapters.add(("Alpha Book", "spark", 1))
+    result, _ = do_run(world, tmp_path, books=["Alpha Book"])
+    assert result.tracked["books"][0]["reasons"] == ["model_call_failed:spark:1"]
+
+
+def test_a_chapter_list_with_no_logged_call_on_the_arm_could_not_assess(tmp_path):
+    """Get-ChapterStructure returns a list only after the model answers: no call on this arm's endpoint
+    means the answer came from somewhere else, or the call was not logged."""
+    world = FakeWorld(tmp_path)
+    world.call_outcomes[("Alpha Book", "spark", 1)] = []
+    result, _ = do_run(world, tmp_path, books=["Alpha Book"])
+    assert result.tracked["books"][0]["reasons"] == ["no_model_call:spark"]
+
+
+def test_a_skipped_chapter_stage_needs_no_model_call(tmp_path):
+    world = FakeWorld(tmp_path)
+    epub = tmp_path / "alpha.epub"
+    epub.write_bytes(b"PK")
+    world.sources["Alpha Book"] = epub
+    h1s = [(1, "One"), (1, "Two"), (1, "Three"), (1, "Four"), (1, "Five")]
+    world.headings = {"blackwell": h1s, "spark": h1s}
+    result, _ = do_run(world, tmp_path, books=["Alpha Book"])
+    book = result.tracked["books"][0]
+    assert [kind for kind, _, _ in world.calls] == ["extraction"] * 4  # no chapter child at all
+    assert book["status"] == "assessed"
+    assert book["runs"]["spark-1"]["calls"] == {"ok": 0, "waited": 0, "skipped": 0, "failed": 0}
+
+
+def test_other_endpoints_production_lines_and_earlier_lines_do_not_count(tmp_path):
+    world = FakeWorld(tmp_path)
+    spark_env = sbs.arm_env("spark", TARGETS["spark"], {})
+    world.log_call(spark_env, "failed")  # before the run: an earlier failure is not this arm's
+    plain = world.run_child
+
+    def run_child(cmd, timeout, env):
+        if world.machine_of(env) == "spark" and cmd[0] == "pwsh":
+            world.log_call({**env, "EBOOK_LLM_JOB_KIND": "production"}, "failed")  # a conversion running alongside
+            world.log_call({**env, "LOCAL_LLM_TEXT_BASE_URL": "http://192.168.1.33:8080/v1"}, "failed")
+        return plain(cmd, timeout, env)
+
+    world.run_child = run_child
+    result, _ = do_run(world, tmp_path, books=["Alpha Book"])
+    book = result.tracked["books"][0]
+    assert book["status"] == "assessed", book["reasons"]
+    assert book["runs"]["spark-1"]["calls"] == {"ok": 1, "waited": 0, "skipped": 0, "failed": 0}
+
+
+def test_arm_calls_reads_only_the_window_and_skips_unreadable_lines(tmp_path):
+    log = tmp_path / "llm-calls.jsonl"
+    env = sbs.arm_env("spark", TARGETS["spark"], {})
+    line = llm_calllog.build_line("chapter_structure", TARGETS["spark"].base_url, "failed", env=env)
+    llm_calllog.append_line(log, line)
+    start = sbs.call_log_mark(log)
+    llm_calllog.append_line(log, {**line, "outcome": "ok"})
+    with open(log, "a", encoding="utf-8") as fh:
+        fh.write("not json\n[1, 2]\n")
+    assert sbs.arm_calls(log, start, "127.0.0.1:13000") == {"ok": 1, "waited": 0, "skipped": 0, "failed": 0}
+    assert sbs.arm_calls(log, 0, "127.0.0.1:13000")["failed"] == 1
+    # a log that shrank under the mark (rotated or cleared) is read from its start
+    assert sbs.arm_calls(log, 10 ** 9, "127.0.0.1:13000") == {"ok": 1, "waited": 0, "skipped": 0, "failed": 1}
+    assert sbs.call_log_mark(tmp_path / "missing.jsonl") == 0
+    assert sbs.arm_calls(tmp_path / "missing.jsonl", 0, "127.0.0.1:13000")["ok"] == 0
+
+
+def test_a_disabled_call_log_refuses_the_run_before_any_request(tmp_path):
+    world = FakeWorld(tmp_path)
+    deps = world.deps()
+    deps.call_log = lambda env: None
+    result = sbs.run_side_by_side(targets=TARGETS, baselines=BASELINES, deps=deps, out_dir=tmp_path / "tracked",
+                                  root=tmp_path / "local", quiet_attested_by="Tester", emit=lambda e: None)
+    assert result.exit_code == sbs.EXIT_CONFIG and result.reason == "call_log_disabled"
+    assert world.calls == [] and world.reads == []
+
+
+def test_the_default_call_log_follows_the_arm_environment_and_the_config(tmp_path, monkeypatch):
+    path = tmp_path / "x.jsonl"
+    monkeypatch.setattr(sbs.llm_calllog, "load_config", lambda *a, **k: {})
+    assert sbs.default_call_log({"EBOOK_LLM_CALL_LOG": str(path)}) == path
+    monkeypatch.setattr(sbs.llm_calllog, "load_config", lambda *a, **k: {"enabled": False})
+    assert sbs.default_call_log({"EBOOK_LLM_CALL_LOG": str(path)}) is None
 
 
 @pytest.mark.parametrize("changed", [("otherhash", RUN_ID), ("sphash", "u20261212-130000-cafef00d")])

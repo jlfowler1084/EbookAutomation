@@ -14,6 +14,13 @@ variable and cloud key, and ``EBOOK_LLM_JOB_KIND=measurement``. The arm's identi
 after each run; a changed hash or ``run_id``, an unavailable target, or a failed run makes that book "could
 not assess" and the other books continue.
 
+A run also fails on its model calls (EB-418): the call-log lines written during the run, for that arm's
+endpoint and job kind ``measurement``, are counted. Any failed or skipped call, a null chapter list, or a
+chapter list with no answered call makes the book "could not assess" (``model_call_failed:<machine>:<n>``,
+``chapters_null:<machine>``, ``no_model_call:<machine>``). A model that failed must never look like a
+difference, or, when both machines fail the same way, like agreement. The run refuses to start when the call
+log is disabled.
+
 R4 flag (frozen before the first run): a book is flagged when a Spark run differs from BOTH Blackwell runs
 on something the two Blackwell runs agree on: the heading sequence (text or level), the TOC entry count,
 the ``Get-ChapterStructure`` chapter list, or an AI pass's applied count off by more than max(2, 20%) of
@@ -52,9 +59,11 @@ from pathlib import Path
 from typing import Any
 
 try:  # tools/ on sys.path (running the script, or pytest after its sys.path insert)
+    import llm_calllog
     from llm_targets import identity as _identity
     from llm_targets.pins import pinned_env
 except ImportError:  # pragma: no cover - repo root on sys.path
+    from tools import llm_calllog
     from tools.llm_targets import identity as _identity
     from tools.llm_targets.pins import pinned_env
 
@@ -396,6 +405,13 @@ IdentityReader = Callable[[str], "_identity.TargetIdentity"]
 ChildRunner = Callable[[list, float, dict], "subprocess.CompletedProcess"]
 
 
+def default_call_log(env: Mapping[str, str]) -> Path | None:
+    """The call log an arm's children write to (their ``EBOOK_LLM_CALL_LOG``, else the config's path), or
+    None when ``llm.call_log.enabled`` is false: then no arm's calls can be checked."""
+    config = llm_calllog.load_config()
+    return llm_calllog.resolve_path(env=env, config=config) if llm_calllog.is_enabled(config) else None
+
+
 @dataclass
 class Deps:
     """Everything that touches a server, a child process or the archive. Tests replace all of it."""
@@ -406,6 +422,7 @@ class Deps:
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
     pwsh: Callable[[], str | None] = lambda: shutil.which("pwsh")
     base_env: Mapping[str, str] | None = None
+    call_log: Callable[[Mapping[str, str]], Path | None] = default_call_log
 
 
 def default_deps(targets: dict[str, _identity.TargetConfig]) -> Deps:
@@ -569,6 +586,65 @@ def execute_run(source: Path, run_dir: Path, env: dict, deps: Deps) -> dict:
     return signals
 
 
+# --------------------------------------------------------------------------- the arm's model calls (EB-418)
+def call_log_mark(path: Path) -> int:
+    """Where the call log ends now: the arm's calls are the lines written after this byte."""
+    try:
+        return Path(path).stat().st_size
+    except OSError:
+        return 0
+
+
+def arm_calls(path: Path, start: int, endpoint: str | None) -> dict[str, int]:
+    """Outcome counts of the measurement calls to ``endpoint`` (``host:port``) logged after byte ``start``.
+
+    A production line (a conversion running alongside) or a call to another machine is not this arm's. A log
+    smaller than ``start`` was rotated or cleared and is read from its start. Unreadable lines are skipped.
+    """
+    counts = dict.fromkeys(llm_calllog.OUTCOMES, 0)
+    try:
+        with open(path, "rb") as fh:
+            size = os.fstat(fh.fileno()).st_size
+            fh.seek(start if 0 <= start <= size else 0)
+            data = fh.read()
+    except OSError:
+        return counts
+    want = (endpoint or "").lower()
+    for raw in data.splitlines():
+        try:
+            line = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(line, dict) or line.get("job_kind") != "measurement":
+            continue
+        if not want or str(line.get("endpoint", "")).lower() != want:
+            continue
+        if line.get("outcome") in counts:
+            counts[line["outcome"]] += 1
+    return counts
+
+
+def call_problem(machine: str, signals: Mapping, calls: Mapping[str, int] | None) -> str | None:
+    """Why an arm that ran cannot count, as ``code:machine[:count]``, or None.
+
+    A wait for a busy server is not a failure; a skipped call (the wait ran out) or a failed one is. A null
+    chapter list compares equal to another null list, so it is never evidence of agreement. A list with no
+    answered call on the arm's own endpoint did not come from that machine (``Get-ChapterStructure`` returns a
+    list only after the model answers).
+    """
+    if calls is None:
+        return f"call_log_disabled:{machine}"
+    bad = calls.get("failed", 0) + calls.get("skipped", 0)
+    if bad:
+        return f"model_call_failed:{machine}:{bad}"
+    status = (signals.get("chapters") or {}).get("status")
+    if status == "null":
+        return f"chapters_null:{machine}"
+    if status == "returned" and not calls.get("ok"):
+        return f"no_model_call:{machine}"
+    return None
+
+
 # --------------------------------------------------------------------------- identity views
 _FIELD_CAP = 200
 
@@ -626,6 +702,8 @@ def process_book(
             result["runs"][label] = {"ok": False, "reason": "identity_changed"}
             return finish(f"identity_changed:{machine}")
         env = arm_env(machine, targets[machine], deps.base_env)
+        log_path = deps.call_log(env)
+        start = call_log_mark(log_path) if log_path else 0
         try:
             signals[label] = execute_run(source, book_dir / label, env, deps)
         except RunFailed as exc:
@@ -640,7 +718,12 @@ def process_book(
             result["runs"][label] = {"ok": False, "reason": "identity_changed"}
             return finish(f"identity_changed:{machine}" if after.available
                           else f"target_unavailable:{machine}:{after.reason}")
-        result["runs"][label] = {"ok": True, "reason": ""}
+        calls = arm_calls(log_path, start, llm_calllog.endpoint_of(targets[machine].base_url)) if log_path else None
+        problem = call_problem(machine, signals[label], calls)
+        if problem:  # counts only: the logged status never reaches the record
+            result["runs"][label] = {"ok": False, "reason": problem.split(":", 1)[0], "calls": calls}
+            return finish(problem)
+        result["runs"][label] = {"ok": True, "reason": "", "calls": calls}
     result["status"] = "assessed"
     return finish()
 
@@ -955,6 +1038,10 @@ def run_side_by_side(
     for machine in MACHINES:
         if machine not in targets:
             return RunResult(EXIT_CONFIG, reason="target_missing")
+    for machine in MACHINES:  # without the call log no arm's model calls can be checked (EB-418)
+        if deps.call_log(arm_env(machine, targets[machine], deps.base_env)) is None:
+            logger.error("the call log is disabled (llm.call_log.enabled); R4 needs it to see failed model calls")
+            return RunResult(EXIT_CONFIG, reason="call_log_disabled")
     now = deps.now()
     stamp = stamp_of(now)
     root = root or local_root()
