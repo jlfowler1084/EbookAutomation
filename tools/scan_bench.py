@@ -49,7 +49,7 @@ import sys
 import time
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -943,6 +943,30 @@ def scaled_convert_timeout(
     return int(round(timeout))
 
 
+def routed_convert_timeout(
+    pages: int | None,
+    text_timeout: int,
+    timeouts: dict,
+    overrides: dict | None = None,
+) -> int:
+    """Timeout for a row the classifier routes to whole-book OCR (EB-394).
+
+    ``convert_ocr_base_s + convert_ocr_per_page_s * pages``, never shorter
+    than the text-path timeout ``text_timeout``. The text path's
+    ``overrides["convert_s"]`` was sized for that path and does not apply
+    here; ``overrides["convert_ocr_s"]`` wins outright. Defaults (900 s +
+    20 s a page) leave room over the slower OCR machine: the Spark read 458
+    pages in about 82 min, the R9700 is planned at 2-3 h for 765.
+    """
+    overrides = overrides or {}
+    if overrides.get("convert_ocr_s") is not None:
+        return int(overrides["convert_ocr_s"])
+    base = timeouts.get("convert_ocr_base_s", 900)
+    per_page = timeouts.get("convert_ocr_per_page_s", 20)
+    scaled = base + per_page * max(int(pages or 0), 0)
+    return int(round(max(scaled, text_timeout)))
+
+
 def scaled_vqa_timeout(
     output_bytes: int,
     pages: int,
@@ -1035,6 +1059,89 @@ def _clear_tmp_dir(tmp_dir: Path) -> None:
 # ---------------------------------------------------------------------------
 # Preflight orchestration
 # ---------------------------------------------------------------------------
+
+def _run_target_cli(cmd: list[str], timeout: int = 120) -> tuple[int | None, dict | None]:
+    """Run one of the read-only target CLIs (``llm_targets/cli.py resolve``,
+    ``intake_input_check.py``); return (exit code, its one JSON line). Never
+    raises: a failure to run is ``(None, None)``. Module-level so tests can
+    monkeypatch it and never spawn a process.
+    """
+    try:
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logger.warning("preflight: %s did not run: %s", Path(cmd[1]).name if len(cmd) > 1 else cmd, exc)
+        return None, None
+    lines = [ln for ln in (result.stdout or "").splitlines() if ln.strip()]
+    try:
+        data = json.loads(lines[-1]) if lines else None
+    except json.JSONDecodeError:
+        data = None
+    return result.returncode, data if isinstance(data, dict) else None
+
+
+def _check_ocr_target(ocr_target: str, manifest: dict) -> list[CheckResult]:
+    """EB-394: the OCR machine a run will name. The resolver must allow it for
+    the ``ocr`` task (it reads the machine's identity; it never starts or
+    repairs anything). For the Spark, list the rows R13 will refuse (a source
+    under an intake root): they are recorded ``convert_refused``, by design.
+    """
+    results: list[CheckResult] = []
+    code, data = _run_target_cli([
+        sys.executable, str(SCRIPT_DIR / "llm_targets" / "cli.py"),
+        "resolve", "--task", "ocr", "--target", ocr_target,
+    ])
+    reason = (data or {}).get("reason") or (data or {}).get("refusal")
+    if code == 0:
+        results.append(CheckResult(
+            "ocr_target", "PASS", f"{ocr_target} allowed for ocr",
+            details={"ocr_target": ocr_target, "exit_code": code},
+        ))
+    else:
+        results.append(CheckResult(
+            "ocr_target", "FAIL",
+            f"{ocr_target} not allowed for ocr: exit {code}, reason {reason or 'unknown'}",
+            details={"ocr_target": ocr_target, "exit_code": code, "reason": reason},
+        ))
+
+    if ocr_target != "spark":
+        return results
+    refused: dict[str, str] = {}
+    unknown: list[str] = []
+    for book in manifest.get("books", []) if isinstance(manifest.get("books"), list) else []:
+        path = book.get("source_path")
+        if not path:
+            continue
+        code, data = _run_target_cli([
+            sys.executable, str(SCRIPT_DIR / "intake_input_check.py"), "--path", str(path),
+        ], timeout=60)
+        if code == 0:
+            continue
+        if code == 2:
+            refused[book.get("id")] = (data or {}).get("reason") or (data or {}).get("refusal") or "refused"
+        else:
+            unknown.append(book.get("id"))
+    if refused:
+        results.append(CheckResult(
+            "ocr_target_intake", "INFO",
+            f"R13 will refuse {len(refused)} row(s) on the Spark (recorded convert_refused): "
+            + ", ".join(f"{bid} ({why})" for bid, why in refused.items()),
+            details={"refused": refused},
+        ))
+    else:
+        results.append(CheckResult(
+            "ocr_target_intake", "PASS", "no row's source is under an intake root",
+            details={"refused": {}},
+        ))
+    if unknown:
+        results.append(CheckResult(
+            "ocr_target_intake_unchecked", "WARN",
+            f"intake check could not run for: {', '.join(unknown)}",
+            details={"unchecked": unknown},
+        ))
+    return results
+
 
 def run_preflight_checks(
     manifest: dict,
@@ -1157,6 +1264,11 @@ def run_preflight_checks(
     # 9. tools
     results.extend(_check_tools())
 
+    # 9b. the OCR machine a run will name (EB-394); only when one is given
+    ocr_target = getattr(args, "ocr_target", None)
+    if ocr_target:
+        results.extend(_check_ocr_target(ocr_target, manifest))
+
     # 10. determinism verdict (optional)
     if args.determinism_verdict:
         results.append(_check_determinism_verdict(Path(args.determinism_verdict), provider_cfg))
@@ -1239,42 +1351,57 @@ def cmd_preflight(args: argparse.Namespace) -> int:
 # mirrors the PDF branch's Convert-ToKindle call exactly enough to exercise
 # the same extraction/OCR code paths, with the run's own -OutputDir and no
 # archiving/TTS/email. The contract test (tests/test_scan_bench.py) parses
-# module/EbookAutomation.psm1 for that call site and asserts (1) every name
-# in MIRROR_SWITCHES is one of its parameter names and OCR_GATE_CLASSES
-# matches the psm1 -UseOCR gate expression verbatim, and (2) the call site's
-# full parameter list equals CONVERT_TOKINDLE_CALL_PARAMS -- so a Phase 2
-# change to that call site (e.g. a new parameter) fails the test and forces a
-# harness review rather than silently drifting from production.
+# module/EbookAutomation.psm1 for that call site and asserts (1) the call
+# site's full parameter list equals CONVERT_TOKINDLE_CALL_PARAMS and its
+# splats equal CONVERT_TOKINDLE_CALL_SPLATS, (2) every name in
+# MIRROR_SWITCHES is one of those parameters, a splatted one, or a declared
+# BENCH_ONLY_SWITCHES entry, and (3) Invoke-EbookPipeline makes no
+# classification gate of its own before the call -- so a change to that call
+# site fails the test and forces a harness review rather than silently
+# drifting from production.
+#
+# EB-394: the route is decided inside Convert-ToKindle (a PDF with no text
+# layer is read whole by the local vision model), so neither the pipeline nor
+# the bench passes -UseOCR from a classifier verdict any more. The bench names
+# the OCR machine instead (-OcrTarget, which the pipeline forwards through its
+# @kindleTarget splat when it is given -OcrTarget itself).
 
-# Switches the harness mirror actually passes to Convert-ToKindle. A subset
-# of CONVERT_TOKINDLE_CALL_PARAMS by construction -- every other call-site
-# parameter is left at the pipeline's own default (unbound in the mirror).
+# Switches the harness mirror actually passes to Convert-ToKindle. Every one
+# is a call-site parameter, a splatted parameter, or a BENCH_ONLY_SWITCHES
+# entry; every other call-site parameter is left at the pipeline's own
+# default (unbound in the mirror).
 MIRROR_SWITCHES: tuple[str, ...] = (
-    "InputFile", "OutputDir", "UseHtmlExtraction", "NoCache", "UseOCR",
+    "InputFile", "OutputDir", "UseHtmlExtraction", "NoCache", "OcrTarget", "NoTextCheck",
 )
 
-# classify_source.py verdicts that make Invoke-EbookPipeline's PDF branch
-# auto-enable -UseOCR (module/EbookAutomation.psm1, the
-# "$pipelineClassification.classification -in @(...)" gate immediately
-# preceding the Convert-ToKindle call). The mirror replicates this gate
-# exactly; OCR_GATE_CLASSES is compared against the psm1 text verbatim by
-# the contract test.
-OCR_GATE_CLASSES: frozenset[str] = frozenset({
-    "scan_with_text", "scan_no_text", "image_only",
-})
+# Switches only the bench passes, never the pipeline. -NoTextCheck: the
+# advisory text check runs after Calibre and holds up nothing, its claims are
+# not a bench metric, and it would put the Blackwell's time into convert_sec.
+BENCH_ONLY_SWITCHES: tuple[str, ...] = ("NoTextCheck",)
 
 # The Invoke-EbookPipeline PDF branch's Convert-ToKindle call site, pinned in
-# call order (module/EbookAutomation.psm1, ~L3951-3973). A changed call site
-# (added/removed/reordered parameter) is a Phase-2-relevant event the harness
-# needs to see -- the contract test snapshots this exact tuple.
+# call order (module/EbookAutomation.psm1, the "$kindleResult =
+# Convert-ToKindle -InputFile $workCopy" statement). A changed call site
+# (added/removed/reordered parameter) is an event the harness needs to see --
+# the contract test snapshots this exact tuple.
 CONVERT_TOKINDLE_CALL_PARAMS: tuple[str, ...] = (
     "InputFile", "OutputDir", "UseHtmlExtraction", "UseClaudeChapters",
-    "UseOCR", "ForceColumns", "ValidateVisual", "NoCache", "UseVision",
+    "UseOCR", "NoAutoOcr", "ForceColumns", "ValidateVisual", "NoCache", "UseVision",
     "VisionCostLimit", "UseGemini", "GeminiRemediate", "GeminiCostLimit",
     "ProduceEpub", "ApplyAIFixes", "Profile", "NoFootnotes", "NoIndex",
     "NoBibliography", "NoHyperlinks", "NoFrontMatter", "NoBackMatter",
     "NoImages", "NoBlockQuotes",
 )
+
+# Splats at that call site, and the keys Invoke-EbookPipeline puts in each
+# (``$kindleTarget.OcrTarget = $OcrTarget``). A splat's keys are parameters
+# the call passes only sometimes, so they are not -Name tokens there.
+CONVERT_TOKINDLE_CALL_SPLATS: dict[str, tuple[str, ...]] = {
+    "kindleTarget": ("OcrTarget",),
+}
+
+# OCR machines the bench can name (Convert-ToKindle -OcrTarget's ValidateSet).
+OCR_TARGETS: tuple[str, ...] = ("r9700", "spark")
 
 # Marks the start of the call site: "Convert-ToKindle -InputFile" (the
 # argument name may differ, e.g. $workCopy vs. a future rename -- only the
@@ -1283,9 +1410,9 @@ _CONVERT_TOKINDLE_CALL_START_RE = re.compile(
     r"^.*Convert-ToKindle\s+-InputFile\b.*-OutputDir\b.*`[ \t]*$", re.MULTILINE,
 )
 _CALL_PARAM_RE = re.compile(r"-([A-Za-z][A-Za-z0-9]*)\b")
-_OCR_GATE_RE = re.compile(
-    r"classification\s*-in\s*@\(([^)]*)\)",
-)
+_CALL_SPLAT_RE = re.compile(r"(?<![\w$])@([A-Za-z_][A-Za-z0-9_]*)\b")
+_CLASSIFICATION_GATE_RE = re.compile(r"classification\s*-in\s*@\(([^)]*)\)")
+_PIPELINE_FUNCTION_RE = re.compile(r"^function\s+Invoke-EbookPipeline\b", re.MULTILINE)
 
 
 def extract_convert_tokindle_call(psm1_text: str) -> str:
@@ -1341,24 +1468,46 @@ def extract_convert_tokindle_call_params(psm1_text: str) -> list[str]:
     return _CALL_PARAM_RE.findall(args_text)
 
 
-def extract_ocr_gate_classes(psm1_text: str) -> set[str]:
-    """The classification strings inside the psm1's ``-in @(...)`` OCR gate
-    that immediately precedes the Convert-ToKindle call (the
-    ``$pipelineClassification.classification -in @('scan_with_text', ...)``
-    expression). Returns an empty set if no such gate is found in the text
-    preceding the call site (a signal, not a silent pass, for the contract
-    test to fail on).
+def extract_convert_tokindle_call_splats(psm1_text: str) -> list[str]:
+    """Splat names (``@kindleTarget`` -> ``kindleTarget``) at the call site, in order."""
+    call = extract_convert_tokindle_call(psm1_text)
+    _, _, args_text = call.partition("Convert-ToKindle")
+    return _CALL_SPLAT_RE.findall(args_text)
+
+
+def extract_pipeline_text_before_call(psm1_text: str) -> str:
+    """The text of ``function Invoke-EbookPipeline`` up to the Convert-ToKindle call.
+
+    Raises ValueError when the function is not found before the call site (a
+    sign the call moved out of the pipeline, which this contract must see).
     """
     call = extract_convert_tokindle_call(psm1_text)
     call_start = psm1_text.index(call)
-    preceding = psm1_text[:call_start]
-    # The gate immediately precedes the call in the file; take the *last*
-    # match before the call site rather than the first anywhere in the file.
-    matches = list(_OCR_GATE_RE.finditer(preceding))
-    if not matches:
-        return set()
-    literal_list = matches[-1].group(1)
-    return set(re.findall(r"'([^']*)'", literal_list))
+    functions = list(_PIPELINE_FUNCTION_RE.finditer(psm1_text, 0, call_start))
+    if not functions:
+        raise ValueError(
+            "function Invoke-EbookPipeline not found before the Convert-ToKindle -InputFile "
+            "call site -- module/EbookAutomation.psm1 shape changed; review the contract."
+        )
+    return psm1_text[functions[-1].start():call_start]
+
+
+def extract_pipeline_classification_gates(psm1_text: str) -> list[list[str]]:
+    """Every ``classification -in @(...)`` gate inside Invoke-EbookPipeline before
+    the call, as its list of class strings. EB-394 removed the pipeline's own
+    -UseOCR gate, so the contract expects none: the route is Convert-ToKindle's.
+    (``Send-ToKindle``'s scan warning has such a list too; it is a different
+    function and is not counted.)
+    """
+    text = extract_pipeline_text_before_call(psm1_text)
+    return [re.findall(r"'([^']*)'", m.group(1)) for m in _CLASSIFICATION_GATE_RE.finditer(text)]
+
+
+def extract_splat_keys(psm1_text: str, splat: str) -> list[str]:
+    """Keys Invoke-EbookPipeline assigns into ``$<splat>`` (``$kindleTarget.OcrTarget = ...``)."""
+    text = extract_pipeline_text_before_call(psm1_text)
+    pattern = re.compile(r"\$" + re.escape(splat) + r"\.([A-Za-z][A-Za-z0-9]*)\s*=(?!=)")
+    return sorted(set(pattern.findall(text)))
 
 
 # Every character PowerShell reads as a single quote (about_Quoting_Rules).
@@ -1400,12 +1549,18 @@ def build_convert_command(
     module_psd1: str | os.PathLike,
     pdf_path: str | os.PathLike,
     out_dir: str | os.PathLike,
-    use_ocr: bool,
+    *,
+    ocr_target: str | None = None,
 ) -> list[str]:
     """The pwsh argv for one Convert-ToKindle mirror invocation.
 
-    Every parameter name used here must be in MIRROR_SWITCHES (and therefore
-    in CONVERT_TOKINDLE_CALL_PARAMS) -- see the contract test.
+    Every parameter name used here must be in MIRROR_SWITCHES -- see the
+    contract test. ``ocr_target`` (``r9700``/``spark``) names the machine that
+    reads a PDF with no text layer whole; Convert-ToKindle decides the route
+    itself (EB-394), so no ``-UseOCR`` is ever passed. ``None`` (a dry run)
+    leaves the machine to the child's default, which the harness pins to
+    ``none``: a routed row is then refused ``route:no_target``. ``-NoTextCheck``
+    is always passed (BENCH_ONLY_SWITCHES).
 
     Every embedded path is a PowerShell single-quoted literal (``_ps_quote``),
     not a double-quoted one -- see its docstring. This corpus's filenames are
@@ -1419,8 +1574,11 @@ def build_convert_command(
         f"Convert-ToKindle -InputFile {_ps_quote(pdf_path)} -OutputDir {_ps_quote(out_dir)} "
         f"-UseHtmlExtraction -NoCache"
     )
-    if use_ocr:
-        ps_cmd += " -UseOCR"
+    if ocr_target is not None:
+        if ocr_target not in OCR_TARGETS:
+            raise ValueError(f"ocr_target must be one of {OCR_TARGETS}, not {ocr_target!r}")
+        ps_cmd += f" -OcrTarget {ocr_target}"
+    ps_cmd += " -NoTextCheck"
     return ["pwsh", "-NoProfile", "-Command", ps_cmd]
 
 
@@ -2162,6 +2320,11 @@ def build_run_meta(
     run-meta.json"). ``gate_subject`` / ``gate_exit_code`` / ``gate_verdict`` /
     ``post_run_canary`` are filled in by ``cmd_run`` once Stage 2 runs.
     """
+    attested_by = (getattr(args, "quiet_attested_by", None) or "").strip() or None
+    quiet_attested = (
+        {"by": attested_by, "utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        if attested_by else None
+    )
     vqa_cfg = manifest.get("vqa", {}) if isinstance(manifest.get("vqa"), dict) else {}
     provider_cfg = manifest.get("provider", {}) if isinstance(manifest.get("provider"), dict) else {}
     n_ctx = probe.get("n_ctx") if isinstance(probe.get("n_ctx"), int) else CONSERVATIVE_UNKNOWN_N_CTX
@@ -2194,14 +2357,18 @@ def build_run_meta(
         "text_identity": text_identity,
         "entry_point": "convert-tokindle-mirror",
         "entry_point_switches": list(MIRROR_SWITCHES),
-        "ocr_gate_classes": sorted(OCR_GATE_CLASSES),
+        "bench_only_switches": list(BENCH_ONLY_SWITCHES),
+        # EB-394: Convert-ToKindle decides the route; the bench names the OCR
+        # machine. A run-meta with no "ocr_target" key predates routing.
+        "ocr_target": getattr(args, "ocr_target", None),
+        "quiet_attested": quiet_attested,
         "command_templates": {
             "classify": " ".join(build_classify_command("<pdf>")),
-            "convert_no_ocr": " ".join(
-                build_convert_command("<module.psd1>", "<pdf>", "<run>/kfx/<id>", False)
-            ),
-            "convert_with_ocr": " ".join(
-                build_convert_command("<module.psd1>", "<pdf>", "<run>/kfx/<id>", True)
+            "convert": " ".join(
+                build_convert_command(
+                    "<module.psd1>", "<pdf>", "<run>/kfx/<id>",
+                    ocr_target=getattr(args, "ocr_target", None),
+                )
             ),
             "vqa": " ".join(
                 build_vqa_command(sys.executable, "<output>", vqa_cfg, n_ctx, "<run>/vqa/<id>")
@@ -2225,8 +2392,12 @@ def build_run_meta(
 # ---------------------------------------------------------------------------
 
 # Stage-1 (conversion) terminal outcomes.
+# ``convert_refused``: Convert-ToKindle refused before any work, with a fixed
+# code (EB-394 route refusals, EB-407 OCR-target refusals such as R13's
+# ``intake_source:under_root``). Terminal: ``--retry <id>`` re-attempts one.
 _CONVERT_TERMINAL: frozenset[str] = frozenset({
     "converted", "converted_empty", "convert_failed", "convert_crashed", "source_missing",
+    "convert_refused",
 })
 # Stage-2 (VQA) terminal outcomes -- a book that reached one of these is done.
 _VQA_TERMINAL: frozenset[str] = frozenset({
@@ -2241,10 +2412,67 @@ _VQA_TERMINAL: frozenset[str] = frozenset({
 # every book but the VQA server was completely unreachable for all of Stage 2
 # used to exit WARN, identical to an expected row-0 partial run.
 _FAILURE_STATUSES: frozenset[str] = frozenset({
-    "source_missing", "convert_failed", "convert_crashed", "convert_timeout",
+    "source_missing", "convert_failed", "convert_crashed", "convert_timeout", "convert_refused",
     "vqa_provider_down", "vqa_render_failed", "vqa_api_failure", "vqa_no_report", "vqa_timeout",
     "vqa_skipped_provider_down", "vqa_skipped_gate_could_not_assess",
 })
+
+
+# Convert-ToKindle's own lines (EB-394 route, EB-407/EB-413 OCR target).
+_ROUTE_LINE_RE = re.compile(r"Kindle: route=(\S+) reason=(\S+)")
+_ROUTE_REFUSED_RE = re.compile(r"Kindle: route refused reason=(\S+)")
+_OCR_TARGET_REFUSED_RE = re.compile(r"Kindle: ocr-target refused (?:target=\S+ )?reason=(\S+)")
+_OCR_TARGET_END_RE = re.compile(r"Kindle: ocr-target end target=(\S+) result=(\S+)([^\n]*)")
+
+
+def parse_route_lines(log_text: str) -> dict:
+    """The route Convert-ToKindle took, and why, read from its log.
+
+    ``route``/``route_reason`` from ``Kindle: route=<r> reason=<x>``;
+    ``refusal`` from the first ``route refused`` or ``ocr-target refused``
+    line (a fixed code; nothing started); ``ocr_result``/``ocr_reason``/
+    ``ocr_pages``/``ocr_reused`` from the last ``ocr-target end`` line. A
+    field whose line is absent is ``None``.
+    """
+    out: dict[str, Any] = {
+        "route": None, "route_reason": None, "refusal": None,
+        "ocr_result": None, "ocr_reason": None, "ocr_pages": None, "ocr_reused": None,
+    }
+    text = log_text or ""
+    m = _ROUTE_LINE_RE.search(text)
+    if m:
+        out["route"], out["route_reason"] = m.group(1), m.group(2)
+    refusals = [r for r in (_ROUTE_REFUSED_RE.search(text), _OCR_TARGET_REFUSED_RE.search(text)) if r]
+    if refusals:
+        out["refusal"] = min(refusals, key=lambda r: r.start()).group(1)
+    ends = list(_OCR_TARGET_END_RE.finditer(text))
+    if ends:
+        last = ends[-1]
+        out["ocr_result"] = last.group(2)
+        tail = last.group(3)
+        for key, pattern in (("ocr_reason", r"\breason=(\S+)"), ("ocr_pages", r"\bpages=(\d+)"),
+                             ("ocr_reused", r"\breused=(\d+)")):
+            found = re.search(pattern, tail)
+            if found:
+                out[key] = int(found.group(1)) if key != "ocr_reason" else found.group(1)
+    return out
+
+
+def predicted_route(raw: dict | None) -> dict:
+    """The route the bench's own classify call predicts (``route``,
+    ``route_reason`` and the page counts from ``page_yield``), so a routed
+    row gets its page-scaled timeout before Convert-ToKindle runs. Counts
+    only; ``None`` fields when the classifier failed or predates EB-394.
+    """
+    raw = raw if isinstance(raw, dict) else {}
+    yield_ = raw.get("page_yield") if isinstance(raw.get("page_yield"), dict) else {}
+    return {
+        "route": raw.get("route"),
+        "route_reason": raw.get("route_reason"),
+        "page_yield": {
+            k: yield_.get(k) for k in ("pages", "low_text_pages", "low_text_share", "mixed")
+        } if yield_ else None,
+    }
 
 
 def _default_row(book: dict) -> dict:
@@ -2255,7 +2483,18 @@ def _default_row(book: dict) -> dict:
         "entry_point": "convert-tokindle-mirror",
         "status": "pending",
         "classify_verdict": None,
-        "use_ocr": None,
+        "ocr_target": None,
+        "route_predicted": None,
+        "route_reason_predicted": None,
+        "page_yield": None,
+        "route": None,
+        "route_reason": None,
+        "refusal": None,
+        "ocr_result": None,
+        "ocr_reason": None,
+        "ocr_pages": None,
+        "ocr_reused": None,
+        "convert_timeout_s": None,
         "path_resolved_via": None,
         "source_path_used": None,
         "convert_status": None,
@@ -2316,11 +2555,14 @@ def process_stage1_book(
     module_psd1: Path,
     search_root: str | None,
     convert_timeout_cap: int | None,
+    ocr_target: str | None = None,
 ) -> None:
     """Mutates ``row`` in place through the Stage 1 lifecycle for one book:
     resolve source -> classify -> Convert-ToKindle mirror -> parse output ->
     conversion metrics. Never raises -- every failure mode becomes a row
-    status, never a crashed run.
+    status, never a crashed run. Convert-ToKindle decides the route (EB-394);
+    the row records the route the classifier predicted (for the timeout),
+    the route the conversion logged, and any refusal code.
     """
     bid = book["id"]
     timeouts_cfg = manifest.get("timeouts", {}) if isinstance(manifest.get("timeouts"), dict) else {}
@@ -2336,14 +2578,17 @@ def process_stage1_book(
         return
     row["source_path_used"] = str(resolved_path)
 
-    verdict, _raw = classify_source(resolved_path, env)
+    verdict, raw = classify_source(resolved_path, env)
     row["classify_verdict"] = verdict
-    use_ocr = verdict in OCR_GATE_CLASSES
-    row["use_ocr"] = use_ocr
+    predicted = predicted_route(raw)
+    row["route_predicted"] = predicted["route"]
+    row["route_reason_predicted"] = predicted["route_reason"]
+    row["page_yield"] = predicted["page_yield"]
+    row["ocr_target"] = ocr_target
 
     out_dir = paths.kfx_dir / bid
     out_dir.mkdir(parents=True, exist_ok=True)
-    cmd = build_convert_command(module_psd1, resolved_path, out_dir, use_ocr)
+    cmd = build_convert_command(module_psd1, resolved_path, out_dir, ocr_target=ocr_target)
     row["convert_cmd"] = cmd
 
     try:
@@ -2353,8 +2598,12 @@ def process_stage1_book(
     timeout = scaled_convert_timeout(
         source_size, book.get("expected_class"), timeouts_cfg, book.get("timeout_overrides"),
     )
+    if predicted["route"] == "ocr":
+        pages = (predicted["page_yield"] or {}).get("pages") or book.get("pages")
+        timeout = routed_convert_timeout(pages, timeout, timeouts_cfg, book.get("timeout_overrides"))
     if convert_timeout_cap:
         timeout = min(timeout, convert_timeout_cap)
+    row["convert_timeout_s"] = timeout
 
     log_path = paths.logs_dir / f"{bid}.convert.log"
     try:
@@ -2366,15 +2615,22 @@ def process_stage1_book(
 
     row["convert_sec"] = round(result.elapsed, 2)
 
+    log_text = (result.stdout or "") + "\n" + (result.stderr or "")
+    row.update(parse_route_lines(log_text))
+
     if result.timed_out:
         row["status"] = row["convert_status"] = "convert_timeout"
         row["error"] = f"conversion timed out after {timeout}s"
         return
 
-    log_text = (result.stdout or "") + "\n" + (result.stderr or "")
     markers = extraction_cloud_markers(log_text)
     row["extraction_cloud_markers"] = markers
     row["cost_nonzero"] = bool(markers)
+
+    if row.get("refusal"):
+        row["status"] = row["convert_status"] = "convert_refused"
+        row["error"] = f"refused: {row['refusal']}"
+        return
 
     if result.returncode != 0:
         row["status"] = row["convert_status"] = "convert_failed"
@@ -2642,11 +2898,10 @@ def _print_dry_run(
     manifest book plus a blanked-key env summary -- no subprocess, no probe
     beyond the one already done by the caller, no directories created.
 
-    The OCR gate preview uses each book's manifest ``expected_class``
-    snapshot (never a live ``classify_source.py`` call, which
-    ``--dry-run`` must not spawn) -- see ``compute_conversion_metrics``'s
-    docstring / the README for why ``expected_class`` is a snapshot, not a
-    live re-check, elsewhere in the harness.
+    Every book gets the same command shape: Convert-ToKindle decides the
+    route itself (EB-394), so the preview needs no classifier call (which
+    ``--dry-run`` must not spawn). A dry run needs no ``--ocr-target``; without
+    one the preview shows no ``-OcrTarget``.
     """
     print(f"scan_bench run --dry-run: run_id={run_id!r} runs_root={runs_root}")
     print(f"scan_bench run --dry-run: {len(books)} planned conversion command(s):")
@@ -2655,16 +2910,60 @@ def _print_dry_run(
         _mask_child_env_for_display(env, bool(args.cloud_as_configured)),
         indent=2, ensure_ascii=False,
     ))
+    ocr_target = getattr(args, "ocr_target", None)
+    print(f"scan_bench run --dry-run: ocr_target={ocr_target or 'none (not named)'}")
     for book in books:
-        use_ocr = book.get("expected_class") in OCR_GATE_CLASSES
         out_dir = runs_root / run_id / "kfx" / book["id"]
-        cmd = build_convert_command(module_psd1, book.get("source_path"), out_dir, use_ocr)
+        cmd = build_convert_command(
+            module_psd1, book.get("source_path"), out_dir, ocr_target=ocr_target,
+        )
         print(f"[{book['id']}] " + " ".join(str(c) for c in cmd))
 
 
 # ---------------------------------------------------------------------------
 # Unit 4: run orchestration
 # ---------------------------------------------------------------------------
+
+def _resolve_run_ocr_target(
+    args: argparse.Namespace, paths: RunPaths, run_exists: bool,
+) -> tuple[str | None, str | None]:
+    """The OCR machine this run's conversions name, or an error (exit 3).
+
+    A run that converts must name one (``--ocr-target r9700|spark``): with
+    the harness pin ``EBOOK_OCR_DEFAULT_TARGET=none`` a routed row would
+    otherwise only be refused ``route:no_target``. The Spark needs
+    ``--quiet-attested-by NAME`` (its tunnel exposes no running-request
+    field). A resumed run keeps the target its run-meta records; a run
+    converted before EB-394 records none, and new conversions are not mixed
+    into it. ``--dry-run`` and ``--vqa-only`` convert nothing and need none.
+    """
+    requested = getattr(args, "ocr_target", None)
+    attested = (getattr(args, "quiet_attested_by", None) or "").strip()
+    if args.dry_run:
+        return requested, None
+    if requested == "spark" and not attested:
+        return None, ("--ocr-target spark needs --quiet-attested-by NAME: the Spark tunnel exposes "
+                      "no running-request field, so the operator attests the machine is quiet")
+    if args.vqa_only:
+        if requested:
+            logger.info("run: --vqa-only converts nothing; --ocr-target %s is not used", requested)
+        return None, None
+    if run_exists:
+        meta = _read_json(paths.run_meta_path) or {}
+        if "ocr_target" not in meta:
+            return None, (f"run {paths.run_dir.name} was converted before scan routing (EB-394) and "
+                          "records no OCR target; its conversions are not resumed with routing -- "
+                          "start a new run with a new --label (or pass --vqa-only to grade it)")
+        recorded = meta.get("ocr_target")
+        if requested and requested != recorded:
+            return None, (f"--ocr-target {requested} differs from the target this run records "
+                          f"({recorded}); resume without --ocr-target, or start a new run")
+        return recorded, None
+    if not requested:
+        return None, ("a run that converts needs --ocr-target r9700|spark: Convert-ToKindle reads a "
+                      "PDF with no text layer whole on that machine (EB-394); a dry run needs none")
+    return requested, None
+
 
 def cmd_run(args: argparse.Namespace) -> int:  # noqa: C901 - orchestration, kept linear on purpose
     manifest_path = Path(args.manifest) if args.manifest else manifest_path_default()
@@ -2718,6 +3017,11 @@ def cmd_run(args: argparse.Namespace) -> int:  # noqa: C901 - orchestration, kep
             "run: --vqa-only requires an existing run (pass --run-id of a "
             "previous run, typically with --resume)",
         )
+        return ExitCode.ERROR
+
+    ocr_target, target_error = _resolve_run_ocr_target(args, paths, run_exists)
+    if target_error:
+        logger.error("run: %s", target_error)
         return ExitCode.ERROR
 
     if not args.dry_run:
@@ -2792,7 +3096,7 @@ def cmd_run(args: argparse.Namespace) -> int:  # noqa: C901 - orchestration, kep
             process_stage1_book(
                 book, row, manifest=manifest, paths=paths, env=env,
                 module_psd1=module_psd1, search_root=args.search_root,
-                convert_timeout_cap=args.convert_timeout,
+                convert_timeout_cap=args.convert_timeout, ocr_target=ocr_target,
             )
             logger.info("run: [Stage 1] %s finished (status=%s)", bid, row.get("status"))
             summary[bid] = row
@@ -3176,10 +3480,13 @@ def compare_row(
     label_b: str,
     manifest_book_a: dict | None = None,
     manifest_book_b: dict | None = None,
+    route_gap_reason: str | None = None,
 ) -> dict:
     """One book's classification (``ok`` | ``not_comparable`` | ``untrusted``
     | ``unreliable`` | ``missing_on_a`` | ``missing_on_b``) plus per-metric
-    deltas. VQA-side deltas are blocked (``"blocked": True``, ``delta: None``)
+    deltas. ``route_gap_reason`` (from ``_route_gap_reason``) marks a row the
+    two sides converted by different routes or OCR machines (EB-394): it is
+    ``not_comparable`` with the ``route_gap`` flag and every delta blocked. VQA-side deltas are blocked (``"blocked": True``, ``delta: None``)
     when the classification is ``not_comparable``/``untrusted`` -- a score
     delta under a different server regime, or with an unreliable grader on
     either side, is not a number worth reporting; conversion-side metrics
@@ -3250,10 +3557,19 @@ def compare_row(
         flags.append("manifest_mismatch")
         not_comparable_reasons.extend(manifest_mismatch_reasons)
 
+    if route_gap_reason:
+        flags.append("route_gap")
+        not_comparable_reasons.append(route_gap_reason)
+        if classification in ("ok", "unreliable"):
+            classification = "not_comparable"
+
     vqa_blocked = classification in ("not_comparable", "untrusted") or bool(manifest_mismatch_reasons)
     deltas: dict[str, dict] = {}
     for name, path in _NUMERIC_METRIC_PATHS:
         va, vb = _get_path(row_a, path), _get_path(row_b, path)
+        if route_gap_reason:
+            deltas[name] = {"a": va, "b": vb, "delta": None, "blocked": True}
+            continue
         if path[0] == "vqa" and vqa_blocked:
             deltas[name] = {"a": va, "b": vb, "delta": None, "blocked": True}
             continue
@@ -3283,6 +3599,47 @@ def _load_manifest_books_by_id(dir_path: Path) -> dict[str, dict]:
     return {b["id"]: b for b in books if isinstance(b, dict) and b.get("id")}
 
 
+_NO_TARGET = "none (before EB-394 routing)"
+
+
+def _run_ocr_target(meta: dict) -> str:
+    """A run's OCR machine for display; a run-meta with no ``ocr_target`` key predates routing."""
+    if "ocr_target" not in meta:
+        return _NO_TARGET
+    return meta.get("ocr_target") or "none"
+
+
+def _route_gap_reason(
+    row_a: dict | None, row_b: dict | None, target_a: str, target_b: str,
+    label_a: str, label_b: str,
+) -> str | None:
+    """Why one book's two conversions are not comparable because of routing (EB-394), or None.
+
+    A pre-routing side (no OCR target recorded) converted every book from its
+    text layer, so it compares only with a row the other side also converted
+    from the text layer (``route=text``); a routed, refused or unknown-route
+    row is the gap. Two routed sides compare a row read whole only when they
+    named the same OCR machine.
+    """
+    if row_a is None or row_b is None:
+        return None
+    pre_a, pre_b = target_a == _NO_TARGET, target_b == _NO_TARGET
+    if pre_a and pre_b:
+        return None
+    if pre_a or pre_b:
+        routed_row, routed_label, pre_label = (row_b, label_b, label_a) if pre_a else (row_a, label_a, label_b)
+        route = routed_row.get("route")
+        if route == "text":
+            return None
+        what = f"route={route}" if route else (
+            f"refused {routed_row.get('refusal')}" if routed_row.get("refusal") else "no route recorded"
+        )
+        return f"route: {what} on {routed_label}; {pre_label} has no OCR target (before EB-394 routing)"
+    if target_a != target_b and "ocr" in (row_a.get("route"), row_b.get("route")):
+        return f"ocr_target: {target_a!r} != {target_b!r} for a row read whole"
+    return None
+
+
 def compare_runs(dir_a: Path, dir_b: Path, *, allow_batch_mismatch: bool = False) -> dict:
     summary_a, meta_a = load_run_bundle(dir_a)
     summary_b, meta_b = load_run_bundle(dir_b)
@@ -3290,6 +3647,7 @@ def compare_runs(dir_a: Path, dir_b: Path, *, allow_batch_mismatch: bool = False
     label_b = meta_b.get("label") or dir_b.name
     manifest_books_a = _load_manifest_books_by_id(dir_a)
     manifest_books_b = _load_manifest_books_by_id(dir_b)
+    target_a, target_b = _run_ocr_target(meta_a), _run_ocr_target(meta_b)
 
     all_ids = list(dict.fromkeys([*summary_a.keys(), *summary_b.keys()]))
     rows = [
@@ -3297,17 +3655,31 @@ def compare_runs(dir_a: Path, dir_b: Path, *, allow_batch_mismatch: bool = False
             bid, summary_a.get(bid), summary_b.get(bid),
             allow_batch_mismatch=allow_batch_mismatch, label_a=label_a, label_b=label_b,
             manifest_book_a=manifest_books_a.get(bid), manifest_book_b=manifest_books_b.get(bid),
+            route_gap_reason=_route_gap_reason(
+                summary_a.get(bid), summary_b.get(bid), target_a, target_b, label_a, label_b,
+            ),
         )
         for bid in all_ids
     ]
     return {
         "a": str(dir_a), "b": str(dir_b), "label_a": label_a, "label_b": label_b,
+        "ocr_target_a": target_a, "ocr_target_b": target_b,
+        "route_gap": [r["id"] for r in rows if "route_gap" in r.get("flags", [])],
         "allow_batch_mismatch": allow_batch_mismatch, "rows": rows,
     }
 
 
 def render_compare_markdown(result: dict) -> str:
     lines = [f"# scan_bench compare: {result['label_a']} vs {result['label_b']}", ""]
+    lines.append(
+        f"OCR target: {result['label_a']} = {result.get('ocr_target_a', _NO_TARGET)}; "
+        f"{result['label_b']} = {result.get('ocr_target_b', _NO_TARGET)}"
+    )
+    gap = result.get("route_gap") or []
+    lines.append(
+        f"Not compared (route gap, EB-394): {', '.join(gap)}" if gap else "Route gap: none"
+    )
+    lines.append("")
     lines.append("| id | classification | flags | overall_score Δ | chapter_count Δ | word_count Δ |")
     lines.append("| --- | --- | --- | --- | --- | --- |")
 
@@ -3349,6 +3721,13 @@ def cmd_compare(args: argparse.Namespace) -> int:
 # Unit 4: report
 # ---------------------------------------------------------------------------
 
+def _route_cell(row: dict) -> str:
+    """``text``/``ocr``/``refused:<code>``, or ``-`` for a row with no route (before EB-394)."""
+    if row.get("refusal"):
+        return f"refused:{row['refusal']}"
+    return row.get("route") or "-"
+
+
 def render_report_markdown(manifest: dict, summary: dict, run_meta: dict) -> str:
     """Row table in manifest order + a "Measurement artifacts (NOT findings)"
     section (gate verdicts, n_ctx/total_slots/model_path, cloud policy,
@@ -3358,12 +3737,14 @@ def render_report_markdown(manifest: dict, summary: dict, run_meta: dict) -> str
     books = manifest.get("books", []) if isinstance(manifest.get("books"), list) else []
     label = run_meta.get("label") or run_meta.get("git_head") or ""
     lines = [f"# scan_bench report -- {label}", ""]
-    lines.append(
-        "| id | track | status | verdict | format | score | coverage | chapters | bookmarks | "
+    header = (
+        "| id | track | status | verdict | route | format | score | coverage | chapters | bookmarks | "
         "alignment | words | quality | footnotes L/U | ligatures | dbl-sp | anchor ratio | "
         "garble | convert s | vqa s |"
     )
-    lines.append("|" + " --- |" * 18)
+    lines.append(header)
+    # One delimiter cell per header cell, or the table does not render.
+    lines.append("|" + " --- |" * (header.count("|") - 1))
 
     for book in books:
         bid = book.get("id")
@@ -3372,7 +3753,7 @@ def render_report_markdown(manifest: dict, summary: dict, run_meta: dict) -> str
         vqa = row.get("vqa") or {}
         lines.append(
             f"| {bid} | {book.get('track', '')} | {row.get('status', '-')} | "
-            f"{row.get('classify_verdict', '-')} | {row.get('output_format', '-')} | "
+            f"{row.get('classify_verdict', '-')} | {_route_cell(row)} | {row.get('output_format', '-')} | "
             f"{vqa.get('overall_score', '-')} | {vqa.get('coverage_status', '-')} | "
             f"{metrics.get('chapter_count', '-')} | {metrics.get('bookmark_count', '-')} | "
             f"{metrics.get('alignment_score', '-')} | {metrics.get('word_count', '-')} | "
@@ -3384,6 +3765,11 @@ def render_report_markdown(manifest: dict, summary: dict, run_meta: dict) -> str
         )
 
     lines += ["", "## Measurement artifacts (NOT findings)", ""]
+    attested = run_meta.get("quiet_attested") or {}
+    lines.append(
+        f"- ocr target: {_run_ocr_target(run_meta)}"
+        + (f" (quiet attested by {attested.get('by')} at {attested.get('utc')})" if attested.get("by") else "")
+    )
     resolved = run_meta.get("resolved_provider", {}) or {}
     lines.append(f"- n_ctx: {resolved.get('n_ctx')} (source: {resolved.get('n_ctx_source')})")
     lines.append(f"- total_slots: {resolved.get('total_slots')}")
@@ -3689,6 +4075,7 @@ def build_parser() -> _ExitCodeParser:
     pf.add_argument("--write-sha", action="store_true", help="Compute+write sha256 for books with unset sha256")
     pf.add_argument("--determinism-verdict", default=None, help="Path to a vqa_determinism_check.py JSON verdict")
     pf.add_argument("--json", action="store_true", help="Emit machine-readable JSON to stdout")
+    pf.add_argument("--ocr-target", default=None, choices=OCR_TARGETS, help="Check the OCR machine the run will name, and (spark) which rows R13 will refuse")
     pf.set_defaults(func=cmd_preflight)
 
     rn = subparsers.add_parser("run", help="Convert + grade manifest books (two-stage, resumable).")
@@ -3708,6 +4095,8 @@ def build_parser() -> _ExitCodeParser:
     rn.add_argument("--vqa-stage-timeout", type=int, default=None, help="Caps the size-scaled per-book VQA timeout and the determinism-gate timeout (seconds)")
     rn.add_argument("--runs-root", default=None, help="Root dir for run output (default: data/scan_bench/runs)")
     rn.add_argument("--search-root", default=None, help="Root dir to sha256-search for a book whose literal source_path is missing")
+    rn.add_argument("--ocr-target", default=None, choices=OCR_TARGETS, help="Machine that reads a PDF with no text layer whole (EB-394); required for a run that converts")
+    rn.add_argument("--quiet-attested-by", default=None, metavar="NAME", help="Operator who attests the Spark is otherwise quiet; required with --ocr-target spark")
     rn.set_defaults(func=cmd_run)
 
     cp = subparsers.add_parser("compare", help="Diff two runs/baselines (numeric deltas + parity/trust checks).")

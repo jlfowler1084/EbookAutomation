@@ -20,6 +20,8 @@
     "convert_per_mb_s": 10,
     "convert_mb_threshold": 20,
     "convert_scan_floor_s": 1200,
+    "convert_ocr_base_s": 900,
+    "convert_ocr_per_page_s": 20,
     "vqa_base_s": 900,
     "vqa_per_page_s": 2
   },

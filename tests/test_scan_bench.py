@@ -159,6 +159,7 @@ def default_args(**overrides) -> argparse.Namespace:
         write_sha=False,
         determinism_verdict=None,
         json=False,
+        ocr_target=None,
     )
     base.update(overrides)
     return argparse.Namespace(**base)
@@ -299,6 +300,75 @@ def test_preflight_happy_path_exit_0(hermetic, tmp_path):
     assert all(r.status in ("PASS", "INFO") for r in results)
     assert extra["n_ctx"] == 32768
     assert extra["total_slots"] == 1
+
+
+def _fake_target_cli(resolve=(0, {"ok": True}), intake=None):
+    """Stand-in for scan_bench._run_target_cli: ``intake`` maps a source file stem to (code, json)."""
+    calls = []
+
+    def _fake(cmd, timeout=120):
+        calls.append(list(cmd))
+        if Path(cmd[1]).name == "cli.py":
+            return resolve
+        stem = Path(cmd[cmd.index("--path") + 1]).stem
+        return (intake or {}).get(stem, (0, {"ok": True}))
+    _fake.calls = calls
+    return _fake
+
+
+def test_preflight_without_ocr_target_runs_no_target_check(hermetic, monkeypatch, tmp_path):
+    fake = _fake_target_cli()
+    monkeypatch.setattr(scan_bench, "_run_target_cli", fake)
+    manifest = make_manifest([make_book(tmp_path, "A1")])
+    manifest_path = tmp_path / "manifest.json"
+    write_manifest_file(manifest_path, manifest)
+    results, _ = run_preflight(manifest, manifest_path, default_args())
+    assert fake.calls == []
+    assert status_of(results, "ocr_target") is None
+
+
+def test_preflight_ocr_target_r9700_checks_the_resolver_only(hermetic, monkeypatch, tmp_path):
+    fake = _fake_target_cli()
+    monkeypatch.setattr(scan_bench, "_run_target_cli", fake)
+    manifest = make_manifest([make_book(tmp_path, "A1")])
+    manifest_path = tmp_path / "manifest.json"
+    write_manifest_file(manifest_path, manifest)
+    results, _ = run_preflight(manifest, manifest_path, default_args(ocr_target="r9700"))
+    assert status_of(results, "ocr_target").status == "PASS"
+    assert status_of(results, "ocr_target_intake") is None
+    assert len(fake.calls) == 1
+    assert fake.calls[0][-4:] == ["--task", "ocr", "--target", "r9700"]
+    assert "resolve" in fake.calls[0]
+
+
+def test_preflight_ocr_target_refused_is_a_fail(hermetic, monkeypatch, tmp_path):
+    monkeypatch.setattr(scan_bench, "_run_target_cli",
+                        _fake_target_cli(resolve=(2, {"ok": False, "reason": "unavailable:stale_status"})))
+    manifest = make_manifest([make_book(tmp_path, "A1")])
+    manifest_path = tmp_path / "manifest.json"
+    write_manifest_file(manifest_path, manifest)
+    results, _ = run_preflight(manifest, manifest_path, default_args(ocr_target="spark"))
+    check = status_of(results, "ocr_target")
+    assert check.status == "FAIL" and "unavailable:stale_status" in check.message
+    assert scan_bench.compute_exit_code(results) == scan_bench.ExitCode.FAIL
+
+
+def test_preflight_spark_lists_the_rows_r13_will_refuse(hermetic, monkeypatch, tmp_path):
+    fake = _fake_target_cli(intake={
+        "A3": (2, {"ok": False, "reason": "intake_source:under_root"}),
+        "A5": (2, {"ok": False, "reason": "intake_source:under_root"}),
+        "B9": (3, None),
+    })
+    monkeypatch.setattr(scan_bench, "_run_target_cli", fake)
+    books = [make_book(tmp_path, bid) for bid in ("A3", "A5", "B1", "B9")]
+    manifest = make_manifest(books)
+    manifest_path = tmp_path / "manifest.json"
+    write_manifest_file(manifest_path, manifest)
+    results, _ = run_preflight(manifest, manifest_path, default_args(ocr_target="spark"))
+    intake = status_of(results, "ocr_target_intake")
+    assert intake.status == "INFO"
+    assert intake.details["refused"] == {"A3": "intake_source:under_root", "A5": "intake_source:under_root"}
+    assert status_of(results, "ocr_target_intake_unchecked").details["unchecked"] == ["B9"]
 
 
 # ---------------------------------------------------------------------------
@@ -1342,11 +1412,12 @@ PSM1_PATH = PROJECT_ROOT / "module" / "EbookAutomation.psm1"
 PSM1_TEXT = PSM1_PATH.read_text(encoding="utf-8")
 
 # Pinned snapshot of the Invoke-EbookPipeline PDF branch's Convert-ToKindle
-# call site (module/EbookAutomation.psm1, ~L3951-3973). A changed call site
-# must fail this test and force a harness review.
+# call site (module/EbookAutomation.psm1, "$kindleResult = Convert-ToKindle
+# -InputFile $workCopy"). A changed call site must fail this test and force a
+# harness review.
 PINNED_CONVERT_TOKINDLE_CALL_PARAMS = [
     "InputFile", "OutputDir", "UseHtmlExtraction", "UseClaudeChapters",
-    "UseOCR", "ForceColumns", "ValidateVisual", "NoCache", "UseVision",
+    "UseOCR", "NoAutoOcr", "ForceColumns", "ValidateVisual", "NoCache", "UseVision",
     "VisionCostLimit", "UseGemini", "GeminiRemediate", "GeminiCostLimit",
     "ProduceEpub", "ApplyAIFixes", "Profile", "NoFootnotes", "NoIndex",
     "NoBibliography", "NoHyperlinks", "NoFrontMatter", "NoBackMatter",
@@ -1359,15 +1430,58 @@ def test_contract_pinned_call_params_matches_module():
     assert list(scan_bench.CONVERT_TOKINDLE_CALL_PARAMS) == PINNED_CONVERT_TOKINDLE_CALL_PARAMS
 
 
-def test_contract_mirror_switches_are_subset_of_call_site_params():
+def test_contract_call_site_splats_match_module():
+    """EB-394: the pipeline forwards -OcrTarget through a splat, only when it was given one."""
+    assert scan_bench.extract_convert_tokindle_call_splats(PSM1_TEXT) == list(
+        scan_bench.CONVERT_TOKINDLE_CALL_SPLATS
+    )
+    for splat, keys in scan_bench.CONVERT_TOKINDLE_CALL_SPLATS.items():
+        assert scan_bench.extract_splat_keys(PSM1_TEXT, splat) == sorted(keys)
+
+
+def test_contract_mirror_switches_are_call_site_splatted_or_bench_only():
     call_params = set(scan_bench.extract_convert_tokindle_call_params(PSM1_TEXT))
-    assert set(scan_bench.MIRROR_SWITCHES).issubset(call_params)
+    splatted = {k for keys in scan_bench.CONVERT_TOKINDLE_CALL_SPLATS.values() for k in keys}
+    bench_only = set(scan_bench.BENCH_ONLY_SWITCHES)
+    assert set(scan_bench.MIRROR_SWITCHES) <= call_params | splatted | bench_only
+    # A bench-only switch really is one the pipeline never passes.
+    assert not bench_only & (call_params | splatted)
 
 
-def test_contract_ocr_gate_classes_match_psm1_gate_expression():
-    gate_classes = scan_bench.extract_ocr_gate_classes(PSM1_TEXT)
-    assert gate_classes == set(scan_bench.OCR_GATE_CLASSES)
-    assert gate_classes == {"scan_with_text", "scan_no_text", "image_only"}
+def test_contract_bench_passes_no_use_ocr():
+    """EB-394: Convert-ToKindle decides the route; the bench never forces it."""
+    assert "UseOCR" not in scan_bench.MIRROR_SWITCHES
+    for target in (None, *scan_bench.OCR_TARGETS):
+        ps_cmd = scan_bench.build_convert_command("m.psd1", r"F:\b.pdf", r"F:\o", ocr_target=target)[-1]
+        assert "-UseOCR" not in ps_cmd.split()
+
+
+def test_contract_pipeline_has_no_classification_gate_of_its_own():
+    """EB-394 removed the pipeline's scan_with_text/scan_no_text -> -UseOCR gate."""
+    assert scan_bench.extract_pipeline_classification_gates(PSM1_TEXT) == []
+
+
+def test_contract_gate_parser_finds_a_gate_inside_the_pipeline():
+    """The parser the test above relies on does see a gate where the pipeline had one."""
+    text = (
+        "function Send-ToKindle {\n if ($c.classification -in @('scan_no_text')) { }\n}\n"
+        "function Invoke-EbookPipeline {\n"
+        "  if ($p.classification -in @('scan_with_text', 'scan_no_text')) { $useOcr = $true }\n"
+        "  $kindleTarget = @{}; $kindleTarget.OcrTarget = $OcrTarget\n"
+        "  $r = Convert-ToKindle -InputFile $w -OutputDir $d `\n"
+        "      @kindleTarget `\n"
+        "      -NoCache:$NoCache\n"
+        "}\n"
+    )
+    assert scan_bench.extract_pipeline_classification_gates(text) == [["scan_with_text", "scan_no_text"]]
+    assert scan_bench.extract_convert_tokindle_call_splats(text) == ["kindleTarget"]
+    assert scan_bench.extract_splat_keys(text, "kindleTarget") == ["OcrTarget"]
+
+
+def test_contract_pipeline_not_found_before_call_raises():
+    text = "$r = Convert-ToKindle -InputFile $w -OutputDir $d `\n    -NoCache\n"
+    with pytest.raises(ValueError):
+        scan_bench.extract_pipeline_text_before_call(text)
 
 
 def test_contract_call_site_not_found_raises_value_error():
@@ -1379,8 +1493,8 @@ def test_contract_call_site_not_found_raises_value_error():
 # Command builders
 # ---------------------------------------------------------------------------
 
-def test_build_convert_command_without_ocr():
-    cmd = scan_bench.build_convert_command(r"C:\mod\EbookAutomation.psd1", r"F:\book.pdf", r"F:\out\A1", False)
+def test_build_convert_command_names_no_machine_by_default():
+    cmd = scan_bench.build_convert_command(r"C:\mod\EbookAutomation.psd1", r"F:\book.pdf", r"F:\out\A1")
     assert cmd[0] == "pwsh"
     assert "-NoProfile" in cmd
     ps_cmd = cmd[-1]
@@ -1389,12 +1503,30 @@ def test_build_convert_command_without_ocr():
     assert "-OutputDir 'F:\\out\\A1'" in ps_cmd
     assert "-UseHtmlExtraction" in ps_cmd
     assert "-NoCache" in ps_cmd
+    assert "-NoTextCheck" in ps_cmd
     assert "-UseOCR" not in ps_cmd
+    assert "-OcrTarget" not in ps_cmd
 
 
-def test_build_convert_command_with_ocr():
-    cmd = scan_bench.build_convert_command(r"C:\mod\EbookAutomation.psd1", r"F:\book.pdf", r"F:\out\A1", True)
-    assert "-UseOCR" in cmd[-1]
+@pytest.mark.parametrize("target", ["r9700", "spark"])
+def test_build_convert_command_names_the_ocr_machine(target):
+    ps_cmd = scan_bench.build_convert_command(
+        r"C:\mod\EbookAutomation.psd1", r"F:\book.pdf", r"F:\out\A1", ocr_target=target,
+    )[-1]
+    assert f"-OcrTarget {target}" in ps_cmd
+    assert "-NoTextCheck" in ps_cmd and "-UseOCR" not in ps_cmd
+
+
+@pytest.mark.parametrize("bad", ["none", "R9700", "spark; Remove-Item x", True])
+def test_build_convert_command_refuses_an_unknown_machine(bad):
+    with pytest.raises(ValueError):
+        scan_bench.build_convert_command("m.psd1", r"F:\b.pdf", r"F:\o", ocr_target=bad)
+
+
+def test_build_convert_command_takes_no_positional_ocr_flag():
+    """The old fourth positional (use_ocr) is gone: a stale caller fails loudly."""
+    with pytest.raises(TypeError):
+        scan_bench.build_convert_command("m.psd1", r"F:\b.pdf", r"F:\o", True)
 
 
 # ---------------------------------------------------------------------------
@@ -1460,7 +1592,9 @@ PS_SINGLE_QUOTES = ("'", "\u2018", "\u2019", "\u201a", "\u201b")
     "F:\\books\\x\u2019; Remove-Item F:\\gone; \u2019.pdf",  # would run a second statement if unescaped
 ])
 def test_build_convert_command_neutralizes_powershell_metacharacters(payload):
-    cmd = scan_bench.build_convert_command(r"C:\mod\EbookAutomation.psd1", payload, r"F:\out\A1", False)
+    cmd = scan_bench.build_convert_command(
+        r"C:\mod\EbookAutomation.psd1", payload, r"F:\out\A1", ocr_target="r9700",
+    )
     ps_cmd = cmd[-1]
 
     # The literal round-trips: the exact _ps_quote(payload) encoding appears
@@ -1513,7 +1647,7 @@ def test_contract_tests_still_pass_after_ps_quote_change():
     assert scan_bench.extract_convert_tokindle_call_params(PSM1_TEXT) == list(
         scan_bench.CONVERT_TOKINDLE_CALL_PARAMS
     )
-    assert scan_bench.extract_ocr_gate_classes(PSM1_TEXT) == set(scan_bench.OCR_GATE_CLASSES)
+    assert scan_bench.extract_pipeline_classification_gates(PSM1_TEXT) == []
 
 
 def test_build_classify_command_shape():
@@ -2193,14 +2327,15 @@ def _ps_unquote(quoted: str) -> str:
     return quoted[1:-1].replace("''", "'")
 
 
-def _parse_convert_cmd(cmd: list) -> tuple[str, str, bool]:
+def _parse_convert_cmd(cmd: list) -> tuple[str, str, str | None]:
     ps_cmd = cmd[3]
     m_in = re.search(r"-InputFile '((?:[^']|'')*)'", ps_cmd)
     m_out = re.search(r"-OutputDir '((?:[^']|'')*)'", ps_cmd)
+    m_target = re.search(r"-OcrTarget (\S+)", ps_cmd)
     return (
         _ps_unquote(f"'{m_in.group(1)}'"),
         _ps_unquote(f"'{m_out.group(1)}'"),
-        "-UseOCR" in ps_cmd,
+        m_target.group(1) if m_target else None,
     )
 
 
@@ -2233,8 +2368,10 @@ class FakeProcRunner:
     """
 
     def __init__(self, *, convert_behavior=None, vqa_behavior=None, gate_behavior="ok",
-                 convert_log=CONVERT_LOG_CLEAN):
+                 convert_log=CONVERT_LOG_CLEAN, route_behavior=None):
         self.convert_behavior = convert_behavior or {}
+        # EB-394: {book_id: "text" | "ocr" | "refused:<code>"}; a book not named logs no route line.
+        self.route_behavior = route_behavior or {}
         self.vqa_behavior = vqa_behavior or {}
         self.gate_behavior = gate_behavior
         self.convert_log = convert_log
@@ -2274,15 +2411,32 @@ class FakeProcRunner:
     def gate_calls(self):
         return [c for c in self.calls if _is_gate_cmd(c["cmd"])]
 
+    def _route_log(self, bid: str, target: str | None) -> str:
+        route = self.route_behavior.get(bid)
+        if route is None:
+            return ""
+        if route.startswith("refused:"):
+            code = route.split(":", 1)[1]
+            return f"14:00:00 [ERROR] Kindle: ocr-target refused target={target} reason={code} -- nothing started\n"
+        if route == "ocr":
+            return (
+                "14:00:00 [INFO] Kindle: route=ocr reason=no_text_layer low_text_pages=40/40\n"
+                f"14:00:01 [INFO] Kindle: ocr-target end target={target} result=ok pages=40 reused=0\n"
+            )
+        return "14:00:00 [INFO] Kindle: route=text reason=text_layer low_text_pages=0/40\n"
+
     def _handle_convert(self, cmd, timeout):
-        pdf_path, out_dir_str, _use_ocr = _parse_convert_cmd(cmd)
+        pdf_path, out_dir_str, target = _parse_convert_cmd(cmd)
         bid = Path(pdf_path).stem
         behavior = self.convert_behavior.get(bid, "ok")
         out_dir = Path(out_dir_str)
         out_dir.mkdir(parents=True, exist_ok=True)
+        route_log = self._route_log(bid, target)
 
+        if route_log and self.route_behavior.get(bid, "").startswith("refused:"):
+            return scan_bench.ProcResult(returncode=0, stdout=route_log, stderr="", elapsed=1.0, timed_out=False)
         if behavior == "timeout":
-            return scan_bench.ProcResult(returncode=None, stdout="", stderr="", elapsed=float(timeout), timed_out=True)
+            return scan_bench.ProcResult(returncode=None, stdout=route_log, stderr="", elapsed=float(timeout), timed_out=True)
         if behavior == "failed":
             return scan_bench.ProcResult(
                 returncode=1, stdout="", stderr="RuntimeError: Calibre conversion failed (exit 1)",
@@ -2303,7 +2457,7 @@ class FakeProcRunner:
             inter_dir.mkdir(parents=True, exist_ok=True)
             (inter_dir / f"{stem}_kindle.html").write_text(SAMPLE_HTML_TEXT, encoding="utf-8")
 
-        stdout = self.convert_log + f"\nKindle: done -> {out_path} (1.0 MB, 2.0s)\n"
+        stdout = route_log + self.convert_log + f"\nKindle: done -> {out_path} (1.0 MB, 2.0s)\n"
         return scan_bench.ProcResult(returncode=0, stdout=stdout, stderr="", elapsed=2.0, timed_out=False)
 
     def _handle_vqa(self, cmd, timeout):
@@ -2401,6 +2555,8 @@ def default_run_args(**overrides) -> argparse.Namespace:
         dry_run=False, skip_vqa=False, vqa_only=False, cloud_as_configured=False,
         grade_untrusted=False, convert_timeout=None, vqa_stage_timeout=None,
         runs_root=None, search_root=None,
+        # EB-394: a run that converts names its OCR machine.
+        ocr_target="r9700", quiet_attested_by=None,
     )
     base.update(overrides)
     return argparse.Namespace(**base)
@@ -2477,17 +2633,30 @@ def test_cmd_run_happy_path_gate_subject_reused_not_regraded(run_orch, monkeypat
 
 
 # ---------------------------------------------------------------------------
-# cmd_run: classify gate (-UseOCR)
+# cmd_run: the route is Convert-ToKindle's; the bench names the OCR machine (EB-394)
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("expected_class,ocr_expected", [
-    ("scan_with_text", True),
-    ("scan_no_text", True),
-    ("image_only", True),
-    ("digital_native", False),
-    ("unknown", False),
+def _classify_with_route(route_by_id: dict, pages: int = 300):
+    """A classify_source stand-in whose JSON carries EB-394's route and page counts."""
+    def _fake(pdf_path, env, timeout=60):
+        bid = Path(pdf_path).stem
+        route = route_by_id.get(bid, "text")
+        low = pages if route == "ocr" else 0
+        return ("scan_no_text" if route == "ocr" else "digital_native"), {
+            "classification": "scan_no_text" if route == "ocr" else "digital_native",
+            "route": route,
+            "route_reason": "no_text_layer" if route == "ocr" else "text_layer",
+            "page_yield": {"pages": pages, "low_text_pages": low,
+                           "low_text_share": low / pages, "mixed": False},
+        }
+    return _fake
+
+
+@pytest.mark.parametrize("expected_class", [
+    "scan_with_text", "scan_no_text", "image_only", "digital_native", "unknown",
 ])
-def test_cmd_run_use_ocr_gate_matches_classify_verdict(run_orch, monkeypatch, tmp_path, expected_class, ocr_expected):
+def test_cmd_run_command_is_the_same_for_every_class(run_orch, monkeypatch, tmp_path, expected_class):
+    """No verdict adds -UseOCR any more: every row names the run's machine."""
     tmp_path, runs_root = run_orch
     book = make_book(tmp_path, "B1", expected_class=expected_class)
     manifest, manifest_path = _write_run_manifest(tmp_path, [book])
@@ -2502,14 +2671,21 @@ def test_cmd_run_use_ocr_gate_matches_classify_verdict(run_orch, monkeypatch, tm
     convert_calls = runner.convert_calls()
     assert len(convert_calls) == 1
     ps_cmd = convert_calls[0]["cmd"][3]
-    assert ("-UseOCR" in ps_cmd) is ocr_expected
+    assert "-UseOCR" not in ps_cmd
+    assert "-OcrTarget r9700" in ps_cmd and "-NoTextCheck" in ps_cmd
 
     summary = scan_bench.load_run_summary(runs_root / "ocr-test" / "run-summary.json")
     assert summary["B1"]["classify_verdict"] == expected_class
-    assert summary["B1"]["use_ocr"] is ocr_expected
+    assert summary["B1"]["ocr_target"] == "r9700"
+    assert "use_ocr" not in summary["B1"]
+    meta = json.loads((runs_root / "ocr-test" / "run-meta.json").read_text(encoding="utf-8"))
+    assert meta["ocr_target"] == "r9700"
+    assert meta["quiet_attested"] is None
+    assert "ocr_gate_classes" not in meta
+    assert "-OcrTarget r9700" in meta["command_templates"]["convert"]
 
 
-def test_cmd_run_classify_failure_still_converts_without_ocr(run_orch, monkeypatch, tmp_path):
+def test_cmd_run_classify_failure_still_converts_on_the_text_timeout(run_orch, monkeypatch, tmp_path):
     tmp_path, runs_root = run_orch
     book = make_book(tmp_path, "B1", expected_class="scan_with_text")
     manifest, manifest_path = _write_run_manifest(tmp_path, [book])
@@ -2522,9 +2698,228 @@ def test_cmd_run_classify_failure_still_converts_without_ocr(run_orch, monkeypat
     scan_bench.cmd_run(args)
 
     summary = scan_bench.load_run_summary(runs_root / "classify-fail" / "run-summary.json")
-    assert summary["B1"]["classify_verdict"] == "unknown"
-    assert summary["B1"]["use_ocr"] is False
+    row = summary["B1"]
+    assert row["classify_verdict"] == "unknown"
+    assert row["route_predicted"] is None
+    assert row["convert_status"] == "converted"
+    # scan_with_text keeps the text path's scan floor; no page-scaled OCR timeout without a predicted route
+    assert row["convert_timeout_s"] == 1200 == runner.convert_calls()[0]["timeout"]
+
+
+def test_cmd_run_records_the_route_and_gives_a_routed_row_the_page_scaled_timeout(run_orch, monkeypatch, tmp_path):
+    tmp_path, runs_root = run_orch
+    a3 = make_book(tmp_path, "A3", expected_class="scan_no_text")
+    b1 = make_book(tmp_path, "B1", expected_class="digital_native")
+    manifest, manifest_path = _write_run_manifest(tmp_path, [a3, b1])
+
+    runner = FakeProcRunner(route_behavior={"A3": "ocr", "B1": "text"})
+    monkeypatch.setattr(scan_bench, "run_with_tree_kill", runner)
+    monkeypatch.setattr(scan_bench, "classify_source", _classify_with_route({"A3": "ocr"}, pages=300))
+
+    args = default_run_args(manifest=str(manifest_path), run_id="routed", runs_root=str(runs_root), skip_vqa=True)
+    scan_bench.cmd_run(args)
+
+    summary = scan_bench.load_run_summary(runs_root / "routed" / "run-summary.json")
+    a3_row, b1_row = summary["A3"], summary["B1"]
+    assert (a3_row["route_predicted"], a3_row["route"], a3_row["route_reason"]) == ("ocr", "ocr", "no_text_layer")
+    assert (a3_row["ocr_result"], a3_row["ocr_pages"], a3_row["ocr_reused"]) == ("ok", 40, 0)
+    assert a3_row["page_yield"] == {"pages": 300, "low_text_pages": 300, "low_text_share": 1.0, "mixed": False}
+    assert (b1_row["route"], b1_row["route_reason"]) == ("text", "text_layer")
+    timeouts = {Path(c["cmd"][3].split("-InputFile '")[1].split("'")[0]).stem: c["timeout"]
+                for c in runner.convert_calls()}
+    assert timeouts["A3"] == 900 + 20 * 300 == a3_row["convert_timeout_s"]
+    assert timeouts["B1"] == 600 == b1_row["convert_timeout_s"]
+
+
+def test_cmd_run_records_a_refused_row_and_continues(run_orch, monkeypatch, tmp_path):
+    tmp_path, runs_root = run_orch
+    a5 = make_book(tmp_path, "A5", expected_class="scan_no_text")
+    b1 = make_book(tmp_path, "B1", expected_class="digital_native")
+    manifest, manifest_path = _write_run_manifest(tmp_path, [a5, b1])
+
+    runner = FakeProcRunner(route_behavior={"A5": "refused:intake_source:under_root", "B1": "text"})
+    monkeypatch.setattr(scan_bench, "run_with_tree_kill", runner)
+    monkeypatch.setattr(scan_bench, "classify_source", _classify_with_route({"A5": "ocr"}))
+
+    args = default_run_args(manifest=str(manifest_path), run_id="refused", runs_root=str(runs_root),
+                            skip_vqa=True, ocr_target="spark", quiet_attested_by="Joe")
+    code = scan_bench.cmd_run(args)
+
+    summary = scan_bench.load_run_summary(runs_root / "refused" / "run-summary.json")
+    assert summary["A5"]["status"] == summary["A5"]["convert_status"] == "convert_refused"
+    assert summary["A5"]["refusal"] == "intake_source:under_root"
+    assert summary["A5"]["error"] == "refused: intake_source:under_root"
     assert summary["B1"]["convert_status"] == "converted"
+    assert code == scan_bench.ExitCode.WARN
+    meta = json.loads((runs_root / "refused" / "run-meta.json").read_text(encoding="utf-8"))
+    assert meta["ocr_target"] == "spark"
+    assert meta["quiet_attested"]["by"] == "Joe"
+    # A refused row is terminal: a plain resume does not retry it.
+    runner.calls.clear()
+    scan_bench.cmd_run(default_run_args(manifest=str(manifest_path), run_id="refused",
+                                        runs_root=str(runs_root), resume=True, skip_vqa=True))
+    assert runner.convert_calls() == []
+
+
+def test_cmd_run_every_row_refused_is_a_fail(run_orch, monkeypatch, tmp_path):
+    tmp_path, runs_root = run_orch
+    books = [make_book(tmp_path, "A5", expected_class="scan_no_text"),
+             make_book(tmp_path, "B1", expected_class="digital_native")]
+    manifest, manifest_path = _write_run_manifest(tmp_path, books)
+
+    runner = FakeProcRunner(route_behavior={"A5": "refused:unavailable:tunnel_down",
+                                            "B1": "refused:unavailable:tunnel_down"})
+    monkeypatch.setattr(scan_bench, "run_with_tree_kill", runner)
+    monkeypatch.setattr(scan_bench, "classify_source", make_fake_classify(manifest))
+
+    args = default_run_args(manifest=str(manifest_path), run_id="all-refused", runs_root=str(runs_root),
+                            skip_vqa=True, ocr_target="spark", quiet_attested_by="Joe")
+    assert scan_bench.cmd_run(args) == scan_bench.ExitCode.FAIL
+
+
+def test_cmd_run_without_an_ocr_target_exits_3(run_orch, monkeypatch, tmp_path):
+    tmp_path, runs_root = run_orch
+    manifest, manifest_path = _write_run_manifest(tmp_path, [make_book(tmp_path, "B1")])
+    runner = FakeProcRunner()
+    monkeypatch.setattr(scan_bench, "run_with_tree_kill", runner)
+
+    args = default_run_args(manifest=str(manifest_path), run_id="no-target", runs_root=str(runs_root), ocr_target=None)
+    assert scan_bench.cmd_run(args) == scan_bench.ExitCode.ERROR
+    assert runner.calls == []
+    assert not (runs_root / "no-target").exists()
+
+
+@pytest.mark.parametrize("attested", [None, "", "   "])
+def test_cmd_run_spark_without_attestation_exits_3(run_orch, monkeypatch, tmp_path, attested):
+    tmp_path, runs_root = run_orch
+    manifest, manifest_path = _write_run_manifest(tmp_path, [make_book(tmp_path, "B1")])
+    runner = FakeProcRunner()
+    monkeypatch.setattr(scan_bench, "run_with_tree_kill", runner)
+
+    args = default_run_args(manifest=str(manifest_path), run_id="spark-noattest", runs_root=str(runs_root),
+                            ocr_target="spark", quiet_attested_by=attested)
+    assert scan_bench.cmd_run(args) == scan_bench.ExitCode.ERROR
+    assert runner.calls == []
+
+
+def test_cmd_run_dry_run_needs_no_ocr_target(run_orch, monkeypatch, tmp_path, capsys):
+    tmp_path, runs_root = run_orch
+    manifest, manifest_path = _write_run_manifest(tmp_path, [make_book(tmp_path, "B1")])
+    monkeypatch.setattr(scan_bench, "run_with_tree_kill", FakeProcRunner())
+
+    args = default_run_args(manifest=str(manifest_path), run_id="dry", runs_root=str(runs_root),
+                            dry_run=True, ocr_target=None)
+    assert scan_bench.cmd_run(args) == scan_bench.ExitCode.OK
+    out = capsys.readouterr().out
+    assert "-NoTextCheck" in out and "-OcrTarget" not in out and "-UseOCR" not in out
+
+
+def test_cmd_run_resume_keeps_the_recorded_target_and_refuses_another(run_orch, monkeypatch, tmp_path):
+    tmp_path, runs_root = run_orch
+    books = [make_book(tmp_path, "B1"), make_book(tmp_path, "B2")]
+    manifest, manifest_path = _write_run_manifest(tmp_path, books)
+    runner = FakeProcRunner(convert_behavior={"B2": "timeout"})
+    monkeypatch.setattr(scan_bench, "run_with_tree_kill", runner)
+    monkeypatch.setattr(scan_bench, "classify_source", make_fake_classify(manifest))
+
+    scan_bench.cmd_run(default_run_args(manifest=str(manifest_path), run_id="res", runs_root=str(runs_root),
+                                        skip_vqa=True))
+    runner.calls.clear()
+    runner.convert_behavior = {}
+    other = default_run_args(manifest=str(manifest_path), run_id="res", runs_root=str(runs_root),
+                             resume=True, skip_vqa=True, ocr_target="spark", quiet_attested_by="Joe")
+    assert scan_bench.cmd_run(other) == scan_bench.ExitCode.ERROR
+    assert runner.calls == []
+
+    same = default_run_args(manifest=str(manifest_path), run_id="res", runs_root=str(runs_root),
+                            resume=True, skip_vqa=True, ocr_target=None)
+    scan_bench.cmd_run(same)
+    calls = runner.convert_calls()
+    assert len(calls) == 1 and "-OcrTarget r9700" in calls[0]["cmd"][3]
+
+
+def test_cmd_run_does_not_resume_conversions_of_a_run_from_before_routing(run_orch, monkeypatch, tmp_path):
+    tmp_path, runs_root = run_orch
+    books = [make_book(tmp_path, "B1"), make_book(tmp_path, "B2")]
+    manifest, manifest_path = _write_run_manifest(tmp_path, books)
+    runner = FakeProcRunner(convert_behavior={"B2": "timeout"})
+    monkeypatch.setattr(scan_bench, "run_with_tree_kill", runner)
+    monkeypatch.setattr(scan_bench, "classify_source", make_fake_classify(manifest))
+    scan_bench.cmd_run(default_run_args(manifest=str(manifest_path), run_id="old", runs_root=str(runs_root),
+                                        skip_vqa=True))
+    meta_path = runs_root / "old" / "run-meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    del meta["ocr_target"]  # what a run-meta written before EB-394 looks like
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    runner.calls.clear()
+
+    resumed = default_run_args(manifest=str(manifest_path), run_id="old", runs_root=str(runs_root),
+                               resume=True, skip_vqa=True)
+    assert scan_bench.cmd_run(resumed) == scan_bench.ExitCode.ERROR
+    assert runner.calls == []
+
+    # Grading it is still allowed: --vqa-only converts nothing.
+    vqa_only = default_run_args(manifest=str(manifest_path), run_id="old", runs_root=str(runs_root),
+                                resume=True, vqa_only=True, ocr_target=None)
+    assert scan_bench.cmd_run(vqa_only) != scan_bench.ExitCode.ERROR
+    assert runner.convert_calls() == []
+
+
+# ---------------------------------------------------------------------------
+# Route lines, routed timeout (EB-394)
+# ---------------------------------------------------------------------------
+
+def test_parse_route_lines_reads_route_and_ocr_end():
+    log = (
+        "12:00:00 [INFO] Kindle: route=ocr reason=no_text_layer low_text_pages=765/765\n"
+        "12:00:01 [INFO] Kindle: ocr-target start target=spark identity_sha=abc run_id=r1\n"
+        "13:30:00 [INFO] Kindle: ocr-target end target=spark result=ok identity_sha=abc run_id=r1 pages=765 reused=12\n"
+    )
+    out = scan_bench.parse_route_lines(log)
+    assert out == {"route": "ocr", "route_reason": "no_text_layer", "refusal": None,
+                   "ocr_result": "ok", "ocr_reason": None, "ocr_pages": 765, "ocr_reused": 12}
+
+
+def test_parse_route_lines_reads_a_failed_ocr_end():
+    log = ("Kindle: route=ocr reason=forced\n"
+           "Kindle: ocr-target end target=r9700 result=failed reason=page_failed -- nothing published\n")
+    out = scan_bench.parse_route_lines(log)
+    assert (out["ocr_result"], out["ocr_reason"], out["ocr_pages"]) == ("failed", "page_failed", None)
+
+
+@pytest.mark.parametrize("line,code", [
+    ("Kindle: ocr-target refused target=spark reason=intake_source:under_root -- nothing started", "intake_source:under_root"),
+    ("Kindle: ocr-target refused reason=config_error -- boom -- nothing started", "config_error"),
+    ("Kindle: route refused reason=route:no_target -- this PDF has no text layer", "route:no_target"),
+    ("Kindle: route refused reason=route:paid_provider provider=gemini -- ...", "route:paid_provider"),
+])
+def test_parse_route_lines_reads_refusals(line, code):
+    out = scan_bench.parse_route_lines(f"Kindle: route=ocr reason=no_text_layer\n{line}\n")
+    assert out["refusal"] == code
+
+
+def test_parse_route_lines_takes_the_first_refusal():
+    log = ("Kindle: ocr-target refused target=spark reason=unavailable:tunnel_down -- nothing started\n"
+           "Kindle: route refused reason=route:no_target -- later\n")
+    assert scan_bench.parse_route_lines(log)["refusal"] == "unavailable:tunnel_down"
+
+
+def test_parse_route_lines_with_no_lines_is_all_none():
+    out = scan_bench.parse_route_lines("Kindle: done -> x.kfx\n")
+    assert all(v is None for v in out.values())
+
+
+def test_routed_convert_timeout_scales_with_pages():
+    assert scan_bench.routed_convert_timeout(765, 1200, {}) == 900 + 20 * 765
+    assert scan_bench.routed_convert_timeout(
+        100, 600, {"convert_ocr_base_s": 60, "convert_ocr_per_page_s": 2}) == 600  # never under the text timeout
+    assert scan_bench.routed_convert_timeout(None, 1200, {}) == 1200
+
+
+def test_routed_convert_timeout_ignores_the_text_override_and_honours_its_own():
+    # A7's convert_s (2400) was sized for the text path and must not cut a routed read short.
+    assert scan_bench.routed_convert_timeout(480, 2400, {}, {"convert_s": 2400}) == 900 + 20 * 480
+    assert scan_bench.routed_convert_timeout(480, 2400, {}, {"convert_s": 2400, "convert_ocr_s": 9000}) == 9000
 
 
 # ---------------------------------------------------------------------------
@@ -3303,6 +3698,56 @@ def test_compare_numeric_deltas_and_page_parity(tmp_path):
     assert row["deltas"]["overall_score"]["delta"] == 5
 
 
+def test_compare_against_a_baseline_from_before_routing_names_the_gap(tmp_path):
+    baseline = _bundle(tmp_path, "row0", {
+        "A3": _row(status="convert_timeout", vqa=None),
+        "A6": _row(metrics={"word_count": 100}),
+        "B1": _row(metrics={"word_count": 1000}),
+        "B5": _row(metrics={"word_count": 500}),
+    }, meta={"label": "row0-convert"})
+    run = _bundle(tmp_path, "row1", {
+        "A3": _row(route="ocr", metrics={"word_count": 90000}),
+        "A6": _row(route="ocr", metrics={"word_count": 110000}),
+        "B1": _row(route="text", metrics={"word_count": 1010}),
+        "B5": _row(status="convert_refused", refusal="intake_source:under_root", vqa=None),
+    }, meta={"label": "row1", "ocr_target": "spark"})
+    result = scan_bench.compare_runs(baseline, run)
+
+    assert result["ocr_target_a"] == "none (before EB-394 routing)"
+    assert result["ocr_target_b"] == "spark"
+    assert result["route_gap"] == ["A3", "A6", "B5"]
+    rows = {r["id"]: r for r in result["rows"]}
+    assert rows["B1"]["classification"] == "ok"
+    assert rows["B1"]["deltas"]["word_count"]["delta"] == 10
+    for bid in ("A3", "A6", "B5"):
+        assert rows[bid]["classification"] == "not_comparable"
+        assert "route_gap" in rows[bid]["flags"]
+        assert all(d["delta"] is None and d.get("blocked") for d in rows[bid]["deltas"].values())
+    assert any("refused intake_source:under_root" in r for r in rows["B5"]["not_comparable_reasons"])
+    md = scan_bench.render_compare_markdown(result)
+    assert "row0-convert = none (before EB-394 routing); row1 = spark" in md
+    assert "Not compared (route gap, EB-394): A3, A6, B5" in md
+
+
+def test_compare_two_routed_runs_on_different_machines_blocks_only_rows_read_whole(tmp_path):
+    a = _bundle(tmp_path, "r_a", {"A3": _row(route="ocr"), "B1": _row(route="text")},
+                meta={"label": "r_a", "ocr_target": "r9700"})
+    b = _bundle(tmp_path, "r_b", {"A3": _row(route="ocr"), "B1": _row(route="text")},
+                meta={"label": "r_b", "ocr_target": "spark"})
+    result = scan_bench.compare_runs(a, b)
+    assert result["route_gap"] == ["A3"]
+    rows = {r["id"]: r for r in result["rows"]}
+    assert rows["B1"]["classification"] == "ok"
+
+
+def test_compare_two_runs_from_before_routing_has_no_gap(tmp_path):
+    a = _bundle(tmp_path, "o_a", {"A3": _row()})
+    b = _bundle(tmp_path, "o_b", {"A3": _row()})
+    result = scan_bench.compare_runs(a, b)
+    assert result["route_gap"] == []
+    assert result["rows"][0]["classification"] == "ok"
+
+
 def test_compare_page_set_mismatch_is_unreliable(tmp_path):
     dir_a = _bundle(tmp_path, "run_a", {"B1": _row(vqa={"sampled_pages": [1, 2, 3]})})
     dir_b = _bundle(tmp_path, "run_b", {"B1": _row(vqa={"sampled_pages": [1, 2, 4]})})
@@ -3459,6 +3904,32 @@ def test_render_report_markdown_row_order_and_artifacts_section(tmp_path):
     assert "Measurement artifacts (NOT findings)" in md
     assert "n_ctx: 32768" in md
     assert "cloud_policy: off" in md
+
+
+def test_render_report_shows_route_and_ocr_target():
+    manifest = {"books": [{"id": "A3", "track": "A"}, {"id": "A5", "track": "A"}, {"id": "B1", "track": "B"}]}
+    summary = {
+        "A3": _row(route="ocr", route_reason="no_text_layer"),
+        "A5": _row(status="convert_refused", refusal="intake_source:under_root", vqa=None),
+        "B1": _row(route="text"),
+    }
+    md = scan_bench.render_report_markdown(
+        manifest, summary, {"label": "row1", "ocr_target": "spark",
+                            "quiet_attested": {"by": "Joe", "utc": "2026-12-20T10:00:00Z"}},
+    )
+    header = next(line for line in md.splitlines() if line.startswith("| id "))
+    assert "| route |" in header
+    assert md.splitlines()[md.splitlines().index(header) + 1].count("---") == header.count("|") - 1
+    assert "| A3 | A | evaluated | - | ocr |" in md
+    assert "refused:intake_source:under_root" in md
+    assert "| B1 | B | evaluated | - | text |" in md
+    assert "- ocr target: spark (quiet attested by Joe at 2026-12-20T10:00:00Z)" in md
+
+
+def test_render_report_of_a_run_from_before_routing():
+    md = scan_bench.render_report_markdown({"books": [{"id": "B1"}]}, {"B1": _row()}, {"label": "row0"})
+    assert "| B1 |  | evaluated | - | - |" in md
+    assert "- ocr target: none (before EB-394 routing)" in md
 
 
 def test_cmd_report_reads_run_dir_and_writes_report_md(tmp_path, monkeypatch, capsys):

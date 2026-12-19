@@ -603,7 +603,11 @@ def run_extraction_for_book(pdf_path, output_dir, quick=True, is_scan=None):
         "--output-dir", str(output_dir),
     ]
 
-    # For PDFs: use multi-signal classifier to decide OCR vs HTML extraction
+    # For PDFs the classifier only sizes the timeout. A sweep never reads a book
+    # whole (EB-394): Convert-ToKindle decides that route, and this sweep's KFX
+    # call turns it off (-NoAutoOcr), so the extraction always takes the HTML
+    # path. A scan can still be slow there: the extractor's own text-layer
+    # steps may run Tesseract on it.
     scan_detected = False
     if ext == 'pdf':
         # Only auto-detect if caller didn't force a decision
@@ -618,7 +622,8 @@ def run_extraction_for_book(pdf_path, output_dir, quick=True, is_scan=None):
                 if needs_ocr:
                     scan_detected = True
                     text_density = classification.get('signals', {}).get('text_density_per_page', 0)
-                    logger.info("Scan detected for %s: %s (confidence %.2f, %.0f chars/page) — routing to OCR",
+                    logger.info("Scan detected for %s: %s (confidence %.2f, %.0f chars/page) -- "
+                                "html_extraction with the longer scan timeout",
                                 Path(pdf_path).name, cls_type, confidence, text_density)
                 else:
                     logger.debug("PDF classified as %s (confidence %.2f) for %s — using html_extraction",
@@ -631,10 +636,7 @@ def run_extraction_for_book(pdf_path, output_dir, quick=True, is_scan=None):
             scan_detected = True
         # else: is_scan is False → scan_detected stays False
 
-        if scan_detected:
-            cmd.append("--ocr")
-        else:
-            cmd.append("--html-extraction")
+        cmd.append("--html-extraction")
     elif ext == 'epub':
         cmd.append("--epub-html")
     # MOBI/AZW3 — no special flag needed, process_kindle handles routing
@@ -654,7 +656,7 @@ def run_extraction_for_book(pdf_path, output_dir, quick=True, is_scan=None):
         cmd.extend(["--calibre-path", str(_calibre)])
 
     # Scale timeout based on scan vs standard extraction
-    # OCR: 1200s base + 15s/MB (renders every page as image)
+    # Scan: 1200s base + 15s/MB (its text-layer steps may OCR every page)
     # Standard: 600s base + 15s/MB (bumped from 10 for large PDFs like Aquinas)
     file_size_mb = os.path.getsize(str(pdf_path)) / (1024 * 1024)
     if scan_detected:
@@ -699,8 +701,11 @@ def run_kfx_conversion_for_book(pdf_path):
 
     ps_cmd = (
         f'Import-Module "{module_path}" -Force; '
-        f'Convert-ToKindle -InputFile "{pdf_path}" -UsePdfminer -NoCache'
+        f'Convert-ToKindle -InputFile "{pdf_path}" -UsePdfminer -NoCache -NoAutoOcr'
     )
+    # -NoAutoOcr (EB-394): a sweep converts every book from its text layer, so a
+    # scan with no text layer is not read whole by the local vision model, which
+    # would take hours a book and outrun this call's timeout.
 
     # Scale timeout: base 600s + 10s per MB over 20MB
     file_size_mb = os.path.getsize(str(pdf_path)) / (1024 * 1024)

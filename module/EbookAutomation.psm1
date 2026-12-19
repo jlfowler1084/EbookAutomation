@@ -286,7 +286,7 @@ function Write-EbookLog {
         PS> Write-EbookLog "Calibre not found" -Level ERROR
     #>
     param(
-        [Parameter(Mandatory)][string]$Message,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Message,
         [ValidateSet('INFO','WARN','ERROR','SUCCESS')][string]$Level = 'INFO'
     )
 
@@ -751,6 +751,76 @@ function Get-EbookOcrDefaultTarget {
     return [pscustomobject]@{ Target = $value; Source = $source }
 }
 
+# EB-394: whether a PDF is converted from its text layer or read whole by the local vision model. Runs
+# tools\classify_source.py, which counts the characters on every page, with a hard time limit. Returns
+# @{ Route = 'ocr'|'text'; Reason; Detail; Pages; LowTextPages; LowTextShare; Mixed }. It never throws: any failure
+# is Route 'text', Reason 'classifier_failed', with a fixed Detail code (no_interpreter, timeout, exit_N, unparseable,
+# reported), so a broken classifier cannot stop a book that has a text layer. Convert-ToKindle is its only caller.
+function Get-EbookSourceRoute {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [ValidateRange(1, 3600)][int]$TimeoutSec = 60,
+        [string]$ToolPath
+    )
+    $failed = {
+        param($detail)
+        [pscustomobject]@{ Route = 'text'; Reason = 'classifier_failed'; Detail = $detail
+                           Pages = 0; LowTextPages = 0; LowTextShare = 0.0; Mixed = $false }
+    }
+    $cfg = Get-EbookConfig
+    $python = if ($cfg.paths.python) { [string]$cfg.paths.python } else { 'python' }
+    if (-not $ToolPath) { $ToolPath = Join-Path (Join-Path $script:ModuleRoot 'tools') 'classify_source.py' }
+
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $python
+    $psi.Arguments = '"{0}" --input "{1}"' -f $ToolPath, $Path
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $psi.EnvironmentVariables['PYTHONIOENCODING'] = 'utf-8'
+
+    $proc = $null
+    try {
+        try { $proc = [System.Diagnostics.Process]::Start($psi) } catch { return (& $failed 'no_interpreter') }
+        # Both streams are drained as they come, so a chatty stderr cannot fill its pipe and hang the child.
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $null = $proc.StandardError.ReadToEndAsync()
+        if (-not $proc.WaitForExit($TimeoutSec * 1000)) {
+            try { $proc.Kill() } catch { }
+            return (& $failed 'timeout')
+        }
+        $proc.WaitForExit()
+        if ($proc.ExitCode -ne 0) { return (& $failed "exit_$($proc.ExitCode)") }
+        if (-not $outTask.Wait(10000)) { return (& $failed 'unparseable') }
+
+        # The classifier prints indented JSON over many lines: parse the whole of stdout, never its last line.
+        $answer = $null
+        try { $answer = $outTask.Result | ConvertFrom-Json -ErrorAction Stop } catch { return (& $failed 'unparseable') }
+        if (-not $answer -or $answer.route -notin @('ocr', 'text') -or -not $answer.page_yield -or
+            $answer.route_reason -notin @('no_text_layer', 'text_layer', 'classifier_failed')) {
+            return (& $failed 'unparseable')
+        }
+        if ($answer.route_reason -eq 'classifier_failed') { return (& $failed 'reported') }
+        $py = $answer.page_yield
+        return [pscustomobject]@{
+            Route        = [string]$answer.route
+            Reason       = [string]$answer.route_reason
+            Detail       = $null
+            Pages        = [int]$py.pages
+            LowTextPages = [int]$py.low_text_pages
+            LowTextShare = [double]$py.low_text_share
+            Mixed        = [bool]$py.mixed
+        }
+    } catch {
+        return (& $failed 'unparseable')
+    } finally {
+        if ($proc) { $proc.Dispose() }
+    }
+}
+
 # EB-413: end a job that named its OCR machine without publishing. Everything written so far is in the temp folder.
 function Stop-EbookOcrTargetJob {
     [CmdletBinding()]
@@ -888,9 +958,13 @@ function Convert-ToKindle {
         the original path and remains the default so nothing breaks for
         existing callers.
 
-        OCR (Tesseract) — for scanned/image-only PDFs with no text layer.
-        Uses Tesseract OCR to extract text from page images. Slow but the
-        only option for scan_no_text PDFs.
+        Scans (EB-394) — a PDF with no text layer (at least 90% of its pages
+        carry fewer than 50 characters, counted by tools\classify_source.py) is
+        read whole by the local vision model, on the default OCR machine
+        (llm.ocr.default_target) or the one -OcrTarget names. If no machine can
+        take it, the conversion stops and says why; it never falls back to
+        Tesseract text by itself. -NoAutoOcr converts such a PDF from its text
+        layer as before, Tesseract fallback included.
 
         For other formats (EPUB, MOBI, etc.): sends directly to Calibre.
 
@@ -939,6 +1013,15 @@ function Convert-ToKindle {
         EBOOK_OCR_DEFAULT_TARGET overrides it, 'none' turns it off) and is
         checked the same way. If the default is refused, the conversion stops
         and says so; pass -OcrTarget r9700 to convert on the R9700 instead.
+    .PARAMETER UseOCR
+        EB-394. Read this PDF whole with the local vision model, without asking
+        the classifier: the same route a PDF with no text layer takes by itself.
+        It no longer runs Tesseract. A file that is not a PDF is refused.
+    .PARAMETER NoAutoOcr
+        EB-394. Do not route a PDF with no text layer to whole-book OCR: convert
+        it from its text layer as before, with the extractor's Tesseract
+        fallback, and bypass the caches so an earlier OCR'd result cannot come
+        back. Cannot be combined with -UseOCR.
     .PARAMETER NoTextCheck
         EB-411. Skip the text check of a book read by whole-book OCR. Without it,
         once such a book is published, every page of it is read on the local text
@@ -960,8 +1043,9 @@ function Convert-ToKindle {
         PS> Convert-ToKindle -InputFile "F:\Books\mybook.pdf" -UseHtmlExtraction -UseClaudeChapters
         HTML extraction with AI-assisted chapter detection for accurate TOC.
     .EXAMPLE
-        PS> Convert-ToKindle -InputFile "F:\Books\scanned.pdf" -UseOCR
-        Converts a scanned PDF using Tesseract OCR extraction.
+        PS> Convert-ToKindle -InputFile "F:\Books\scanned.pdf" -OcrTarget r9700
+        A scan with no text layer is read whole on the R9700 instead of the
+        default machine. A PDF with a text layer converts from its text.
     .EXAMPLE
         PS> Convert-ToKindle -InputFile "F:\Books\mybook.epub"
         Converts an EPUB directly via Calibre (no text extraction needed).
@@ -997,6 +1081,9 @@ function Convert-ToKindle {
 
         [Parameter(HelpMessage = 'EB-411: skip the advisory text check of a book read by whole-book OCR.')]
         [switch]$NoTextCheck,
+
+        [Parameter(HelpMessage = 'EB-394: convert a PDF with no text layer from that layer (Tesseract fallback) instead of reading it whole with local OCR.')]
+        [switch]$NoAutoOcr,
 
         [Parameter(HelpMessage = 'Skip cache lookup and force a fresh conversion even if this book has been successfully converted before.')]
         [switch]$NoCache,
@@ -1086,13 +1173,6 @@ function Convert-ToKindle {
         Write-EbookLog 'Kindle: -OcrPages requires HTML extraction and cannot be combined with whole-book OCR or direct conversion' -Level ERROR
         return $failResult
     }
-    if ($OcrPages -or $UseGemini -or $UseVision -or $GeminiRemediate) {
-        $NoCache = $true
-        if ((Get-EbookOCRProvider) -eq 'gemini' -and -not $env:GEMINI_API_KEY) {
-            Write-EbookLog 'Kindle: explicitly selected Gemini OCR requires GEMINI_API_KEY' -Level ERROR
-            return $failResult
-        }
-    }
 
     # Resolve glob patterns in InputFile (e.g. "Burge*.pdf" -> actual path)
     if ($InputFile -match '[*?]') {
@@ -1120,25 +1200,6 @@ function Convert-ToKindle {
         return $failResult
     }
 
-    # Auto-enable HTML extraction for PDFs — the pdfminer HTML path preserves
-    # headings, images, footnotes, and links that the legacy TXT path loses.
-    if ($ext -eq 'pdf' -and -not $UseHtmlExtraction -and -not $UseOCR -and -not $DirectConversion) {
-        $UseHtmlExtraction = $true
-    }
-
-    # Determine extraction path for database recording
-    $extractionPath = if ($ext -ne 'pdf') {
-        'direct'   # EPUB, MOBI, AZW go straight to Calibre
-    } elseif ($UseHtmlExtraction) {
-        'html_extraction'
-    } elseif ($ForceColumns) {
-        'column_aware'
-    } elseif ($UseOCR) {
-        'ocr'
-    } else {
-        'legacy'
-    }
-
     if (-not $cfg.kindle.enabled) {
         return @{ Success = $true; OutputPath = $null; QualityScore = 0; QualityStatus = 'UNKNOWN'; CategoryScores = $null; VqaReportPath = $null }
     }
@@ -1153,17 +1214,96 @@ function Convert-ToKindle {
         return $failResult
     }
 
-    # Tesseract pre-check when OCR is requested
-    if ($UseOCR) {
-        $tesseractCmd = if ($cfg.paths.tesseract -and (Test-Path (Resolve-ProjectPath $cfg.paths.tesseract))) {
-            Resolve-ProjectPath $cfg.paths.tesseract
-        } else { 'tesseract' }
-        try {
-            $null = & $tesseractCmd --version 2>&1
-        } catch {
-            Write-EbookLog "Kindle: Tesseract OCR not found. Install from github.com/UB-Mannheim/tesseract/wiki or set paths.tesseract in settings.json" -Level ERROR
+    # ── EB-394: the route, decided once ───────────────────────────
+    # A PDF with no text layer is read whole by the local vision model; any other PDF converts from its text layer.
+    # Decided before everything that depends on it: the OCR switches' cache bypass, HTML extraction, the extraction
+    # path and the EB-416 default machine. A routed book that no machine can take stops with a fixed reason; nothing
+    # here ever falls back to Tesseract text or moves the book to another machine.
+    $route        = $null    # ocr | text | caller (the caller chose its own OCR); $null for a file that is not a PDF
+    $routeReason  = $null
+    $routing      = $null    # what the classifier counted, when it was asked
+    $routedOcr    = $false   # this book is read whole because of the route
+    if ($UseOCR -and $NoAutoOcr) {
+        Write-EbookLog 'Kindle: route refused reason=conflict:NoAutoOcr -- -UseOCR asks for whole-book OCR and -NoAutoOcr turns it off; nothing started' -Level ERROR
+        return $failResult
+    }
+    if ($UseOCR -and $ext -ne 'pdf') {
+        Write-EbookLog "Kindle: route refused reason=route:not_pdf -- -UseOCR reads a PDF whole and this file is .$ext; nothing started" -Level ERROR
+        return $failResult
+    }
+    if ($ext -eq 'pdf') {
+        if ($UseGemini -or $UseVision -or $GeminiRemediate -or $OcrPages -or $DirectConversion) {
+            $route = 'caller'; $routeReason = 'caller'
+        } elseif ($UseOCR) {
+            $route = 'ocr'; $routeReason = 'forced'
+        } elseif ($NoAutoOcr) {
+            $route = 'text'; $routeReason = 'off'
+            $NoCache = $true   # neither cache may hand back an earlier OCR'd result of this book
+        } else {
+            $routing = Get-EbookSourceRoute -Path $InputFile
+            $route = $routing.Route; $routeReason = $routing.Reason
+        }
+        $UseOCR = $false       # on the Kindle path -UseOCR means only "take the OCR route"; Tesseract is not asked for
+        $failResult.Route = $route
+        $failResult.RouteReason = $routeReason
+
+        $routeLine  = "Kindle: route=$route reason=$routeReason"
+        $routeLevel = 'INFO'
+        if ($routing -and $routing.Detail) { $routeLine += " detail=$($routing.Detail)" }
+        if ($routing -and [int]$routing.Pages -gt 0) { $routeLine += " low_text_pages=$($routing.LowTextPages)/$($routing.Pages)" }
+        if ($route -eq 'ocr' -and $ForceColumns) {
+            $routeLine += ' ignores=-ForceColumns'   # no text strategy can read a page that has no text
+            $ForceColumns = $false
+        }
+        if ($route -eq 'text' -and $OcrTarget) { $routeLine += " ocr_target_unused=$OcrTarget" }
+        if ($routeReason -eq 'classifier_failed') {
+            $routeLevel = 'WARN'
+            $routeLine += ' -- the pages could not be counted; converting from the text layer'
+        } elseif ($route -eq 'text' -and $routing -and $routing.Mixed) {
+            $routeLevel = 'WARN'
+            $routeLine += " -- share $($routing.LowTextShare): some pages may be scans, and they are not read whole"
+        }
+        Write-EbookLog $routeLine -Level $routeLevel
+
+        if ($route -eq 'ocr') {
+            # A paid provider is never reached by a book that did not ask for it. The child pins local as well
+            # (--use-local-ocr), so a provider named only in .env cannot reach it either.
+            $ocrProvider = 'invalid'
+            try { $ocrProvider = Get-EbookOCRProvider } catch { }
+            if ($ocrProvider -ne 'local') {
+                Write-EbookLog "Kindle: route refused reason=route:paid_provider provider=$ocrProvider -- a PDF with no text layer is read only by the local vision model; pass -UseGemini to choose the paid provider, or -NoAutoOcr to convert from the text layer. nothing started" -Level ERROR
+                return $failResult
+            }
+            $UseGemini = $true   # the same whole-book OCR as -UseGemini: default machine, fail closed, saved pages
+            $routedOcr = $true
+        }
+    }
+
+    if ($OcrPages -or $UseGemini -or $UseVision -or $GeminiRemediate) {
+        $NoCache = $true
+        if ((Get-EbookOCRProvider) -eq 'gemini' -and -not $env:GEMINI_API_KEY) {
+            Write-EbookLog 'Kindle: explicitly selected Gemini OCR requires GEMINI_API_KEY' -Level ERROR
             return $failResult
         }
+    }
+
+    # Auto-enable HTML extraction for PDFs — the pdfminer HTML path preserves
+    # headings, images, footnotes, and links that the legacy TXT path loses.
+    if ($ext -eq 'pdf' -and -not $UseHtmlExtraction -and -not $DirectConversion) {
+        $UseHtmlExtraction = $true
+    }
+
+    # Determine extraction path for database recording
+    $extractionPath = if ($ext -ne 'pdf') {
+        'direct'   # EPUB, MOBI, AZW go straight to Calibre
+    } elseif ($routedOcr) {
+        'ocr'
+    } elseif ($UseHtmlExtraction) {
+        'html_extraction'
+    } elseif ($ForceColumns) {
+        'column_aware'
+    } else {
+        'legacy'
     }
 
     # ── EB-407: per-job OCR target (start check) ──────────────────
@@ -1191,12 +1331,19 @@ function Convert-ToKindle {
         if ($ocrTargetDefault) {
             $OcrTarget = $ocrTargetDefault.Target
             Write-EbookLog "Kindle: ocr-target default target=$OcrTarget source=$($ocrTargetDefault.Source)"
+        } elseif ($routedOcr) {
+            # EB-394: the default is 'none' (or the harness pin). A routed book is never read by a machine nobody named.
+            Write-EbookLog 'Kindle: route refused reason=route:no_target -- this PDF has no text layer and no OCR machine is set (llm.ocr.default_target or EBOOK_OCR_DEFAULT_TARGET is none); pass -OcrTarget r9700 or -OcrTarget spark, or -NoAutoOcr to convert from the text layer. nothing started' -Level ERROR
+            return $failResult
         }
     }
     $ocrDefaultHint = {
         if ($ocrTargetDefault) {
             $other = if ($OcrTarget -eq 'spark') { 'r9700' } else { 'spark' }
             Write-EbookLog "Kindle: $OcrTarget is the default OCR machine ($($ocrTargetDefault.Source)); to convert on the $other instead, pass -OcrTarget $other" -Level WARN
+        }
+        if ($routedOcr) {
+            Write-EbookLog 'Kindle: this PDF was routed to whole-book OCR because it has no text layer; -NoAutoOcr converts it from the text layer instead (Tesseract fallback)' -Level WARN
         }
     }
 
@@ -1296,7 +1443,7 @@ print(json.dumps(output))
                     Write-EbookLog "Kindle: cached output at: $($cached.output_path)"
                     Write-EbookLog "Kindle: use -NoCache to force re-conversion"
                     $cachedScore = if ($cached.score) { [int]$cached.score } else { 0 }
-                    return @{ Success = $true; OutputPath = $cached.output_path; QualityScore = $cachedScore; QualityStatus = 'UNKNOWN'; CategoryScores = $null; VqaReportPath = $null }
+                    return @{ Success = $true; OutputPath = $cached.output_path; QualityScore = $cachedScore; QualityStatus = 'UNKNOWN'; CategoryScores = $null; VqaReportPath = $null; Route = $route; RouteReason = $routeReason }
                 } elseif ($cached.exists) {
                     if ($null -ne $cached.best_score -and $cached.best_score -gt 0) {
                         Write-EbookLog "Kindle: cache miss -- best prior score $($cached.best_score)/100 is below threshold $cacheThreshold for '$fileName'"
@@ -1450,25 +1597,8 @@ print(json.dumps(output))
                 if ($ForceColumns) {
                     $pyArgs += " --force-columns"
                 }
-                if ($UseOCR) {
-                    $pyArgs += " --ocr"
-                    Write-EbookLog "Kindle: OCR mode forced by -UseOCR switch"
-
-                    # Add tesseract path from config if available
-                    if ($cfg.paths.tesseract) {
-                        $resolvedTesseract = if (Test-Path $cfg.paths.tesseract) { $cfg.paths.tesseract }
-                                             else { Resolve-ProjectPath $cfg.paths.tesseract }
-                        if (Test-Path $resolvedTesseract) {
-                            $pyArgs += " --tesseract-path `"$resolvedTesseract`""
-                        }
-                    }
-
-                    # Poppler bin dir via the shared resolver (SCRUM-332).
-                    $popplerBinDir = Resolve-PopplerBinDir -ConfiguredPath $cfg.paths.poppler
-                    if ($popplerBinDir) {
-                        $pyArgs += " --poppler-path `"$popplerBinDir`""
-                    }
-                }
+                # EB-394: -UseOCR no longer reaches the child. The extractor's own Tesseract fallback (SCRUM-148) reads
+                # paths.tesseract from config, as it always has, for a book converted from its text layer.
                 # Text QA uses llm.text (local by default). Credentials, when
                 # explicitly needed, are inherited through the environment.
                 # Only apply AI fixes when explicitly requested (fixes can alter content)
@@ -1490,7 +1620,11 @@ print(json.dumps(output))
                     $pyArgs += " --use-vision --vision-cost-limit $VisionCostLimit"
                     Write-EbookLog "Kindle: OCR transcription ENABLED — provider=$(Get-EbookOCRProvider)"
                 }
-                if ($UseGemini) {
+                if ($routedOcr) {
+                    # EB-394: pins the local provider inside the child, after it has read .env.
+                    $pyArgs += " --use-local-ocr"
+                    Write-EbookLog "Kindle: OCR transcription ENABLED — provider=local (route=ocr)"
+                } elseif ($UseGemini) {
                     $pyArgs += " --use-gemini --gemini-cost-limit $GeminiCostLimit"
                     Write-EbookLog "Kindle: OCR transcription ENABLED — provider=$(Get-EbookOCRProvider)"
                 }
@@ -1726,7 +1860,8 @@ with open(r'$rawTextFile', 'w', encoding='utf-8') as f:
                     if ($ForceColumns)      { $pass2Args += " --force-columns" }
                     # EB-413: without these a directed job's second pass would rebuild the book with Tesseract.
                     # Pass 1 has just saved the pages, so this reads nothing again.
-                    if ($ocrTargetEnv -and $UseGemini) { $pass2Args += " --use-gemini --reuse-ocr-pages" }
+                    if ($ocrTargetEnv -and $routedOcr) { $pass2Args += " --use-local-ocr --reuse-ocr-pages" }
+                    elseif ($ocrTargetEnv -and $UseGemini) { $pass2Args += " --use-gemini --reuse-ocr-pages" }
                     elseif ($ocrTargetEnv -and $UseVision) { $pass2Args += " --use-vision --reuse-ocr-pages" }
 
                     # EB-407: the same scoping for the re-extraction child.
@@ -2858,6 +2993,8 @@ print(json.dumps(result))
             VqaReportPath  = if ($dbVqaReportPath) { $dbVqaReportPath } else { $null }
             OcrRemediation = $ocrRemediation
             TextCheck      = if ($textCheck) { $textCheck.Result } else { $null }
+            Route          = $route
+            RouteReason    = $routeReason
         }
     }
     catch {
@@ -3261,7 +3398,7 @@ function Send-ToKindle {
                         $classifyResult = & $python $classifyScript --input "$InputFile" 2>$null
                         if ($classifyResult) {
                             $classification = ($classifyResult -join "`n") | ConvertFrom-Json
-                            if ($classification.classification -in @('scan_with_text', 'scan_no_text', 'image_only')) {
+                            if ($classification.classification -in @('scan_with_text', 'scan_no_text')) {
                                 Write-EbookLog "" -Level WARN
                                 Write-EbookLog "═══════════════════════════════════════════════════════════════" -Level WARN
                                 Write-EbookLog " WARNING: This appears to be a scanned/image PDF." -Level WARN
@@ -3855,8 +3992,18 @@ function Invoke-EbookPipeline {
         for AI-assisted chapter detection on all extraction paths.
 
     .PARAMETER UseOCR
-        Pass -UseOCR through to Convert-ToTTS and Convert-ToKindle to force
-        Tesseract OCR extraction for scanned/image-only PDFs.
+        Convert-ToTTS: force Tesseract OCR extraction. Convert-ToKindle (PDFs
+        only): read the book whole with the local vision model, the route a PDF
+        with no text layer takes by itself (EB-394).
+
+    .PARAMETER OcrTarget
+        EB-394: the machine (r9700 or spark) that reads a PDF routed to
+        whole-book OCR, instead of the default (llm.ocr.default_target).
+        Forwarded to Convert-ToKindle for PDFs only.
+
+    .PARAMETER NoAutoOcr
+        EB-394: do not route a PDF with no text layer to whole-book OCR; convert
+        it from its text layer as before (Tesseract fallback).
 
     .PARAMETER ForceColumns
         Force PyMuPDF column-aware extraction regardless of detection confidence.
@@ -3999,6 +4146,13 @@ function Invoke-EbookPipeline {
         [switch]$IgnoreRecommendation,
         [switch]$ValidateAlignment,
 
+        [Parameter(HelpMessage = 'EB-394: the machine that reads a PDF with no text layer (r9700 or spark) instead of the default.')]
+        [ValidateSet('r9700', 'spark')]
+        [string]$OcrTarget,
+
+        [Parameter(HelpMessage = 'EB-394: convert a PDF with no text layer from that layer instead of reading it whole with local OCR.')]
+        [switch]$NoAutoOcr,
+
         [switch]$SkipTTS,
         [switch]$RetryFailed,
 
@@ -4026,7 +4180,9 @@ function Invoke-EbookPipeline {
     $emailActive = $EmailToKindle -or ($cfg.kindle_delivery.email -and $cfg.kindle_delivery.email.auto_send)
     Write-EbookLog "  TTS enabled:   $($cfg.tts.enabled)   |  Kindle enabled: $($cfg.kindle.enabled)   |  MP3 enabled: $mp3Active$(if ($GenerateMP3) { ' (-GenerateMP3)' })"
     if ($UseClaudeChapters) { Write-EbookLog "  Claude chapter detection: ENABLED" }
-    if ($UseOCR) { Write-EbookLog "  Tesseract OCR: FORCED" }
+    if ($UseOCR) { Write-EbookLog "  OCR: FORCED (TTS: Tesseract; Kindle: whole-book local OCR for PDFs)" }
+    if ($OcrTarget) { Write-EbookLog "  OCR machine: $OcrTarget (-OcrTarget)" }
+    if ($NoAutoOcr) { Write-EbookLog "  Whole-book OCR routing: OFF (-NoAutoOcr)" }
     if ($ValidateVisual) { Write-EbookLog "  Visual QA: ENABLED" }
     if ($ForceColumns) { Write-EbookLog "  Column-aware extraction: FORCED (-ForceColumns)" }
     if ($NoCache) { Write-EbookLog "  Cache bypass: ENABLED (-NoCache)" }
@@ -4247,6 +4403,7 @@ function Invoke-EbookPipeline {
         $ttsMsg    = 'disabled'
         $kindleOk  = $false
         $kindleMsg = 'disabled'
+        $kindleResult = $null   # never the previous book's result
         $mp3Ok     = $false
         $mp3Msg    = 'disabled'
 
@@ -4348,38 +4505,24 @@ function Invoke-EbookPipeline {
                 # Auto-enable HTML extraction for PDFs — the pdfminer HTML path is
                 # superior to legacy TXT (preserves headings, images, footnotes, links).
                 $useHtml = ($ext -eq 'pdf')
-                $useOcrAuto = $UseOCR   # Preserve explicit -UseOCR if passed
                 if ($useHtml) {
                     Write-EbookLog "  Kindle: HTML extraction enabled for PDF (images + semantic headings)"
-
-                    # Classify source to auto-enable OCR for scans
-                    if (-not $useOcrAuto) {
-                        try {
-                            $python = (Get-EbookConfig).paths.python
-                            $classifyScript = Join-Path $script:ModuleRoot 'tools' 'classify_source.py'
-                            if (Test-Path $classifyScript) {
-                                $classifyResult = & $python $classifyScript --input "$workCopy" 2>$null
-                                if ($classifyResult) {
-                                    $pipelineClassification = ($classifyResult -join "`n") | ConvertFrom-Json
-                                    if ($pipelineClassification.classification -in @('scan_with_text', 'scan_no_text', 'image_only')) {
-                                        $useOcrAuto = $true
-                                        Write-EbookLog "  Kindle: OCR auto-enabled — scanned PDF detected ($($pipelineClassification.classification))" -Level INFO
-                                        Write-EbookLog "  Kindle: OCR will produce reflowable text for Kindle email delivery"
-                                    }
-                                }
-                            }
-                        } catch {
-                            Write-EbookLog "  Kindle: source classification failed (non-blocking) -- $_" -Level WARN
-                        }
-                    }
                 }
+                # EB-394: Convert-ToKindle decides the route itself (a PDF with no text layer is read whole by the
+                # local vision model). The pipeline only forwards the operator's switches, and only for a PDF:
+                # an EPUB in the same run is never refused for them. TTS still gets -UseOCR (Tesseract).
+                $kindleUseOcr = $UseOCR -and $ext -eq 'pdf'
+                $kindleTarget = @{}
+                if ($OcrTarget -and $ext -eq 'pdf') { $kindleTarget.OcrTarget = $OcrTarget }
                 # NOTE: For multi-file merges (e.g. Obsidian notes), use Merge-ToKindle instead
                 $kindleStart = Get-Date
                 try {
                     $kindleResult = Convert-ToKindle -InputFile $workCopy -OutputDir $kindleDir `
                         -UseHtmlExtraction:$useHtml `
                         -UseClaudeChapters:$UseClaudeChapters `
-                        -UseOCR:$useOcrAuto `
+                        -UseOCR:$kindleUseOcr `
+                        -NoAutoOcr:$NoAutoOcr `
+                        @kindleTarget `
                         -ForceColumns:$ForceColumns `
                         -ValidateVisual:$ValidateVisual `
                         -NoCache:$NoCache `
@@ -4408,6 +4551,9 @@ function Invoke-EbookPipeline {
                     if ($kindleOk) {
                         Write-EbookLog "  Kindle: SUCCESS ($kindleQualityStatus, $kindleQualityScore/100, $([math]::Round($kindleDuration.TotalSeconds, 1))s)" -Level SUCCESS
                         $kindleMsg = "OK ($kindleQualityStatus, $kindleQualityScore/100, $([math]::Round($kindleDuration.TotalSeconds, 1))s)"
+                    } elseif ($kindleResult -and $kindleResult.Route -eq 'ocr') {
+                        Write-EbookLog "  Kindle: converter returned failure (route=ocr: the book has no text layer and was not read whole; the reason is logged above)" -Level ERROR
+                        $kindleMsg = 'FAILED (route=ocr)'
                     } else {
                         Write-EbookLog "  Kindle: converter returned failure" -Level ERROR
                         $kindleMsg = 'FAILED'
@@ -4496,6 +4642,11 @@ function Invoke-EbookPipeline {
         $bookDuration = (Get-Date) - $bookStart
         $bookTime     = "$([math]::Round($bookDuration.TotalSeconds, 1))s"
         $anySuccess   = $ttsOk -or $kindleOk   # MP3 failure does not affect this
+        # EB-394: a PDF routed to whole-book OCR that was not read (refused, or the OCR failed) stays in the inbox
+        # and takes one strike, even when TTS succeeded: archiving it would take the book out of the inbox for good.
+        # The 3-strike skip bounds the retries.
+        $routedKindleFailed = (-not $kindleOk) -and $kindleResult -and $kindleResult.Route -eq 'ocr'
+        if ($routedKindleFailed) { $anySuccess = $false }
 
         # SCRUM-317: Only mark processed when the full requested chain succeeded.
         # $anySuccess (TTS -or Kindle) is kept for $processed counter and status display,
@@ -4549,7 +4700,8 @@ function Invoke-EbookPipeline {
         } else {
             $errors++
             $bookStatus = 'FAILED'
-            Write-EbookLog "  Result: ALL STEPS FAILED -- file left in inbox ($bookTime)" -Level ERROR
+            $failWhat = if ($routedKindleFailed) { 'Kindle whole-book OCR did not run or failed (route=ocr)' } else { 'ALL STEPS FAILED' }
+            Write-EbookLog "  Result: $failWhat -- file left in inbox ($bookTime)" -Level ERROR
 
             # Track failure in failed-books.json
             $failKey = $file.Name
@@ -6854,6 +7006,20 @@ function Invoke-ConvergeLoop {
         }
     }
 
+    # ── Step 1c: EB-394 route, decided once ──────────────────────────────
+    # The preflight classification carries no route, and preflight can be skipped, so the loop asks the route
+    # helper itself. A PDF with no text layer gets one whole-book OCR iteration; any other PDF keeps its strategy
+    # rotation, without the 'ocr' strategy, and every text iteration is told not to route again (-NoAutoOcr).
+    $loopRoute = $null
+    if ($ext -eq 'pdf') {
+        $loopRouting = Get-EbookSourceRoute -Path $InputFile
+        $loopRoute = $loopRouting.Route
+        $routeCounts = if ([int]$loopRouting.Pages -gt 0) { " low_text_pages=$($loopRouting.LowTextPages)/$($loopRouting.Pages)" } else { '' }
+        $routeDetail = if ($loopRouting.Detail) { " detail=$($loopRouting.Detail)" } else { '' }
+        $routeLevel = if ($loopRouting.Reason -eq 'classifier_failed') { 'WARN' } else { 'INFO' }
+        Write-EbookLog "ConvergeLoop: route=$loopRoute reason=$($loopRouting.Reason)$routeDetail$routeCounts" -Level $routeLevel
+    }
+
     # ── Step 2: Build strategy sequence from preflight recipe ─────────────
     $strategies     = @()
     $strategySource = 'default (no data)'
@@ -6887,9 +7053,9 @@ function Invoke-ConvergeLoop {
             }
             'ocr' {
                 return @{
-                    Name        = "OCR extraction (Tesseract)"
+                    Name        = "Whole-book local OCR"
                     Flags       = @{ UseOCR = $true }
-                    Description = "Tesseract OCR for scanned pages with no text layer"
+                    Description = "Read the whole book with the local vision model (EB-394: -UseOCR)"
                 }
             }
             'epub_html' {
@@ -6925,8 +7091,17 @@ function Invoke-ConvergeLoop {
         }
     }
 
+    # EB-394: a routed book takes none of the recipe's strategies, profile or structural flags: the scan_no_text
+    # recipe's -NoFootnotes would drop the notes the OCR page layout links (EB-412).
+    if ($loopRoute -eq 'ocr' -and $preflightResult -and -not $IgnoreRecommendation) {
+        Write-EbookLog "ConvergeLoop: route=ocr -- the preflight recipe (profile=$($preflightResult.recipe.profile)) is not applied"
+        if ($preflightResult.analysis.source_classification) {
+            $classification = $preflightResult.analysis.source_classification
+        }
+    }
+
     # Apply preflight recipe (if available and not ignored)
-    if ($preflightResult -and -not $IgnoreRecommendation) {
+    if ($preflightResult -and -not $IgnoreRecommendation -and $loopRoute -ne 'ocr') {
         $recipe = $preflightResult.recipe
 
         # Strategy sequence from recipe
@@ -7018,6 +7193,28 @@ function Invoke-ConvergeLoop {
         }
     }
 
+    if ($loopRoute -eq 'ocr') {
+        # One iteration: the whole book read once by the local vision model. Another strategy cannot read a page
+        # that has no text, and a second OCR pass would read the same pages again.
+        $strategies = @(@{
+            Name        = "Whole-book local OCR (route=ocr)"
+            Flags       = @{ UseOCR = $true }
+            Description = "No text layer: the whole book read once by the local vision model"
+            RouteOcr    = $true
+        })
+        $strategySource = 'route (no text layer)'
+    } elseif ($loopRoute -eq 'text') {
+        $ocrStrategies = @($strategies | Where-Object { $_.Flags.ContainsKey('UseOCR') -and $_.Flags['UseOCR'] })
+        if ($ocrStrategies.Count -gt 0) {
+            $strategies = @($strategies | Where-Object { -not ($_.Flags.ContainsKey('UseOCR') -and $_.Flags['UseOCR']) })
+            Write-EbookLog "ConvergeLoop: dropped the 'ocr' strategy: this PDF has a text layer, and whole-book OCR of a text-layer book is unmeasured (EB-420)"
+        }
+        if ($strategies.Count -eq 0) {
+            $strategies += _BuildStrategyFromPath 'html_extraction'
+            $strategySource = "$strategySource; html_extraction after the 'ocr' strategy was dropped"
+        }
+    }
+
     Write-EbookLog "ConvergeLoop: strategy source: $strategySource"
     Write-EbookLog "ConvergeLoop: sequence: $($strategies.Name -join ' -> ')"
     if ($classification -and $classification.recommended_strategies) {
@@ -7069,6 +7266,15 @@ function Invoke-ConvergeLoop {
             $convertParams[$flag.Key] = $flag.Value
         }
 
+        # EB-394: the OCR iteration starts from the pages already read (no -NoCache) and compares no text extractors.
+        # A text iteration is told not to route again, so the loop's one decision holds for every attempt.
+        if ($strategy.RouteOcr) {
+            $convertParams.Remove('NoCache')
+            $convertParams.Remove('CompareExtractors')
+        } elseif ($loopRoute -eq 'text' -and -not ($convertParams['UseGemini'] -or $convertParams['UseVision'])) {
+            $convertParams['NoAutoOcr'] = $true
+        }
+
         # Pass through profile flags (user preference, not strategy-dependent)
         if ($Profile -ne 'full') { $convertParams['Profile'] = $Profile }
         if ($NoFootnotes)   { $convertParams['NoFootnotes']   = $true }
@@ -7080,51 +7286,23 @@ function Invoke-ConvergeLoop {
         if ($NoImages)      { $convertParams['NoImages']      = $true }
         if ($NoBlockQuotes) { $convertParams['NoBlockQuotes'] = $true }
 
-        # Guard: skip Gemini strategy unless explicitly requested or batch-approved
-        # EB-349: Auto-enable if classifier recommends Gemini, config key is set,
-        # and GEMINI_API_KEY is present. This replaces the hard skip with a
-        # conditional auto-enable + cost-estimate log.
+        # Guard: a paid Gemini strategy runs only when explicitly requested or batch-approved. The loop only ever
+        # recommends it (EB-394 removed the EB-349 auto-enable and its classifier_escalation config).
         if ($convertParams.ContainsKey('UseGemini') -and $convertParams['UseGemini'] -and -not $UseGemini -and -not $AllowPaidExtraction -and (Get-EbookOCRProvider) -ne 'local') {
             if ($classification -and $classification.flags.needs_paid_tier -and
                 $classification.flags.recommended_paid_tier -eq 'gemini') {
-                # EB-349: Check opt-in config key + key availability
-                $autoGeminiEnabled = $false
-                try {
-                    $autoGeminiEnabled = [bool]($cfg.classifier_escalation.auto_gemini_on_scan)
-                } catch { $autoGeminiEnabled = $false }
-                $geminiKeyPresent = [bool]$env:GEMINI_API_KEY
-
-                if ($autoGeminiEnabled -and $geminiKeyPresent) {
-                    # Auto-enable: classifier verdict + opt-in config + key present
-                    $pgCount = if ($classification.signals.total_pages) { $classification.signals.total_pages } else { 0 }
-                    $estCost = '{0:F2}' -f ($pgCount * 0.0016)
-                    Write-EbookLog "  [EB-349] Classifier-driven Gemini escalation: auto_gemini_on_scan=true" -Level WARN
-                    Write-EbookLog "  [EB-349] Classification: $($classification.classification) needs_paid_tier=gemini" -Level WARN
-                    Write-EbookLog "  [EB-349] Estimated cost: ~`$$estCost (capped by cost_limit_per_book_usd=$CostLimit)" -Level WARN
-                    Write-EbookLog "  [EB-349] Proceeding with Gemini extraction..." -Level WARN
-                    $UseGemini = $true
-                    # Allow the strategy to proceed — do NOT continue/skip
-                } elseif ($autoGeminiEnabled -and -not $geminiKeyPresent) {
-                    Write-EbookLog "  [EB-349] Classifier recommends Gemini but GEMINI_API_KEY not set — skipping" -Level WARN
-                    Write-EbookLog "  Set GEMINI_API_KEY env var to enable classifier-driven escalation" -Level WARN
-                    continue
-                } else {
-                    # Opt-in disabled: show recommendation
-                    $pgCount = if ($classification.signals.total_pages) { $classification.signals.total_pages } else { 0 }
-                    $estCost = '{0:F2}' -f ($pgCount * 0.0016)
-                    Write-EbookLog "  ============================================" -Level WARN
-                    Write-EbookLog "  RECOMMENDATION: This book needs Gemini extraction (Tier 2.5)." -Level WARN
-                    Write-EbookLog "  Classification: $($classification.classification) (producer: $($classification.signals.pdf_producer))" -Level WARN
-                    Write-EbookLog "  To enable once: re-run with -UseGemini flag" -Level WARN
-                    Write-EbookLog "  To enable automatically: set classifier_escalation.auto_gemini_on_scan=true in config/settings.json" -Level WARN
-                    Write-EbookLog "  Estimated cost: ~`$$estCost" -Level WARN
-                    Write-EbookLog "  ============================================" -Level WARN
-                    continue
-                }
+                $pgCount = if ($classification.signals.total_pages) { $classification.signals.total_pages } else { 0 }
+                $estCost = '{0:F2}' -f ($pgCount * 0.0016)
+                Write-EbookLog "  ============================================" -Level WARN
+                Write-EbookLog "  RECOMMENDATION: This book needs Gemini extraction (Tier 2.5)." -Level WARN
+                Write-EbookLog "  Classification: $($classification.classification) (producer: $($classification.signals.pdf_producer))" -Level WARN
+                Write-EbookLog "  To enable once: re-run with -UseGemini flag" -Level WARN
+                Write-EbookLog "  Estimated cost: ~`$$estCost" -Level WARN
+                Write-EbookLog "  ============================================" -Level WARN
             } else {
                 Write-EbookLog "  Skipping Gemini strategy (not explicitly requested via -UseGemini)" -Level INFO
-                continue
             }
+            continue
         }
 
         # Guard: skip Vision strategy unless explicitly requested or batch-approved
@@ -7246,8 +7424,11 @@ function Invoke-ConvergeLoop {
             Write-EbookLog "  Iteration $iter`: VQA returned no result" -Level WARN
         }
 
-        # Content density sanity check — don't trust high scores on empty content
-        if ($iterScore -ge 90 -and $classification) {
+        # Content density sanity check — don't trust high scores on empty content.
+        # EB-394: not for an iteration that read the pages whole: its text comes from the page images, so the source's
+        # text-layer density says nothing about it (on a routed scan it would zero every successful conversion).
+        $readWhole = $strategy.Flags['UseOCR'] -or $strategy.Flags['UseGemini'] -or $strategy.Flags['UseVision']
+        if ($iterScore -ge 90 -and $classification -and -not $readWhole) {
             if ($classification.classification -in @('scan_no_text', 'scan_with_text') -and
                 $classification.signals.text_density_per_page -lt 200) {
                 Write-EbookLog "ConvergeLoop: HIGH SCORE ($iterScore) on LOW-DENSITY source - likely empty content, not a real pass" -Level WARN

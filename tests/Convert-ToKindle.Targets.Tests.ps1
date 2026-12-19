@@ -89,6 +89,8 @@ Describe 'Convert-ToKindle -OcrTarget' {
             Mock Get-EbookConfig { $script:Cfg }
             Mock Write-EbookLog { $lv = if ($Level) { $Level } else { 'INFO' }; $script:Logs.Add("[$lv] $Message") }
             Mock Resolve-PopplerBinDir { $null }
+            # EB-394: the route helper would run the classifier with the stub interpreter; a PDF with a text layer.
+            Mock Get-EbookSourceRoute { [pscustomobject]@{ Route = 'text'; Reason = 'text_layer'; Detail = $null; Pages = 9; LowTextPages = 0; LowTextShare = 0.0; Mixed = $false } }
             Mock Invoke-LlmTargetCli {
                 $script:CliCalls.Add("$Command $($CliArgs -join ' ')")
                 & $script:CliPlan $Command $CliArgs
