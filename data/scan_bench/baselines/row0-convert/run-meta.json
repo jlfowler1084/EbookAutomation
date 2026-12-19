@@ -1,0 +1,80 @@
+{
+  "ticket": "EB-392",
+  "created": "2026-12-19T12:58:53.863779",
+  "label": "row0",
+  "git_head": "dcad3ba",
+  "git_dirty_pipeline_files": [],
+  "python_version": "3.12.10 (tags/v3.12.10:0cc8128, Apr  8 2025, 12:21:36) [MSC v.1943 64 bit (AMD64)]",
+  "pwsh_version": "7.6.11",
+  "manifest_path": "F:\\Projects\\EbookAutomation\\data\\scan_bench\\manifest.json",
+  "cloud_policy": "off",
+  "vqa_config": {
+    "dpi": 150,
+    "max_pages": 20,
+    "batch_size": 1,
+    "fallback_enabled": false
+  },
+  "classifier_escalation_config": {},
+  "ocr_escalation_config": {},
+  "converge_loop_config": {},
+  "provider_manifest": {
+    "base_url": "http://192.168.1.33:8080/v1",
+    "model": "sb-vision",
+    "expected_min_n_ctx": 32768,
+    "expected_total_slots": 1
+  },
+  "resolved_provider": {
+    "base_url": "http://192.168.1.33:8080/v1",
+    "model_requested": "sb-vision",
+    "model_served": "sb-vision",
+    "n_ctx": 32768,
+    "n_ctx_source": "models",
+    "total_slots": 1,
+    "model_path": "/srv/llm/models/Qwen3-VL-30B-A3B-Instruct-GGUF/Qwen3VL-30B-A3B-Instruct-Q4_K_M.gguf",
+    "probe_ok": true
+  },
+  "text_identity": {
+    "resolved": true,
+    "provider": "local",
+    "base_url": "http://localhost:8000/v1",
+    "model": "sb-chat",
+    "timeout_s": 120.0,
+    "target": "blackwell",
+    "identity_known": true,
+    "identity_sha": "774b2bad9d1d288270f458f3211906bff7afb1c3c6704b649e38a9f76dc7dd06",
+    "backend": {
+      "weights_file": "Qwen3.8-Flash-Next-heretic-2-IQ4_XS-00001-of-00005.gguf",
+      "quantisation": "IQ4_XS - 4.25 bpw",
+      "build": "b10679-50f068fff",
+      "n_ctx": 131072,
+      "backend_model": "sb-flash",
+      "tier": "flash"
+    },
+    "reason": null
+  },
+  "entry_point": "convert-tokindle-mirror",
+  "entry_point_switches": [
+    "InputFile",
+    "OutputDir",
+    "UseHtmlExtraction",
+    "NoCache",
+    "UseOCR"
+  ],
+  "ocr_gate_classes": [
+    "image_only",
+    "scan_no_text",
+    "scan_with_text"
+  ],
+  "command_templates": {
+    "classify": "py -3.12 F:\\Projects\\EbookAutomation\\tools\\classify_source.py --input <pdf>",
+    "convert_no_ocr": "pwsh -NoProfile -Command Import-Module '<module.psd1>' -Force; Convert-ToKindle -InputFile '<pdf>' -OutputDir '<run>/kfx/<id>' -UseHtmlExtraction -NoCache",
+    "convert_with_ocr": "pwsh -NoProfile -Command Import-Module '<module.psd1>' -Force; Convert-ToKindle -InputFile '<pdf>' -OutputDir '<run>/kfx/<id>' -UseHtmlExtraction -NoCache -UseOCR",
+    "vqa": "C:\\Users\\Joe\\AppData\\Local\\Programs\\Python\\Python312\\python.exe F:\\Projects\\EbookAutomation\\tools\\visual_qa.py --input <output> --provider local --fallback-enabled false --dpi 150 --max-pages 20 --batch-size 1 --n-ctx 32768 --output-dir <run>/vqa/<id> --verbose",
+    "determinism_gate": "C:\\Users\\Joe\\AppData\\Local\\Programs\\Python\\Python312\\python.exe F:\\Projects\\EbookAutomation\\tools\\vqa_determinism_check.py --input <gate_subject> --provider local --dpi 150 --max-pages 20 --batch-size 1 --n-ctx 32768 --runs 2 --tolerance 0 --json --out-dir <run>/determinism/pre"
+  },
+  "pinned_batch_size": 1,
+  "gate_subject": null,
+  "gate_exit_code": null,
+  "gate_verdict": null,
+  "post_run_canary": null
+}
