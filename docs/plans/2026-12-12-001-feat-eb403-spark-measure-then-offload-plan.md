@@ -913,6 +913,12 @@ long enough for their answers.
 
 - [ ] **Unit 7: Conversion side-by-side (R4)**
 
+> **Parked 2026-12-19, not run (EB-406 closed).** The tool is built (PR #246). The smoke run showed every
+> chapter-structure call cut off on both machines (EB-410, fixed in PR #257) and the tool reading null == null as
+> agreement (local todo 008, still open). R2 failed, which closes conversion text for Spark build 2edc6cd4, so R4
+> would decide nothing. It runs only if text reopens: when SecondBrain serves a different Spark build, R2 is run
+> first, and R4 after todo 008. Record: `data/batch_reports/eb403-spark/r4-not-run-20261213.md`.
+
 **Goal:** A report showing where the Spark's text analysis differs from the Blackwell's on the 10-book
 corpus beyond each machine's own noise, with books flagged by the frozen criterion.
 
