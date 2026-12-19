@@ -727,6 +727,30 @@ function Restore-EbookOcrTargetEnv {
     }
 }
 
+# EB-416: the machine whole-book vision OCR goes to when a conversion names none. A non-empty
+# EBOOK_OCR_DEFAULT_TARGET wins over llm.ocr.default_target; 'none', or nothing at all, means no default.
+# Returns @{ Target; Source } or $null, and throws on any other value so a typo cannot quietly change the machine.
+function Get-EbookOcrDefaultTarget {
+    [CmdletBinding()]
+    param()
+    $cfg = Get-EbookConfig
+    $source = 'llm.ocr.default_target'
+    $value = $null
+    if ($env:EBOOK_OCR_DEFAULT_TARGET) {
+        $value = $env:EBOOK_OCR_DEFAULT_TARGET
+        $source = 'EBOOK_OCR_DEFAULT_TARGET'
+    } elseif ($cfg.llm -and $cfg.llm.ocr -and $cfg.llm.ocr.default_target) {
+        $value = [string]$cfg.llm.ocr.default_target
+    }
+    if (-not $value) { return $null }
+    $value = $value.Trim().ToLowerInvariant()
+    if ($value -eq 'none') { return $null }
+    if ($value -notin @('spark', 'r9700')) {
+        throw "unsupported OCR default target in ${source}: '$value' (use spark, r9700 or none)"
+    }
+    return [pscustomobject]@{ Target = $value; Source = $source }
+}
+
 # EB-413: end a job that named its OCR machine without publishing. Everything written so far is in the temp folder.
 function Stop-EbookOcrTargetJob {
     [CmdletBinding()]
@@ -849,6 +873,11 @@ function Convert-ToKindle {
         LOCAL_LLM_* values are set around the extraction child only (not around
         -ValidateVisual) and restored afterwards. The Spark forces a fresh
         conversion (as -NoCache). Requires a PDF input.
+        EB-416: with no -OcrTarget, a PDF read whole by the local vision model
+        (-UseGemini or -UseVision) uses llm.ocr.default_target (the Spark;
+        EBOOK_OCR_DEFAULT_TARGET overrides it, 'none' turns it off) and is
+        checked the same way. If the default is refused, the conversion stops
+        and says so; pass -OcrTarget r9700 to convert on the R9700 instead.
     .PARAMETER Title
         Title for the finished book and its file name. Overrides the title stored
         in the file, which is often wrong for scanned PDFs.
@@ -1075,6 +1104,31 @@ function Convert-ToKindle {
     $ocrBook      = $null    # EB-413: what the child says about whole-book OCR (pages, reused)
     # Only the caller's own -NoCache asks for every page to be read again; OCR switches and the Spark set $NoCache themselves.
     $ocrFresh     = $PSBoundParameters.ContainsKey('NoCache') -and [bool]$PSBoundParameters['NoCache']
+
+    # ── EB-416: the default machine for whole-book vision OCR ──
+    # A PDF read whole by the local vision model, with no -OcrTarget, goes to the configured default and is then
+    # checked exactly as a named target: a refused default stops here, with no quiet move to the other machine.
+    # Page remediation (-GeminiRemediate, -OcrPages) and a paid OCR provider get no default.
+    $ocrTargetDefault = $null
+    if (-not $OcrTarget -and $ext -eq 'pdf' -and ($UseGemini -or $UseVision) -and (Get-EbookOCRProvider) -eq 'local') {
+        try {
+            $ocrTargetDefault = Get-EbookOcrDefaultTarget
+        } catch {
+            Write-EbookLog "Kindle: ocr-target refused reason=config_error -- $($_.Exception.Message) -- nothing started" -Level ERROR
+            return $failResult
+        }
+        if ($ocrTargetDefault) {
+            $OcrTarget = $ocrTargetDefault.Target
+            Write-EbookLog "Kindle: ocr-target default target=$OcrTarget source=$($ocrTargetDefault.Source)"
+        }
+    }
+    $ocrDefaultHint = {
+        if ($ocrTargetDefault) {
+            $other = if ($OcrTarget -eq 'spark') { 'r9700' } else { 'spark' }
+            Write-EbookLog "Kindle: $OcrTarget is the default OCR machine ($($ocrTargetDefault.Source)); to convert on the $other instead, pass -OcrTarget $other" -Level WARN
+        }
+    }
+
     if ($OcrTarget) {
         if ($ext -ne 'pdf') {
             Write-EbookLog 'Kindle: -OcrTarget requires a PDF input' -Level ERROR
@@ -1085,12 +1139,14 @@ function Convert-ToKindle {
             $inputCheck = Invoke-LlmTargetCli -Command 'check-input' -CliArgs @('--path', $InputFile)
             if ($inputCheck.ExitCode -ne 0 -or -not $inputCheck.Result -or $inputCheck.Result.ok -ne $true) {
                 Write-EbookLog "Kindle: ocr-target refused target=spark reason=$(Get-LlmTargetRefusalReason $inputCheck) -- nothing started" -Level ERROR
+                & $ocrDefaultHint
                 return $failResult
             }
         }
         $resolved = Invoke-LlmTargetCli -Command 'resolve' -CliArgs @('--task', 'ocr', '--target', $OcrTarget)
         if ($resolved.ExitCode -ne 0 -or -not $resolved.Result -or $resolved.Result.ok -ne $true) {
             Write-EbookLog "Kindle: ocr-target refused target=$OcrTarget reason=$(Get-LlmTargetRefusalReason $resolved) -- nothing started" -Level ERROR
+            & $ocrDefaultHint
             return $failResult
         }
         $resolution = $resolved.Result
@@ -1099,6 +1155,7 @@ function Convert-ToKindle {
                      $resolution.base_url -and $resolution.model -and $resolution.n_ctx
             if (-not $pinOk) {
                 Write-EbookLog 'Kindle: ocr-target refused target=spark reason=incomplete_resolution -- nothing started' -Level ERROR
+                & $ocrDefaultHint
                 return $failResult
             }
             $ocrTargetPin = @{ Sha = [string]$resolution.identity_sha; RunId = [string]$resolution.run_id }

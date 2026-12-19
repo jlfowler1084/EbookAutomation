@@ -11,7 +11,7 @@ Describe 'Convert-ToKindle -OcrTarget' {
     InModuleScope EbookAutomation {
         BeforeAll {
             $script:EnvNames = @('LOCAL_LLM_BASE_URL', 'LOCAL_LLM_VISION_MODEL', 'LOCAL_LLM_N_CTX', 'EBOOK_OCR_PROVIDER',
-                                  'EBOOK_OCR_TARGET', 'EBOOK_OCR_TARGET_IDENTITY')
+                                  'EBOOK_OCR_TARGET', 'EBOOK_OCR_TARGET_IDENTITY', 'EBOOK_OCR_DEFAULT_TARGET', 'GEMINI_API_KEY')
             $script:SparkSha = ('ab' * 32)
             $script:SparkRun = 'u20261025-221040-17cadc49'
 
@@ -382,6 +382,110 @@ Describe 'Convert-ToKindle -OcrTarget' {
             (Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir).Success | Should -BeTrue
             $script:CalibreRuns | Should -Be 1
             ($script:Logs | Where-Object { $_ -like '*using raw PDF*' }).Count | Should -Be 1
+        }
+
+        Context 'EB-416: the default machine for whole-book OCR' {
+            BeforeEach {
+                $script:Cfg.llm.ocr | Add-Member -NotePropertyName default_target -NotePropertyValue 'spark' -Force
+            }
+
+            It 'sends -<ocrFlag> with no -OcrTarget to the default, checked exactly as a named Spark job' -ForEach @(
+                @{ ocrFlag = 'UseGemini' }
+                @{ ocrFlag = 'UseVision' }
+            ) {
+                $script:ChildJson = '{"html_path": "x", "ocr_book": {"provider": "local", "pages": 9, "reused": 0}}'
+                $ocrSwitch = @{ $ocrFlag = $true }
+                $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir @ocrSwitch
+                $result.Success | Should -BeTrue
+                $script:CliCalls.Count | Should -Be 3
+                $script:CliCalls[0] | Should -BeLike 'check-input --path *'
+                $script:CliCalls[1] | Should -Be 'resolve --task ocr --target spark'
+                $script:CliCalls[2] | Should -Be "check --target spark --pin-sha $($script:SparkSha) --pin-run-id $($script:SparkRun)"
+                $script:ChildViews[0]['LOCAL_LLM_BASE_URL'] | Should -Be 'http://127.0.0.1:13000/v1'
+                $script:ChildViews[0]['EBOOK_OCR_TARGET'] | Should -Be 'spark'
+                $script:Logs | Should -Contain '[INFO] Kindle: ocr-target default target=spark source=llm.ocr.default_target'
+                ($script:Logs | Where-Object { $_ -like '*ocr-target end target=spark result=ok*pages=9*' }).Count | Should -Be 1
+                (Test-Path Env:LOCAL_LLM_BASE_URL) | Should -BeFalse
+                (Test-Path Env:EBOOK_OCR_TARGET) | Should -BeFalse
+            }
+
+            It 'stops with the reason and the -OcrTarget r9700 hint when the default is refused (<reason>)' -ForEach @(
+                @{ command = 'resolve'; refusal = 'unavailable'; reason = 'unavailable:tunnel:not_listening' }
+                @{ command = 'resolve'; refusal = 'not_cleared'; reason = 'not_cleared' }
+                @{ command = 'check-input'; refusal = 'intake_source'; reason = 'intake_source:under_root' }
+            ) {
+                $script:Refusal = @($command, $refusal, $reason)
+                $script:CliPlan = {
+                    param($c, $cliArgs)
+                    if ($c -eq $script:Refusal[0]) { & $script:Refused $script:Refusal[1] $script:Refusal[2] }
+                    else { & $script:DefaultPlan $c $cliArgs }
+                }
+                $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -UseGemini
+                $result.Success | Should -BeFalse
+                $script:ChildViews.Count | Should -Be 0
+                $script:CalibreRuns | Should -Be 0
+                @(Get-ChildItem $script:OutDir -Force).Count | Should -Be 0
+                ($script:Logs | Where-Object { $_ -like "*[[]ERROR]*ocr-target refused target=spark reason=$reason*" }).Count | Should -Be 1
+                ($script:Logs | Where-Object { $_ -like '*[[]WARN]*spark is the default OCR machine*pass -OcrTarget r9700*' }).Count | Should -Be 1
+            }
+
+            It 'lets an explicit -OcrTarget win over the default, with no default line and no hint' {
+                $script:CliPlan = {
+                    param($c, $cliArgs)
+                    if ($c -eq 'resolve') { & $script:Refused 'unavailable' 'unavailable:server' }
+                    else { & $script:DefaultPlan $c $cliArgs }
+                }
+                Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -UseGemini -OcrTarget r9700 | Out-Null
+                $script:CliCalls.Count | Should -Be 1
+                $script:CliCalls[0] | Should -Be 'resolve --task ocr --target r9700'
+                ($script:Logs | Where-Object { $_ -like '*ocr-target default*' }).Count | Should -Be 0
+                ($script:Logs | Where-Object { $_ -like '*is the default OCR machine*' }).Count | Should -Be 0
+            }
+
+            It 'takes a non-empty EBOOK_OCR_DEFAULT_TARGET over the config' {
+                $env:EBOOK_OCR_DEFAULT_TARGET = 'r9700'
+                Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -UseGemini | Out-Null
+                $script:CliCalls.Count | Should -Be 1
+                $script:CliCalls[0] | Should -Be 'resolve --task ocr --target r9700'
+                $script:Logs | Should -Contain '[INFO] Kindle: ocr-target default target=r9700 source=EBOOK_OCR_DEFAULT_TARGET'
+            }
+
+            It 'with EBOOK_OCR_DEFAULT_TARGET=none (the harness pin) behaves as before' {
+                $env:EBOOK_OCR_DEFAULT_TARGET = 'none'
+                $env:LOCAL_LLM_BASE_URL = 'http://prior.example/v1'
+                Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -UseGemini | Out-Null
+                $script:CliCalls.Count | Should -Be 0
+                ($script:Logs | Where-Object { $_ -like '*ocr-target*' }).Count | Should -Be 0
+                $script:ChildViews[0]['LOCAL_LLM_BASE_URL'] | Should -Be 'http://prior.example/v1'
+                $script:ChildViews[0]['EBOOK_OCR_TARGET'] | Should -Be '<absent>'
+            }
+
+            It 'gives a conversion without whole-book OCR (<name>) no default and no resolver call' -ForEach @(
+                @{ name = 'text layer'; extra = @{} }
+                @{ name = 'page remediation'; extra = @{ GeminiRemediate = $true } }
+            ) {
+                Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -NoCache @extra | Out-Null
+                $script:CliCalls.Count | Should -Be 0
+                ($script:Logs | Where-Object { $_ -like '*ocr-target*' }).Count | Should -Be 0
+                $script:ChildViews[0]['EBOOK_OCR_TARGET'] | Should -Be '<absent>'
+            }
+
+            It 'gives a paid OCR provider no default' {
+                $env:EBOOK_OCR_PROVIDER = 'gemini'
+                $env:GEMINI_API_KEY = 'test-not-a-key'
+                Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -UseGemini | Out-Null
+                $script:CliCalls.Count | Should -Be 0
+                $script:ChildViews[0]['EBOOK_OCR_TARGET'] | Should -Be '<absent>'
+            }
+
+            It 'refuses an unknown default value as a config error, before any work' {
+                $script:Cfg.llm.ocr.default_target = 'blackwell'
+                $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -UseGemini
+                $result.Success | Should -BeFalse
+                $script:CliCalls.Count | Should -Be 0
+                $script:ChildViews.Count | Should -Be 0
+                ($script:Logs | Where-Object { $_ -like "*[[]ERROR]*reason=config_error*llm.ocr.default_target*'blackwell'*" }).Count | Should -Be 1
+            }
         }
 
         It 'requires a PDF input' {
