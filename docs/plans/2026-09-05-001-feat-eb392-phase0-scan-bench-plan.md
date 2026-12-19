@@ -845,6 +845,11 @@ against fixtures; one real nested-process timeout test marked slow.
 
 - [ ] **Unit 5: Baseline row 0 capture (operational, three parts)**
 
+> Revised 2026-12-19 (EB-391 triage, Joe's decision; EB-391 comment 20933): step 5, `row0-cloud`, is
+> dropped under the no-paid-Claude rule (2026-12-11). Before the capture, local todo 002 (a resumed run
+> racing an orphaned conversion) is fixed by a kill-on-close Job Object in `run_with_tree_kill`. The
+> capture is also EB-393's (Phase 1) acceptance run: row 0 was never taken before Phase 1 shipped (#236).
+
 **Goal:** Baseline row 0 exists on current master for all 13 books: conversion metrics cloud-off,
 VQA under the trusted regime with the gate passed, and a cloud-as-configured comparator — all
 promoted via PR.
@@ -898,6 +903,10 @@ the preflight, gate, and promotion validation.
   `git status` in the main tree shows no untracked files under `data/scan_bench/` after the merge.
 
 - [ ] **Unit 6: sb-vision page-transcription throughput spike (throwaway)**
+
+> Answered 2026-12-19 without the spike: EB-406's R3 measured OCR on both machines (on degraded pages the
+> R9700 refused 13 of 32, the Spark none), and EB-407 read a 458-page scan on the Spark in about 82 min
+> (about 10.7 s a page). Phase 3's per-page tiering it was sizing is superseded (EB-395 closed).
 
 **Goal:** Numbers that size Phase 3: seconds per page, tokens per page, and rough quality for
 sb-vision transcription vs Tesseract on the same pages.

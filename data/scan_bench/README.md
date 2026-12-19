@@ -64,17 +64,16 @@ promote --run-label row0 --label row0-convert --dest <worktree-checkout>
 preflight --label row0-vqa
 run --resume --run-label row0 --vqa-only
 promote --run-label row0 --label row0-vqa --dest <worktree-checkout>
-run --label row0-cloud --cloud-as-configured
-promote --run-label row0-cloud --label row0-cloud --dest <worktree-checkout>
 report row0-convert
 report row0-vqa
-report row0-cloud
 ```
 
 `row0-convert` and `row0-vqa` are the SAME underlying run (label `row0`), promoted twice under
 two different baseline names as it progresses: `--skip-vqa` captures conversion metrics first,
 then `--resume --run-label row0 --vqa-only` grades the outputs that run already produced once
-the row-0 VQA regime is met. `row0-cloud` is a separate run.
+the row-0 VQA regime is met. `row0-vqa` is promoted only if the determinism gate passes; when it
+fails, every row is `vqa_skipped_untrusted_grader` and that run record is the row-0 VQA result
+(`--grade-untrusted` would grade with `vqa_trusted: false`, which `promote` refuses).
 
 Every real (non-`--dry-run`) `run` invocation prints its `run_id`/`run_dir` to stdout as a
 one-line JSON envelope at start (`{"event": "run_started", ...}`) and finish
@@ -91,6 +90,12 @@ them into a worktree has previously destroyed the main tree's data on worktree c
 lands via PR before the run; the run itself executes from `F:\Projects\EbookAutomation\`.
 
 ## Row 0 has three parts, at the same commit — and why
+
+Revised 2026-12-19 (EB-391 triage, Joe's decision): part 3, `row0-cloud`, is dropped. No automation
+may make paid Claude calls (Joe, 2026-12-11), and the Phase 1 code (#236) made those call sites
+opt-in before any row 0 was taken. Row 0 is `row0-convert` plus the VQA half below. A bench run's
+conversions live in a kill-on-close Job Object (`tools/proc_tree.py`): if `scan_bench` dies, they die
+with it, so `run --resume` never races a conversion an earlier run left behind.
 
 1. **`row0-convert`** — conversion metrics only, cloud off, capturable under any server regime.
 2. **`row0-vqa`** — the VQA half. `sb-vision` currently serves `n_ctx` 8192; the grader assumes
