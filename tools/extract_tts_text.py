@@ -9399,6 +9399,52 @@ def _build_character_voice_map(speakers_in_order):
     return voice_map
 
 
+# EB-418 (EB-403 R5): the attribution call in the counts-only call log. Every helper here is best effort:
+# nothing it does can change what _attribute_chapter_speakers returns, and nothing it raises escapes.
+def _record_attribution_call(llm_url, outcome, seconds, prompt_tokens=None, completion_tokens=None,
+                             status=None):
+    """One ``dialogue_attribution`` line: endpoint, outcome, seconds, token counts, an HTTP code or class name.
+
+    One line per call, not per HTTP attempt: the openai client retries inside ``create()`` and does not show
+    its attempts, so a retried 503 appears only as the call's final outcome and its total time."""
+    try:
+        try:
+            from llm_calllog import record
+        except ImportError:
+            from tools.llm_calllog import record
+        record('dialogue_attribution', llm_url, outcome, seconds, prompt_tokens, completion_tokens, status)
+    except Exception:  # noqa: BLE001 - the log must never break attribution
+        pass
+
+
+def _attribution_failure_status(exc):
+    """The server's HTTP code when it answered with one, otherwise the exception's class name."""
+    code = getattr(exc, 'status_code', None)
+    if not isinstance(code, int):
+        code = getattr(getattr(exc, 'response', None), 'status_code', None)
+    return str(code) if isinstance(code, int) and 100 <= code <= 599 else type(exc).__name__
+
+
+def _record_attribution_response(llm_url, resp, seconds):
+    """An answered call is ``ok`` (status 200), or ``failed`` with ``OutputTruncatedError`` when the answer was
+    cut off at its token budget, as for chapter structure (EB-410). An unparseable answer is still ``ok``: the
+    log says the server answered, not that the answer was usable."""
+    try:
+        usage = getattr(resp, 'usage', None)
+        prompt_tokens = getattr(usage, 'prompt_tokens', None)
+        completion_tokens = getattr(usage, 'completion_tokens', None)
+        choices = getattr(resp, 'choices', None) or []
+        truncated = bool(choices) and getattr(choices[0], 'finish_reason', None) == 'length'
+    except Exception:  # noqa: BLE001
+        prompt_tokens = completion_tokens = None
+        truncated = False
+    if truncated:
+        _record_attribution_call(llm_url, 'failed', seconds, prompt_tokens, completion_tokens,
+                                 'OutputTruncatedError')
+    else:
+        _record_attribution_call(llm_url, 'ok', seconds, prompt_tokens, completion_tokens, 200)
+
+
 def _attribute_chapter_speakers(chapter_paragraphs, span_texts, llm_url, model, log):
     """Call a local OpenAI-compatible LLM to identify the speaker of each dialogue span.
 
@@ -9440,15 +9486,22 @@ def _attribute_chapter_speakers(chapter_paragraphs, span_texts, llm_url, model, 
 
     try:
         client = openai.OpenAI(base_url=llm_url, api_key='not-needed')
-        resp = client.chat.completions.create(
-            model=model,
-            messages=[
-                {'role': 'system', 'content': 'You are a fiction dialogue analyst. Return only JSON arrays, no explanation.'},
-                {'role': 'user', 'content': user_msg},
-            ],
-            max_tokens=512,
-            temperature=0.1,
-        )
+        started = time.monotonic()
+        try:
+            resp = client.chat.completions.create(
+                model=model,
+                messages=[
+                    {'role': 'system', 'content': 'You are a fiction dialogue analyst. Return only JSON arrays, no explanation.'},
+                    {'role': 'user', 'content': user_msg},
+                ],
+                max_tokens=512,
+                temperature=0.1,
+            )
+        except Exception as exc:
+            _record_attribution_call(llm_url, 'failed', time.monotonic() - started,
+                                     status=_attribution_failure_status(exc))
+            raise
+        _record_attribution_response(llm_url, resp, time.monotonic() - started)
         raw = (resp.choices[0].message.content or '').strip()
         raw = re.sub(r'^```(?:json)?\s*|\s*```$', '', raw, flags=re.MULTILINE).strip()
         items = json.loads(raw)
