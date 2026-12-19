@@ -162,6 +162,9 @@
     "sample_pages": 3,
     "min_text_density_digital": 500,
     "min_text_density_scan_with_text": 50,
+    "route_low_text_chars": 50,
+    "route_min_low_text_share": 0.90,
+    "route_warn_low_text_share": 0.20,
     "scan_producers": [
       "Google",
       "ABBYY",

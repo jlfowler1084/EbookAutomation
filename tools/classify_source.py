@@ -14,8 +14,18 @@ Output (JSON to stdout):
         "confidence": 0.92,
         "signals": { ... },
         "recommended_strategies": ["html_extraction", "legacy", "column_aware"],
-        "flags": { ... }
+        "flags": { ... },
+        "route": "text",
+        "route_reason": "text_layer",
+        "page_yield": {"pages": 312, "low_text_pages": 4, "low_text_share": 0.0128,
+                       "low_text_chars": 50, "mixed": false}
     }
+
+``route`` (EB-394) is how Convert-ToKindle reads the book: "ocr" (whole-book local OCR) when at
+least ``route_min_low_text_share`` of its pages carry fewer than ``route_low_text_chars`` characters
+of text, otherwise "text". It is counted over every page, unlike the sampled ``classification``,
+which keeps its own meaning for its other readers. A PDF that cannot be read gives "text" with
+reason "classifier_failed": a broken classifier never stops a digital book.
 """
 from __future__ import annotations
 
@@ -50,6 +60,15 @@ DIGITAL_PRODUCERS = [
     "openoffice", "microsoft",
 ]
 
+# EB-394: the route thresholds (overridden by the "classify" block of config/settings.json).
+# Measured 2026-12-19 on 63 bench/archive PDFs and 435 library PDFs: the books with no text layer sit
+# at 0.96-1.00, every other book at or below 0.70 (data/batch_reports/eb394-routing/).
+ROUTE_DEFAULTS = {
+    "route_low_text_chars": 50,         # a page with fewer characters than this is a low-text page
+    "route_min_low_text_share": 0.90,   # this share of low-text pages or more: the book routes to OCR
+    "route_warn_low_text_share": 0.20,  # a text-routed book at this share or more is flagged "mixed"
+}
+
 
 def _load_config():
     """Load classify settings from config/settings.json if available."""
@@ -59,6 +78,7 @@ def _load_config():
         "min_text_density_digital": 500,
         "min_text_density_scan_with_text": 50,
         "scan_producers": SCAN_PRODUCERS,
+        **ROUTE_DEFAULTS,
     }
     if config_path.exists():
         try:
@@ -248,12 +268,70 @@ def _signal_producer(pdf_path):
     return producer or '', creator or ''
 
 
+def route_pdf(pdf_path: str | Path, config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Decide how Convert-ToKindle reads a PDF (EB-394), from the text on every page.
+
+    Returns ``{"route": "ocr"|"text", "route_reason": ..., "page_yield": {...}}``. Never raises:
+    a PDF that cannot be opened, needs a password or has no pages gives ``route="text"`` with
+    ``route_reason="classifier_failed"``.
+    """
+    cfg = dict(ROUTE_DEFAULTS)
+    cfg.update(config if config is not None else _load_config())
+    low_chars = int(cfg["route_low_text_chars"])
+    min_share = float(cfg["route_min_low_text_share"])
+    warn_share = float(cfg["route_warn_low_text_share"])
+
+    out: dict[str, Any] = {
+        "route": "text",
+        "route_reason": "classifier_failed",
+        "page_yield": {"pages": 0, "low_text_pages": 0, "low_text_share": 0.0,
+                       "low_text_chars": low_chars, "mixed": False},
+    }
+    try:
+        import fitz  # pymupdf
+    except ImportError:
+        log.warning("Route: pymupdf not available, routing to text (classifier_failed)")
+        return out
+    try:
+        with fitz.open(str(pdf_path)) as doc:
+            if doc.needs_pass:
+                log.warning("Route: the PDF needs a password, routing to text (classifier_failed)")
+                return out
+            pages = doc.page_count
+            if pages <= 0:
+                log.warning("Route: the PDF has no pages, routing to text (classifier_failed)")
+                return out
+            low = sum(1 for page in doc if len(page.get_text().strip()) < low_chars)
+    except Exception as exc:   # any unreadable file: the book still converts, as text
+        log.warning("Route: could not read the PDF (%s), routing to text (classifier_failed)",
+                    type(exc).__name__)
+        return out
+
+    share = low / pages
+    # A tiny tolerance so that a share exactly on the threshold (9 of 10 pages) is never lost to rounding.
+    route = "ocr" if share >= min_share - 1e-9 else "text"
+    out["route"] = route
+    out["route_reason"] = "no_text_layer" if route == "ocr" else "text_layer"
+    out["page_yield"].update(
+        pages=pages, low_text_pages=low, low_text_share=round(share, 4),
+        mixed=route == "text" and share >= warn_share - 1e-9,
+    )
+    log.info("Route: %s (%s): %d of %d pages under %d characters",
+             route, out["route_reason"], low, pages, low_chars)
+    return out
+
+
 def classify_pdf(pdf_path: str | Path, config: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Classify a PDF source file. Returns a dict with classification results."""
+    """Classify a PDF source file. Returns a dict with classification results.
+
+    The result also carries the EB-394 route (see ``route_pdf``), decided before anything else so
+    that a PDF this function cannot classify still has one.
+    """
     if config is None:
         config = _load_config()
 
     pdf_path = str(pdf_path)
+    routing = route_pdf(pdf_path, config)
     result = {
         "classification": "unknown",
         "confidence": 0.0,
@@ -276,6 +354,7 @@ def classify_pdf(pdf_path: str | Path, config: dict[str, Any] | None = None) -> 
             "needs_paid_tier": False,
             "recommended_paid_tier": None,
         },
+        **routing,
     }
 
     # Get page count via pypdf
