@@ -1,7 +1,7 @@
 ---
 title: "feat: Route a scan with no text layer to whole-book local OCR (EB-394)"
 type: feat
-status: active
+status: completed
 date: 2026-12-19
 origin: docs/brainstorms/2026-09-05-local-llm-scanned-pdf-conversion-requirements.md
 ---
@@ -416,7 +416,7 @@ graph TD
 - Before the PR with Units 2, 4 and 5 merges, `row0-convert` is promoted: the before-routing record, landed by PR from
   a worktree.
 
-- [ ] **Unit 1: The classifier decides the route from text yield per page**
+- [x] **Unit 1: The classifier decides the route from text yield per page**
 
 **Goal:** `classify_pdf` returns `route` (`ocr` or `text`) and `route_reason`, plus `pages_total`, `low_text_pages` and
 `low_text_share`, counted over every page with PyMuPDF.
@@ -468,7 +468,10 @@ inverted share, and confirm that a test fails.
 **Verification:** the synthetic tests pass, and fail when the rule is broken on purpose. The live check returns
 exactly 5 `ocr` routes over the 63 PDFs.
 
-- [ ] **Unit 2: One routing step in `Convert-ToKindle`**
+**Result (PR #264, 2026-12-19):** merged. The live check gave exactly 5 `ocr` routes over the 63 PDFs, and every
+baseline PDF routes `text`.
+
+- [x] **Unit 2: One routing step in `Convert-ToKindle`**
 
 **Goal:** `Convert-ToKindle` decides the route once, before anything that depends on it, and acts as the decision
 table says.
@@ -545,7 +548,10 @@ target check, switch), remove the wiring once and watch the test fail.
 **Verification:** the Pester route tests pass, the updated `Targets` and `BookDetails` tests pass, and
 `tools/verify-manifest.ps1` is clean.
 
-- [ ] **Unit 3: The extractor loses its dead and undirected OCR paths**
+**Result (PR #266, with Units 4 and 5, 2026-12-19):** merged after `row0-convert` was promoted (PR #265). The quick
+regression gave 56 of 56 (8 books and 48 unit checks).
+
+- [x] **Unit 3: The extractor loses its dead and undirected OCR paths**
 
 **Goal:** `process_kindle_html` no longer starts a vision OCR by itself, and its dead parameter goes.
 
@@ -594,7 +600,17 @@ target check, switch), remove the wiring once and watch the test fail.
 `tests/test_fingerprint_detector.py::test_integration_mapreduce_a2_report_flagged` and
 `tests/test_vision_provider_phase1.py::test_build_report_uses_provider_cost`. Both also fail on master.
 
-- [ ] **Unit 4: The callers stop deciding the route themselves**
+**Result (PR #267, 2026-12-19):** merged.
+- Tests: 10 new tests; deliberate breaks of the rule (mutations) caught 6 of 6; full pytest gave 3774 passed and 9
+  skipped, with the 2 known deselections (EB-400); full `test_pipeline.py` passed.
+- Departure: `tools/test_preflight.py` keeps its class, renamed `TestScanNoTextRecipeNamesPaidPass` with corrected
+  docstrings, because `_generate_recipe` is live code; the paid recipe is only recommended, never run.
+- `classifier_escalation` left `config/settings.json` with Unit 4. `tests/test_local_vlm_ocr.py` needed no change.
+- Genesis failed its KFX step twice on this branch, then passed (8 of 8). The cause was not this change. The HTML
+  given to Calibre was byte-identical to master's. The failure came from Kindle Previewer's "Enhanced Typesetting
+  not supported" retry, which sometimes hangs, and `Convert-ToKindle` waits on Calibre with no time limit (EB-423).
+
+- [x] **Unit 4: The callers stop deciding the route themselves**
 
 **Goal:** `Invoke-EbookPipeline`, `Invoke-ConvergeLoop`, `Send-ToKindle` and `batch_qa.py` leave the decision to
 `Convert-ToKindle`.
@@ -659,7 +675,10 @@ target check, switch), remove the wiring once and watch the test fail.
 - The Pester and pytest suites pass.
 - A grep finds no `image_only` and no `auto_gemini_on_scan` in `module/` or `tools/`.
 
-- [ ] **Unit 5: scan-bench measures the production route**
+**Result (PR #266, 2026-12-19):** merged with Unit 2. The scheduled pipeline task's 1-hour limit cannot hold a
+whole-book OCR (EB-422; the pipeline task is not registered on this machine today).
+
+- [x] **Unit 5: scan-bench measures the production route**
 
 **Goal:** the harness's conversion call matches the pipeline's call, every run names its OCR machine, and routed rows
 can finish.
@@ -707,7 +726,9 @@ can finish.
 
 **Verification:** `tests/test_scan_bench.py` passes, with `SCAN_BENCH_LIVE=1` as well.
 
-- [ ] **Unit 6: Docs, the full regression, and the acceptance runs**
+**Result (PR #266, 2026-12-19):** merged with Unit 2. `preflight --ocr-target r9700` passed its 30 checks.
+
+- [x] **Unit 6: Docs, the full regression, and the acceptance runs**
 
 **Goal:** the change is documented and proven on real books.
 
@@ -746,6 +767,43 @@ optional.
 - Every run is recorded in an EB-394 Jira comment, with counts only.
 - The Tier 2 ticket is filed with its pre-registered measures.
 - The EB-362 comment is corrected and EB-362 is closed.
+
+**Result (2026-12-19, from the main tree on `09e14d1`; outputs in a scratch folder, never `output/kindle`):**
+1. Full `test_pipeline.py`: 59 of 59. Every corpus conversion logged `route=text`.
+2. `validate_against_baseline.py`: 10 of 10, no deviations.
+3. `EB394_LIVE=1`: 2 passed. Exactly 5 no-text scans route `ocr`, and every baseline PDF routes `text`.
+4. Geographical Pivot, no flags:
+   - `route=ocr` (24 of 25 low-text pages); Spark build `2edc6cd4`, `result=ok pages=25 reused=0`;
+   - the call log shows 25 vision calls to the Spark, all ok, plus 58 text-check calls to the Blackwell;
+   - no fallback to another extractor;
+   - layout: 6 headings, contents 0 of 0, notes 3 of 5, 0 unaccounted lines, no picture pages, broken off on pages
+     5, 6 and 9;
+   - the direct KFX step failed in Kindle Previewer (the EB-423 pattern, failing fast), and the AZW3 then
+     AZW3-to-KFX fallback produced the book.
+
+   Looking at the rendered pages found two layout faults outside this plan, filed as EB-424 (the ruled frame round each
+   reprinted page is cut as a picture, so 23 whole pages went into the book and it is 19.7 MB) and EB-425 (a sentence
+   broken by a mid-page map is not joined, and the map's lettering is printed as lines; blocked by EB-424). Page-turn
+   joins are right.
+5. Döllinger, no flags:
+   - `route=ocr` (458 of 458), `result=ok pages=458 reused=458`;
+   - the call log shows no vision call, only the text check's 261 calls to the Blackwell;
+   - layout: contents 39 of 39 matched, notes 527 of 532 linked;
+   - the KFX converted directly in 21 s;
+   - the text check made 9 claims on 258 pages, the same count EB-411 recorded on this book.
+6. A3, no flags: `route=ocr` (765 of 765), then `ocr-target refused target=spark reason=intake_source:under_root`, with
+   nothing started. Both hints were logged (`-OcrTarget r9700`, `-NoAutoOcr`).
+7. Not run (optional). A3 on the R9700 takes about 2 to 3 hours; it is recorded here as not run.
+8. Track B, `u6-trackb` (`--ocr-target r9700`): run `20261219-172107-09e14d1-u6-trackb`, exit 0, 6 of 6 converted.
+   - Against `row0-convert` the compare names no route gap, and every metric is unchanged on all six rows.
+   - B1 to B5 have byte-identical KFX sizes. B2 and B5 lost the old gate's `-UseOCR`, which proves it read nothing.
+   - B6 is 1.06% larger because Kindle Previewer's direct step failed this time and the AZW3 fallback made the KFX
+     (EB-423). Its Calibre input differs from row 0 only in the order of three pairs of unmapped `(cid:N)` glyphs in
+     two formulas, a tie in extraction order that routing does not touch.
+   - All rows: cost zero, no cloud markers, cloud policy off.
+
+The Tier 2 ticket is EB-420. EB-362 was corrected and closed on 2026-12-19. Lessons:
+`docs/solutions/best-practices/decide-the-ocr-route-once-from-text-on-every-page-2026-12-19.md`.
 
 ## System-Wide Impact
 

@@ -378,8 +378,8 @@ them, is asked once more without them and with a frequency penalty (`local_vlm_o
 changes. `Convert-ToKindle -Title -Author -Year` override the file's own details.
 The Spark is the default OCR machine (EB-416, Joe's decision 2026-12-19 on the quality evidence: on the same scan it
 linked 740 of 769 notes, the R9700 337 of 747, and on degraded pages the R9700 refused 13 of 32, the Spark none). With no
-`-OcrTarget`, a PDF read whole by the local vision model (`-UseGemini` or `-UseVision`) goes to `llm.ocr.default_target`
-(`spark`) and is checked exactly as `-OcrTarget spark`. A non-empty `EBOOK_OCR_DEFAULT_TARGET` overrides it, and `none`
+`-OcrTarget`, a PDF read whole by the local vision model (`-UseGemini`, `-UseVision`, or routed to OCR because it
+has no text layer: EB-394) goes to `llm.ocr.default_target` (`spark`) and is checked exactly as `-OcrTarget spark`. A non-empty `EBOOK_OCR_DEFAULT_TARGET` overrides it, and `none`
 turns it off. If the default is refused (Spark unavailable, build not cleared, input under an intake root), the conversion
 stops with the reason and a hint to pass `-OcrTarget r9700`; it never moves to the R9700 by itself. An explicit
 `-OcrTarget` wins. Page remediation (`-GeminiRemediate`, `-OcrPages`), a paid OCR provider and a direct Python run get no
@@ -394,6 +394,36 @@ sha256 of its own eight fields clears nothing. A served build that differs from 
 or `source_revision` gives `reopen_eligible` (a passing R1 probe on the new hash is enough evidence to add it);
 any other difference is `not_cleared` and needs the full measurement again.
 Plan: `docs/plans/2026-12-12-001-feat-eb403-spark-measure-then-offload-plan.md`.
+
+## Scan routing (EB-394)
+`Convert-ToKindle` decides the route of a PDF before extraction (`Get-EbookSourceRoute`, which runs
+`tools/classify_source.py`): `ocr` when at least 90% of the pages give under 50 characters of text (PyMuPDF), `text`
+otherwise. On 63 bench and archive PDFs and 435 library PDFs it gave no false positive, and no book fell between 0.70
+and 0.96. `EB394_LIVE=1 python -m pytest tests/test_classify_source_route.py` checks the real bench and baseline PDFs.
+- Route `ocr`: the book is read whole by the local vision model (`--use-local-ocr`) on the default OCR machine (the
+  Spark), with every check of `-OcrTarget spark`. A refusal stops the conversion with a fixed code and hints; it never
+  falls back to Tesseract, another machine or a paid provider. Route refusals: `conflict:NoAutoOcr`, `route:not_pdf`,
+  `route:paid_provider`, `route:no_target` (the default is `none`, as under the harness pins); the EB-407 and EB-416
+  refusals apply as well. A file under an intake root (`F:\Books\_Needs_Review`) is refused on the Spark (R13): pass
+  `-OcrTarget r9700`.
+- `-UseOCR` on `Convert-ToKindle` forces the `ocr` route (on `Convert-ToTTS` it still means Tesseract). `-NoAutoOcr`
+  turns routing off and sets `-NoCache`: the book converts from its text layer, with the extractor's Tesseract fallback
+  (SCRUM-148) when it gives almost no text. `-UseGemini`, `-UseVision`, `-GeminiRemediate`, `-OcrPages` and
+  `-DirectConversion` are the caller's own route (`reason=caller`). An explicit `-OcrTarget` on a book with a text
+  layer keeps its EB-407 checks, and the route line notes `ocr_target_unused=`.
+- The log line is `Kindle: route=<ocr|text> reason=<code> low_text_pages=N/M`. A refusal is `Kindle: route refused
+  reason=<code>` or `Kindle: ocr-target refused ... reason=<code>`. If the pages cannot be counted, the route is `text`
+  with `reason=classifier_failed` (WARN); a `text` book with some page-image pages gets a WARN that they are not read
+  whole. The result carries `Route` and `RouteReason`.
+- Callers: `Invoke-EbookPipeline` (a routed book whose OCR fails stays in the inbox with a strike; 3 strikes skip it),
+  `Invoke-ConvergeLoop` (one whole-book OCR iteration for a routed book, without the preflight recipe; its `ocr`
+  strategy is dropped for a book with a text layer), `batch_qa.py` (passes `-NoAutoOcr`: sweeps never read a book
+  whole) and `scan_bench.py` (`run --ocr-target r9700|spark`).
+- The extractor never starts a whole-book vision OCR by itself. OCR debris on a book with a text layer is a warning
+  that names EB-420. Kindle-mode `--ocr` without `--html-extraction` runs the legacy pypdf extractor, not OCR.
+- Not covered: scans that carry an OCR text layer route `text`; whether reading them whole does better is EB-420. A
+  scheduled pipeline run cannot finish a whole-book OCR inside its 1-hour limit (EB-422).
+- Plan: `docs/plans/2026-12-19-001-feat-eb394-route-scans-to-whole-book-ocr-plan.md`.
 
 ## Page checks on two machines (EB-411)
 Two checks of a converted page, each measured before it may be used. Only the text check is wired into conversions.
@@ -466,6 +496,12 @@ and polled via `<run_dir>/run-summary.json` rather than waited on synchronously.
 resolves to the newest run dir under `runs/` whose name ends with `-<label>`, so a single `--label`
 from the original `run` invocation is enough to drive every later step without capturing the
 generated run id by hand.
+
+Since EB-394 the bench measures the production route: a real `run` needs `--ocr-target r9700|spark` (a Spark run
+also needs `--quiet-attested-by NAME`), and the machine is recorded in `run-meta.json`. Each row records the
+predicted and the logged route and any refusal (`convert_refused`); a routed row's timeout is
+`convert_ocr_base_s` + `convert_ocr_per_page_s` per page. A run from before routing is not resumed for conversion,
+and `compare` against one names the route gap. Run `preflight --ocr-target <machine>` first.
 
 Raw runs (`data/scan_bench/runs/**`) are gitignored — everything a run produces (`kfx/`, `logs/`,
 `vqa/`, `determinism/`, `run-meta.json`, `run-summary.json`) stays local. `promote` is the only path
