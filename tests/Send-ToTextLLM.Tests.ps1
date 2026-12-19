@@ -87,6 +87,42 @@ Describe 'Local-first text routing' {
             Send-ToTextLLM -SystemPrompt 'Classify.' -UserMessage 'Book' | Should -BeNullOrEmpty
             Should -Invoke Send-ToClaudeAPI -Times 0
         }
+        It 'EB-410: -TimeoutSec lengthens the wait (<case>) but never shortens it' -ForEach @(
+            @{ case = 'longer than config';   config = 120; override = $null; asked = 383; expected = 383 }
+            @{ case = 'shorter than config';  config = 120; override = $null; asked = 60;  expected = 120 }
+            @{ case = 'shorter than override'; config = 120; override = '300'; asked = 200; expected = 300 }
+            @{ case = 'not given';            config = 120; override = $null; asked = 0;   expected = 120 }
+        ) {
+            $script:cfgTimeout = $config
+            Mock Get-EbookConfig { [pscustomobject]@{ llm = @{ text = @{ timeout_seconds = $script:cfgTimeout } } } }
+            if ($override) { $env:LOCAL_LLM_TEXT_TIMEOUT_S = $override }
+            Send-ToTextLLM -SystemPrompt 'Chapters.' -UserMessage 'Book' -TimeoutSec $asked | Should -Be 'local'
+            $script:expectedTimeout = $expected
+            Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+                $Uri -like '*/chat/completions' -and $TimeoutSec -eq $script:expectedTimeout }
+        }
+        It 'EB-410: sends the requested answer budget as max_tokens' {
+            Send-ToTextLLM -SystemPrompt 'Chapters.' -UserMessage 'Book' -MaxTokens 12904 | Should -Be 'local'
+            Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+                $Uri -like '*/chat/completions' -and
+                ([System.Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json).max_tokens -eq 12904 }
+        }
+        It 'EB-410: logs a cut-off answer as OutputTruncatedError with its token counts' {
+            Mock Invoke-RestMethod {
+                if ($Uri -like '*/models') { return @{ data = @() } }
+                @{ choices = @(@{ finish_reason = 'length'; message = @{ content = '[{"title": "One"' } })
+                   usage = @{ prompt_tokens = 17250; completion_tokens = 4096 } }
+            }
+            Send-ToTextLLM -SystemPrompt 'Chapters.' -UserMessage 'Book' | Should -BeNullOrEmpty
+            $lines = @(Get-Content -LiteralPath $script:callLog)
+            $lines.Count | Should -Be 1
+            $rec = $lines[0] | ConvertFrom-Json
+            $rec.outcome | Should -Be 'failed'
+            $rec.status | Should -Be 'OutputTruncatedError'
+            $rec.prompt_tokens | Should -Be 17250
+            $rec.completion_tokens | Should -Be 4096
+            $rec.task | Should -Be 'chapter_structure'
+        }
         It 'honors the disabled text setting without any request' {
             Mock Get-EbookConfig { @{ llm = @{ text = @{ enabled = $false } } } }
             Send-ToTextLLM -SystemPrompt 'Classify.' -UserMessage 'Book' | Should -BeNullOrEmpty

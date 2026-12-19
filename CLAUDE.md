@@ -298,7 +298,12 @@ The call log (`%LOCALAPPDATA%\EbookAutomation\llm-calls.jsonl`; `EBOOK_LLM_CALL_
 `llm.call_log.enabled`) covers the local-model calls EA makes for intake (`LocalModelClient`), text analysis
 (`text_provider.request_text`), chapter structure (`Send-ToTextLLM`) and vision (`LocalVisionProvider`: OCR
 and VQA), one counts-only line per HTTP attempt; `outcome: ok` means the server answered HTTP 200, not that
-the answer was valid. Not yet logged: the dialogue speaker-attribution call in `tools/extract_tts_text.py`
+the answer was valid. A chapter-structure answer cut off at its budget is logged `failed` with status
+`OutputTruncatedError` and its token counts (EB-410). `Get-ChapterStructure` sizes that budget and the wait to the
+headings the model can see, the larger of the font candidates and the `<h1>`-`<h3>` tags in the text it sends
+(`Get-ChapterStructureBudget`: 80 tokens each plus 1,024, from 4,096 up to 24,576; the wait at 40 tokens a second
+plus 60 s). Measured on Python in Easy Steps: 103 entries in 7,003 tokens, 93 s on the Blackwell. `Send-ToTextLLM -TimeoutSec` can only lengthen the configured or
+`LOCAL_LLM_TEXT_TIMEOUT_S` wait, never shorten it. Not yet logged: the dialogue speaker-attribution call in `tools/extract_tts_text.py`
 and the paid cloud providers. `tools/llm_call_report.py` summarises it (exit 0, or 3 for an unreadable
 `--log`/`--config`; `--json` carries `schema` and `log_exists`). Tests redirect the log through
 `tests/conftest.py`.

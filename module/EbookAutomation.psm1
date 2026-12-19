@@ -5693,16 +5693,23 @@ function Send-ToTextLLM {
         LOCAL_LLM_TEXT_BASE_URL and LOCAL_LLM_TEXT_MODEL override the local target;
         LOCAL_LLM_TEXT_TIMEOUT_S (positive seconds, blank = config) overrides the timeout.
         A local failure returns null and never retries through a paid provider.
+    .PARAMETER MaxTokens
+        The answer budget sent as max_tokens. An answer cut off at the budget is rejected.
+    .PARAMETER TimeoutSec
+        EB-410: the least time a long answer needs. The request waits for the larger of this and the
+        configured (or LOCAL_LLM_TEXT_TIMEOUT_S) timeout, so a caller can lengthen the wait but never shorten it.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)] [string]$SystemPrompt,
         [Parameter(Mandatory)] [string]$UserMessage,
-        [int]$MaxTokens = 4096
+        [int]$MaxTokens = 4096,
+        [int]$TimeoutSec = 0
     )
 
     $llmCallClock = $null   # set once a request to the local gateway starts; used for the call log
     $llmCallEndpoint = $null
+    $llmCutOff = $null      # EB-410: the usage of an answer cut off at max_tokens, for the call log
     try {
         $cfg = Get-EbookConfig
         $textCfg = $cfg.llm.text
@@ -5733,6 +5740,7 @@ function Send-ToTextLLM {
             }
             $timeout = [int][math]::Ceiling($parsedTimeout)
         }
+        if ($TimeoutSec -gt $timeout) { $timeout = $TimeoutSec }
         $body = @{
             model = $model
             max_tokens = $MaxTokens
@@ -5765,7 +5773,8 @@ function Send-ToTextLLM {
             -Body ([System.Text.Encoding]::UTF8.GetBytes($body)) `
             -TimeoutSec $timeout -MaximumRedirection 0 -ErrorAction Stop
         if ($response.choices[0].finish_reason -eq 'length') {
-            throw 'Local text response was truncated; analysis was not applied'
+            $llmCutOff = @{ Usage = $response.usage }
+            throw "Local text response was truncated at max_tokens=$MaxTokens; analysis was not applied"
         }
         $content = $response.choices[0].message.content
         if (-not $content) { throw 'Local text provider returned no content' }
@@ -5779,8 +5788,15 @@ function Send-ToTextLLM {
             $failStatus = $null
             try { $failStatus = [int]$_.Exception.Response.StatusCode } catch { $failStatus = $null }
             if (-not $failStatus) { $failStatus = $_.Exception.GetType().Name }
-            Write-EbookLlmCall -Task 'chapter_structure' -Endpoint $llmCallEndpoint -Outcome 'failed' `
-                -Seconds $llmCallClock.Elapsed.TotalSeconds -Status $failStatus
+            if ($llmCutOff) {
+                # EB-410: name a cut-off answer as the Python providers do, and keep its token counts.
+                Write-EbookLlmCall -Task 'chapter_structure' -Endpoint $llmCallEndpoint -Outcome 'failed' `
+                    -Seconds $llmCallClock.Elapsed.TotalSeconds -Status 'OutputTruncatedError' `
+                    -PromptTokens $llmCutOff.Usage.prompt_tokens -CompletionTokens $llmCutOff.Usage.completion_tokens
+            } else {
+                Write-EbookLlmCall -Task 'chapter_structure' -Endpoint $llmCallEndpoint -Outcome 'failed' `
+                    -Seconds $llmCallClock.Elapsed.TotalSeconds -Status $failStatus
+            }
         }
         Write-EbookLog "Text LLM: request failed -- $_" -Level ERROR
         return $null
@@ -5880,6 +5896,19 @@ function Send-ToClaudeAPI {
     }
 }
 
+# EB-410: the answer budget and the wait for one chapter-structure request. The answer is one JSON entry per heading,
+# so the budget follows the headings the model can see. Measured 2026-12-19 on Python in Easy Steps (the EB-410 book):
+# 103 entries in 7,003 tokens (68 each) in 93 s on the Blackwell, so 80 tokens an entry plus 1,024 leaves margin.
+# The cap (24,576) plus a ~20K-token prompt fits the Blackwell's 65,536-token slot. The wait allows 40 tokens a second
+# (the Blackwell wrote about 75 including the prompt; the Spark about 44 per stream) plus a minute for the prompt.
+function Get-ChapterStructureBudget {
+    [CmdletBinding()]
+    param([int]$CandidateCount = 0)
+    $maxTokens = [int][Math]::Min(24576, [Math]::Max(4096, 80 * [Math]::Max(0, $CandidateCount) + 1024))
+    $timeoutSec = [int][Math]::Ceiling($maxTokens / 40.0) + 60
+    return [pscustomobject]@{ MaxTokens = $maxTokens; TimeoutSec = $timeoutSec }
+}
+
 function Get-ChapterStructure {
     <#
     .SYNOPSIS
@@ -5912,6 +5941,7 @@ function Get-ChapterStructure {
 
     # -- Step 1: Run font-based heading detection (if source file provided)
     $fontCandidatesSection = ""
+    $fontCandidateCount = 0   # EB-410: sizes the answer budget
     if ($InputFile -and (Test-Path $InputFile)) {
         $cfg    = Get-EbookConfig
         $python = $cfg.paths.python
@@ -5926,6 +5956,7 @@ function Get-ChapterStructure {
                     $fontResult = $fontJson | ConvertFrom-Json
                     $candidates = $fontResult.heading_candidates
                     if ($candidates -and $candidates.Count -gt 0) {
+                        $fontCandidateCount = @($candidates).Count
                         Write-EbookLog "Chapter detection: font analysis found $($candidates.Count) heading candidates"
                         $lines = @()
                         $lines += "=== FONT-DETECTED HEADING CANDIDATES ==="
@@ -6002,8 +6033,11 @@ level 1 = Part/Book/Volume, level 2 = Chapter, level 3 = Sub-section.
     }
     $userContent += "TEXT SAMPLES:`n`n$sample"
 
-    Write-EbookLog "Chapter detection: sending to configured text LLM..."
-    $raw = Send-ToTextLLM -SystemPrompt $systemPrompt -UserMessage $userContent
+    # EB-410: Convert-ToKindle sends the HTML, so the model also sees the headings marked in it and may list each one.
+    $markedHeadings = [regex]::Matches($TextContent, '<h[1-3][\s>]', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase).Count
+    $budget = Get-ChapterStructureBudget -CandidateCount ([Math]::Max($fontCandidateCount, $markedHeadings))
+    Write-EbookLog "Chapter detection: sending to configured text LLM ($fontCandidateCount font candidates, $markedHeadings marked headings; max_tokens=$($budget.MaxTokens), wait up to $($budget.TimeoutSec) s)..."
+    $raw = Send-ToTextLLM -SystemPrompt $systemPrompt -UserMessage $userContent -MaxTokens $budget.MaxTokens -TimeoutSec $budget.TimeoutSec
 
     if ($null -eq $raw) {
         Write-EbookLog 'Chapter detection: API call failed -- returning null' -Level ERROR
