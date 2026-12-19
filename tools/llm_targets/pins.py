@@ -5,6 +5,8 @@ and, later, the conversion side-by-side) therefore builds its child environment 
 
 * every model-routing variable is set explicitly, to the caller's value or to ``""``;
 * every cloud key and paid-provider switch is ``""``;
+* with the vision group, ``EBOOK_OCR_DEFAULT_TARGET`` is ``"none"`` (EB-416), so a harness's whole-book OCR
+  is never moved to the configured default machine;
 * nothing else in the environment changes.
 
 The pins are empty strings, never deletions. ``load_dotenv(..., override=False)`` leaves an existing key
@@ -37,6 +39,12 @@ PAID_SWITCH_VARS: tuple[str, ...] = (
     "EBOOK_TEXT_PROVIDER", "EBOOK_OCR_PROVIDER",
 )
 CLOUD_PIN_VARS: tuple[str, ...] = CLOUD_KEY_VARS + PAID_SWITCH_VARS
+
+# EB-416: the machine Convert-ToKindle sends whole-book vision OCR to when a job names none
+# (``llm.ocr.default_target``, the Spark). Unlike the routing variables, an empty value here means "use the
+# config", which would hand a harness the Spark, so the vision group pins it to the explicit "none" instead.
+OCR_DEFAULT_TARGET_VAR = "EBOOK_OCR_DEFAULT_TARGET"
+OCR_DEFAULT_TARGET_PINNED = "none"
 
 JOB_KIND_VAR = "EBOOK_LLM_JOB_KIND"
 JOB_KINDS: tuple[str, ...] = ("production", "measurement")
@@ -73,8 +81,10 @@ def pinned_env(
     env = dict(os.environ if base is None else base)
     for name in pinned_names(text=text, vision=vision, cloud=cloud):
         env[name] = ""
+    if vision:
+        env[OCR_DEFAULT_TARGET_VAR] = OCR_DEFAULT_TARGET_PINNED   # a harness keeps today's OCR machine (R11)
     if overrides:
-        allowed = set(TEXT_PIN_VARS) | set(VISION_PIN_VARS) | set(CLOUD_PIN_VARS)
+        allowed = set(TEXT_PIN_VARS) | set(VISION_PIN_VARS) | set(CLOUD_PIN_VARS) | {OCR_DEFAULT_TARGET_VAR}
         for name, value in overrides.items():
             if name not in allowed:
                 raise ValueError(f"not a pinnable variable: {name!r}")

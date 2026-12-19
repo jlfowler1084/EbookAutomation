@@ -96,6 +96,18 @@ def test_pinned_variable_set_is_the_agreed_one() -> None:
             "EBOOK_TEXT_PROVIDER", "EBOOK_OCR_PROVIDER"} <= set(pins.CLOUD_PIN_VARS)
 
 
+def test_vision_pins_turn_off_the_default_ocr_machine() -> None:
+    # EB-416: "" would mean "use llm.ocr.default_target" (the Spark), so the pin is the explicit "none".
+    parent = {"EBOOK_OCR_DEFAULT_TARGET": "spark"}
+    assert pins.pinned_env(parent)["EBOOK_OCR_DEFAULT_TARGET"] == "none"
+    assert pins.pinned_env(parent, vision=False)["EBOOK_OCR_DEFAULT_TARGET"] == "spark"
+    assert pins.pinned_env({}, overrides={"EBOOK_OCR_DEFAULT_TARGET": "r9700"})["EBOOK_OCR_DEFAULT_TARGET"] == "r9700"
+
+
+def test_the_configured_default_ocr_machine_is_a_known_one() -> None:
+    assert SETTINGS["llm"]["ocr"].get("default_target", "none") in {"spark", "r9700", "none"}
+
+
 def test_pinned_env_uses_os_environ_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LOCAL_LLM_TEXT_BASE_URL", SPARK_URL)
     assert pins.pinned_env()["LOCAL_LLM_TEXT_BASE_URL"] == ""

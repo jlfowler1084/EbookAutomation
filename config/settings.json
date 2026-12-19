@@ -83,7 +83,8 @@
       "timeout_seconds": 120
     },
     "ocr": {
-      "provider": "local"
+      "provider": "local",
+      "default_target": "spark"
     },
     "targets": {
       "blackwell": {

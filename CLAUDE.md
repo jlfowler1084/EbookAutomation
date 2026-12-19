@@ -351,8 +351,16 @@ page to `tests/test_scan_pictures.py` first, then cut again: no OCR is needed. I
 them no picture is cut and the log says so). Known limits: a ruled table could be taken for a picture, and a crop can
 carry the top of its caption. A contents page that the model loses in a long run of dots, or that times out over
 them, is asked once more without them and with a frequency penalty (`local_vlm_ocr.lost_in_dots`); the first request never
-changes. `Convert-ToKindle -Title -Author -Year` override the file's own details. For a scan with footnotes or pictures
-use `-OcrTarget spark`: on the same book the R9700 missed most of the small note numbers.
+changes. `Convert-ToKindle -Title -Author -Year` override the file's own details.
+The Spark is the default OCR machine (EB-416, Joe's decision 2026-12-19 on the quality evidence: on the same scan it
+linked 740 of 769 notes, the R9700 337 of 747, and on degraded pages the R9700 refused 13 of 32, the Spark none). With no
+`-OcrTarget`, a PDF read whole by the local vision model (`-UseGemini` or `-UseVision`) goes to `llm.ocr.default_target`
+(`spark`) and is checked exactly as `-OcrTarget spark`. A non-empty `EBOOK_OCR_DEFAULT_TARGET` overrides it, and `none`
+turns it off. If the default is refused (Spark unavailable, build not cleared, input under an intake root), the conversion
+stops with the reason and a hint to pass `-OcrTarget r9700`; it never moves to the R9700 by itself. An explicit
+`-OcrTarget` wins. Page remediation (`-GeminiRemediate`, `-OcrPages`), a paid OCR provider and a direct Python run get no
+default. `pins.pinned_env` sets `EBOOK_OCR_DEFAULT_TARGET=none` for every harness, so scan-bench and the regression tools
+keep their own routing. `Invoke-ConvergeLoop` calls `Convert-ToKindle`, so its vision strategy uses the default too.
 Clearing is Joe's decision: `llm.targets.spark.cleared_for.ocr` lists the approved builds (first entry approved
 2026-12-16 on the R3 report), and no agent adds one without Joe's explicit yes. An entry is
 `{"identity_sha256": "<64 hex>", "fields": {checkpoint, revision, precision, kv_precision, context (int), alias,
