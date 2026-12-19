@@ -322,7 +322,10 @@ counts, hashes and fixed codes only.
   `clean`. `draw` refuses to overwrite the frozen page set without `--force`. An interrupted run still
   writes a record, and `report` will not pair it.
 - **R4.** `tools/conversion_side_by_side.py` runs `run`, `report` and `clean`. Every arm extracts with
-  `--no-cache`. A `--book` subset exits 2 and never clears.
+  `--no-cache`. A `--book` subset exits 2 and never clears. Each arm's call-log lines (its endpoint, job kind
+  `measurement`) are counted: a failed or skipped call, a null chapter list, or a list with no answered call makes
+  the book "could not assess" (EB-418), so a failing model never passes for agreement. It refuses to start with
+  the call log disabled.
 - Exit codes are 0/1/2/3, as for scan-bench. `ocr_bench` and `conversion_side_by_side` print one JSON
   `*_finished` line per command and turn an unexpected error into exit 3, so 1 is always a verdict
   ("worse" or "closed"), never a crash. The pilot prints no JSON line yet.
