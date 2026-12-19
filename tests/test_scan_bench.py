@@ -26,11 +26,12 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-import shutil
 
 TESTS_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = TESTS_DIR.parent
@@ -1420,25 +1421,31 @@ def _text_outside_single_quoted_strings(ps_cmd: str) -> str:
     "unescaped" PowerShell syntax capable of ending the string early or
     triggering command substitution/a second statement.
     """
+    # PowerShell's tokenizer treats every one of these as a single quote, opening and closing alike
+    # (EB-392: a curly apostrophe in "Anna's Archive" file names ended the literal early).
+    quotes = PS_SINGLE_QUOTES
     out = []
     i, n, in_string = 0, len(ps_cmd), False
     while i < n:
         ch = ps_cmd[i]
         if in_string:
-            if ch == "'":
-                if i + 1 < n and ps_cmd[i + 1] == "'":
+            if ch in quotes:
+                if i + 1 < n and ps_cmd[i + 1] in quotes:
                     i += 2
                     continue
                 in_string = False
             i += 1
             continue
-        if ch == "'":
+        if ch in quotes:
             in_string = True
             i += 1
             continue
         out.append(ch)
         i += 1
     return "".join(out)
+
+
+PS_SINGLE_QUOTES = ("'", "\u2018", "\u2019", "\u201a", "\u201b")
 
 
 @pytest.mark.parametrize("payload", [
@@ -1448,6 +1455,9 @@ def _text_outside_single_quoted_strings(ps_cmd: str) -> str:
     "F:\\books\\A6 It's a book.pdf",  # ASCII apostrophe (A6 in the real manifest)
     "F:\\books\\A\u2019 curly apostrophe title.pdf",
     "F:\\books\\A [bracketed] title.pdf",
+    "F:\\books\\Monumental -- Anna\u2019s Archive.pdf",  # A1, A3, A5, A7 and B5 in the real manifest
+    "F:\\books\\A\u2018 left \u201a low \u201b reversed.pdf",
+    "F:\\books\\x\u2019; Remove-Item F:\\gone; \u2019.pdf",  # would run a second statement if unescaped
 ])
 def test_build_convert_command_neutralizes_powershell_metacharacters(payload):
     cmd = scan_bench.build_convert_command(r"C:\mod\EbookAutomation.psd1", payload, r"F:\out\A1", False)
@@ -1464,6 +1474,33 @@ def test_build_convert_command_neutralizes_powershell_metacharacters(payload):
     assert '"' not in outside
     assert "$(" not in outside
     assert "`" not in outside
+    assert "Remove-Item" not in outside
+    assert ";" not in outside.replace("-Force; Convert-ToKindle", "")
+
+
+def test_ps_quote_doubles_every_powershell_single_quote():
+    for quote in PS_SINGLE_QUOTES:
+        assert scan_bench._ps_quote(f"a{quote}b") == f"'a{quote}{quote}b'"
+
+
+@pytest.mark.skipif(shutil.which("pwsh") is None, reason="needs pwsh")
+@pytest.mark.parametrize("payload", [
+    "plain",
+    "It's",
+    "Monumental Christianity -- Anna\u2019s Archive.pdf",
+    "\u2018left\u2019 \u201alow\u201b",
+    'double "quote" and \u201ccurly\u201d',
+    "$(Get-Date) and `backtick and $env:PATH",
+    "x\u2019; exit 7; \u2019",
+])
+def test_pwsh_reads_the_quoted_literal_back_exactly(payload):
+    """PowerShell itself is the judge: the literal _ps_quote builds evaluates to the payload, code point by
+    code point, and nothing in it runs."""
+    script = f"(({scan_bench._ps_quote(payload)}).ToCharArray() | ForEach-Object {{ [int]$_ }}) -join ','"
+    result = subprocess.run(["pwsh", "-NoProfile", "-Command", script], capture_output=True, text=True,
+                            encoding="utf-8", timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == ",".join(str(ord(c)) for c in payload)
 
 
 def test_contract_tests_still_pass_after_ps_quote_change():
