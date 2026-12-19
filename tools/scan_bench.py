@@ -1532,6 +1532,10 @@ def run_with_tree_kill(
     times out (the tree-kill did not fully succeed), this logs an ERROR and
     returns whatever partial output is available rather than hanging the
     whole scan_bench run indefinitely one level down.
+
+    The child and everything it starts live in a kill-on-close Job Object
+    (``proc_tree.ProcessJob``): none of them outlives this call, or scan_bench
+    itself if it dies first.
     """
     t0 = time.monotonic()
     proc = subprocess.Popen(
@@ -1540,7 +1544,10 @@ def run_with_tree_kill(
         env=env, cwd=str(cwd) if cwd else None,
     )
     timed_out = False
-    with ProcessJob.attach(proc) as job:
+    # Kill on close (EB-392, local todo 002): if scan_bench dies, Windows closes this job and kills the
+    # conversion with it, so a later --resume never races a book an earlier run left running. A run
+    # that finishes also leaves nothing behind (a Kindle Previewer that outlived ebook-convert).
+    with ProcessJob.attach(proc, kill_on_close=True) as job:
         try:
             stdout, stderr = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
