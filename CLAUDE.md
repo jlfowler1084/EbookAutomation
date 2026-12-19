@@ -392,13 +392,31 @@ any other difference is `not_cleared` and needs the full measurement again.
 Plan: `docs/plans/2026-12-12-001-feat-eb403-spark-measure-then-offload-plan.md`.
 
 ## Page checks on two machines (EB-411)
-Two checks of a converted page, each measured before it may be used. Neither is wired into a conversion yet.
+Two checks of a converted page, each measured before it may be used. Only the text check is wired into conversions.
 - `tools/text_qa.py` (Blackwell, `sb-chat`) reads the page's text and reports garble, boxes, stray codes, split or
   merged words, running headers, repeats and lost words. Each claim must quote the page; a claim whose quote is not
   there is dropped and counted.
 - `tools/layout_qa.py` (Spark) reads the page image. The model only describes each block; `judge_blocks` decides
   what is a defect. To change what counts as one, change that function, not the prompt.
 - In both, a failed, truncated or malformed answer is `status="failed"`, never a clean page (EB-410).
+
+The text check runs on every book read by whole-book OCR (a `-UseGemini`/`-UseVision` PDF on the local vision model,
+the Spark by default). Real converted scans showed it was worth that (EB-411 comment 20922): on The Pope and the Council
+there were 9 claims, and the 5 compared with the scan were all real; on a 502-page second book there were 104 claims,
+mostly real misread words, in 18 minutes. The layout check gave 132 false claims on one book, so it stays unwired.
+- `Convert-ToKindle` runs `tools/text_check_book.py` last, after Calibre, the VQA and the EPUB copy, so it holds up
+  nothing. It takes about 2 s a page. It is advisory: it never blocks or withdraws the book, and a check that fails or
+  cannot run is a warning. `-NoTextCheck` skips it, and `Invoke-ConvergeLoop` always passes it. The log gives the
+  claims by kind and their pages, the pages the machine did not answer (look at those), and the report's path. The
+  result object carries the tool's JSON line as `TextCheck`.
+- The tool renders the book with Calibre (a short-named copy, so a long file name cannot break it) and sends each
+  page's text to `text_qa.check_page`. A page without text is not sent. It probes the text machine first, stops after
+  5 failed pages in a row, and refuses a paid text provider (`EBOOK_TEXT_PROVIDER=claude`). It imports `visual_qa`,
+  which loads `.env`, before it reads the provider. The reports (`.text-check.json` and `.md`) quote the book and stay
+  in `%LOCALAPPDATA%\EbookAutomation\text-check\` (`EBOOK_TEXT_CHECK_DIR` overrides). Stdout is one
+  `text_check_finished` line of counts and page numbers. Exit codes: 0 nothing claimed and every page answered;
+  1 claims or unanswered pages; 2 could not assess (`unavailable`, `paid_provider`, `failures_in_a_row`,
+  `no_page_answered`, `no_text`); 3 config or infra error. Page numbers are pages of Calibre's PDF, not of the scan.
 
 `tools/qa_bench.py` (`draw`, `run`, `report`, `clean`) measures them on pages with planted defects: clean passages
 from library EPUBs plus twins with one known defect, rendered by `visual_qa.convert_to_pdf`. The `dev` set is for

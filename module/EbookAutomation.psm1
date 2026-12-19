@@ -811,6 +811,67 @@ function Write-OcrLayoutSummary {
     }
 }
 
+# EB-411: run the text check of a converted book (tools\text_check_book.py) on the local text machine.
+# Returns @{ ExitCode; Result }, Result being its one stdout JSON line (counts, page numbers, fixed codes), or
+# $null when there is none. The report that quotes the book stays where the tool writes it.
+function Invoke-BookTextCheck {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$BookFile)
+    $cfg    = Get-EbookConfig
+    $python = if ($cfg.paths.python) { $cfg.paths.python } else { 'python' }
+    $argv   = @((Join-Path (Join-Path $script:ModuleRoot 'tools') 'text_check_book.py'), '--input', $BookFile)
+    if ($cfg.paths.calibre) { $argv += @('--calibre', $cfg.paths.calibre) }
+    $lines  = @(& $python @argv 2>$null)
+    $exit   = $LASTEXITCODE
+    $result = $null
+    $last   = @($lines | Where-Object { "$_".Trim() }) | Select-Object -Last 1
+    if ($last) {
+        try { $result = "$last" | ConvertFrom-Json -ErrorAction Stop } catch { $result = $null }
+    }
+    [pscustomobject]@{ ExitCode = $exit; Result = $result }
+}
+
+# EB-411: say in the log what the text check found. Every outcome leaves the book as published.
+function Write-BookTextCheckSummary {
+    [CmdletBinding()]
+    param([AllowNull()][object]$Check)
+    $count = { param([int]$n, [string]$noun) if ($n -eq 1) { "1 $noun" } else { "$n ${noun}s" } }
+    $pagesOf = {
+        param($list)
+        $all = @($list | Where-Object { $_ })
+        $shown = ($all | Select-Object -First 20) -join ', '
+        $word = if ($all.Count -eq 1) { 'page' } else { 'pages' }
+        if ($all.Count -gt 20) { "$word $shown, ..." } else { "$word $shown" }
+    }
+    $r = if ($Check) { $Check.Result } else { $null }
+    if (-not $r -or $r.event -ne 'text_check_finished') {
+        $exit = if ($Check) { $Check.ExitCode } else { 'none' }
+        Write-EbookLog "Kindle: text check could not run (exit $exit, no result); the book is published as converted" -Level WARN
+        return
+    }
+    $code = [int]$r.exit_code
+    $read = & $count $r.pages_checked 'page'
+    if ($code -eq 0) {
+        Write-EbookLog "Kindle: text check: $read read, nothing claimed ($($r.seconds) s)" -Level SUCCESS
+    } elseif ($code -eq 1) {
+        if ([int]$r.claims -gt 0) {
+            $kinds = (@($r.claims_by_kind.PSObject.Properties) | Sort-Object Value -Descending |
+                ForEach-Object { "$($_.Name) $($_.Value)" }) -join ', '
+            Write-EbookLog ("Kindle: text check: $(& $count $r.claims 'claim') to look at ($kinds) in $read read, " +
+                "on $(& $pagesOf $r.claim_pages) ($($r.seconds) s)") -Level WARN
+        } else {
+            Write-EbookLog "Kindle: text check: $read read, nothing claimed ($($r.seconds) s)"
+        }
+        if ([int]$r.pages_failed -gt 0) {
+            Write-EbookLog "Kindle: text check: $(& $count $r.pages_failed 'page') not answered, look at $(& $pagesOf $r.failed_pages)" -Level WARN
+        }
+    } else {
+        $reason = if ("$($r.reason)" -match '^[a-z_]{1,40}$') { "$($r.reason)" } else { "exit_$code" }
+        Write-EbookLog "Kindle: text check could not assess the book (reason=$reason); the book is published as converted" -Level WARN
+    }
+    if ($r.report) { Write-EbookLog "Kindle: text check report: $($r.report)" }
+}
+
 function Convert-ToKindle {
     <#
     .SYNOPSIS
@@ -878,6 +939,13 @@ function Convert-ToKindle {
         EBOOK_OCR_DEFAULT_TARGET overrides it, 'none' turns it off) and is
         checked the same way. If the default is refused, the conversion stops
         and says so; pass -OcrTarget r9700 to convert on the R9700 instead.
+    .PARAMETER NoTextCheck
+        EB-411. Skip the text check of a book read by whole-book OCR. Without it,
+        once such a book is published, every page of it is read on the local text
+        machine (tools\text_check_book.py, about 2 s a page) and the log says what
+        it found: misread, split or merged words, stray codes, repeats. The check
+        is advisory: it never blocks or withdraws the book. Its report quotes the
+        book and stays in %LOCALAPPDATA%\EbookAutomation\text-check\.
     .PARAMETER Title
         Title for the finished book and its file name. Overrides the title stored
         in the file, which is often wrong for scanned PDFs.
@@ -926,6 +994,9 @@ function Convert-ToKindle {
         [switch]$DirectConversion,
         [switch]$ValidateVisual,
         [switch]$FullVQA,
+
+        [Parameter(HelpMessage = 'EB-411: skip the advisory text check of a book read by whole-book OCR.')]
+        [switch]$NoTextCheck,
 
         [Parameter(HelpMessage = 'Skip cache lookup and force a fresh conversion even if this book has been successfully converted before.')]
         [switch]$NoCache,
@@ -2764,6 +2835,19 @@ print(json.dumps(result))
             }
         }
 
+        # EB-411: the text check of a book read by whole-book OCR, last, so it holds up nothing else. Advisory:
+        # its own try, so no failure of it can reach the catch below and turn a published book into a failure.
+        $textCheck = $null
+        if ($ocrBook -and [int]$ocrBook.pages -gt 0 -and -not $NoTextCheck -and $outFile -and (Test-Path -LiteralPath $outFile)) {
+            Write-EbookLog "Kindle: text check: reading every page of the converted book on the text machine (advisory; -NoTextCheck skips it)..."
+            try {
+                $textCheck = Invoke-BookTextCheck -BookFile $outFile
+                Write-BookTextCheckSummary -Check $textCheck
+            } catch {
+                Write-EbookLog "Kindle: text check could not run ($($_.Exception.GetType().Name)); the book is published as converted" -Level WARN
+            }
+        }
+
         # Return quality result object (classification computed before db-write)
         return @{
             Success        = $true
@@ -2773,6 +2857,7 @@ print(json.dumps(result))
             CategoryScores = $categoryScores
             VqaReportPath  = if ($dbVqaReportPath) { $dbVqaReportPath } else { $null }
             OcrRemediation = $ocrRemediation
+            TextCheck      = if ($textCheck) { $textCheck.Result } else { $null }
         }
     }
     catch {
@@ -6958,6 +7043,7 @@ function Invoke-ConvergeLoop {
             InputFile          = $InputFile
             NoCache            = $true   # Always fresh conversion in converge loop
             CompareExtractors  = $true   # Always compare extractors for borderline results
+            NoTextCheck        = $true   # EB-411: a 10-20 minute advisory check on every attempt would multiply the loop's time
         }
         if ($OutputDir) { $convertParams['OutputDir'] = $OutputDir }
 

@@ -247,6 +247,8 @@
     {"path": "tools/ocr_page_store.py", "type": "python_script", "min_lines": 60},
     {"path": "tools/ocr_page_layout.py", "type": "python_script", "min_lines": 900},
     {"path": "tools/scan_pictures.py", "type": "python_script", "min_lines": 200},
+    {"path": "tools/text_check_book.py", "type": "python_script", "min_lines": 250},
+    {"path": "tools/text_qa.py", "type": "python_script", "min_lines": 150},
     {"path": "tools/llm_providers/text_provider.py", "type": "python_script", "min_lines": 100},
     {"path": "tools/vqa_determinism_check.py", "type": "python_script", "min_lines": 300},
     {"path": "tools/llm_targets/resolve.py", "type": "python_script", "min_lines": 250},
