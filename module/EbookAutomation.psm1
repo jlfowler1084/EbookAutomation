@@ -821,6 +821,118 @@ function Get-EbookSourceRoute {
     }
 }
 
+# EB-423: how long one Calibre step may run: 300 s, plus 4 s for each MB Calibre is given (the file, and the pictures
+# folder beside an HTML file). Of 455 logged conversions the slowest took 334 s, for a 172 MB book; its limit is 988 s.
+# kindle.calibre_timeout_base_s and kindle.calibre_timeout_per_mb_s change the two numbers; a value not above zero is ignored.
+function Get-CalibreTimeLimit {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$InputPath,
+        [AllowNull()]$Config
+    )
+    $base = 300.0
+    $perMb = 4.0
+    $kindle = if ($Config) { $Config.kindle } else { $null }
+    if ($kindle) {
+        $b = $kindle.calibre_timeout_base_s -as [double]
+        $r = $kindle.calibre_timeout_per_mb_s -as [double]
+        if ($b -gt 0) { $base = $b }
+        if ($r -gt 0) { $perMb = $r }
+    }
+    $bytes = 0L
+    if (Test-Path -LiteralPath $InputPath -PathType Leaf) { $bytes += (Get-Item -LiteralPath $InputPath).Length }
+    if ($InputPath -match '\.html?$') {
+        $images = Join-Path (Split-Path -Path $InputPath -Parent) 'images'
+        if (Test-Path -LiteralPath $images -PathType Container) {
+            $sum = (Get-ChildItem -LiteralPath $images -File -Recurse -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+            if ($sum) { $bytes += [long]$sum }
+        }
+    }
+    # Never above a day, the most Invoke-CalibreStep accepts: a large setting must not turn into a parameter error.
+    return [int][math]::Min(86400, [math]::Ceiling($base + $perMb * $bytes / 1MB))
+}
+
+# EB-423: stop a process and every process started under it, deepest first, and return the names of those stopped.
+# Calibre's KFX Output runs Kindle Previewer under ebook-convert; stopping ebook-convert alone leaves Kindle Previewer
+# running for days (two from 2026-12-15 were still running on 2026-12-19). A child must be younger than its parent,
+# so a process id the system has reused is never taken for a child. Stop-Process can fail on Kindle Previewer, so each
+# process is ended through WMI first.
+function Stop-EbookProcessTree {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][int]$ProcessId)
+    $all = @(Get-CimInstance -ClassName Win32_Process -ErrorAction SilentlyContinue)
+    $root = $all | Where-Object { [int]$_.ProcessId -eq $ProcessId } | Select-Object -First 1
+    if (-not $root) { return @() }
+    $tree = [System.Collections.Generic.List[object]]::new()
+    $seen = @{ ([int]$root.ProcessId) = $true }
+    $level = @($root)
+    while ($level.Count -gt 0) {
+        $next = @()
+        foreach ($parent in $level) {
+            foreach ($p in $all) {
+                $id = [int]$p.ProcessId
+                if ([int]$p.ParentProcessId -eq [int]$parent.ProcessId -and -not $seen.ContainsKey($id) -and
+                    $p.CreationDate -ge $parent.CreationDate) {
+                    $seen[$id] = $true
+                    $next += $p
+                }
+            }
+        }
+        foreach ($p in $next) { $tree.Add($p) }
+        $level = $next
+    }
+    $stopped = [System.Collections.Generic.List[string]]::new()
+    $order = @($tree.ToArray())
+    [array]::Reverse($order)
+    foreach ($p in @($order) + @($root)) {
+        $ended = $false
+        try {
+            $answer = Invoke-CimMethod -InputObject $p -MethodName Terminate -ErrorAction Stop
+            $ended = ($answer.ReturnValue -eq 0)
+        } catch { }
+        if (-not $ended) {
+            try { Stop-Process -Id ([int]$p.ProcessId) -Force -ErrorAction Stop; $ended = $true } catch { }
+        }
+        if ($ended) { $stopped.Add([string]$p.Name) }
+    }
+    return $stopped.ToArray()
+}
+
+# EB-423: run one Calibre step and wait for it, but not past its time limit. On the limit the step and everything it
+# started (Kindle Previewer) are stopped, so the caller can go on to its fallback. Returns ExitCode ($null when stopped),
+# TimedOut, Seconds and Stopped (the names of the processes stopped).
+function Invoke-CalibreStep {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Calibre,
+        [Parameter(Mandatory)][string]$ArgumentList,
+        [Parameter(Mandatory)][string]$StdOut,
+        [Parameter(Mandatory)][string]$StdErr,
+        [Parameter(Mandatory)][ValidateRange(1, 86400)][int]$TimeLimitSec,
+        [Parameter(Mandatory)][string]$Step,
+        [Parameter(Mandatory)][string]$Progress,
+        [ValidateRange(1, 60)][int]$PollSec = 3
+    )
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    $proc = Start-Process -FilePath $Calibre -ArgumentList $ArgumentList -PassThru -NoNewWindow `
+                          -RedirectStandardOutput $StdOut -RedirectStandardError $StdErr
+    while (-not $proc.HasExited) {
+        if ($clock.Elapsed.TotalSeconds -ge $TimeLimitSec) {
+            $stopped = @(Stop-EbookProcessTree -ProcessId $proc.Id)
+            $names = if ($stopped.Count) { ': ' + (($stopped | Select-Object -Unique) -join ', ') } else { '' }
+            Write-EbookLog ("Kindle: Calibre ($Step) passed its time limit of $TimeLimitSec s; stopped it and the " +
+                            "processes under it ($($stopped.Count)$names) (EB-423)") -Level WARN
+            return [pscustomobject]@{ ExitCode = $null; TimedOut = $true
+                                      Seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1); Stopped = $stopped }
+        }
+        Start-Sleep -Seconds $PollSec
+        Write-EbookLog "Kindle: $Progress... ($([math]::Round($clock.Elapsed.TotalSeconds, 0))s elapsed)"
+    }
+    $proc.WaitForExit()   # ensures ExitCode is populated (PS 5.1 quirk)
+    return [pscustomobject]@{ ExitCode = $proc.ExitCode; TimedOut = $false
+                              Seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1); Stopped = @() }
+}
+
 # EB-413: end a job that named its OCR machine without publishing. Everything written so far is in the temp folder.
 function Stop-EbookOcrTargetJob {
     [CmdletBinding()]
@@ -2521,22 +2633,26 @@ else:
 
         $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 
-        $proc = Start-Process -FilePath $calibre `
-                              -ArgumentList $argString `
-                              -PassThru -NoNewWindow `
-                              -RedirectStandardOutput $outLog `
-                              -RedirectStandardError $errFile
-
-        while (-not $proc.HasExited) {
-            Start-Sleep -Seconds 3
-            Write-EbookLog "Kindle: converting... ($([math]::Round($stopwatch.Elapsed.TotalSeconds, 0))s elapsed)"
-        }
-        $proc.WaitForExit()   # ensures ExitCode is populated (PS 5.1 quirk)
+        # EB-423: every Calibre step has a time limit. Kindle Previewer's own retry sometimes hangs; without a limit the
+        # conversion waited for ever and never reached the AZW3 fallback, which works.
+        $calibreLimit = Get-CalibreTimeLimit -InputPath $convertInput -Config $cfg
+        $step = Invoke-CalibreStep -Calibre $calibre -ArgumentList $argString -StdOut $outLog -StdErr $errFile `
+                                   -TimeLimitSec $calibreLimit -Step "$outFmt".ToUpper() -Progress 'converting'
 
         $elapsed   = [math]::Round($stopwatch.Elapsed.TotalSeconds, 1)
         $kfxFailed = $false
 
-        if ($proc.ExitCode -eq 0 -or $null -eq $proc.ExitCode) {
+        if ($step.TimedOut) {
+            # A step stopped part-way may have left a half-written book; it must never be published.
+            if (Test-Path -LiteralPath $outFile) { Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue }
+            if ($outFmt -eq 'kfx') {
+                Write-EbookLog "Kindle: KFX conversion stopped at its time limit ($calibreLimit s) — trying AZW3 fallback" -Level WARN
+                $kfxFailed = $true
+            } else {
+                Write-EbookLog "Kindle: Calibre stopped at its time limit ($calibreLimit s); no fallback for $outFmt" -Level ERROR
+                return $failResult
+            }
+        } elseif ($step.ExitCode -eq 0 -or $null -eq $step.ExitCode) {
             if (-not (Test-Path $outFile)) {
                 # Calibre exited OK but the file isn't at the expected path.
                 # Check if the KFX plugin wrote to a different filename (sanitization mismatch).
@@ -2560,7 +2676,7 @@ else:
                 }
             }
         } else {
-            Write-EbookLog "Kindle: Calibre exited with code $($proc.ExitCode)" -Level ERROR
+            Write-EbookLog "Kindle: Calibre exited with code $($step.ExitCode)" -Level ERROR
             if (Test-Path $errFile) {
                 $errText = Get-Content $errFile -Tail 50 -ErrorAction SilentlyContinue
                 foreach ($line in $errText) {
@@ -2587,20 +2703,17 @@ else:
             $azw3Args   = $argString.Replace("`"$outFile`"", "`"$azw3OutFile`"")
             $stopwatch.Restart()
 
-            $proc2 = Start-Process -FilePath $calibre `
-                                   -ArgumentList $azw3Args `
-                                   -PassThru -NoNewWindow `
-                                   -RedirectStandardOutput $outLog `
-                                   -RedirectStandardError $errFile
-
-            while (-not $proc2.HasExited) {
-                Start-Sleep -Seconds 3
-                Write-EbookLog "Kindle: AZW3 fallback converting... ($([math]::Round($stopwatch.Elapsed.TotalSeconds, 0))s elapsed)"
-            }
-            $proc2.WaitForExit()
+            $step2 = Invoke-CalibreStep -Calibre $calibre -ArgumentList $azw3Args -StdOut $outLog -StdErr $errFile `
+                                        -TimeLimitSec $calibreLimit -Step 'AZW3 fallback' -Progress 'AZW3 fallback converting'
             $elapsed = [math]::Round($stopwatch.Elapsed.TotalSeconds, 1)
 
-            if (($proc2.ExitCode -eq 0 -or $null -eq $proc2.ExitCode) -and (Test-Path $azw3OutFile)) {
+            if ($step2.TimedOut) {
+                if (Test-Path -LiteralPath $azw3OutFile) { Remove-Item -LiteralPath $azw3OutFile -Force -ErrorAction SilentlyContinue }
+                Write-EbookLog "Kindle: AZW3 fallback stopped at its time limit ($calibreLimit s); no book was made" -Level ERROR
+                return $failResult
+            }
+
+            if (($step2.ExitCode -eq 0 -or $null -eq $step2.ExitCode) -and (Test-Path $azw3OutFile)) {
                 Write-EbookLog "Kindle: AZW3 fallback succeeded" -Level SUCCESS
                 $outFile = $azw3OutFile
 
@@ -2612,17 +2725,14 @@ else:
                     # Minimal args: Calibre embeds metadata in AZW3; the KFX plugin
                     # re-wraps it without needing profile/language flags from $argString.
                     $kfxArgs = "`"$azw3OutFile`" `"$kfxFromAzw3`""
-                    $proc3 = Start-Process -FilePath $calibre `
-                                           -ArgumentList $kfxArgs `
-                                           -PassThru -NoNewWindow `
-                                           -RedirectStandardOutput $outLog `
-                                           -RedirectStandardError $errFile
-                    while (-not $proc3.HasExited) {
-                        Start-Sleep -Seconds 3
-                        Write-EbookLog "Kindle: AZW3->KFX converting... ($([math]::Round($stopwatch.Elapsed.TotalSeconds, 0))s elapsed)"
-                    }
-                    $proc3.WaitForExit()
-                    if (($proc3.ExitCode -eq 0 -or $null -eq $proc3.ExitCode) -and (Test-Path $kfxFromAzw3)) {
+                    $kfxLimit = Get-CalibreTimeLimit -InputPath $azw3OutFile -Config $cfg
+                    $step3 = Invoke-CalibreStep -Calibre $calibre -ArgumentList $kfxArgs -StdOut $outLog -StdErr $errFile `
+                                                -TimeLimitSec $kfxLimit -Step 'AZW3->KFX' -Progress 'AZW3->KFX converting'
+                    if ($step3.TimedOut) {
+                        # The AZW3 is whole; only the half-written KFX goes.
+                        if (Test-Path -LiteralPath $kfxFromAzw3) { Remove-Item -LiteralPath $kfxFromAzw3 -Force -ErrorAction SilentlyContinue }
+                        Write-EbookLog "Kindle: AZW3->KFX stopped at its time limit ($kfxLimit s) -- keeping AZW3" -Level WARN
+                    } elseif (($step3.ExitCode -eq 0 -or $null -eq $step3.ExitCode) -and (Test-Path $kfxFromAzw3)) {
                         Write-EbookLog "Kindle: AZW3->KFX succeeded -- using KFX output" -Level SUCCESS
                         $elapsed = [math]::Round($stopwatch.Elapsed.TotalSeconds, 1)
                         Remove-Item $azw3OutFile -ErrorAction SilentlyContinue
@@ -2632,7 +2742,7 @@ else:
                     }
                 }
             } else {
-                Write-EbookLog "Kindle: AZW3 fallback failed (exit $($proc2.ExitCode))" -Level ERROR
+                Write-EbookLog "Kindle: AZW3 fallback failed (exit $($step2.ExitCode))" -Level ERROR
                 if (Test-Path $errFile) {
                     $errText2 = Get-Content $errFile -Tail 50 -ErrorAction SilentlyContinue
                     foreach ($line in $errText2) {

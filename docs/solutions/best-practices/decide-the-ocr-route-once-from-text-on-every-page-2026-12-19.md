@@ -107,9 +107,10 @@ failed its KFX step twice (900 s timeout), then passed (8 of 8).
   environment, images and cover. The change could not be the cause.
 - The cause was Kindle Previewer 3.103. It reports "Enhanced Typesetting: Not Supported", Calibre's KFX Output plugin
   retries, and the retry sometimes hangs.
-- `Convert-ToKindle` waits on Calibre with no time limit, so a hung retry never reaches the AZW3 then AZW3-to-KFX
-  fallback that works when the retry fails fast. The Pivot run took exactly that fallback and produced a 19.7 MB KFX
-  (EB-423).
+- `Convert-ToKindle` waited on Calibre with no time limit, so a hung retry never reached the AZW3 then AZW3-to-KFX
+  fallback that works when the retry fails fast. The Pivot run took exactly that fallback and produced a 19.7 MB KFX.
+  Since EB-423 each Calibre step has a limit, and reaching it stops the step with Kindle Previewer under it and goes on
+  to the fallback (CLAUDE.md, "Calibre time limit").
 - A first guess, a 302-character source path, was wrong: Calibre hands Kindle Previewer short temporary names. Compare
   the inputs before blaming the path or the change.
 
@@ -127,4 +128,4 @@ through the shell.
 - `docs/solutions/best-practices/layout-of-a-scanned-book-is-decided-from-the-whole-book-2026-12-17.md`
 - `docs/solutions/eb340-full-vqa-batch-findings-2026-05-29.md` F3 (the Enhanced Typesetting fallback on a large book)
 - Jira: EB-394, EB-362 (folded in), EB-420 (scans with an OCR text layer), EB-422 (scheduled task limit),
-  EB-423 (no limit on Calibre), EB-424 (page frame taken for a picture), EB-425 (sentence broken by a mid-page map)
+  EB-423 (time limit on Calibre, done), EB-424 (page frame taken for a picture), EB-425 (sentence broken by a mid-page map)

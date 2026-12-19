@@ -425,6 +425,23 @@ and 0.96. `EB394_LIVE=1 python -m pytest tests/test_classify_source_route.py` ch
   scheduled pipeline run cannot finish a whole-book OCR inside its 1-hour limit (EB-422).
 - Plan: `docs/plans/2026-12-19-001-feat-eb394-route-scans-to-whole-book-ocr-plan.md`.
 
+## Calibre time limit (EB-423)
+Each Calibre step of `Convert-ToKindle` (the KFX or AZW3 conversion, the AZW3 fallback, and AZW3 to KFX) runs through
+`Invoke-CalibreStep` with a time limit: 300 s plus 4 s a MB of what Calibre is given, the `images` folder beside an HTML
+file included, and never more than a day (`Get-CalibreTimeLimit`; `kindle.calibre_timeout_base_s` and
+`kindle.calibre_timeout_per_mb_s`; a value not above zero is ignored). The slowest of 455 logged conversions took 334.5 s for 172 MB, well inside its limit of 988 s.
+Kindle Previewer, which Calibre's KFX Output runs, sometimes hangs in its own retry after "Enhanced Typesetting: Not
+Supported". Before EB-423 the conversion then waited for ever.
+- On the limit, `Stop-EbookProcessTree` stops the step and every process under it, deepest first, through WMI
+  (Stop-Process can fail on Kindle Previewer). Stopping ebook-convert alone left Kindle Previewer running for days. A
+  live check stopped ebook-convert, calibre-parallel and the `java.exe` converter under it, and nothing else. A
+  half-written output file is removed.
+- A KFX step that reaches its limit goes on to the AZW3 fallback (WARN). An AZW3 fallback that reaches it fails the book
+  (ERROR). An AZW3 to KFX step that reaches it keeps the AZW3 (WARN). With `output_format` `azw3` the one step failing
+  fails the book. The log line is `Kindle: Calibre (<step>) passed its time limit of N s; stopped it and the processes
+  under it (...)`.
+- Only processes started by the step are stopped: Calibre windows Joe has open are not under it.
+
 ## Page checks on two machines (EB-411)
 Two checks of a converted page, each measured before it may be used. Only the text check is wired into conversions.
 - `tools/text_qa.py` (Blackwell, `sb-chat`) reads the page's text and reports garble, boxes, stray codes, split or

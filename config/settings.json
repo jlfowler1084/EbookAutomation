@@ -43,7 +43,9 @@
       "azw"
     ],
     "output_format": "kfx",
-    "calibre_options": "--output-profile kindle_pw3 --embed-all-fonts"
+    "calibre_options": "--output-profile kindle_pw3 --embed-all-fonts",
+    "calibre_timeout_base_s": 300,
+    "calibre_timeout_per_mb_s": 4
   },
   "mp3": {
     "enabled": false,
