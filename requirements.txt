@@ -32,7 +32,7 @@ scipy==1.17.1
 # Optional — Kokoro neural TTS (SCRUM-325)
 # Install via scripts\install-kokoro.ps1, which handles onnxruntime-gpu/cpu conflict.
 # kokoro-onnx       # core synthesis library (installs own onnxruntime dep)
-# soundfile         # WAV I/O for chapter files
+# soundfile         # used by the install script's smoke test; kokoro_synth.py writes its WAVs with the standard library
 # onnxruntime-gpu   # GPU inference (mutually exclusive with onnxruntime)
 # onnxruntime       # CPU-only inference (use -CpuOnly flag in install script)
 

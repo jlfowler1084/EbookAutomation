@@ -5,16 +5,38 @@ Kokoro TTS synthesizer for EbookAutomation pipeline.
 Reads a _balabolka.txt file, splits on ALL-CAPS chapter headings, synthesizes
 each chapter via Kokoro ONNX, and optionally stitches to a chaptered M4B.
 
+Pauses (EB-415). kokoro-onnx trims the silence off both ends of every piece it
+synthesizes. Joined as they come, the pieces run together: a heading follows the last
+word of the section before it after about a tenth of a second, as if it were part of
+the same sentence. So the heading and the text under it are synthesized as separate
+pieces, each small enough that the library never splits one, and a stated amount of
+silence goes at every join. The amounts are PAUSE_DEFAULTS; --pauses FILE overrides
+them. Do not join pieces or chapters any other way, and judge a pause by measuring the
+audio, never from the text.
+
+Piece plans (--plan). Kokoro reads faster as a piece nears the model's 510-phoneme
+limit: about 7% faster at 500 phonemes than at 300, and evenly below about 400.
+  paragraph  every paragraph is its own piece (the default). The pace is even and
+             paragraph breaks get paragraph_ms.
+  long       sentences are packed across paragraphs up to the limit. About 5% faster;
+             a paragraph break gets only the voice's own sentence pause.
+
+Each chapter WAV gets a record of its pieces (chapter_NNN.pieces.json), so --repause can
+change the pauses of a rendered book without synthesizing anything again.
+
 Usage:
     py -3.12 tools/kokoro_synth.py --input output/balabolka-txt/MyBook_balabolka.txt --output-dir output/audiobooks
     py -3.12 tools/kokoro_synth.py --input output/balabolka-txt/MyBook_balabolka.txt --output-dir output/audiobooks --stitch
     py -3.12 tools/kokoro_synth.py --list-voices
     py -3.12 tools/kokoro_synth.py --input ... --stitch-only   # stitch existing WAVs without re-synthesizing
+    py -3.12 tools/kokoro_synth.py --input ... --pauses my_pauses.json --plan long
+    py -3.12 tools/kokoro_synth.py --input ... --repause --pauses my_pauses.json --stitch
 """
 
 import argparse
 import json
 import logging
+import math
 import re
 import subprocess
 import sys
@@ -45,6 +67,30 @@ _MODEL_URL  = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/mod
 _VOICES_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin"
 _MODEL_FILE  = "kokoro-v1.0.onnx"
 _VOICES_FILE = "voices-v1.0.bin"
+
+# Silence, in milliseconds, between the last sound of one piece and the first of the next.
+# "module" is one input file: a book, or one module of a series.
+PAUSE_DEFAULTS = {
+    "module_lead_ms": 300,      # before the first word of the file
+    "chapter_lead_ms": 200,     # at the start of every later chapter WAV; part of before_heading_ms
+    "before_heading_ms": 1500,  # last word of a section -> the next heading
+    "after_heading_ms": 800,    # a heading -> the first sentence under it
+    "paragraph_ms": 700,        # between paragraphs
+    "sentence_ms": 450,         # between two pieces of one paragraph (the voice's own sentence pause is about 410)
+    "clause_ms": 150,           # inside a sentence, only when one sentence is too long for the model
+    "module_tail_ms": 1200,     # after the last word of the file
+}
+_JOIN_PAUSE = {"para": "paragraph_ms", "sentence": "sentence_ms", "clause": "clause_ms"}   # "word": nothing added
+
+MODEL_PHONEME_LIMIT = 510    # kokoro-onnx splits (and trims) anything longer
+DEFAULT_PLAN = "paragraph"
+# Phonemes per piece. "long" fills pieces close to the limit, with a margin for callers that
+# rewrite phonemes after they are counted. "paragraph" stays where the pace is even.
+PLAN_BUDGET = {"long": 490, "paragraph": 400}
+FLOOR_DB = -45.0                 # a 10 ms frame quieter than this counts as silence
+EDGE_FLOOR_DB = FLOOR_DB - 1.0   # the rule for a piece's own quiet edges: 1 dB stricter, see edge_ms
+FRAME_MS = 10
+_SIDECAR_SUFFIX = ".pieces.json"
 
 
 # ── Chapter splitting ──────────────────────────────────────────────────────────
@@ -160,58 +206,252 @@ def load_kokoro(model_path: Path, voices_path: Path, device: str = "auto"):
 
 
 # Kokoro's ONNX model has a 510-phoneme hard limit (~100-150 English words).
-# Long chapters are chunked at sentence boundaries before synthesis.
-_CHUNK_WORDS = 100
+# A chapter is planned as pieces under that limit, cut at sentence boundaries where it can be.
 _SENT_SPLIT_RE   = re.compile(r'(?<=[.!?])\s+')
 _CLAUSE_SPLIT_RE = re.compile(r'(?<=[;,:])\s+')
 
 
-def _chunk_text(text: str) -> list:
-    """Split text into ≤_CHUNK_WORDS-word chunks using a three-tier strategy:
-    1. Sentence boundaries (.!?)
-    2. Clause boundaries (;,:) for long sentences
-    3. Hard word-count split as final fallback
+def phoneme_counter(kokoro):
+    """measure(text) -> how many phonemes the model is given for text. Cached."""
+    phonemize = kokoro.tokenizer.phonemize
+    cache: dict = {}
+
+    def measure(text: str) -> int:
+        if text not in cache:
+            cache[text] = len(phonemize(text, "en-us"))
+        return cache[text]
+
+    return measure
+
+
+def _pack(lengths: list, budget: int, balanced: bool = True) -> list:
+    """Group consecutive items so that no group exceeds budget.
+
+    Returns lists of indices. Joining two items costs one more (the space between them).
+    balanced=True makes the groups as even as it can; False fills each group to the budget.
     """
-    def _split_units(txt: str, pattern) -> list:
-        parts = pattern.split(txt)
-        return [p.strip() for p in parts if p.strip()]
+    total = sum(lengths) + max(0, len(lengths) - 1)
+    k = max(1, math.ceil(total / budget)) if balanced else 1
+    target = total / k
+    groups, cur, cur_len = [], [], 0
+    for i, n in enumerate(lengths):
+        add = n + (1 if cur else 0)
+        if cur and (cur_len + add > budget or (len(groups) < k - 1 and cur_len + add / 2 > target)):
+            groups.append(cur)
+            cur, cur_len, add = [], 0, n
+        cur.append(i)
+        cur_len += add
+    if cur:
+        groups.append(cur)
+    return groups
 
-    def _pack(units: list, limit: int) -> list:
-        chunks, buf, count = [], [], 0
-        for u in units:
-            w = len(u.split())
-            if count + w > limit and buf:
-                chunks.append(" ".join(buf))
-                buf, count = [], 0
-            buf.append(u)
-            count += w
-        if buf:
-            chunks.append(" ".join(buf))
-        return chunks
 
-    def _hard_split(txt: str, limit: int) -> list:
-        words = txt.split()
-        return [" ".join(words[i:i + limit]) for i in range(0, len(words), limit)]
+def _halve(text: str, measure, budget: int) -> list:
+    """Split text at the middle word until every part fits the budget."""
+    words = text.split()
+    if measure(text) <= budget or len(words) < 2:
+        return [text]
+    mid = len(words) // 2
+    return _halve(" ".join(words[:mid]), measure, budget) + _halve(" ".join(words[mid:]), measure, budget)
 
-    sentences = _split_units(text, _SENT_SPLIT_RE)
-    packed = _pack(sentences, _CHUNK_WORDS)
 
-    # Second pass: re-split any chunk still over the limit on clause boundaries
-    result = []
-    for chunk in packed:
-        if len(chunk.split()) <= _CHUNK_WORDS:
-            result.append(chunk)
+def _units(para: str, measure, budget: int) -> list:
+    """[(kind of join before it, text, length), ...]: sentences, or smaller only when a sentence is too long."""
+    units = []
+    for sentence in _SENT_SPLIT_RE.split(para):
+        sentence = sentence.strip()
+        if not sentence:
+            continue
+        if measure(sentence) <= budget:
+            units.append(("sentence", sentence, measure(sentence)))
+            continue
+        join = "sentence"
+        for clause in _CLAUSE_SPLIT_RE.split(sentence):
+            clause = clause.strip()
+            if not clause:
+                continue
+            for part in _halve(clause, measure, budget):
+                units.append((join, part, measure(part)))
+                join = "word"
+            join = "clause"
+    return units
+
+
+def plan_chapter(title: str, body: str, measure, budget: int = 0, plan: str = DEFAULT_PLAN) -> list:
+    """[(kind, text), ...]: the pieces the model is asked for, in order.
+
+    kind says how a piece joins the one before it: "heading" (the spoken title, always its
+    own piece), "para" (starts a paragraph, or the body in the long plan), "sentence"
+    (follows a sentence end), "clause" or "word" (continues a sentence too long for the
+    model). measure(text) is its phoneme count. budget 0 means the plan's own budget.
+    """
+    budget = budget or PLAN_BUDGET[plan]
+    pieces = []
+    if title != "FRONT MATTER":
+        pieces.append(("heading", f"{title}."))
+    paras = [" ".join(strip_sapi_tags(p).split()) for p in body.split("\n\n")]
+    paras = [p for p in paras if p]
+    if plan == "paragraph":
+        runs = [(_units(p, measure, budget), True) for p in paras]
+    else:
+        runs = [([u for p in paras for u in _units(p, measure, budget)], False)] if paras else []
+    for units, balanced in runs:
+        for gi, group in enumerate(_pack([u[2] for u in units], budget, balanced)):
+            kind = "para" if gi == 0 else units[group[0]][0]
+            pieces.append((kind, " ".join(units[i][1] for i in group)))
+    return pieces
+
+
+# ── Pauses ─────────────────────────────────────────────────────────────────────
+
+def load_pauses(path) -> dict:
+    """PAUSE_DEFAULTS, overridden by the JSON file at path (None: the defaults alone)."""
+    pauses = dict(PAUSE_DEFAULTS)
+    if path is None:
+        return pauses
+    path = Path(path)
+    if not path.exists():
+        raise ValueError(f"pauses file not found: {path}")
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(settings, dict):
+        raise ValueError(f"{path.name}: expected an object of pause settings")
+    for key, value in settings.items():
+        if key not in PAUSE_DEFAULTS:
+            raise ValueError(f"{path.name}: unknown pause setting {key!r}; known: {sorted(PAUSE_DEFAULTS)}")
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise ValueError(f"{path.name}: {key} must be a whole number of milliseconds, got {value!r}")
+        pauses[key] = value
+    if pauses["before_heading_ms"] < pauses["chapter_lead_ms"]:
+        raise ValueError(f"{path.name}: before_heading_ms must be at least chapter_lead_ms")
+    return pauses
+
+
+def edge_ms(x: np.ndarray, sr: int) -> tuple:
+    """(leading ms, trailing ms) of silence left at the two ends of one piece, rounded down.
+
+    Strict on purpose. An edge is silent only as far as no 10 ms window reaches
+    EDGE_FLOOR_DB, wherever the window starts. A checker that lays its own 10 ms grid over
+    the finished WAV can then never find less silence at a join than was set here. Counting
+    whole frames from the start of the piece is not enough: a faint sound that lies across
+    two of those frames is under the floor in both, and over it on a grid 5 ms along.
+    """
+    n = sr * FRAME_MS // 1000
+    if len(x) < n:
+        return 0, 0
+    y = x.astype(np.float64)
+    if np.issubdtype(x.dtype, np.integer):
+        y /= 32768.0
+    energy = np.concatenate([[0.0], np.cumsum(y * y)])
+    loud = np.flatnonzero((energy[n:] - energy[:-n]) / n >= 10 ** (EDGE_FLOOR_DB / 10))   # by window start
+    if len(loud) == 0:
+        whole = len(x) * 1000 // sr
+        return whole, whole
+    # Before the first loud window ends, and after the last one starts, every window is quiet.
+    return int((loud[0] + n - 1) * 1000 // sr), int((len(x) - loud[-1] - 1) * 1000 // sr)
+
+
+def compute_pads(meta: list, sr: int, first: bool, last: bool, pauses: dict) -> list:
+    """Samples of silence to put before each piece, and one more after the last piece.
+
+    Each join is padded up to its target, counting the quiet edges the pieces already
+    have. The long pause before a heading is split: most of it ends this chapter's WAV
+    and chapter_lead_ms starts the next, so a chapter marker lands just before its heading.
+    """
+    def samples(ms):
+        return int(round(max(0, ms) * sr / 1000))
+
+    pads = []
+    for j, piece in enumerate(meta):
+        if j == 0:
+            target = pauses["module_lead_ms"] if first else pauses["chapter_lead_ms"]
+            have = piece["lead_ms"]
         else:
-            clauses = _split_units(chunk, _CLAUSE_SPLIT_RE)
-            repacked = _pack(clauses, _CHUNK_WORDS)
-            for sub in repacked:
-                if len(sub.split()) <= _CHUNK_WORDS:
-                    result.append(sub)
-                else:
-                    # Final fallback: hard word-count split
-                    result.extend(_hard_split(sub, _CHUNK_WORDS))
+            prev = meta[j - 1]
+            if prev["kind"] == "heading":
+                target = pauses["after_heading_ms"]
+            else:
+                target = pauses[_JOIN_PAUSE[piece["kind"]]] if piece["kind"] in _JOIN_PAUSE else 0
+            have = prev["trail_ms"] + piece["lead_ms"]
+        pads.append(samples(target - have))
+    tail = pauses["module_tail_ms"] if last else pauses["before_heading_ms"] - pauses["chapter_lead_ms"]
+    pads.append(samples(tail - meta[-1]["trail_ms"]))
+    return pads
 
-    return result  # caller is responsible for skipping empty-chunk lists
+
+def _sidecar_path(wav_path: Path) -> Path:
+    return wav_path.with_suffix(_SIDECAR_SUFFIX)
+
+
+def read_sidecar(wav_path: Path) -> dict:
+    """The record of one chapter WAV: its pieces, the silence before each, and the pauses asked for."""
+    return json.loads(_sidecar_path(wav_path).read_text(encoding="utf-8"))
+
+
+def _write_pcm16(wav_path: Path, samples: np.ndarray, sr: int) -> None:
+    wav_path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(samples.astype("<i2", copy=False).tobytes())
+
+
+def _read_pcm16(wav_path: Path) -> tuple:
+    with wave.open(str(wav_path), "rb") as wf:
+        if wf.getnchannels() != 1 or wf.getsampwidth() != 2:
+            raise ValueError(f"{wav_path.name} is not 16-bit mono")
+        return np.frombuffer(wf.readframes(wf.getnframes()), dtype="<i2"), wf.getframerate()
+
+
+def _write_wav_and_sidecar(wav_path: Path, pcm: list, meta: list, sr: int, first: bool, last: bool, pauses: dict) -> list:
+    pads = compute_pads(meta, sr, first, last, pauses)
+    parts = []
+    for pad, piece in zip(pads, pcm):
+        parts += [np.zeros(pad, np.int16), piece]
+    parts.append(np.zeros(pads[-1], np.int16))
+    _write_pcm16(wav_path, np.concatenate(parts), sr)
+    side = {"sr": sr, "first": first, "last": last, "pauses": pauses, "pieces": meta, "pads": pads}
+    _sidecar_path(wav_path).write_text(json.dumps(side, indent=1), encoding="utf-8", newline="\n")
+    return pads
+
+
+def write_chapter(wav_path: Path, pieces: list, sr: int, first: bool, last: bool, pauses: dict) -> list:
+    """Write one chapter WAV from [(kind, float audio), ...] with the stated pauses, plus its sidecar.
+
+    Returns the silence put before each piece and after the last, in samples.
+    """
+    meta, pcm = [], []
+    for kind, audio in pieces:
+        lead, trail = edge_ms(audio, sr)
+        meta.append({"kind": kind, "samples": int(len(audio)), "lead_ms": lead, "trail_ms": trail})
+        pcm.append(np.round(np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16))
+    return _write_wav_and_sidecar(wav_path, pcm, meta, sr, first, last, pauses)
+
+
+def _checked_sidecar(wav_path: Path) -> dict:
+    """The chapter's sidecar, or ValueError when the WAV is not the one it describes."""
+    side = read_sidecar(wav_path)
+    expected = sum(side["pads"]) + sum(piece["samples"] for piece in side["pieces"])
+    with wave.open(str(wav_path), "rb") as wf:
+        found, sr = wf.getnframes(), wf.getframerate()
+    if sr != side["sr"] or found != expected:
+        raise ValueError(f"{wav_path.name} does not match its sidecar ({found} samples, sidecar says {expected})")
+    return side
+
+
+def repause_chapter(wav_path: Path, first: bool, last: bool, pauses: dict) -> list:
+    """Rebuild one chapter WAV with new pauses from its own speech. Nothing is synthesized."""
+    side = _checked_sidecar(wav_path)
+    x, sr = _read_pcm16(wav_path)
+    pcm, meta, pos = [], [], 0
+    for pad, piece in zip(side["pads"], side["pieces"]):
+        pos += pad
+        audio = x[pos: pos + piece["samples"]]
+        lead, trail = edge_ms(audio, sr)    # measured again: the sidecar may hold an older rule's figures
+        pcm.append(audio)
+        meta.append(dict(piece, lead_ms=lead, trail_ms=trail))
+        pos += piece["samples"]
+    return _write_wav_and_sidecar(wav_path, pcm, meta, sr, first, last, pauses)
 
 
 def _synth_with_retry(
@@ -221,7 +461,7 @@ def _synth_with_retry(
 
     kokoro-onnx v0.5.0 has a bug where truncating to exactly 510 phonemes then
     causes an off-by-one IndexError. Binary-split and retry to work around it.
-    Depth limit of 7 = ceil(log2(100)) — guarantees termination for ≤100-word chunks.
+    Depth limit of 7: a piece of up to 128 words is down to single words by then.
     """
     if depth > 7:
         raise RuntimeError(f"Chunk still too long after {depth} splits: {chunk[:80]!r}")
@@ -236,45 +476,40 @@ def _synth_with_retry(
         return np.concatenate([left_samples, right_samples]), sr
 
 
-def synthesize_chapter(kokoro, text: str, wav_path: Path, voice: str, speed: float) -> bool:
-    """Synthesize one chapter to a WAV file. Returns True on success.
+def synthesize_chapter(kokoro, title: str, body: str, wav_path: Path, voice: str, speed: float, *,
+                       first: bool, last: bool, pauses: dict | None = None,
+                       plan: str = DEFAULT_PLAN, measure=None) -> bool:
+    """Synthesize one chapter to a WAV file with its stated pauses. Returns True on success.
 
-    Long chapters are split into ≤_CHUNK_WORDS-word sentences and concatenated
-    to stay within Kokoro's 510-phoneme input limit. Individual chunks that still
-    exceed the limit are recursively halved until they succeed.
+    The heading and the text under it are planned as separate pieces within the model's
+    510-phoneme limit (plan_chapter), each piece is synthesized on its own, and
+    write_chapter joins them with the silence each join calls for. first and last say
+    whether this is the first or the last chapter of the file: the pause at the start
+    and at the end of a chapter depends on it. A piece the library still rejects is
+    halved until it succeeds.
     """
+    pauses = pauses if pauses is not None else load_pauses(None)
+    measure = measure or phoneme_counter(kokoro)
+    budget = PLAN_BUDGET[plan]
     try:
-        import soundfile as sf
-    except ImportError:
-        log.error("soundfile not installed. Run: py -3.12 -m pip install soundfile")
-        sys.exit(1)
+        planned = plan_chapter(title, body, measure, plan=plan)
+        if not planned:
+            log.warning("Empty chapter after tag-strip — skipping: %s", wav_path.name)
+            return False
 
-    clean = strip_sapi_tags(text)
-    if not clean.strip():
-        log.warning("Empty chapter after tag-strip — skipping: %s", wav_path.name)
-        return False
+        pieces, sample_rate = [], None
+        for kind, text in planned:
+            if measure(text) > budget:
+                log.warning("  A piece is over the %d-phoneme budget (%d); the library may split it, "
+                            "and that join gets no stated pause: %s", budget, measure(text), text[:60])
+            samples, sample_rate = _synth_with_retry(kokoro, text, voice, speed)
+            pieces.append((kind, np.asarray(samples, dtype=np.float32).reshape(-1)))
 
-    chunks = _chunk_text(clean)
-    if not chunks:
-        log.warning("No text chunks after splitting — skipping: %s", wav_path.name)
-        return False
-
-    all_samples = []
-    sample_rate = None
-
-    try:
-        for chunk in chunks:
-            samples, sr = _synth_with_retry(kokoro, chunk, voice, speed)
-            all_samples.append(samples)
-            sample_rate = sr
-
-        combined = np.concatenate(all_samples) if len(all_samples) > 1 else all_samples[0]
-        wav_path.parent.mkdir(parents=True, exist_ok=True)
-        sf.write(str(wav_path), combined, sample_rate)
-        duration_s = len(combined) / sample_rate
-        log.info("  OK  %s  (%.1f s, %.1f MB, %d chunk%s)",
-                 wav_path.name, duration_s, wav_path.stat().st_size / 1_048_576,
-                 len(chunks), "" if len(chunks) == 1 else "s")
+        pads = write_chapter(wav_path, pieces, sample_rate, first, last, pauses)
+        speech_s = sum(len(audio) for _, audio in pieces) / sample_rate
+        log.info("  OK  %s  (%.1f s speech + %.1f s pauses, %.1f MB, %d piece%s)",
+                 wav_path.name, speech_s, sum(pads) / sample_rate, wav_path.stat().st_size / 1_048_576,
+                 len(pieces), "" if len(pieces) == 1 else "s")
         return True
     except Exception as exc:
         log.error("Synthesis failed for %s: %s", wav_path.name, exc)
@@ -360,6 +595,119 @@ def stitch_to_m4b(wav_files: list, output_m4b: Path, ffmpeg: str = "ffmpeg") -> 
                 pass
 
 
+# ── A whole book ───────────────────────────────────────────────────────────────
+
+def _read_book(input_path: Path, output_dir: Path) -> tuple:
+    """(stem, the folder of its chapter WAVs, [(title, body), ...]) for one _balabolka.txt file."""
+    stem    = input_path.stem.replace("_balabolka", "")
+    wav_dir = output_dir / stem
+    wav_dir.mkdir(parents=True, exist_ok=True)
+    chapters = split_into_chapters(input_path.read_text(encoding="utf-8"))
+    log.info("Chapters detected: %d  |  Source: %s", len(chapters), input_path.name)
+    if not chapters:
+        log.error("No chapters found — is this a _balabolka.txt file?")
+    return stem, wav_dir, chapters
+
+
+def _stitch_existing(chapters: list, wav_dir: Path, m4b_path: Path, ffmpeg: str) -> int:
+    """Stitch the chapter WAVs already in wav_dir. Returns an exit code."""
+    wav_files = []
+    for i, (title, _) in enumerate(chapters):
+        wp = wav_dir / f"chapter_{i:03d}.wav"
+        if wp.exists():
+            wav_files.append((title, wp))
+        else:
+            log.warning("Missing WAV chapter_%03d — excluded from stitch", i)
+    if not wav_files:
+        log.error("No WAV files found under %s", wav_dir)
+        return 1
+    return 0 if stitch_to_m4b(wav_files, m4b_path, ffmpeg) else 1
+
+
+def render_book(kokoro, input_path: Path, output_dir: Path, voice: str, speed: float, *,
+                pauses: dict | None = None, plan: str = DEFAULT_PLAN, measure=None,
+                stitch: bool = False, ffmpeg: str = "ffmpeg") -> int:
+    """Synthesize every chapter of one _balabolka.txt file, and stitch them if asked. Returns an exit code.
+
+    measure(text) is the phoneme count used to plan the pieces; by default it asks the
+    loaded model's own tokenizer. A caller that rewrites phonemes can pass its own.
+    """
+    stem, wav_dir, chapters = _read_book(input_path, output_dir)
+    if not chapters:
+        return 1
+    pauses = pauses if pauses is not None else load_pauses(None)
+    measure = measure or phoneme_counter(kokoro)
+
+    progress_file = _progress_path(wav_dir, stem)
+    completed     = load_progress(progress_file)
+    wav_files     = []
+    all_ok        = True
+
+    for i, (title, body) in enumerate(chapters):
+        wav_path = wav_dir / f"chapter_{i:03d}.wav"
+        wav_files.append((title, wav_path))
+
+        if i in completed and wav_path.exists():
+            if _sidecar_path(wav_path).exists():
+                log.info("[%d/%d] RESUME  %s", i + 1, len(chapters), title[:70])
+                continue
+            # A WAV with no record of its pieces was joined without stated pauses (before EB-415).
+            log.info("[%d/%d] rendered before the pause fix — synthesizing again", i + 1, len(chapters))
+
+        log.info("[%d/%d] %s", i + 1, len(chapters), title[:70])
+        ok = synthesize_chapter(kokoro, title, body, wav_path, voice, speed,
+                                first=i == 0, last=i == len(chapters) - 1,
+                                pauses=pauses, plan=plan, measure=measure)
+        if ok:
+            completed.add(i)
+            save_progress(progress_file, completed)
+        else:
+            all_ok = False
+
+    if not all_ok:
+        log.warning("Some chapters failed — M4B stitch skipped")
+        return 1
+
+    sides = [read_sidecar(wav_path) for _, wav_path in wav_files]
+    log.info("plan: %s   pieces: %d   silence added: %.1f s", plan,
+             sum(len(side["pieces"]) for side in sides),
+             sum(sum(side["pads"]) / side["sr"] for side in sides))
+
+    if stitch:
+        m4b_path = output_dir / f"{stem}.m4b"
+        if not stitch_to_m4b(wav_files, m4b_path, ffmpeg):
+            return 1
+        progress_file.unlink(missing_ok=True)  # clean up sidecar on full success
+
+    log.info("Complete. %d chapters synthesized.", len(chapters))
+    return 0
+
+
+def repause_book(input_path: Path, output_dir: Path, pauses: dict, *,
+                 stitch: bool = False, ffmpeg: str = "ffmpeg") -> int:
+    """Apply pauses to a book that is already rendered, without synthesizing. Returns an exit code.
+
+    Every chapter is checked against its sidecar before any is rewritten, so a book is
+    never left with new pauses in some chapters and old ones in the rest.
+    """
+    stem, wav_dir, chapters = _read_book(input_path, output_dir)
+    if not chapters:
+        return 1
+    wavs = [wav_dir / f"chapter_{i:03d}.wav" for i in range(len(chapters))]
+    try:
+        for wav_path in wavs:
+            _checked_sidecar(wav_path)
+        for i, wav_path in enumerate(wavs):
+            repause_chapter(wav_path, i == 0, i == len(wavs) - 1, pauses)
+    except (OSError, ValueError, KeyError, wave.Error) as exc:
+        log.error("Cannot repause %s: %s (render it again instead)", input_path.name, exc)
+        return 1
+    log.info("Pauses applied to %d chapters; nothing synthesized.", len(wavs))
+    if stitch:
+        return _stitch_existing(chapters, wav_dir, output_dir / f"{stem}.m4b", ffmpeg)
+    return 0
+
+
 # ── Entry point ────────────────────────────────────────────────────────────────
 
 def main() -> int:
@@ -380,10 +728,18 @@ def main() -> int:
                     help="Directory holding kokoro-v0.19.onnx + voices.bin")
     ap.add_argument("--device",      choices=["auto", "cpu", "gpu"], default="auto",
                     help="Inference device (default: auto)")
+    ap.add_argument("--plan",        choices=sorted(PLAN_BUDGET), default=DEFAULT_PLAN,
+                    help=f"How the text is cut into pieces for the model (default: {DEFAULT_PLAN}); "
+                         "see the top of this file")
+    ap.add_argument("--pauses",      help="JSON file of pause lengths in milliseconds, overriding the defaults: "
+                                          + ", ".join(sorted(PAUSE_DEFAULTS)))
     ap.add_argument("--stitch",      action="store_true",
                     help="Stitch per-chapter WAVs to a chaptered M4B after synthesis")
     ap.add_argument("--stitch-only", action="store_true",
                     help="Skip synthesis; stitch existing WAVs in --output-dir/<stem>/")
+    ap.add_argument("--repause",     action="store_true",
+                    help="Skip synthesis; apply the pause lengths to the chapter WAVs already rendered "
+                         "(add --stitch to rebuild the M4B)")
     ap.add_argument("--ffmpeg",      default="ffmpeg",
                     help="ffmpeg executable (default: ffmpeg from PATH)")
     ap.add_argument("--list-voices", action="store_true",
@@ -412,72 +768,28 @@ def main() -> int:
         log.error("Input not found: %s", input_path)
         return 1
 
-    stem    = input_path.stem.replace("_balabolka", "")
-    wav_dir = output_dir / stem
-    wav_dir.mkdir(parents=True, exist_ok=True)
-
-    # Parse chapters
-    text     = input_path.read_text(encoding="utf-8")
-    chapters = split_into_chapters(text)
-    log.info("Chapters detected: %d  |  Source: %s", len(chapters), input_path.name)
-
-    if not chapters:
-        log.error("No chapters found — is this a _balabolka.txt file?")
+    try:
+        pauses = load_pauses(args.pauses)
+    except ValueError as exc:
+        log.error("Pauses: %s", exc)
         return 1
 
     # ── stitch-only ────────────────────────────────────────────────────────────
     if args.stitch_only:
-        wav_files = []
-        for i, (title, _) in enumerate(chapters):
-            wp = wav_dir / f"chapter_{i:03d}.wav"
-            if wp.exists():
-                wav_files.append((title, wp))
-            else:
-                log.warning("Missing WAV chapter_%03d — excluded from stitch", i)
-        if not wav_files:
-            log.error("No WAV files found under %s", wav_dir)
+        stem, wav_dir, chapters = _read_book(input_path, output_dir)
+        if not chapters:
             return 1
-        m4b_path = output_dir / f"{stem}.m4b"
-        return 0 if stitch_to_m4b(wav_files, m4b_path, args.ffmpeg) else 1
+        return _stitch_existing(chapters, wav_dir, output_dir / f"{stem}.m4b", args.ffmpeg)
+
+    # ── repause ────────────────────────────────────────────────────────────────
+    if args.repause:
+        return repause_book(input_path, output_dir, pauses, stitch=args.stitch, ffmpeg=args.ffmpeg)
 
     # ── synthesis ─────────────────────────────────────────────────────────────
     model_path, voices_path = ensure_models(model_dir)
     kokoro = load_kokoro(model_path, voices_path, args.device)
-
-    progress_file = _progress_path(wav_dir, stem)
-    completed     = load_progress(progress_file)
-    wav_files     = []
-    all_ok        = True
-
-    for i, (title, body) in enumerate(chapters):
-        wav_path = wav_dir / f"chapter_{i:03d}.wav"
-        wav_files.append((title, wav_path))
-
-        if i in completed and wav_path.exists():
-            log.info("[%d/%d] RESUME  %s", i + 1, len(chapters), title[:70])
-            continue
-
-        log.info("[%d/%d] %s", i + 1, len(chapters), title[:70])
-        spoken = f"{title}. {body}" if title != "FRONT MATTER" else body
-        ok = synthesize_chapter(kokoro, spoken, wav_path, args.voice, args.speed)
-        if ok:
-            completed.add(i)
-            save_progress(progress_file, completed)
-        else:
-            all_ok = False
-
-    if not all_ok:
-        log.warning("Some chapters failed — M4B stitch skipped")
-        return 1
-
-    if args.stitch:
-        m4b_path = output_dir / f"{stem}.m4b"
-        if not stitch_to_m4b(wav_files, m4b_path, args.ffmpeg):
-            return 1
-        progress_file.unlink(missing_ok=True)  # clean up sidecar on full success
-
-    log.info("Complete. %d chapters synthesized.", len(chapters))
-    return 0
+    return render_book(kokoro, input_path, output_dir, args.voice, args.speed,
+                       pauses=pauses, plan=args.plan, stitch=args.stitch, ffmpeg=args.ffmpeg)
 
 
 if __name__ == "__main__":

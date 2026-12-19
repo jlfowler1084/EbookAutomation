@@ -190,6 +190,21 @@ Dev/test dependencies: `py -3.12 -m pip install -r dev-requirements.txt`
 | Microsoft Online Guy | Alternative male |
 Microsoft Online voices ONLY — do not suggest cloud TTS services.
 
+## Kokoro audiobook pauses (EB-415)
+`tools/kokoro_synth.py` (called by `Invoke-KokoroTTS`) puts a stated silence at every join. kokoro-onnx trims
+the silence off both ends of each piece it synthesizes, so pieces joined as they come run together: a heading
+follows the last word of the section before it after a tenth of a second. The heading and each paragraph are
+synthesized as separate pieces under the model's 510-phoneme limit (`plan_chapter`), and each join is padded
+up to its target, counting the quiet the pieces already have at their ends (`edge_ms`, `compute_pads`).
+- The lengths are `PAUSE_DEFAULTS`: 1500 ms before a heading, 800 after it, 700 between paragraphs, 450 between
+  two pieces of one paragraph, 300 at the start of the file and 1200 at its end. `--pauses FILE.json` overrides
+  them. `--plan long` packs sentences across paragraphs: about 5% faster, with no paragraph pause.
+- Each chapter WAV has a record of its pieces beside it (`chapter_NNN.pieces.json`). `--repause` applies new
+  pause lengths from that record without synthesizing. A change of plan or of the text needs a new render.
+- Judge a pause by measuring the audio, never from the text: blank lines and punctuation in the script do not
+  make one. `tests/test_kokoro_synth_pauses.py` measures the WAVs the tool writes, with a stand-in synthesizer.
+- Not covered: `<silence msec="N"/>` tags in the input are removed, not turned into pauses.
+
 ## Visual QA System
 KFX → PDF (via Calibre) → PNG (via Poppler) → VLM grader (two-pass: detect, then score).
 Checks: heading hierarchy, TOC accuracy, footnote rendering, page breaks, image placement.
