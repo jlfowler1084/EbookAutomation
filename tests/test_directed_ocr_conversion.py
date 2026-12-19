@@ -51,10 +51,15 @@ def test_a_failed_directed_ocr_stops_the_conversion(pdf, tmp_path, directed, rou
     assert not list(tmp_path.glob("*.html"))
 
 
-def test_a_failed_directed_escalation_stops_the_conversion(pdf, tmp_path, directed, monkeypatch):
+def test_heavy_debris_in_a_directed_job_starts_no_ocr(pdf, tmp_path, directed, monkeypatch):
+    """EB-394: debris only warns now, so a job that named its machine is read whole only when it asks."""
     monkeypatch.setattr(pipeline, "compute_ocr_debris_density", lambda text: 1.0)
-    with pytest.raises(ocr.DirectedOcrFailed):
-        convert(pdf, tmp_path)
+    messages = []
+    result = pipeline.process_kindle_html(pdf, str(tmp_path / "out.txt"), messages.append, no_cache=True,
+                                          extract_images=False)
+    assert Path(result["html_path"]).exists()
+    assert "ocr_book" not in result
+    assert any("EB-420" in message for message in messages)
 
 
 def test_a_failed_directed_page_repair_stops_the_conversion(pdf, tmp_path, directed):

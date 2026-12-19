@@ -713,7 +713,7 @@ def _generate_recipe(classification, text_quality, chapter_structure,
     if cls_type == 'scan_no_text':
         # Case 1: Image-only scan
         profile = "text-only"
-        # EB-349: include gemini as fallback so classifier_driven escalation can fire
+        # gemini is a paid pass: the converge loop only recommends it and never runs it by itself (EB-394)
         strategy = ["ocr", "gemini"]
         flags = _no_structural_flags()
         flags["UseOCR"] = True
