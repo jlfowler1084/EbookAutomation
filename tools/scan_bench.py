@@ -1361,6 +1361,10 @@ def extract_ocr_gate_classes(psm1_text: str) -> set[str]:
     return set(re.findall(r"'([^']*)'", literal_list))
 
 
+# Every character PowerShell reads as a single quote (about_Quoting_Rules).
+_PS_SINGLE_QUOTES = ("'", "\u2018", "\u2019", "\u201a", "\u201b")
+
+
 def _ps_quote(value: str | os.PathLike) -> str:
     """Wrap ``value`` in a PowerShell *single*-quoted string literal.
 
@@ -1378,8 +1382,18 @@ def _ps_quote(value: str | os.PathLike) -> str:
     quoted string, but PowerShell's single-quoted parser never treats it as
     syntactically significant there -- it cannot end the string early or
     trigger substitution.
+
+    PowerShell's tokenizer counts four more characters as single quotes, for
+    opening, closing and escaping alike: U+2018, U+2019 (the curly apostrophe
+    in every "Anna's Archive" file name), U+201A and U+201B. Each one is
+    doubled too, so a curly apostrophe cannot end the literal early (EB-392:
+    five corpus books failed to convert in under a second, pwsh exit 1 with
+    nothing on stderr). A doubled quote reads back as that same character.
     """
-    return "'" + str(value).replace("'", "''") + "'"
+    text = str(value)
+    for quote in _PS_SINGLE_QUOTES:
+        text = text.replace(quote, quote + quote)
+    return "'" + text + "'"
 
 
 def build_convert_command(
