@@ -341,35 +341,36 @@ def _timeout() -> subprocess.TimeoutExpired:
 
 
 @pytest.fixture
-def taskkill_calls(monkeypatch):
+def tree_kills(monkeypatch):
+    """Records the PID walk's root PIDs. Nothing real is killed: the fake's pid 4242 is not our process, and
+    the shared helper (proc_tree.kill_process_tree) would try psutil on it."""
     calls = []
-    monkeypatch.setattr(test_pipeline, "_IS_WINDOWS", True)
-    monkeypatch.setattr(test_pipeline.subprocess, "run", lambda args, **kw: calls.append(args))
+    monkeypatch.setattr(test_pipeline, "_kill_process_tree", calls.append)
     return calls
 
 
-def test_extraction_timeout_kills_the_tree_and_keeps_the_message(fake_popen, taskkill_calls, tmp_path) -> None:
+def test_extraction_timeout_kills_the_tree_and_keeps_the_message(fake_popen, tree_kills, tmp_path) -> None:
     pdf = tmp_path / "book.pdf"
     pdf.write_bytes(b"%PDF-1.4")
     fake_popen.script = [_timeout(), ("partial", "")]
     assert test_pipeline.run_extraction(str(pdf), test_name="t") == (
         None, "", "TIMEOUT: extraction exceeded 900s for book.pdf")
     proc = fake_popen.instances[0]
-    assert taskkill_calls == [["taskkill", "/PID", "4242", "/T", "/F"]]
+    assert tree_kills == [4242]
     assert proc.killed
     assert proc.communicate_timeouts == [900, test_pipeline.DRAIN_TIMEOUT_S]  # the drain is bounded
 
 
-def test_kfx_timeout_kills_the_tree_and_keeps_the_message(fake_popen, taskkill_calls, tmp_path) -> None:
+def test_kfx_timeout_kills_the_tree_and_keeps_the_message(fake_popen, tree_kills, tmp_path) -> None:
     pdf = tmp_path / "book.pdf"
     pdf.write_bytes(b"%PDF-1.4")
     fake_popen.script = [_timeout(), ("", "")]
     assert test_pipeline.run_kfx_conversion(str(pdf)) == (
         "", "TIMEOUT: KFX conversion exceeded 900s for book.pdf")
-    assert taskkill_calls == [["taskkill", "/PID", "4242", "/T", "/F"]]
+    assert tree_kills == [4242]
 
 
-def test_a_grandchild_holding_the_pipes_cannot_wedge_the_harness(fake_popen, taskkill_calls, tmp_path) -> None:
+def test_a_grandchild_holding_the_pipes_cannot_wedge_the_harness(fake_popen, tree_kills, tmp_path) -> None:
     pdf = tmp_path / "book.pdf"
     pdf.write_bytes(b"%PDF-1.4")
     fake_popen.script = [_timeout(), _timeout()]  # the drain also times out
@@ -382,7 +383,7 @@ def test_a_grandchild_holding_the_pipes_cannot_wedge_the_harness(fake_popen, tas
 def test_a_failing_taskkill_does_not_stop_the_cleanup(fake_popen, monkeypatch, tmp_path) -> None:
     pdf = tmp_path / "book.pdf"
     pdf.write_bytes(b"%PDF-1.4")
-    monkeypatch.setattr(test_pipeline, "_IS_WINDOWS", True)
+    monkeypatch.setitem(sys.modules, "psutil", None)  # the shared helper's taskkill branch, never a real kill
 
     def broken(*args, **kwargs):
         raise OSError("taskkill missing")
@@ -393,12 +394,12 @@ def test_a_failing_taskkill_does_not_stop_the_cleanup(fake_popen, monkeypatch, t
     assert fake_popen.instances[0].killed
 
 
-def test_a_normal_run_returns_the_output_and_never_kills(fake_popen, taskkill_calls, tmp_path) -> None:
+def test_a_normal_run_returns_the_output_and_never_kills(fake_popen, tree_kills, tmp_path) -> None:
     pdf = tmp_path / "book.pdf"
     pdf.write_bytes(b"%PDF-1.4")
     fake_popen.script = [("converted", "warn")]
     assert test_pipeline.run_kfx_conversion(str(pdf)) == ("converted", "warn")
-    assert taskkill_calls == [] and not fake_popen.instances[0].killed
+    assert tree_kills == [] and not fake_popen.instances[0].killed
 
 
 def test_batch_qa_subprocess_env_is_pinned(spark_parent_env, monkeypatch, tmp_path) -> None:

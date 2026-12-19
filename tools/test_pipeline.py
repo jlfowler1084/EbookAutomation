@@ -42,6 +42,7 @@ PROJECT_ROOT = SCRIPT_DIR.parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 from llm_targets.pins import pinned_env  # noqa: E402
+from proc_tree import ProcessJob, kill_process_tree as _kill_process_tree  # noqa: E402
 
 
 def harness_env():
@@ -57,18 +58,6 @@ def harness_env():
 
 # After a timeout, how long to wait for a killed child's pipes to drain before giving up on them.
 DRAIN_TIMEOUT_S = 30
-_IS_WINDOWS = sys.platform == "win32"
-
-
-def _kill_process_tree(pid):
-    """Kill ``pid`` and every descendant. Best effort: never raises."""
-    if not _IS_WINDOWS:
-        return
-    try:
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
-                       capture_output=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        pass
 
 
 def run_captured(cmd, timeout, env=None):
@@ -77,33 +66,37 @@ def run_captured(cmd, timeout, env=None):
     ``subprocess.run`` kills only the direct child when the timeout fires, then calls ``communicate()``
     with no timeout. On Windows a grandchild (``ebook-convert``, Kindle Previewer) that inherited the
     pipes keeps them open, so the harness waited forever (2+ hours on 2026-12-12). Here the tree is
-    killed first, and the final read of the pipes is bounded. Raises ``subprocess.TimeoutExpired``, as
+    killed first, and the final read of the pipes is bounded. The child runs in a Job Object
+    (``proc_tree.ProcessJob``), so a grandchild is killed even when the child has already exited and the
+    PID walk can no longer reach it (EB-418). Raises ``subprocess.TimeoutExpired``, as
     ``subprocess.run`` does, so callers keep their existing handling.
     """
     proc = subprocess.Popen(
         cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, encoding='utf-8', errors='replace', env=env,
     )
-    try:
-        stdout, stderr = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        _kill_process_tree(proc.pid)
+    with ProcessJob.attach(proc) as job:
         try:
-            proc.kill()
-        except OSError:
-            pass
-        try:
-            proc.communicate(timeout=DRAIN_TIMEOUT_S)
+            stdout, stderr = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            print(f"WARNING: pid {proc.pid} did not release its pipes within {DRAIN_TIMEOUT_S}s "
-                  f"of the tree-kill; moving on (an orphan may remain)", file=sys.stderr)
-            for stream in (getattr(proc, "stdout", None), getattr(proc, "stderr", None)):
-                try:  # release our ends of the pipes so the reader threads and handles are not leaked
-                    if stream is not None:
-                        stream.close()
-                except OSError:
-                    pass
-        raise subprocess.TimeoutExpired(cmd, timeout)
+            job.terminate()  # reaches descendants whose parent has already exited
+            _kill_process_tree(proc.pid)
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.communicate(timeout=DRAIN_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                print(f"WARNING: pid {proc.pid} did not release its pipes within {DRAIN_TIMEOUT_S}s "
+                      f"of the tree-kill; moving on (an orphan may remain)", file=sys.stderr)
+                for stream in (getattr(proc, "stdout", None), getattr(proc, "stderr", None)):
+                    try:  # release our ends of the pipes so the reader threads and handles are not leaked
+                        if stream is not None:
+                            stream.close()
+                    except OSError:
+                        pass
+            raise subprocess.TimeoutExpired(cmd, timeout) from None
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 

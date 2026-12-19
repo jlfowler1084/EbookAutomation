@@ -249,6 +249,7 @@
     {"path": "tools/scan_pictures.py", "type": "python_script", "min_lines": 200},
     {"path": "tools/text_check_book.py", "type": "python_script", "min_lines": 250},
     {"path": "tools/text_qa.py", "type": "python_script", "min_lines": 150},
+    {"path": "tools/proc_tree.py", "type": "python_script", "min_lines": 120},
     {"path": "tools/llm_providers/text_provider.py", "type": "python_script", "min_lines": 100},
     {"path": "tools/vqa_determinism_check.py", "type": "python_script", "min_lines": 300},
     {"path": "tools/llm_targets/resolve.py", "type": "python_script", "min_lines": 250},

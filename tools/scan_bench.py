@@ -67,6 +67,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 from llm_providers.local_provider import CONSERVATIVE_UNKNOWN_N_CTX  # noqa: E402
 from llm_targets import pins as _pins  # noqa: E402
 import llm_text_identity as _text_identity  # noqa: E402
+from proc_tree import ProcessJob, kill_process_tree as _kill_process_tree  # noqa: E402
 
 logger = logging.getLogger("scan_bench")
 
@@ -1499,59 +1500,9 @@ class ProcResult:
     timed_out: bool
 
 
-def _kill_process_tree(pid: int) -> None:
-    """Kill ``pid`` and every descendant while ``pid`` is still alive.
-
-    Module-level and separately monkeypatchable (tests assert it is called,
-    with the still-live root PID, before ``Popen.kill()``) per the plan's
-    Key Technical Decisions: ``subprocess.run(timeout=...)`` on Windows kills
-    only the direct child and then blocks in ``communicate()`` until every
-    grandchild holding the inherited pipe handles exits, so a timeout there
-    never leaves a live root PID to tree-kill. ``psutil`` (children,
-    recursive) is used when importable; ``taskkill /F /T /PID`` otherwise --
-    no new hard dependency (plan: "No new Python dependencies").
-
-    Every ``child.kill()``/``parent.kill()`` call is wrapped in a broad
-    ``except Exception`` (not just ``psutil.NoSuchProcess``): a different
-    failure (``psutil.AccessDenied``, or anything else surfaced during a
-    kill) must never abort the loop early and skip the remaining
-    children/the parent/the caller's own ``proc.kill()`` fallback -- a
-    reliability finding from the EB-392 review (an early raise here left
-    later descendants, and the root, running as orphans).
-    """
-    try:
-        import psutil
-    except ImportError:
-        psutil = None  # type: ignore[assignment]
-
-    if psutil is not None:
-        try:
-            parent = psutil.Process(pid)
-        except psutil.NoSuchProcess:
-            return
-        try:
-            children = parent.children(recursive=True)
-        except Exception as exc:  # noqa: BLE001 - never abort the kill sequence
-            logger.debug("_kill_process_tree: could not enumerate children of %s: %s", pid, exc)
-            children = []
-        for child in children:
-            try:
-                child.kill()
-            except Exception as exc:  # noqa: BLE001 - one failure must not skip the rest
-                logger.debug("_kill_process_tree: could not kill child %s: %s", getattr(child, "pid", "?"), exc)
-        try:
-            parent.kill()
-        except Exception as exc:  # noqa: BLE001 - fall through; caller's proc.kill() still runs
-            logger.debug("_kill_process_tree: could not kill parent %s: %s", pid, exc)
-        return
-
-    try:
-        subprocess.run(
-            ["taskkill", "/F", "/T", "/PID", str(pid)],
-            capture_output=True, text=True, timeout=15,
-        )
-    except OSError as exc:
-        logger.warning("taskkill /T /PID %s failed: %s", pid, exc)
+# ``_kill_process_tree`` (the PID walk: psutil, else ``taskkill /F /T``) is ``proc_tree.kill_process_tree``,
+# shared with ``test_pipeline.run_captured`` (EB-418). It stays a module-level name here so tests can
+# monkeypatch it and assert it runs with the still-live root PID before ``Popen.kill()``.
 
 
 # Post-tree-kill drain bound (item 2, reliability review): the first
@@ -1589,27 +1540,29 @@ def run_with_tree_kill(
         env=env, cwd=str(cwd) if cwd else None,
     )
     timed_out = False
-    try:
-        stdout, stderr = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        _kill_process_tree(proc.pid)
+    with ProcessJob.attach(proc) as job:
         try:
-            proc.kill()
-        except OSError:
-            pass
-        try:
-            stdout, stderr = proc.communicate(timeout=DRAIN_TIMEOUT_S)
-        except subprocess.TimeoutExpired as drain_exc:
-            logger.error(
-                "run_with_tree_kill: pid %s did not release its stdout/stderr "
-                "pipes within %ss of the tree-kill (an unkilled descendant may "
-                "still hold a handle) -- returning partial output rather than "
-                "hanging the whole scan_bench run",
-                proc.pid, DRAIN_TIMEOUT_S,
-            )
-            stdout = getattr(drain_exc, "stdout", None) or ""
-            stderr = getattr(drain_exc, "stderr", None) or ""
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            job.terminate()  # EB-418: reaches descendants whose parent has already exited
+            _kill_process_tree(proc.pid)
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                stdout, stderr = proc.communicate(timeout=DRAIN_TIMEOUT_S)
+            except subprocess.TimeoutExpired as drain_exc:
+                logger.error(
+                    "run_with_tree_kill: pid %s did not release its stdout/stderr "
+                    "pipes within %ss of the tree-kill (an unkilled descendant may "
+                    "still hold a handle) -- returning partial output rather than "
+                    "hanging the whole scan_bench run",
+                    proc.pid, DRAIN_TIMEOUT_S,
+                )
+                stdout = getattr(drain_exc, "stdout", None) or ""
+                stderr = getattr(drain_exc, "stderr", None) or ""
     elapsed = time.monotonic() - t0
 
     stdout = _redact_secrets(stdout)
