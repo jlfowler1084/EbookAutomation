@@ -103,6 +103,29 @@ silently ignored at runtime. Add -$flag to that call.
         }
     }
 
+    It 'forwards the EB-394 route switches: -UseOCR and -NoAutoOcr by name, -OcrTarget through a PDF-only splat' {
+        # -OcrTarget cannot be passed by name when unset ([ValidateSet] refuses an empty value), so it travels in a
+        # splat that holds it only when the operator named a machine and the book is a PDF.
+        foreach ($call in $script:KindleCalls) {
+            $passed = @(
+                $call.CommandElements |
+                    Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] } |
+                    ForEach-Object { $_.ParameterName }
+            )
+            $passed | Should -Contain 'UseOCR'
+            $passed | Should -Contain 'NoAutoOcr'
+            $splats = @(
+                $call.CommandElements |
+                    Where-Object { $_ -is [System.Management.Automation.Language.VariableExpressionAst] -and $_.Splatted } |
+                    ForEach-Object { $_.VariablePath.UserPath }
+            )
+            $splats | Should -Contain 'kindleTarget'
+        }
+        $script:PipelineAst.Extent.Text | Should -Match '\$kindleTarget\.OcrTarget = \$OcrTarget'
+        $script:KindleParams | Should -Contain 'NoAutoOcr'
+        $script:KindleParams | Should -Contain 'OcrTarget'
+    }
+
     It 'passes only flags that Convert-ToKindle actually declares' {
         # Guards the mirror-image defect: forwarding a flag the callee does not
         # accept, which fails at runtime rather than silently.

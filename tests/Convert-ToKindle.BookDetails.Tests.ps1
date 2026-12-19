@@ -33,6 +33,8 @@ Describe 'Convert-ToKindle book details' {
             Mock Get-EbookConfig { $script:Cfg }
             Mock Write-EbookLog { $script:Logs.Add($Message) }
             Mock Resolve-PopplerBinDir { $null }
+            # EB-394: the route helper would run the classifier with the stub interpreter; a PDF with a text layer.
+            Mock Get-EbookSourceRoute { [pscustomobject]@{ Route = 'text'; Reason = 'text_layer'; Detail = $null; Pages = 9; LowTextPages = 0; LowTextShare = 0.0; Mixed = $false } }
             Mock Start-Process {
                 $argText = "$ArgumentList"
                 if ($FilePath -eq $script:Calibre) {
