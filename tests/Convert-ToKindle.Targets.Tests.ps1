@@ -97,6 +97,18 @@ Describe 'Convert-ToKindle -OcrTarget' {
                 $script:VqaView = & $script:EnvView
                 [pscustomobject]@{ overall_pass = $true; overall_score = 95; category_scores = $null; pages_total = 1 }
             }
+            # EB-411: the text check of the published book. Records what it was given and what it saw.
+            $script:TextChecks = [System.Collections.Generic.List[object]]::new()
+            $script:TextCheckAnswer = {
+                [pscustomobject]@{ ExitCode = 0; Result = [pscustomobject]@{
+                    event = 'text_check_finished'; exit_code = 0; reason = $null; seconds = 12.5; pages = 9; pages_checked = 9
+                    pages_failed = 0; claims = 0; report = 'C:\lad\text-check\book.text-check.md' } }
+            }
+            Mock Invoke-BookTextCheck {
+                $script:TextChecks.Add([pscustomobject]@{
+                    Book = $BookFile; Exists = (Test-Path -LiteralPath $BookFile); Calibre = $script:CalibreRuns; Env = (& $script:EnvView) })
+                & $script:TextCheckAnswer
+            }
             Mock Start-Process {
                 $argText = "$ArgumentList"
                 if ($FilePath -eq $script:Calibre) {
@@ -485,6 +497,68 @@ Describe 'Convert-ToKindle -OcrTarget' {
                 $script:CliCalls.Count | Should -Be 0
                 $script:ChildViews.Count | Should -Be 0
                 ($script:Logs | Where-Object { $_ -like "*[[]ERROR]*reason=config_error*llm.ocr.default_target*'blackwell'*" }).Count | Should -Be 1
+            }
+        }
+
+        Context 'EB-411: the text check of a book read by whole-book OCR' {
+            BeforeEach {
+                $script:ChildJson = '{"html_path": "x", "ocr_book": {"provider": "local", "pages": 9, "reused": 0}}'
+            }
+
+            It 'reads the published <target> book once, after Calibre, without the OCR machine values, and returns what it found' -ForEach @(
+                @{ target = 'spark' }
+                @{ target = 'r9700' }
+            ) {
+                $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget $target -UseGemini
+                $result.Success | Should -BeTrue
+                $script:TextChecks.Count | Should -Be 1
+                $script:TextChecks[0].Book | Should -Be $result.OutputPath
+                $script:TextChecks[0].Exists | Should -BeTrue
+                $script:TextChecks[0].Calibre | Should -Be 1
+                $script:TextChecks[0].Env['LOCAL_LLM_BASE_URL'] | Should -Be '<absent>'
+                $script:TextChecks[0].Env['EBOOK_OCR_TARGET'] | Should -Be '<absent>'
+                $result.TextCheck.exit_code | Should -Be 0
+                $script:Logs | Should -Contain '[SUCCESS] Kindle: text check: 9 pages read, nothing claimed (12.5 s)'
+                $script:Logs | Should -Contain '[INFO] Kindle: text check report: C:\lad\text-check\book.text-check.md'
+            }
+
+            It 'is skipped with -NoTextCheck' {
+                $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark -UseGemini -NoTextCheck
+                $result.Success | Should -BeTrue
+                $script:TextChecks.Count | Should -Be 0
+                $result.TextCheck | Should -BeNullOrEmpty
+                ($script:Logs | Where-Object { $_ -like '*text check*' }).Count | Should -Be 0
+            }
+
+            It 'does not run when no whole-book OCR ran (<name>)' -ForEach @(
+                @{ name = 'text layer, no machine named'; params = @{ NoCache = $true } }
+                @{ name = 'a machine named, but no OCR asked for'; params = @{ OcrTarget = 'spark' } }
+            ) {
+                if ($params.OcrTarget) { $script:ChildJson = $null }
+                $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir @params
+                $result.Success | Should -BeTrue
+                $script:TextChecks.Count | Should -Be 0
+                ($script:Logs | Where-Object { $_ -like '*text check*' }).Count | Should -Be 0
+            }
+
+            It 'is advisory: a check that <how> leaves the book published' -ForEach @(
+                @{ how = 'throws'; answer = { throw 'python not found' }; expect = '*text check could not run (RuntimeException); the book is published as converted' }
+                @{ how = 'finds claims'; expect = '*text check: 4 claims to look at (garbled 3, split 1) in 9 pages read, on pages 2, 6*'
+                   answer = { [pscustomobject]@{ ExitCode = 1; Result = [pscustomobject]@{ event = 'text_check_finished'; exit_code = 1
+                       seconds = 9.0; pages_checked = 9; pages_failed = 0; claims = 4; claim_pages = @(2, 6)
+                       claims_by_kind = [pscustomobject]@{ garbled = 3; split = 1 } } } } }
+                @{ how = 'cannot assess the book'; expect = '*text check could not assess the book (reason=unavailable)*'
+                   answer = { [pscustomobject]@{ ExitCode = 2; Result = [pscustomobject]@{ event = 'text_check_finished'; exit_code = 2; reason = 'unavailable' } } } }
+            ) {
+                $script:TextCheckAnswer = $answer
+                $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark -UseGemini
+                $result.Success | Should -BeTrue
+                (Test-Path -LiteralPath $result.OutputPath) | Should -BeTrue
+                ($script:Logs | Where-Object { $_ -like "[[]WARN]$expect" }).Count | Should -Be 1
+            }
+
+            It 'is skipped by the converge loop, which converts the same book several times' {
+                (Get-Command Invoke-ConvergeLoop).Definition | Should -Match 'NoTextCheck\s+=\s+\$true'
             }
         }
 
