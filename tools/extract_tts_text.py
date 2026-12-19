@@ -12947,7 +12947,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                         _pending_corrections=None, export_corrections=False,
                         chunk_size=200, chunk_threshold=500,
                         use_pymupdf_tables=False,
-                        classifier_verdict=None, ocr_pages=None,
+                        ocr_pages=None,
                         reuse_ocr_pages=True):
     """
     HTML-based Kindle extraction using pdfminer font metadata.
@@ -12959,6 +12959,8 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
 
     If use_vision=True or use_gemini=True, transcribes with the configured OCR
     provider (local by default). ocr_pages selects exact source pages to repair.
+    It never starts a whole-book vision OCR by itself: Convert-ToKindle decides
+    the route and names the machine (EB-394).
     reuse_ocr_pages=False reads every page again instead of using saved ones (EB-413).
     """
     import time as _time_mod
@@ -13032,47 +13034,6 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
             log("  Vision extraction failed or returned no text — "
                 "falling back to standard extraction")
             use_vision = False
-
-    # ── EB-349: Classifier-driven auto-escalation to OCR ────────
-    # If the classifier flagged this as needs_paid_tier='gemini' AND
-    # the legacy opt-in config key is enabled, auto-enable the configured
-    # OCR provider. Only an explicitly selected Gemini provider needs a key.
-    # Gate: default=False (opt-in) so digital_native books are unaffected.
-    if (not use_gemini and not use_vision and not ocr_pages and classifier_verdict is not None):
-        _cv_flags = classifier_verdict.get('flags', {})
-        _cv_needs_paid = _cv_flags.get('needs_paid_tier', False)
-        _cv_rec_tier = _cv_flags.get('recommended_paid_tier', '')
-        if _cv_needs_paid and _cv_rec_tier == 'gemini':
-            from local_vlm_ocr import get_ocr_provider
-            _ocr_available = (get_ocr_provider() == 'local' or bool(os.environ.get('GEMINI_API_KEY')))
-            # Load opt-in config key
-            _auto_gemini_enabled = False
-            try:
-                import json as _json_cfg
-                _cfg_path = Path(__file__).resolve().parent.parent / 'config' / 'settings.json'
-                _auto_gemini_enabled = bool(
-                    _json_cfg.loads(_cfg_path.read_text(encoding='utf-8'))
-                    .get('classifier_escalation', {})
-                    .get('auto_gemini_on_scan', False)
-                ) if _cfg_path.exists() else False
-            except Exception:
-                _auto_gemini_enabled = False
-            if _auto_gemini_enabled and _ocr_available:
-                _book_label = getattr(pdf_path, 'name', str(pdf_path))
-                _cls_type = classifier_verdict.get('classification', 'unknown')
-                log(f'  [EB-349] Classifier verdict: {_cls_type} needs_paid_tier=gemini')
-                log(f'  [EB-349] auto_gemini_on_scan=true; configured OCR provider available')
-                log(f'  [EB-349] Auto-enabling configured OCR extraction for: {_book_label}')
-                log(f'  [EB-349] Local OCR costs $0; explicitly selected Gemini is gated by cost_limit.')
-                use_gemini = True
-            elif _auto_gemini_enabled and not _ocr_available:
-                _cls_type = classifier_verdict.get('classification', 'unknown')
-                log(f'  [EB-349] Classifier recommends Gemini ({_cls_type}) but GEMINI_API_KEY not set')
-                log(f'  [EB-349] Set GEMINI_API_KEY to enable classifier-driven escalation')
-            elif not _auto_gemini_enabled:
-                _cls_type = classifier_verdict.get('classification', 'unknown')
-                log(f'  [EB-349] Classifier recommends Gemini ({_cls_type}) but auto_gemini_on_scan=false (opt-in disabled)')
-                log(f'  [EB-349] Set classifier_escalation.auto_gemini_on_scan=true in config/settings.json to enable')
 
     # ── Configured OCR extraction (Tier 2.5) — explicit opt-in only ──────
     gemini_cost = 0
@@ -13232,7 +13193,10 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                 if isinstance(detail, dict) and 'score' in detail:
                     log(f"    {check}: {detail['score']}/100")
 
-        # ── EB-215: OCR debris density auto-escalation ─────────────────
+        # ── EB-215: OCR debris density, a warning only (EB-394) ────────
+        # A book with a text layer keeps it, however much debris it carries. Whether reading such a book whole
+        # with the vision model does better is not measured yet (EB-420), so the extractor never starts that
+        # itself: whole-book OCR runs only when use_gemini or use_vision asks for it.
         _debris_density = compute_ocr_debris_density(all_text_for_scoring)
         log(f"  OCR debris density: {_debris_density:.1%}")
         try:
@@ -13245,38 +13209,12 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
             ) if _cfg_path.exists() else 0.15
         except Exception:
             _debris_threshold = 0.15
-        if (_debris_density >= _debris_threshold and not use_gemini
-                and not use_vision and not ocr_pages):
+        if _debris_density >= _debris_threshold and not ocr_pages:
             _book_label = getattr(pdf_path, 'name', str(pdf_path))
             log(f"  [WARN] OCR debris density {_debris_density:.1%} on '{_book_label}'"
-                f" — escalating to configured vision OCR (threshold: {_debris_threshold:.0%})")
-            try:
-                from local_vlm_ocr import extract_text_ocr as extract_text_vlm_ocr
-                _esc_result = extract_text_vlm_ocr(
-                    pdf_path, log,
-                    poppler_path=poppler_path,
-                    dpi=200,
-                    batch_size=5,
-                    cost_limit=gemini_cost_limit,
-                    model=gemini_model,
-                    reuse_pages=reuse_ocr_pages,
-                )
-                if _esc_result and _esc_result.get('text'):
-                    _esc_text, _ = normalize_encoding(_esc_result['text'], log=log)
-                    para_dicts, body_size, _ocr_layout = _layout_ocr_book(_esc_text, log)
-                    tier_used = 2
-                    _ocr_book = _ocr_book_facts(_esc_result)
-                    extraction_method = _esc_result.get('extraction_method', 'local_vision')
-                    gemini_cost = _esc_result.get('cost_usd', 0)
-                    log(f"  OCR escalation succeeded — cost: ${gemini_cost:.4f}")
-                else:
-                    log("  OCR escalation returned no text — continuing with pdfminer output")
-            except RuntimeError as e:
-                _stop_if_directed(e)
-                log(f"  OCR escalation not available: {e} — continuing with pdfminer output")
-            except Exception as e:
-                _stop_if_directed(e)
-                log(f"  OCR escalation error (non-blocking): {e}")
+                f" (threshold: {_debris_threshold:.0%}). The text layer is kept: reading a book that has"
+                f" one whole with the vision model is not measured yet (EB-420). -UseOCR reads it whole;"
+                f" -OcrPages repairs named pages.")
 
         log("\n-- STEP 1a: Fixing word merges in extraction output ----")
         _fix_word_merges_html(para_dicts, log)
@@ -13407,51 +13345,6 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                 log(f"  Continuing with Tier 1 output (may be empty)")
             except Exception as e:
                 log(f"  OCR escalation error (non-blocking): {e}")
-
-        # ── EB-349: Zero-text + scan classifier → try vision OCR ──────
-        # If word count is still too low AND the classifier flagged this as
-        # a scan, attempt the configured OCR provider as a last resort.
-        _post_ocr_text = '\n'.join(d.get('text', '') for d in para_dicts)
-        _post_ocr_wc = len(_post_ocr_text.split())
-        if (_post_ocr_wc < 200 and not use_gemini and not use_vision and not ocr_pages
-                and classifier_verdict is not None):
-            _cv_flags = classifier_verdict.get('flags', {})
-            _cls_type = classifier_verdict.get('classification', '')
-            if (_cv_flags.get('needs_paid_tier') and
-                    _cv_flags.get('recommended_paid_tier') == 'gemini'):
-                log(f"  [EB-349] Zero-text scan detected ({_cls_type}) — attempting OCR fallback")
-                try:
-                    from local_vlm_ocr import extract_text_ocr as _etg
-                    _g_result = _etg(
-                        pdf_path, log,
-                        poppler_path=poppler_path,
-                        dpi=200,
-                        batch_size=5,
-                        cost_limit=gemini_cost_limit,
-                        model=gemini_model,
-                        reuse_pages=reuse_ocr_pages,
-                    )
-                    if _g_result and _g_result.get('text'):
-                        _g_text, _ = normalize_encoding(_g_result['text'], log=log)
-                        _g_wc = len(_g_text.split())
-                        if _g_wc > _post_ocr_wc:
-                            log(f"  [EB-349] OCR fallback: {_g_wc} words (was {_post_ocr_wc}) — switching")
-                            para_dicts, body_size, _ocr_layout = _layout_ocr_book(_g_text, log)
-                            tier_used = 2
-                            _ocr_book = _ocr_book_facts(_g_result)
-                            extraction_method = _g_result.get('extraction_method', 'local_vision')
-                            gemini_cost += _g_result.get('cost_usd', 0)
-                            quality = score_text_layer_quality(_g_text, log=log)
-                        else:
-                            log(f"  [EB-349] OCR fallback: {_g_wc} words — not enough improvement")
-                    else:
-                        log("  [EB-349] OCR fallback returned no text")
-                except RuntimeError as _ge:
-                    _stop_if_directed(_ge)
-                    log(f"  [EB-349] OCR fallback not available: {_ge}")
-                except Exception as _ge:
-                    _stop_if_directed(_ge)
-                    log(f"  [EB-349] OCR fallback error (non-blocking): {_ge}")
 
         # ── STEP 1d2: Multi-extractor comparison for borderline quality ──
         _extractor_comparison = None
@@ -14687,7 +14580,8 @@ Examples:
                     help="Use pdfminer HTML-aware extraction with font metadata. "
                          "Produces semantic HTML instead of plain text.")
     ap.add_argument("--ocr", action="store_true",
-                    help="Force Tesseract OCR extraction (for scanned/image-only PDFs)")
+                    help="Force Tesseract OCR extraction in tts mode (for scanned PDFs). "
+                         "Kindle mode does not read it; whole-book OCR there is --use-local-ocr (EB-394).")
     ap.add_argument("--no-ocr", action="store_true",
                     help="Disable OCR auto-detection, force standard text extraction")
     ap.add_argument("--skip-footnotes", action="store_true",
@@ -15048,6 +14942,9 @@ Examples:
                     _cli_json["size"] = _html_size
                     print(json.dumps(_cli_json))
         elif args.mode == "kindle":
+            if args.ocr:
+                log_fn("[cli] --ocr: kindle mode without --html-extraction runs the legacy pypdf extractor;"
+                       " this is not OCR. Whole-book OCR is --html-extraction --use-local-ocr (EB-394).")
             process_kindle(input_path, output_path, log_fn, chapter_hints_path=hints_path,
                            api_key=args.api_key, calibre_path=args.calibre_path,
                            force_columns=args.force_columns,

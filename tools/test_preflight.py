@@ -495,11 +495,11 @@ class TestContentViability(unittest.TestCase):
         self.assertFalse(recipe_p2['flags']['NoIndex'])
 
 
-class TestEB349ClassifierEscalation(unittest.TestCase):
-    """EB-349: classifier-driven Gemini escalation in preflight recipe."""
+class TestScanNoTextRecipeNamesPaidPass(unittest.TestCase):
+    """The scan_no_text recipe lists gemini after ocr, as a paid pass that is only recommended (EB-394)."""
 
     def test_scan_no_text_includes_gemini_in_strategy(self):
-        """scan_no_text should include gemini in strategy (EB-349 fix: fallback tier)."""
+        """scan_no_text lists gemini after ocr."""
         cls = _mock_classification('scan_no_text', confidence=0.95,
                                    density=5, kb_page=80.0, needs_ocr=True)
         tq = _mock_text_quality('poor', score=10, hit_rate=0.05)
@@ -510,7 +510,7 @@ class TestEB349ClassifierEscalation(unittest.TestCase):
         self.assertIn('ocr', recipe['extraction_strategy'],
                       'scan_no_text must still have ocr as primary strategy')
         self.assertIn('gemini', recipe['extraction_strategy'],
-                      'scan_no_text should include gemini as fallback (EB-349)')
+                      'scan_no_text should list gemini as a paid pass')
 
     def test_scan_no_text_needs_paid_tier_gemini(self):
         """scan_no_text with needs_paid_tier=gemini: gemini must be in strategy."""
@@ -528,7 +528,7 @@ class TestEB349ClassifierEscalation(unittest.TestCase):
                       'scan_no_text with needs_paid_tier=gemini must include gemini in strategy')
 
     def test_digital_native_not_affected(self):
-        """digital_native books must NOT get gemini in strategy (EB-349 regression guard)."""
+        """digital_native books must NOT get gemini in strategy."""
         cls = _mock_classification('digital_native', confidence=0.95,
                                    density=1500, kb_page=12.0)
         tq = _mock_text_quality('clean', score=88, hit_rate=0.82)
