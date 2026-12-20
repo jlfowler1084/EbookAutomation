@@ -5855,6 +5855,53 @@ def _extract_chunked(pdf_path, log, force_columns=False, chunk_size=200, total_p
     return all_para_dicts, body_size
 
 
+def _pdf_page_visible_boxes(pdf_path, page_numbers=None):
+    """EB-382 D3: the part of each page a reader sees, in pdfminer's layout coordinates.
+
+    A viewer shows the crop box clipped to the media box. Printers put slugs, download stamps and the
+    back of a wraparound cover outside it, and pdfminer, which measures a page by its media box, reads
+    them. Both boxes are normalised (a file may give either one upside down), intersected, and mapped by
+    the transform ``PDFPageInterpreter.process_page`` applies to the page's content, so the box lines up
+    with the page's text even where the media box is inverted or the page is rotated.
+
+    Returns one entry per page, in the order ``extract_pages`` yields them for the same
+    ``page_numbers``: a box ``(x0, y0, x1, y1)``, or None where no box can be trusted (nothing is
+    filtered on that page).
+    """
+    from pdfminer.pdfpage import PDFPage
+    from pdfminer.utils import apply_matrix_rect
+
+    def _norm(rect):
+        x0, y0, x1, y1 = (float(v) for v in rect)
+        return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
+
+    boxes = []
+    with open(pdf_path, 'rb') as fh:
+        for page in PDFPage.get_pages(fh, pagenos=page_numbers):
+            try:
+                x0, y0, x1, y1 = page.mediabox
+                # Same transform as pdfminer's PDFPageInterpreter.process_page.
+                if page.rotate == 90:
+                    ctm = (0, -1, 1, 0, -y0, x1)
+                elif page.rotate == 180:
+                    ctm = (-1, 0, 0, -1, x1, y1)
+                elif page.rotate == 270:
+                    ctm = (0, 1, -1, 0, y1, -x0)
+                else:
+                    ctm = (1, 0, 0, 1, -x0, -y0)
+                media = _norm(page.mediabox)
+                crop = _norm(page.cropbox) if page.cropbox else media
+                visible = (max(media[0], crop[0]), max(media[1], crop[1]),
+                           min(media[2], crop[2]), min(media[3], crop[3]))
+                if visible[2] - visible[0] < 1 or visible[3] - visible[1] < 1:
+                    boxes.append(None)
+                    continue
+                boxes.append(apply_matrix_rect(ctm, visible))
+            except Exception:  # noqa: BLE001 - a malformed box filters nothing
+                boxes.append(None)
+    return boxes
+
+
 def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=None,
                                use_pymupdf_tables=False):
     """
@@ -5941,6 +5988,17 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
         _pdfminer_page_numbers = set(range(_pr_start, min(_pr_end, 99999)))
         log(f"  pdfminer extraction: pages {_pr_start + 1}-{_pr_end}")
 
+    # EB-382 D3: a line wholly outside the visible page (slug, download stamp, back of a wraparound
+    # cover) is not part of the book. Per line, so a tight crop box never clips a real line's letters.
+    try:
+        _visible_boxes = _pdf_page_visible_boxes(pdf_path, _pdfminer_page_numbers)
+    except Exception as e:  # noqa: BLE001 - without boxes nothing is filtered
+        log(f"  [WARN] Could not read the page boxes ({type(e).__name__}) - off-page text is kept")
+        _visible_boxes = []
+    _offpage_lines = 0
+    _offpage_chars = 0
+    _offpage_pages = set()
+
     for page_num, page_layout in enumerate(
             extract_pages(pdf_path, laparams=laparams, page_numbers=_pdfminer_page_numbers)):
         total_pages += 1
@@ -5977,6 +6035,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
         page_width = page_layout.width
         page_height = page_layout.height
         page_heights[pg] = page_height
+        _visible = _visible_boxes[page_num] if page_num < len(_visible_boxes) else None
 
         # Insert page marker
         all_paras.append({
@@ -5995,6 +6054,13 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                     continue
                 raw_text = line.get_text().strip()
                 if not raw_text:
+                    continue
+                if _visible is not None and (
+                        line.x1 <= _visible[0] or line.x0 >= _visible[2]
+                        or line.y1 <= _visible[1] or line.y0 >= _visible[3]):
+                    _offpage_lines += 1
+                    _offpage_chars += len(raw_text)
+                    _offpage_pages.add(pg)
                     continue
 
                 # Collect font info from LTChar objects and detect superscripts.
@@ -6228,6 +6294,9 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
         log(f"  [WARN] Extraction completed with {pages_skipped} page(s) skipped due to timeout")
     if budget_exhausted:
         log(f"  [WARN] Extracted {total_pages} of unknown total pages before budget exhaustion")
+    if _offpage_lines:
+        log(f"  Off-page text: left out {_offpage_lines} lines ({_offpage_chars} characters) on "
+            f"{len(_offpage_pages)} pages, outside the visible page (EB-382)")
 
     # ── PyMuPDF fallback on budget exhaustion ─────────────────────────
     content_paras = [p for p in all_paras if not p.get('is_page_marker') and p.get('text', '').strip()]
