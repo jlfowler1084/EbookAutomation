@@ -1003,10 +1003,60 @@ def extract_bookmarks(pdf_path, log):
         log(f"  Found {len(bookmarks)} content bookmarks ({coords_available} with destination coordinates)")
         for bm in bookmarks:
             log(f"    [{bm['level']}] p.{bm['page']}: {bm['title'][:60]}")
+        _mark_picture_titled_bookmarks(pdf_path, bookmarks, log)
         return bookmarks
     except Exception as e:
         log(f"  Bookmark extraction failed: {e}")
         return []
+
+
+def _mark_picture_titled_bookmarks(pdf_path, bookmarks, log):
+    """Flag bookmarks whose chapter title is printed as a picture (EB-383).
+
+    A title set as a picture (a banner across the top of the opening page) leaves
+    no text for its bookmark to match, so the chapter gets no heading. A bookmark is
+    flagged ``title_is_picture`` when the top picture on its page starts in the top
+    fifth of the page, is at least 0.3 of the page wide, lies above the page's first
+    line of text, and the page has text below it (a half-title or a plate is not a
+    chapter opening). Front- and back-matter bookmarks are left out. Never raises.
+    """
+    candidates = [bm for bm in bookmarks if bm.get('page')
+                  and not bm.get('front_matter') and not bm.get('back_matter')]
+    if not candidates:
+        return
+    try:
+        import pymupdf
+        doc = pymupdf.open(pdf_path)
+    except Exception as e:
+        log(f"  [INFO] Picture-titled chapter check skipped: {e}")
+        return
+    flagged = 0
+    try:
+        for bm in candidates:
+            idx = bm['page'] - 1
+            if not 0 <= idx < doc.page_count:
+                continue
+            page = doc[idx]
+            width, height = page.rect.width, page.rect.height
+            pictures = [info['bbox'] for info in page.get_image_info()]
+            if not pictures or width <= 0 or height <= 0:
+                continue
+            x0, y0, x1, y1 = min(pictures, key=lambda box: box[1])
+            if y0 > 0.20 * height or (x1 - x0) < 0.30 * width:
+                continue
+            blocks = [b for b in page.get_text('blocks') if b[6] == 0 and b[4].strip()]
+            if sum(len(b[4].strip()) for b in blocks) < 200:
+                continue
+            if min(b[1] for b in blocks) < y1 - 0.01 * height:
+                continue  # text above the picture: the title is text
+            bm['title_is_picture'] = True
+            flagged += 1
+    except Exception as e:
+        log(f"  [WARN] Picture-titled chapter check failed: {e}")
+    finally:
+        doc.close()
+    if flagged:
+        log(f"  Picture-titled chapters: {flagged} bookmark page(s) open with the title as a picture")
 
 
 def resolve_bookmarks_by_coordinates(pdf_path, bookmarks, log):
@@ -6441,6 +6491,27 @@ def _flush_line_group(lines, all_paras):
     })
 
 
+_NUMBER_WORDS = (r'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|'
+                 r'fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|'
+                 r'first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|final')
+_STRUCTURAL_LABEL_RE = re.compile(
+    r'^(?i:chapter|part|book|volume)\s+'
+    r'(?:[IVXLCDM]+|\d{1,3}|(?i:(?:' + _NUMBER_WORDS + r')(?:-(?:' + _NUMBER_WORDS + r'))?))'
+    r'\s*[.:]?$'
+)
+
+
+def _is_structural_label(text):
+    """True for a chapter label standing alone: "Chapter II", "PART 2", "Book Three" (EB-383).
+
+    Only the label and its number: a sentence that mentions a chapter ("Chapter 3 of the
+    report...") is not one. The keyword must start with a capital, and a Roman numeral must be
+    written in capitals, so a continuation such as "part of the old palace" never matches.
+    """
+    text = text.strip()
+    return bool(text) and text[0].isupper() and bool(_STRUCTURAL_LABEL_RE.match(text))
+
+
 def rejoin_html_fragments(para_dicts, body_size, log):
     """
     Rejoin page-boundary sentence fragments in pdfminer output.
@@ -6506,6 +6577,14 @@ def rejoin_html_fragments(para_dicts, body_size, log):
         b_text = b['text'].strip()
 
         if not a_text or not b_text:
+            i = j
+            continue
+
+        # ── A chapter label on a line of its own is never merged (EB-383) ──
+        # "Chapter I" after a verse ending in "DCLXVI" looks like a sentence cut
+        # at a numeral, and "Chapter II" before a short verse looks like a page
+        # fragment; either weld hides the label from the "Chapter X" heading rule.
+        if _is_structural_label(a_text) or _is_structural_label(b_text):
             i = j
             continue
 
@@ -7334,9 +7413,16 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
                 end = scan_page + 1  # include this page
             else:
                 break  # no longer TOC-like
-        # Use bookmark-based end as a fallback floor (don't shrink below it)
+        # Use bookmark-based end as a fallback floor (don't shrink below it), but
+        # only within the scan's own reach: a contents list is near the front of
+        # a book. EB-426: a second "Table of Contents" at the back of a book with
+        # no bookmarks set the floor at page 203 and skipped the whole body.
         if toc_end_page and toc_end_page > end:
-            end = toc_end_page
+            if toc_end_page <= max_toc_page + 1:
+                end = toc_end_page
+            else:
+                log(f"  TOC end at page {toc_end_page} not used: beyond the first "
+                    f"{max_toc_page} pages, where a contents list ends (EB-426)")
         toc_skip_pages = set(range(toc_start_page, end))
         log(f"  TOC page(s) detected: pages {toc_start_page}-{end - 1} (content skipped)")
 
@@ -7435,6 +7521,39 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
                 if sz > prev_sz or (sz == prev_sz and cc > para_dicts[prev_best].get('char_count', 0)):
                     bm_page_best_para[pg] = idx
 
+    # EB-383 F3: a chapter whose title is printed as a picture has no text for its
+    # bookmark to match. Unless a paragraph on that page matches a bookmark by its
+    # text, the bookmark's title is written as the page's heading, before the page's
+    # first paragraph. The page fallback above does not apply there: on such a page
+    # its "best" paragraph is the centred epigraph under the picture, or an empty
+    # centred line (Genesis 6: 59 of 99 chapters), not the title.
+    picture_title_pages = {}  # page → bookmark title
+    for bm in bookmarks or []:
+        pg = bm.get('page')
+        if bm.get('title_is_picture') and pg:
+            picture_title_pages.setdefault(pg, bm['title'])
+
+    def _title_letters(s):
+        """The letters of a title without its chapter label: "16: How to Stick ... Every Day"
+        and "How to Stick ... EveryDay" (two words merged) give the same string."""
+        s = _strip_accents(re.sub(r'<[^>]+>', '', s).lower())
+        s = re.sub(r'^\s*(?:chapter\s+)?(?:\d+|[ivxlc]+)\s*[.:)\-]\s*', '', s)
+        return re.sub(r'[^a-z]', '', s)
+
+    if picture_title_pages:
+        for p in para_dicts:
+            pg = p.get('page_number')
+            if (pg in picture_title_pages and not p.get('is_page_marker')
+                    and p.get('font_size', 0) >= body_size - 0.5):
+                letters = _title_letters(p.get('text', ''))
+                if (_match_bookmark(p.get('text', '')) is not None
+                        or (len(letters) >= 4
+                            and letters == _title_letters(picture_title_pages[pg]))):
+                    picture_title_pages.pop(pg, None)
+        for pg in picture_title_pages:
+            bm_page_best_para.pop(pg, None)
+    picture_titles_added = 0
+
     in_blockquote = False
     in_footnotes = False  # tracks whether we're inside a <div class="footnotes"> block
     footnote_rendered = 0  # count of footnote paragraphs rendered
@@ -7477,6 +7596,17 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             html_parts.append(f'<a id="page_{current_page}"></a>\n')
             # Check if we're entering/leaving TOC region
             in_toc_region = current_page in toc_skip_pages
+            _picture_title = picture_title_pages.get(current_page)
+            if _picture_title and not in_toc_region:
+                if in_blockquote:
+                    html_parts.append('</blockquote>\n')
+                    in_blockquote = False
+                html_parts.append(f'<h1>{_html_escape(_picture_title)}</h1>\n')
+                h1_count += 1
+                picture_titles_added += 1
+                heading_seen_pages[_picture_title.strip().lower()] = current_page
+                last_heading_text = _picture_title
+                after_heading = True
             continue
         if not text:
             continue
@@ -7895,6 +8025,8 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
 
     html_parts.append('</body></html>\n')
 
+    if picture_titles_added:
+        log(f"  Picture-titled chapters: {picture_titles_added} heading(s) taken from their bookmarks")
     log(f"  HTML formatting: {h1_count} h1, {h2_count} h2, {h3_count} h3, "
         f"{bq_count} blockquote, {attr_count} attribution, {p_count} p"
         + (f", {pre_count} pre" if pre_count else "")
