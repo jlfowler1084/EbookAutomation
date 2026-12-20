@@ -91,6 +91,114 @@ def test_a_lowercase_continuation_still_joins() -> None:
     assert texts(paragraphs) == ["The council met in part of the old palace, as before."]
 
 
+_BODY = ("The argument of this chapter turns on a single question, and the answer it gives is "
+         "neither simple nor final, but it is the one the evidence will bear.")
+
+
+# ── F3: a chapter title printed as a picture takes its bookmark's title ──────
+
+_PROSE = ("Consider this: the oldest accounts agree on very little, but on this they agree, that the "
+          "heroes of old were men of renown and that their story begins before the flood. ") * 3
+
+
+def _picture_page(doc, picture_top: float, picture_width: float, text_top: float | None,
+                  text: str = _PROSE) -> None:
+    import fitz
+    page = doc.new_page(width=432, height=648)
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 40, 10), 0)
+    pix.clear_with(180)
+    left = (432 - 432 * picture_width) / 2
+    top = 648 * picture_top
+    page.insert_image(fitz.Rect(left, top, left + 432 * picture_width, top + 80), pixmap=pix)
+    if text_top is not None:
+        page.insert_textbox(fitz.Rect(40, 648 * text_top, 392, 640), text, fontsize=11)
+
+
+def _bookmark(title: str, page: int, **extra) -> dict:
+    bm = {"title": title, "page": page, "level": 2, "front_matter": False, "back_matter": False}
+    bm.update(extra)
+    return bm
+
+
+def test_bookmark_pages_topped_by_a_picture_are_flagged(tmp_path: Path) -> None:
+    import fitz
+    from extract_tts_text import _mark_picture_titled_bookmarks
+    doc = fitz.open()
+    _picture_page(doc, 0.09, 0.54, 0.28)          # 1: chapter banner, then text
+    _picture_page(doc, 0.40, 0.54, 0.10)          # 2: text first, picture lower down
+    _picture_page(doc, 0.09, 0.54, None)          # 3: picture and no text (a half-title)
+    _picture_page(doc, 0.09, 0.10, 0.28)          # 4: a small ornament, not a title
+    _picture_page(doc, 0.09, 0.54, 0.28)          # 5: banner, but the bookmark is front matter
+    pdf = tmp_path / "banners.pdf"
+    doc.save(pdf)
+    bookmarks = [_bookmark("Chapter 1. Heroes of Old", 1), _bookmark("Chapter 2. Text First", 2),
+                 _bookmark("Half-Title", 3), _bookmark("Chapter 4. Ornament", 4),
+                 _bookmark("Contents", 5, front_matter=True)]
+    _mark_picture_titled_bookmarks(str(pdf), bookmarks, _quiet)
+    assert [bool(bm.get("title_is_picture")) for bm in bookmarks] == [True, False, False, False, False]
+
+
+_SECTION = "Section I: The Antediluvian Epoch"
+
+
+def _chapter_pages(title_as_text: bool, title_centered: bool = True) -> list[dict]:
+    # A section heading in text, as in Genesis 6: with no heading at all, an older
+    # zero-heading fallback would rewrite the page's first short paragraph instead.
+    paragraphs = [{"is_page_marker": True, "page_number": 15, "text": ""},
+                  para(_SECTION, page=15, size=18.0, is_centered=True),
+                  para(_BODY, page=15, size=11.0),
+                  {"is_page_marker": True, "page_number": 16, "text": ""}]
+    if title_as_text:
+        paragraphs.append(para("Chapter 1. Heroes of Old", page=16,
+                               size=18.0 if title_centered else 11.0, is_centered=title_centered))
+    paragraphs += [para("The Nephilim were on the earth in those days.", page=16, size=11.0,
+                        is_italic=True),
+                   para(_BODY, page=16, size=11.0), para(_BODY, page=16, size=11.0)]
+    return paragraphs
+
+
+def _format_with(paragraphs: list[dict], bookmarks: list[dict]) -> str:
+    result = format_paragraphs_as_html(paragraphs, 11.0, bookmarks=bookmarks, log=_quiet)
+    return result[0] if isinstance(result, tuple) else result
+
+
+def test_a_picture_titled_chapter_gets_its_bookmark_title_as_heading() -> None:
+    html = _format_with(_chapter_pages(title_as_text=False),
+                        [_bookmark(_SECTION, 15), _bookmark("Chapter 1. Heroes of Old", 16, title_is_picture=True)])
+    found = headings(html)
+    assert [(t, x) for t, x in found if x == "Chapter 1. Heroes of Old"] == [("h1", "Chapter 1. Heroes of Old")]
+    page_16 = html.index('<a id="page_16">')
+    assert page_16 < html.index("Chapter 1. Heroes of Old") < html.index("The Nephilim were")
+
+
+def test_without_the_picture_flag_nothing_is_added() -> None:
+    html = _format_with(_chapter_pages(title_as_text=False),
+                        [_bookmark(_SECTION, 15), _bookmark("Chapter 1. Heroes of Old", 16)])
+    assert "Chapter 1. Heroes of Old" not in html
+
+
+@pytest.mark.parametrize("centered", [True, False], ids=["display_title", "plain_text_title"])
+def test_a_title_that_is_also_text_is_not_doubled(centered: bool) -> None:
+    html = _format_with(_chapter_pages(title_as_text=True, title_centered=centered),
+                        [_bookmark(_SECTION, 15), _bookmark("Chapter 1. Heroes of Old", 16, title_is_picture=True)])
+    assert html.count("Chapter 1. Heroes of Old") == 1
+
+
+def test_genesis6_chapter_bookmarks_are_picture_titled() -> None:
+    import glob
+    from extract_tts_text import _mark_picture_titled_bookmarks, extract_bookmarks
+    hits = glob.glob(str(BATCH_DIR / "*Genesis 6 Conspiracy*.pdf"))
+    if not hits:
+        pytest.skip("EB-383 source not present: Genesis 6")
+    bookmarks = extract_bookmarks(hits[0], _quiet)
+    _mark_picture_titled_bookmarks(hits[0], bookmarks, _quiet)
+    chapters = [bm for bm in bookmarks if bm["title"].startswith("Chapter ")]
+    assert len(chapters) == 98
+    assert all(bm.get("title_is_picture") for bm in chapters)
+    assert not any(bm.get("title_is_picture") for bm in bookmarks
+                   if bm["title"].startswith("Section") or bm.get("front_matter") or bm.get("back_matter"))
+
+
 def headings(html: str) -> list[tuple[str, str]]:
     found = re.findall(r"<(h[1-6])(?:\s[^>]*)?>(.*?)</\1>", html, re.DOTALL)
     return [(tag, re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", inner)).strip()) for tag, inner in found]
