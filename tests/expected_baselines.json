@@ -550,9 +550,9 @@
     "headings": {
       "h1": 1,
       "h2": 20,
-      "h3": 44
+      "h3": 45
     },
-    "toc_entries": 65,
+    "toc_entries": 66,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 44,
     "footnote_unlinked": 2338,
@@ -579,7 +579,7 @@
       "THE FORM WORLD OF ECONOMIC LIFE: 1"
     ],
     "blockquotes": 17,
-    "em_tags": 5495,
+    "em_tags": 5494,
     "attributions": 0,
     "ligature_splits": 0,
     "double_spaces": 0,
@@ -792,6 +792,19 @@
           "chapter_openings"
         ],
         "reason": "The heading counter now counts a heading written over two lines. Shifted by exactly what it adds on master's own output (a73dfdf); no extractor change and no other field moved."
+      },
+      {
+        "ticket": "EB-383",
+        "date": "2026-12-19",
+        "books": [
+          "Decline of the West"
+        ],
+        "fields": [
+          "headings",
+          "toc_entries",
+          "em_tags"
+        ],
+        "reason": "F1: a chapter label on a line of its own is no longer rejoined. Volume 2's \"CHAPTER IX\" label had been welded into an italic paragraph on page 323; it is now its own h3. h3 +1, toc_entries +1, em_tags -1; word count unchanged."
       }
     ]
   },
