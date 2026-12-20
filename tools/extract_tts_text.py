@@ -6441,6 +6441,27 @@ def _flush_line_group(lines, all_paras):
     })
 
 
+_NUMBER_WORDS = (r'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|'
+                 r'fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|'
+                 r'first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|final')
+_STRUCTURAL_LABEL_RE = re.compile(
+    r'^(?i:chapter|part|book|volume)\s+'
+    r'(?:[IVXLCDM]+|\d{1,3}|(?i:(?:' + _NUMBER_WORDS + r')(?:-(?:' + _NUMBER_WORDS + r'))?))'
+    r'\s*[.:]?$'
+)
+
+
+def _is_structural_label(text):
+    """True for a chapter label standing alone: "Chapter II", "PART 2", "Book Three" (EB-383).
+
+    Only the label and its number: a sentence that mentions a chapter ("Chapter 3 of the
+    report...") is not one. The keyword must start with a capital, and a Roman numeral must be
+    written in capitals, so a continuation such as "part of the old palace" never matches.
+    """
+    text = text.strip()
+    return bool(text) and text[0].isupper() and bool(_STRUCTURAL_LABEL_RE.match(text))
+
+
 def rejoin_html_fragments(para_dicts, body_size, log):
     """
     Rejoin page-boundary sentence fragments in pdfminer output.
@@ -6506,6 +6527,14 @@ def rejoin_html_fragments(para_dicts, body_size, log):
         b_text = b['text'].strip()
 
         if not a_text or not b_text:
+            i = j
+            continue
+
+        # ── A chapter label on a line of its own is never merged (EB-383) ──
+        # "Chapter I" after a verse ending in "DCLXVI" looks like a sentence cut
+        # at a numeral, and "Chapter II" before a short verse looks like a page
+        # fragment; either weld hides the label from the "Chapter X" heading rule.
+        if _is_structural_label(a_text) or _is_structural_label(b_text):
             i = j
             continue
 
