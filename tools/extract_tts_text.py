@@ -7532,13 +7532,24 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         pg = bm.get('page')
         if bm.get('title_is_picture') and pg:
             picture_title_pages.setdefault(pg, bm['title'])
+
+    def _title_letters(s):
+        """The letters of a title without its chapter label: "16: How to Stick ... Every Day"
+        and "How to Stick ... EveryDay" (two words merged) give the same string."""
+        s = _strip_accents(re.sub(r'<[^>]+>', '', s).lower())
+        s = re.sub(r'^\s*(?:chapter\s+)?(?:\d+|[ivxlc]+)\s*[.:)\-]\s*', '', s)
+        return re.sub(r'[^a-z]', '', s)
+
     if picture_title_pages:
         for p in para_dicts:
             pg = p.get('page_number')
             if (pg in picture_title_pages and not p.get('is_page_marker')
-                    and p.get('font_size', 0) >= body_size - 0.5
-                    and _match_bookmark(p.get('text', '')) is not None):
-                picture_title_pages.pop(pg, None)
+                    and p.get('font_size', 0) >= body_size - 0.5):
+                letters = _title_letters(p.get('text', ''))
+                if (_match_bookmark(p.get('text', '')) is not None
+                        or (len(letters) >= 4
+                            and letters == _title_letters(picture_title_pages[pg]))):
+                    picture_title_pages.pop(pg, None)
         for pg in picture_title_pages:
             bm_page_best_para.pop(pg, None)
     picture_titles_added = 0

@@ -206,6 +206,23 @@ def test_a_centred_line_under_the_picture_does_not_stand_in_for_the_title(first_
         assert not any(tag in ("h1", "h2") and text == first_line for tag, text in found)
 
 
+def test_a_printed_title_with_merged_words_is_still_the_title() -> None:
+    # Atomic Habits p.144: a picture of the number, then the title as text with two words
+    # merged ("EveryDay"); the bookmark carries the number ("16: ... Every Day"). The page
+    # already gets its heading from the title text, so no second title is written.
+    paragraphs = [{"is_page_marker": True, "page_number": 15, "text": ""},
+                  para(_SECTION, page=15, size=25.0, is_centered=True),
+                  para(_BODY, page=15, size=11.0),
+                  {"is_page_marker": True, "page_number": 16, "text": ""},
+                  para("How to Stick with Good Habits EveryDay", page=16, size=22.5, is_centered=True),
+                  para(_BODY, page=16, size=11.0), para(_BODY, page=16, size=11.0)]
+    html = _format_with(paragraphs, [_bookmark(_SECTION, 15),
+                                     _bookmark("16: How to Stick with Good Habits Every Day", 16,
+                                               title_is_picture=True)])
+    assert html.count("How to Stick with Good Habits") == 1
+    assert any(tag in ("h1", "h2") and "How to Stick" in text for tag, text in headings(html))
+
+
 def test_genesis6_chapter_bookmarks_are_picture_titled() -> None:
     import glob
     from extract_tts_text import _mark_picture_titled_bookmarks, extract_bookmarks
