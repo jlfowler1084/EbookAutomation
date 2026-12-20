@@ -527,6 +527,27 @@ from `runs/` into `data/scan_bench/baselines/<label>/`, which IS a tracked, PR-l
 report JSON — no `.kfx`, no `.intermediates/`) — see the Worktree Policy section above:
 `data/scan_bench/baselines/**` is not exempt from worktree enforcement.
 
+## Chapter detection (EB-383, EB-426)
+Fixes for books where the extractor found no chapters, each measured on the 10 baseline books and the 8 EB-383 books
+(`processing/batch-2026-06-07`) before and after. 14 of the 18 came out the same as before.
+- A chapter label on a line of its own ("Chapter II", "CHAPTER ONE", "Part 2", "Volume IV") is never joined to the line
+  before or after it by the page-fragment rejoin (`_is_structural_label` in `rejoin_html_fragments`). Crowley had lost
+  all 3 chapters that way; Decline gains one h3.
+- A chapter title printed as a picture: `_mark_picture_titled_bookmarks` (end of `extract_bookmarks`) flags a bookmark
+  `title_is_picture` when its page opens with a picture in the top fifth, at least 30% of the page wide, with the text
+  starting below it. `format_paragraphs_as_html` then writes the bookmark's title as that page's `h1`, ahead of the page
+  fallback (`bm_page_best_para`, which there picks the epigraph or an empty centred line). A paragraph that matches the
+  bookmark, by `_match_bookmark` or by the same letters without the chapter label (merged words, "16:" prefix), keeps the
+  page's own heading instead. Genesis 6: 0 of 99 chapter headings, now 99.
+- The contents region (FIX 2) no longer stretches past the first pages to a late "Table of Contents" heading (Woodworker:
+  536 words of body, now 34,840).
+- The heading counter in `test_pipeline` (`extract_baseline_from_html`, `validate_html`) and `batch_qa` counts a heading
+  written over two lines (`re.DOTALL`). Baseline counts moved by exactly what that adds on master's output.
+- Not done: the chapter level as the largest size that recurs on 3 pages or more (branch `fix/EB-383-f2-chapter-size`).
+  It finds Versluis's 15 chapters, but the inline note linker (`_link_inline_note_paragraphs`) stops at the next
+  `h1`/`h2`, and Versluis has its notes in one block at the back: 370 notes linked, then 13. It waits on a note-linking
+  change (EB-427).
+
 ## Chapter Alignment Verification
 Cross-references detected chapters against source PDF TOC/bookmarks.
 Flags: missed chapters, phantom chapters, misnumbered sequences.
