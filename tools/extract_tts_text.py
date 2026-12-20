@@ -7413,9 +7413,16 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
                 end = scan_page + 1  # include this page
             else:
                 break  # no longer TOC-like
-        # Use bookmark-based end as a fallback floor (don't shrink below it)
+        # Use bookmark-based end as a fallback floor (don't shrink below it), but
+        # only within the scan's own reach: a contents list is near the front of
+        # a book. EB-426: a second "Table of Contents" at the back of a book with
+        # no bookmarks set the floor at page 203 and skipped the whole body.
         if toc_end_page and toc_end_page > end:
-            end = toc_end_page
+            if toc_end_page <= max_toc_page + 1:
+                end = toc_end_page
+            else:
+                log(f"  TOC end at page {toc_end_page} not used: beyond the first "
+                    f"{max_toc_page} pages, where a contents list ends (EB-426)")
         toc_skip_pages = set(range(toc_start_page, end))
         log(f"  TOC page(s) detected: pages {toc_start_page}-{end - 1} (content skipped)")
 
