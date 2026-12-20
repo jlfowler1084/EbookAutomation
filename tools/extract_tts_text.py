@@ -7705,6 +7705,7 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
     # larger than body, AND either bold or (centered + short text).
     # This handles both bold-heading publishers and italic/centered-heading publishers.
     heading_sizes = Counter()
+    heading_size_pages = {}  # size -> distinct pages it appears on
     for p in para_dicts:
         if p.get('is_page_marker'):
             continue
@@ -7715,20 +7716,28 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         if sz > body_size + 0.5:
             if bold or (centered and char_count < 120):
                 heading_sizes[sz] += 1
+                heading_size_pages.setdefault(sz, set()).add(p.get('page_number', 0))
 
     # Sort heading sizes largest → smallest
     distinct_sizes = sorted(heading_sizes.keys(), reverse=True)
 
-    # Assign: largest → h1 candidates, smaller sizes → h3 candidates
-    h1_size = distinct_sizes[0] if len(distinct_sizes) >= 1 else None
-    # If there are 3+ sizes, middle sizes also get h3
-    mid_sizes = set(distinct_sizes[1:]) if len(distinct_sizes) >= 2 else set()
+    # Assign: largest → h1 candidates, smaller sizes → h3 candidates.
+    # EB-383: the chapter level is something a book has several of. A size seen
+    # on only one or two pages (a half-title ornament, a title page and a display
+    # numeral) does not set it: the largest size on three or more pages does.
+    # With no such size, the largest still does.
+    recurring = [sz for sz in distinct_sizes if len(heading_size_pages[sz]) >= 3]
+    h1_size = (recurring[0] if recurring
+               else distinct_sizes[0] if distinct_sizes else None)
+    # Every other size gets h3
+    mid_sizes = {sz for sz in distinct_sizes if sz != h1_size}
 
     if distinct_sizes:
         log(f"  Heading font clusters (> body {body_size}pt, bold or centered+short):")
         for sz in distinct_sizes:
             role = "→ h1 candidates" if sz == h1_size else "→ h3 candidates"
-            log(f"    {sz}pt: {heading_sizes[sz]} paragraphs {role}")
+            pages = len(heading_size_pages[sz])
+            log(f"    {sz}pt: {heading_sizes[sz]} paragraphs on {pages} page(s) {role}")
 
     # ── FIX 3: Running header detection ────────────────────────
     # Count frequency of short text strings across pages to detect running headers.
