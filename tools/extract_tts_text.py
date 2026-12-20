@@ -7522,13 +7522,15 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
                     bm_page_best_para[pg] = idx
 
     # EB-383 F3: a chapter whose title is printed as a picture has no text for its
-    # bookmark to match. Where nothing on that page would become its heading (no
-    # page-fallback candidate, no paragraph matching a bookmark), the bookmark's
-    # title is written as the page's heading, before the page's first paragraph.
+    # bookmark to match. Unless a paragraph on that page matches a bookmark by its
+    # text, the bookmark's title is written as the page's heading, before the page's
+    # first paragraph. The page fallback above does not apply there: on such a page
+    # its "best" paragraph is the centred epigraph under the picture, or an empty
+    # centred line (Genesis 6: 59 of 99 chapters), not the title.
     picture_title_pages = {}  # page → bookmark title
     for bm in bookmarks or []:
         pg = bm.get('page')
-        if bm.get('title_is_picture') and pg and pg not in bm_page_best_para:
+        if bm.get('title_is_picture') and pg:
             picture_title_pages.setdefault(pg, bm['title'])
     if picture_title_pages:
         for p in para_dicts:
@@ -7537,6 +7539,8 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
                     and p.get('font_size', 0) >= body_size - 0.5
                     and _match_bookmark(p.get('text', '')) is not None):
                 picture_title_pages.pop(pg, None)
+        for pg in picture_title_pages:
+            bm_page_best_para.pop(pg, None)
     picture_titles_added = 0
 
     in_blockquote = False

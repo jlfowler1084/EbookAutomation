@@ -184,6 +184,28 @@ def test_a_title_that_is_also_text_is_not_doubled(centered: bool) -> None:
     assert html.count("Chapter 1. Heroes of Old") == 1
 
 
+@pytest.mark.parametrize("first_line", ["Cain was then building a city of his own.", ""],
+                         ids=["centred_epigraph", "empty_centred_line"])
+def test_a_centred_line_under_the_picture_does_not_stand_in_for_the_title(first_line: str) -> None:
+    # Genesis 6: under the picture title comes a centred epigraph in a larger type (or an
+    # empty centred line). The page fallback took it as the page's heading candidate, so
+    # 59 of 99 chapters got no title.
+    paragraphs = [{"is_page_marker": True, "page_number": 15, "text": ""},
+                  para(_SECTION, page=15, size=25.0, is_centered=True),
+                  para(_BODY, page=15, size=11.0),
+                  {"is_page_marker": True, "page_number": 16, "text": ""},
+                  para(first_line, page=16, size=21.5, is_centered=True),
+                  para(_BODY, page=16, size=11.0), para(_BODY, page=16, size=11.0)]
+    html = _format_with(paragraphs, [_bookmark(_SECTION, 15),
+                                     _bookmark("Chapter 1. Heroes of Old", 16, title_is_picture=True)])
+    found = headings(html)
+    assert ("h1", "Chapter 1. Heroes of Old") in found
+    assert html.index('<a id="page_16">') < html.index("Chapter 1. Heroes of Old")
+    if first_line:
+        assert html.index("Chapter 1. Heroes of Old") < html.index(first_line)
+        assert not any(tag in ("h1", "h2") and text == first_line for tag, text in found)
+
+
 def test_genesis6_chapter_bookmarks_are_picture_titled() -> None:
     import glob
     from extract_tts_text import _mark_picture_titled_bookmarks, extract_bookmarks
