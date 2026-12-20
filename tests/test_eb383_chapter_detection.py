@@ -91,6 +91,64 @@ def test_a_lowercase_continuation_still_joins() -> None:
     assert texts(paragraphs) == ["The council met in part of the old palace, as before."]
 
 
+# ── F2: a size seen on one page only does not set the chapter level ──────────
+
+_BODY = ("The argument of this chapter turns on a single question, and the answer it gives is "
+         "neither simple nor final, but it is the one the evidence will bear.")
+
+
+def _invented_book(front: list[dict], chapters: list[tuple[str, str]], number_size: float,
+                   title_size: float) -> list[dict]:
+    """Front matter, then one chapter a page: a centred number line, a centred title, body text."""
+    paragraphs = list(front)
+    for n, (number, title) in enumerate(chapters, start=10):
+        paragraphs += [para(number, page=n, size=number_size, is_centered=True),
+                       para(title, page=n, size=title_size, is_centered=True)]
+        paragraphs += [para(_BODY, page=n, size=11.0) for _ in range(4)]
+    return paragraphs
+
+
+def _format(paragraphs: list[dict]) -> str:
+    result = format_paragraphs_as_html(paragraphs, 11.0, bookmarks=[], log=_quiet)
+    return result[0] if isinstance(result, tuple) else result
+
+
+_CHAPTERS = [("ONE", "Of Hermetic Traditions"), ("TWO", "Of Masonic Lodges"),
+             ("THREE", "Of Rosicrucian Societies"), ("FOUR", "Of the Transcendentalists")]
+
+
+def test_a_one_page_ornament_does_not_take_the_chapter_level() -> None:
+    ornament = para("1", page=3, size=30.0, is_centered=True)
+    html = _format(_invented_book([ornament], _CHAPTERS, 18.5, 14.0))
+    found = headings(html)
+    assert [t for tag, t in found if tag == "h1"] == ["ONE", "TWO", "THREE", "FOUR"]
+    assert ("h1", "1") not in found
+
+
+def test_a_size_on_two_pages_only_does_not_take_the_chapter_level() -> None:
+    # Versluis: the title (page 1) and a display "3" (page 5) share the largest size.
+    front = [para("The Esoteric Origins", page=1, size=24.0, is_centered=True),
+             para("3", page=5, size=24.0, is_centered=True)]
+    html = _format(_invented_book(front, _CHAPTERS, 18.5, 14.0))
+    assert [t for tag, t in headings(html) if tag == "h1"] == ["ONE", "TWO", "THREE", "FOUR"]
+
+
+def test_a_largest_size_on_three_pages_still_sets_the_chapter_level() -> None:
+    parts = []
+    for page, name in ((3, "Book the First"), (40, "Book the Second"), (80, "Book the Third")):
+        parts += [para(name, page=page, size=30.0, is_centered=True), para(_BODY, page=page, size=11.0)]
+    html = _format(_invented_book(parts, _CHAPTERS, 18.5, 14.0))
+    assert [t for tag, t in headings(html) if tag == "h1"] == ["Book the First", "Book the Second",
+                                                              "Book the Third"]
+
+
+def test_with_no_recurring_size_the_largest_still_sets_the_chapter_level() -> None:
+    book = [para("The Only Title", page=1, size=24.0, is_centered=True)]
+    book += [para(_BODY, page=p, size=11.0) for p in range(2, 8)]
+    html = _format(book)
+    assert ("h1", "The Only Title") in headings(html)
+
+
 def headings(html: str) -> list[tuple[str, str]]:
     found = re.findall(r"<(h[1-6])(?:\s[^>]*)?>(.*?)</\1>", html, re.DOTALL)
     return [(tag, re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", inner)).strip()) for tag, inner in found]
