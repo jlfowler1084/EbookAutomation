@@ -632,6 +632,18 @@ def test_arm_calls_reads_only_the_window_and_skips_unreadable_lines(tmp_path):
     assert sbs.arm_calls(tmp_path / "missing.jsonl", 0, "127.0.0.1:13000")["ok"] == 0
 
 
+def test_arm_calls_counts_the_job_kind_it_is_given(tmp_path):
+    """EB-420: a bench run counts its own ``bench`` lines; with no kind given, only measurement lines count."""
+    log = tmp_path / "llm-calls.jsonl"
+    endpoint = "127.0.0.1:13000"
+    for kind, outcome in (("measurement", "ok"), ("bench", "failed"), ("bench", "ok"), ("production", "waited")):
+        llm_calllog.append_line(log, llm_calllog.build_line("ocr", endpoint, outcome,
+                                                            env={"EBOOK_LLM_JOB_KIND": kind}))
+    assert sbs.arm_calls(log, 0, endpoint) == {"ok": 1, "waited": 0, "skipped": 0, "failed": 0}
+    assert sbs.arm_calls(log, 0, endpoint, job_kind="bench") == {"ok": 1, "waited": 0, "skipped": 0, "failed": 1}
+    assert sbs.arm_calls(log, 0, endpoint, job_kind="production")["waited"] == 1
+
+
 def test_a_disabled_call_log_refuses_the_run_before_any_request(tmp_path):
     world = FakeWorld(tmp_path)
     deps = world.deps()

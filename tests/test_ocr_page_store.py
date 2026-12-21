@@ -73,6 +73,17 @@ def test_a_measurement_run_never_uses_saved_pages(pdf, monkeypatch):
     assert store_mod.open_store(pdf, **SETTINGS) is None
 
 
+def test_a_bench_run_uses_and_keeps_saved_pages(pdf, monkeypatch):
+    """EB-420: a bench run measures the route as production runs it, so it reads and saves pages."""
+    store_mod.open_store(pdf, **SETTINGS).save(1, "One.")
+    monkeypatch.setenv("EBOOK_LLM_JOB_KIND", "bench")
+    store = store_mod.open_store(pdf, **SETTINGS)
+    assert store is not None and store.load() == {1: "One."}
+    store.save(2, "Two.")
+    monkeypatch.delenv("EBOOK_LLM_JOB_KIND")
+    assert store_mod.open_store(pdf, **SETTINGS).load() == {1: "One.", 2: "Two."}
+
+
 def test_an_unreadable_input_means_no_store(pdf):
     assert store_mod.open_store(pdf.with_name("missing.pdf"), **SETTINGS) is None
 

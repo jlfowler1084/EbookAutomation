@@ -595,11 +595,12 @@ def call_log_mark(path: Path) -> int:
         return 0
 
 
-def arm_calls(path: Path, start: int, endpoint: str | None) -> dict[str, int]:
-    """Outcome counts of the measurement calls to ``endpoint`` (``host:port``) logged after byte ``start``.
+def arm_calls(path: Path, start: int, endpoint: str | None, job_kind: str = "measurement") -> dict[str, int]:
+    """Outcome counts of the ``job_kind`` calls to ``endpoint`` (``host:port``) logged after byte ``start``.
 
-    A production line (a conversion running alongside) or a call to another machine is not this arm's. A log
+    A line of another kind (a conversion running alongside) or a call to another machine is not this arm's. A log
     smaller than ``start`` was rotated or cleared and is read from its start. Unreadable lines are skipped.
+    ``job_kind`` is ``measurement`` here; the EB-420 bench counts its ``bench`` lines with the same window.
     """
     counts = dict.fromkeys(llm_calllog.OUTCOMES, 0)
     try:
@@ -615,7 +616,7 @@ def arm_calls(path: Path, start: int, endpoint: str | None) -> dict[str, int]:
             line = json.loads(raw)
         except ValueError:
             continue
-        if not isinstance(line, dict) or line.get("job_kind") != "measurement":
+        if not isinstance(line, dict) or line.get("job_kind") != job_kind:
             continue
         if not want or str(line.get("endpoint", "")).lower() != want:
             continue

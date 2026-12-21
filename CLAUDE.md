@@ -362,7 +362,8 @@ raw-PDF conversion. `result=ok` carries `pages=` and `reused=`; a warning says w
 `%LOCALAPPDATA%\EbookAutomation\ocr-pages\` (book text, never tracked; `EBOOK_OCR_PAGE_DIR` overrides) by
 `tools/ocr_page_store.py`, and reused only for the same file, DPI, prompt, model and serving build, so a rerun reads
 only what is missing and a layout fix needs no new OCR. An explicit `-NoCache` reads every page again. Measurement
-runs never use saved pages.
+runs never use saved pages. A `bench` run (job kind `bench`, EB-420) does: it measures a route as production runs it,
+and its call-log lines are counted apart from production and measurement (`arm_calls(..., job_kind="bench")`).
 Layout of a book read by OCR (EB-412). `tools/ocr_page_layout.py` (`layout_book`, then `render_book_body`) decides the
 layout of the whole book once, for either machine; `format_paragraphs_as_html` and `_link_endnotes` do not touch such a
 book. It drops page headers, page numbers and printer's marks by how they repeat and count across pages, joins

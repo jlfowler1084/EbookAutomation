@@ -105,6 +105,7 @@ def test_seconds_and_token_cleaning():
 @pytest.mark.parametrize("env_value,expected", [
     (None, "production"), ("production", "production"), ("measurement", "measurement"),
     ("MEASUREMENT", "measurement"), ("bogus", "production"), ("", "production"),
+    ("bench", "bench"), ("BENCH", "bench"),  # EB-420: a bench run keeps saved pages and its own window
 ])
 def test_job_kind_from_env(monkeypatch, env_value, expected):
     if env_value is None:
@@ -353,3 +354,12 @@ def test_book_intake_pilot_default_factory_records_task_intake(tmp_path, monkeyp
     client._record_call("failed", 0.5, "ConnectionError")
     [rec] = lines(log_path)
     assert rec["task"] == "intake" and rec["status"] == "ConnectionError"
+
+
+def test_the_module_passes_the_job_kind_through_and_never_sets_it():
+    """EB-420: a harness sets EBOOK_LLM_JOB_KIND once; Convert-ToKindle's children must inherit it unchanged."""
+    module = (Path(__file__).resolve().parents[1] / "module" / "EbookAutomation.psm1").read_text(encoding="utf-8")
+    import re
+    assert not re.search(r"\$env:EBOOK_LLM_JOB_KIND\s*=(?!=)", module, re.IGNORECASE)
+    assert not re.search(r"SetEnvironmentVariable\(\s*['\"]EBOOK_LLM_JOB_KIND", module, re.IGNORECASE)
+    assert not re.search(r"Remove-Item\s+(-Path\s+|-LiteralPath\s+)?['\"]?env:EBOOK_LLM_JOB_KIND", module, re.IGNORECASE)
