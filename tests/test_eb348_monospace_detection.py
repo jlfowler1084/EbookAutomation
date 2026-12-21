@@ -1,37 +1,17 @@
 """
 EB-348 regression tests: monospace-font detection in _flush_line_group.
 
-The detection logic is inline (not a standalone function), so these tests
-replicate the exact expression to verify the curated keyword list and the
-Monotype exclusion guard behave as specified.
+The detection is extract_tts_text._is_monospace_font (inline until EB-430, when these
+tests mirrored it); they check the curated keyword list and the Monotype exclusion guard.
 """
+
+import sys
+from pathlib import Path
 
 import pytest
 
-
-# ---------------------------------------------------------------------------
-# Mirror the exact detection expression from extract_tts_text.py lines 6394-6406
-# so that changes to either the keywords or the guard will break these tests.
-# ---------------------------------------------------------------------------
-
-_MONO_FONTS = (
-    'courier', 'consolas', 'inconsolata', 'menlo', 'monaco',
-    'anonymous', 'dejavusansmono', 'dejavumono', 'ubuntumono',
-    'cascadia', 'firacode', 'fira mono', 'jetbrains',
-    'liberationmono', 'liberation mono', 'andale', 'ptmono', 'pt mono',
-    'ibmplexmono', 'ibm plex mono', 'sourcecodepro', 'source code pro',
-    'robotomono', 'roboto mono', 'spacemono', 'lucidaconsole',
-    'lucida console', 'nimbusmono',
-)
-
-
-def _is_monospace(font_name: str) -> bool:
-    """Exact logic from _flush_line_group (EB-348 tightened version)."""
-    fnt_lower = font_name.lower() if font_name else ''
-    return (
-        any(kw in fnt_lower for kw in _MONO_FONTS)
-        and 'monotype' not in fnt_lower
-    )
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+from extract_tts_text import _is_monospace_font as _is_monospace  # noqa: E402  (EB-430: the real function)
 
 
 # ---------------------------------------------------------------------------
