@@ -5677,9 +5677,10 @@ def _extract_html_with_pymupdf_columns(pdf_path, log, page_range=None, use_table
                     line_text = ''.join(line_parts).strip()
                     if not line_text:
                         continue
-                    # Hyphenated line break: remove hyphen and join to next line
-                    if parts and parts[-1].endswith('-') and line_text and line_text[0].islower():
-                        parts[-1] = parts[-1][:-1] + line_text
+                    # A word broken by a hyphen at the line end is joined as printed (EB-382 D5)
+                    joined = _join_broken_line(parts[-1], line_text) if parts else None
+                    if joined is not None:
+                        parts[-1] = joined
                     else:
                         parts.append(line_text)
 
@@ -6437,18 +6438,73 @@ def _fix_word_merges_html(para_dicts, log):
     return total_fixes
 
 
+_BROKEN_WORD_DICTIONARY = None  # pyspellchecker's word list, loaded on first use (False: not installed)
+
+
+def _broken_word_dictionary():
+    global _BROKEN_WORD_DICTIONARY
+    if _BROKEN_WORD_DICTIONARY is None:
+        try:
+            from spellchecker import SpellChecker
+            _BROKEN_WORD_DICTIONARY = SpellChecker()
+        except Exception:  # noqa: BLE001 - without it a soft hyphen is assumed, as before EB-382
+            _BROKEN_WORD_DICTIONARY = False
+    return _BROKEN_WORD_DICTIONARY or None
+
+
+def _join_broken_line(left, right):
+    """EB-382 D5: join a line that ends in a hyphen to the next, as the book prints the word.
+
+    Returns the joined text, or None when ``left`` does not end in a word broken by a hyphen (no
+    hyphen, a spaced or doubled hyphen used as a dash, nothing word-like after it); the caller then
+    joins the lines as it always has.
+
+    Before a lower-case letter, the hyphen goes when the halves make a dictionary word ("chal-" +
+    "lenge"), stays when they do not but each half is a word ("self-" + "made", "twenty-" +
+    "first"), and goes otherwise (a word the dictionary does not know). It always stays before a
+    capital or a digit ("anti-Semitism", "1914-1918", "COVID-19"), after a number ("19th-century")
+    and after an abbreviation in capitals ("NATO-led"), except inside a run of capitals, where a word
+    breaks like any other ("CHAL-" + "LENGE"). Nothing is ever put between the halves.
+    """
+    if not left.endswith('-'):
+        return None
+    head_m = re.search(r'([^\W_]+)-$', left)        # letters or digits right up to the hyphen ("--" fails)
+    tail_m = re.match(r'[^\W_]+', right)
+    if not head_m or not tail_m:
+        return None
+    head, tail = head_m.group(1), tail_m.group(0)
+    keep, drop = left + right, left[:-1] + right
+    if tail[0].isdigit() or any(c.isdigit() for c in head):
+        return keep
+    if tail[0].isupper():
+        if not (len(head) > 1 and head.isupper() and len(tail) > 1 and tail.isupper()):
+            return keep
+    elif len(head) > 1 and head.isupper():
+        return keep
+    words = _broken_word_dictionary()
+    if words is None:
+        return drop
+    head_word = re.search(r'[^\W\d_]+$', head).group(0).lower()
+    tail_word = re.match(r'[^\W\d_]+', tail).group(0).lower()
+    if head_word + tail_word in words:
+        return drop
+    if head_word in words and tail_word in words:
+        return keep
+    return drop
+
+
 def _flush_line_group(lines, all_paras):
     """Helper: convert a group of lines with same font properties into a paragraph dict."""
     if not lines:
         return
-    # Join lines, handling hyphenated word breaks: "chal-" + "lenge" → "challenge"
+    # Join lines; a word broken by a hyphen is joined as printed (EB-382 D5): "chal-" + "lenge" ->
+    # "challenge", "self-" + "made" -> "self-made".
     parts = []
-    for k, ln in enumerate(lines):
+    for ln in lines:
         t = ln['text']
-        if parts and parts[-1].endswith('-') and t and t[0].islower():
-            # Hyphenated break: remove trailing hyphen and join without space
-            parts[-1] = parts[-1][:-1]
-            parts.append(t)
+        joined = _join_broken_line(parts[-1], t) if parts and t else None
+        if joined is not None:
+            parts[-1] = joined
         else:
             parts.append(t)
     text = re.sub(r'[\u00a0\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\t]+', ' ',
@@ -6664,11 +6720,9 @@ def rejoin_html_fragments(para_dicts, body_size, log):
             should_merge = False
 
         if should_merge:
-            separator = ' ' if not a_text.endswith('-') else ''
-            if a_text.endswith('-'):
-                # Hyphenated word break — join without hyphen
-                a_text = a_text[:-1]
-            a['text'] = a_text + separator + b_text
+            # A word broken by a hyphen is joined as printed (EB-382 D5)
+            joined = _join_broken_line(a_text, b_text)
+            a['text'] = joined if joined is not None else a_text + ' ' + b_text
             a['char_count'] = len(a['text'])
             a['line_count'] = a.get('line_count', 1) + b.get('line_count', 1)
             # Clear B so it's skipped later
