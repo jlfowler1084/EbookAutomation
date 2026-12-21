@@ -403,14 +403,17 @@ contents, no notes) leaves the accuracy verdict standing, flagged `structure_not
 
 ## Decisions for Joe before the freeze (pre-filled)
 
-| # | Decision | Recommendation |
-|---|---|---|
-| J1 | B5 read from the `processing/` copy (D7) | Yes: same file, published book, copy made before this ticket |
-| J2 | Controls and Spark time, about 13 h in three phases (Unit 6), A4 last and optional under the stopping rule | Yes |
-| J3 | Quiet attestation for each Spark phase (D8), or a waiver for this ticket | Attest per phase |
-| J4 | Notes (N) count toward structure | Yes: notes are why the Spark became the OCR default (EB-416) |
-| J5 | EB-434 waits for this report | Yes: EB-434 can close only P, the report shows how much P matters, and its fix is a heading-detection change that needs every book analysed first |
-| J6 | The pass marks as written | Yes, or amend before the freeze |
+Joe answered "yes to all six" on 2026-12-21: each decision below is taken as recommended. Under J3 Joe himself
+attests that the Spark is quiet at the start of each Spark phase; no agent attests for him.
+
+| # | Decision | Recommendation | Joe, 2026-12-21 |
+|---|---|---|---|
+| J1 | B5 read from the `processing/` copy (D7) | Yes: same file, published book, copy made before this ticket | Yes |
+| J2 | Controls and Spark time, about 13 h in three phases (Unit 6), A4 last and optional under the stopping rule | Yes | Yes |
+| J3 | Quiet attestation for each Spark phase (D8), or a waiver for this ticket | Attest per phase | Attest per phase |
+| J4 | Notes (N) count toward structure | Yes: notes are why the Spark became the OCR default (EB-416) | Yes |
+| J5 | EB-434 waits for this report | Yes: EB-434 can close only P, the report shows how much P matters, and its fix is a heading-detection change that needs every book analysed first | Yes |
+| J6 | The pass marks as written | Yes, or amend before the freeze | Yes |
 
 ## Implementation Units
 
@@ -792,7 +795,7 @@ the result.
   each step is committed to master and the freeze is dated before the scored runs.
 
 **Approach:**
-1. **Joe answers J1 to J6.**
+1. **Joe answers J1 to J6.** Done 2026-12-21: yes to all six.
 2. **The reference contents, passages and transcriptions** are made, Joe checks one passage a book, and `draw` writes
    the set file. The set file is committed.
 3. **The census** runs, and its record is committed.
