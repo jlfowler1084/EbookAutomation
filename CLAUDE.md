@@ -358,7 +358,10 @@ Layout of a book read by OCR (EB-412). `tools/ocr_page_layout.py` (`layout_book`
 layout of the whole book once, for either machine; `format_paragraphs_as_html` and `_link_endnotes` do not touch such a
 book. It drops page headers, page numbers and printer's marks by how they repeat and count across pages, joins
 paragraphs, words and notes cut by a page turn, builds the headings from the book's own printed contents, and links
-notes both ways. It never asks a model. To change a rule, add an invented page to `tests/test_ocr_page_layout.py` (or
+notes both ways. It never asks a model. The text begins (the Kindle opens there, and before it only a plate is cut as a
+picture) at the first part, chapter, section or introduction heading with at least half of the book's text after it
+(`_start_of_reading`, EB-431): the next paper's heading on the last page of a paper reprinted alone starts nothing.
+To change a rule, add an invented page to `tests/test_ocr_page_layout.py` (or
 `_shapes.py`, for other shapes of book: endnotes, index, verse, contents without page numbers) first, then lay the saved
 pages out again: no new OCR is needed. Do not change the OCR prompt for a layout fault; it was measured (EB-406), and a
 new prompt makes every saved page unusable. The result's `ocr_layout` block holds counts and page numbers only, and the

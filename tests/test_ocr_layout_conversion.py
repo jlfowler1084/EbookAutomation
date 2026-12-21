@@ -190,6 +190,15 @@ def test_a_small_picture_before_the_text_begins_is_not_cut(tmp_path, read_by_ocr
     assert figures(html) == [] and result["ocr_layout"]["pictures_cut"] == 0
 
 
+def test_a_small_picture_in_a_paper_followed_by_the_next_papers_part_heading_is_cut(tmp_path, read_by_ocr, monkeypatch):
+    monkeypatch.setitem(PAGES_READ, 1, f"THE MILL\n\n{BODY}")
+    monkeypatch.setitem(PAGES_READ, 2, f"2 *The Mill.*\n\n{BODY}\n\nFIG. 1.—The Wheel.\n\n{BODY}")
+    monkeypatch.setitem(PAGES_READ, 4, f"4 *The Mill.*\n\n{BODY}\n\nTHE RIVER SURVEY\n\nPart IV.—The Upper Reaches\n\n{BODY}")
+    result, html = convert(engraved_scan(tmp_path, 2), tmp_path, use_gemini=True)
+    assert figures(html) == ["images/scan_002_01.jpg"]  # EB-431: taken for front matter, as the Part IV began the text
+    assert result["ocr_layout"]["picture_pages"] == []
+
+
 def test_skipping_footnotes_leaves_them_out(scan, tmp_path, read_by_ocr):
     _, html = convert(scan, tmp_path, use_gemini=True, skip_footnotes=True)
     assert "See the parish book" not in html and "noteref" not in html
