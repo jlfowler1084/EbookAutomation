@@ -2245,9 +2245,20 @@ def _entry_title(text: str) -> str:
         else m.group(0).capitalize()), text)
 
 
+_READ_AFTER_START = 0.5     # at least this share of the book's text follows the start of its reading
+
+
 def _start_of_reading(blocks: list[Block]) -> Block | None:
-    """Where the Kindle should open: the introduction or the first chapter, not the front matter."""
-    headings = [b for b in blocks if b.kind == "heading" and b.level <= 2]
+    """Where the Kindle should open: the introduction or the first chapter, not the front matter.
+
+    A heading with less than half of the book's text after it starts nothing: at the end of a paper reprinted
+    alone, it is the next paper's (EB-431). With no heading left, the reading starts at the beginning."""
+    total = left = sum(len(b.text) for b in blocks)
+    headings = []
+    for block in blocks:
+        if block.kind == "heading" and block.level <= 2 and left >= _READ_AFTER_START * total:
+            headings.append(block)
+        left -= len(block.text)
     for block in headings:
         if block.role in ("part", "chapter", "section") or _core(block.text).startswith("introduction"):
             return block

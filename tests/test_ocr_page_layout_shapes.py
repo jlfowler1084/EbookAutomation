@@ -1216,3 +1216,15 @@ def test_the_page_where_the_text_begins():
 
     layout = layout_book(book("THE MILL\n\nA HISTORY", "CONTENTS\n\nChapter I. The River . . . 3", f"CHAPTER I.\n\nTHE RIVER\n\n{LONG}", LONG))
     assert first_text_page(layout) == 3
+
+
+def test_the_next_papers_part_heading_on_the_last_page_of_an_offprint_does_not_start_the_reading():
+    from ocr_page_layout import first_text_page
+
+    pages = (f"THE MILL\n\n{LONG}", LONG, LONG, LONG, LONG,
+             f"{LONG}\n\nTHE RIVER SURVEY\n\nPart IV.—The Upper Reaches\n\n{LONG}")   # a paper reprinted alone
+    layout = layout_book(book(*pages))
+    assert first_text_page(layout) is None               # EB-431: it was 6, the next paper's Part IV; no page is front matter
+    html = render_book_body(layout)
+    assert "start-reading" not in html                   # the Kindle opens at the beginning
+    assert len(headings(html)) == 1                      # the Part IV is still a heading of the book
