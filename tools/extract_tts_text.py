@@ -14009,12 +14009,13 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
             # A scanned book's pictures are inside its page scans: cut them out (EB-414).
             try:
                 from ocr_page_layout import first_text_page
-                from scan_pictures import cut_scan_pictures
+                from scan_pictures import cut_scan_pictures, whole_page_pictures
                 _cut = cut_scan_pictures(pdf_path, os.path.dirname(output_path) or '.', log,
                                          first_text_page=first_text_page(_ocr_layout),
                                          skip_pages=set(page_images))
                 page_images.update(_cut)
                 _ocr_layout.report['pictures_cut'] = sum(map(len, _cut.values()))
+                _ocr_layout.report['whole_page_pictures'] = whole_page_pictures(_cut, _ocr_layout.report.get('pages', 0))
             except Exception as e:
                 log(f"  Cutting pictures from the page scans failed (non-blocking): {e}")
 
@@ -14284,6 +14285,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
         _result['ocr_layout']['unaccounted_pages'] = _unaccounted_pages(_ocr_layout)
         _result['ocr_layout']['broken_off_pages'] = _ocr_layout.report['broken_off_pages']
         _result['ocr_layout']['picture_pages'] = [n for n in _ocr_layout.report['picture_pages'] if n not in page_images]
+        _result['ocr_layout']['whole_page_pictures'] = _ocr_layout.report.get('whole_page_pictures', [])  # EB-424
     if _ocr_remediation is not None:
         _result['ocr_remediation'] = _ocr_remediation
     if '_escalation_info' in dir() and _escalation_info:

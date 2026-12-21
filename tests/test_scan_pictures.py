@@ -14,7 +14,7 @@ pytest.importorskip("scipy")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 
-from scan_pictures import cut_scan_pictures, find_pictures  # noqa: E402
+from scan_pictures import cut_scan_pictures, find_pictures, whole_page_pictures  # noqa: E402
 
 W, H = 742, 935                                         # a page of 534 x 673 pt at 100 dpi
 LETTER = 8                                              # height of a small letter
@@ -243,6 +243,72 @@ def test_a_page_of_many_small_pictures_is_one_plate():
     assert boxes_cover(find_pictures(page), [(110, 90, 450, 740)])
 
 
+def frame(page, x0, y0, x1, y1, width=2):
+    """A ruled frame: four rules joined at the corners, one mark round whatever it holds."""
+    page[y0:y0 + width, x0:x1] = page[y1 - width:y1, x0:x1] = 0
+    page[y0:y1, x0:x0 + width] = page[y0:y1, x1 - width:x1] = 0
+
+
+def reprinted_page():
+    """A page of an older book reprinted in a later one: set in a ruled frame, the later book's head above."""
+    page = blank()
+    text(page, 40, 62, 200, 540)                         # the later book's running head, outside the frame
+    frame(page, 50, 80, 692, 910)
+    return page
+
+
+def test_the_ruled_frame_round_a_reprinted_page_is_no_picture():
+    page = reprinted_page()
+    text(page, 95, 895, 70, 670)                         # the page of text it holds
+    assert find_pictures(page) == []                     # EB-424: the frame was cut as a picture of the whole page
+
+
+def test_a_map_inside_the_frame_of_a_reprinted_page_is_the_one_picture():
+    page = reprinted_page()
+    text(page, 95, 290, 70, 670)
+    engraving(page, 140, 300, 600, 600)                  # the map...
+    caption(page, 606, 200, 540)
+    text(page, 640, 895, 70, 670)                        # ...and the text runs on below it
+    assert boxes_cover(find_pictures(page), [(140, 300, 600, 600)])
+
+
+def test_an_outline_map_whose_names_are_most_of_the_page_is_no_page_frame():
+    page = blank()
+    frame(page, 30, 30, 712, 905)                        # the reprint's frame, round a fold-out map...
+    points = [(90, 120), (200, 90), (330, 160), (420, 100), (560, 170), (650, 120),
+              (610, 330), (660, 520), (520, 600), (380, 540), (240, 610), (110, 520), (150, 330)]
+    for a, b in zip(points, points[1:]):                  # ...its coast one fine open line...
+        line(page, a, b)
+    text(page, 180, 470, 180, 560)                       # ...its names, most of the page's letters...
+    caption(page, 650, 200, 540)                         # ...and the caption under it
+    found = find_pictures(page)
+    assert len(found) == 1                               # the coast holds the names in its box, round none of them
+    assert boxes_cover(found, [(90, 90, 660, 610)])      # the map, not the frame round it
+
+
+def test_an_engraved_border_round_an_inscription_is_still_one_picture():
+    page = blank()
+    text(page, 40, 110)
+    engraving(page, 100, 130, 640, 820)                  # a cartouche: a band of hatching three letters wide...
+    page[154:796, 124:616] = 255
+    frame(page, 124, 154, 616, 796)                      # ...closed on its inner side...
+    text(page, 164, 786, 134, 606)                       # ...round an inscription, most of the page's letters
+    text(page, 840, 900)
+    assert boxes_cover(find_pictures(page), [(100, 130, 640, 820)])
+
+
+def test_a_framed_plate_on_a_page_of_few_letters_is_still_a_picture():
+    page = blank()
+    frame(page, 90, 80, 650, 860)                        # a plate: a line drawing in a ruled frame...
+    for x in range(150, 600, 40):                        # ...of separate strokes, none touching the frame...
+        line(page, (x, 150), (x + 30, 700))
+    caption(page, 760, 250, 500)                         # ...its caption inside the frame
+    found = find_pictures(page)
+    assert len(found) == 1
+    x0, y0, x1, y1 = found[0]
+    assert x0 <= 92 and y0 <= 82 and x1 >= 648 and y1 >= 858
+
+
 # ── Cutting them out of a PDF ──────────────────────────────────────────────
 
 
@@ -281,6 +347,12 @@ def text_page():
     return page
 
 
+def plate_page():
+    page = blank()
+    engraving(page, 60, 60, 680, 880)                    # a plate that fills the page
+    return page
+
+
 def logged():
     lines = []
     return lines, lines.append
@@ -295,7 +367,31 @@ def test_the_pictures_are_cut_out_and_saved(tmp_path):
     assert (tmp_path / picture["path"]).is_file()
     assert picture["path"].startswith("images/")
     assert picture["width"] > 200 and picture["height"] > 180
+    assert 0.05 < picture["page_share"] < 0.15           # 250 x 220 of a 742 x 935 page
     assert any("1 picture" in line for line in lines)
+
+
+def test_pictures_that_cover_most_of_their_page_on_most_pages_are_named(tmp_path):
+    scan_pdf(tmp_path / "book.pdf", [text_page(), plate_page(), plate_page(), plate_page()])
+    lines, log = logged()
+    found = cut_scan_pictures(str(tmp_path / "book.pdf"), str(tmp_path), log)
+    assert whole_page_pictures(found, 4) == [2, 3, 4]    # EB-424: a page frame cut as a picture looks like this
+    assert any("WARNING" in line and "3 of 4 pages" in line for line in lines)
+
+
+def test_a_small_picture_on_most_pages_is_not_named(tmp_path):
+    scan_pdf(tmp_path / "book.pdf", [text_page(), picture_page(), picture_page(), picture_page()])
+    found = cut_scan_pictures(str(tmp_path / "book.pdf"), str(tmp_path), logged()[1])
+    assert sorted(found) == [2, 3, 4] and whole_page_pictures(found, 4) == []
+
+
+def test_a_plate_or_two_in_a_book_of_text_are_not_named(tmp_path):
+    scan_pdf(tmp_path / "book.pdf", [text_page(), plate_page(), text_page(), plate_page(), text_page()])
+    lines, log = logged()
+    found = cut_scan_pictures(str(tmp_path / "book.pdf"), str(tmp_path), log)
+    assert sorted(found) == [2, 4]
+    assert whole_page_pictures(found, 5) == []
+    assert not any("WARNING" in line for line in lines)
 
 
 def test_the_first_page_is_the_kindle_cover_and_no_picture(tmp_path):
