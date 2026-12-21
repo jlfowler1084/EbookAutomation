@@ -6342,8 +6342,10 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                     'page': pg,
                 })
 
-        # Sort lines top-to-bottom (high y0 = top of page)
-        page_lines.sort(key=lambda l: -l['y0'])
+        # Sort lines top-to-bottom (high y0 = top of page). EB-429: pieces of one printed line share a y0, and the
+        # order pdfminer gives its text boxes in follows memory addresses (its grouping heap breaks ties by id()),
+        # so it changes from run to run: read such pieces from left to right.
+        page_lines.sort(key=lambda l: (-l['y0'], l['x0']))
 
         # Group consecutive lines into paragraphs by font properties
         current_group = []
