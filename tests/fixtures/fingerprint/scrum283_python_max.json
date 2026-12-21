@@ -1,0 +1,61 @@
+{
+  "_note": "Synthetic (EB-400): the shape of the SCRUM-283 Max run on Python in Easy Steps, not a real report. No page has an issue; one page scores 75, which Matcher 1 never flags, so only Matcher 3 flags all 8.",
+  "pages": [
+    {
+      "page_number": 1,
+      "page_type": "body",
+      "score": 85,
+      "pass": true,
+      "issues": []
+    },
+    {
+      "page_number": 2,
+      "page_type": "body",
+      "score": 90,
+      "pass": true,
+      "issues": []
+    },
+    {
+      "page_number": 3,
+      "page_type": "body",
+      "score": 95,
+      "pass": true,
+      "issues": []
+    },
+    {
+      "page_number": 4,
+      "page_type": "body",
+      "score": 75,
+      "pass": true,
+      "issues": []
+    },
+    {
+      "page_number": 5,
+      "page_type": "body",
+      "score": 90,
+      "pass": true,
+      "issues": []
+    },
+    {
+      "page_number": 6,
+      "page_type": "body",
+      "score": 85,
+      "pass": true,
+      "issues": []
+    },
+    {
+      "page_number": 7,
+      "page_type": "body",
+      "score": 95,
+      "pass": true,
+      "issues": []
+    },
+    {
+      "page_number": 8,
+      "page_type": "body",
+      "score": 90,
+      "pass": true,
+      "issues": []
+    }
+  ]
+}

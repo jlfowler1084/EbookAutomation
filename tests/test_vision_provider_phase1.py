@@ -183,7 +183,7 @@ def test_build_report_uses_provider_cost(provider: ClaudeVisionProvider) -> None
         book_path="/tmp/test.kfx",
         qa_data=qa_data,
         total_pages=100,
-        pages_sampled=8,
+        pages_sampled=1,                # every sampled page evaluated: a complete evaluation
         dpi=150,
         model="claude-sonnet-4-6",
         input_tokens=10_000,
@@ -194,4 +194,34 @@ def test_build_report_uses_provider_cost(provider: ClaudeVisionProvider) -> None
     expected_cost = provider.estimate_cost("claude-sonnet-4-6", 10_000, 2_000)
     assert report["token_usage"]["estimated_cost_usd"] == round(expected_cost, 4)
     assert report["overall_score"] == 85
+    assert report["coverage_status"] == "complete"
     assert report["overall_pass"] is True
+
+
+def test_build_report_partial_coverage_never_passes(provider: ClaudeVisionProvider) -> None:
+    """EB-400: one page evaluated of eight is partial coverage. Its score stays as provisional
+    evidence, but a failed or omitted page must not turn into a passing book evaluation."""
+    import visual_qa  # noqa: WPS433
+
+    qa_data = {
+        "overall_score": 85,
+        "pages": [{"page_number": 1, "score": 85}],
+        "category_scores": {},
+        "summary": "test",
+        "top_issues": [],
+    }
+    report = visual_qa.build_report(
+        book_path="/tmp/test.kfx",
+        qa_data=qa_data,
+        total_pages=100,
+        pages_sampled=8,
+        dpi=150,
+        model="claude-sonnet-4-6",
+        input_tokens=10_000,
+        output_tokens=2_000,
+        provider=provider,
+        pass_threshold=70,
+    )
+    assert report["coverage_status"] == "partial"
+    assert report["overall_score"] == 85        # above the pass mark of 70
+    assert report["overall_pass"] is False
