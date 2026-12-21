@@ -4917,13 +4917,33 @@ function Invoke-EbookPipeline {
 
 #region -- Scheduled task management -----------------------------------------
 
+# EB-422: how long one scheduled pipeline run may take before Task Scheduler stops it. A scan routed to whole-book OCR
+# (EB-394) takes about 14 s a page on the Spark (11.8 s for the OCR, mean of 1,806 production calls, and about 2 s for
+# the text check), so the hour the task had stopped a 458-page book part way. 8 hours covers about 2,000 pages.
+# scheduler.time_limit_hours changes it; a value not above zero is ignored, and it is never above 72 hours (3 days,
+# the longest Task Scheduler offers), so a large setting cannot overflow a TimeSpan.
+function Get-EbookTaskTimeLimit {
+    [CmdletBinding()]
+    [OutputType([TimeSpan])]
+    param([AllowNull()]$Config)
+    $hours = 8.0
+    $scheduler = if ($Config) { $Config.scheduler } else { $null }
+    if ($scheduler) {
+        $h = $scheduler.time_limit_hours -as [double]
+        if ($h -gt 0) { $hours = [math]::Min(72.0, $h) }
+    }
+    return [TimeSpan]::FromHours($hours)
+}
+
 function Install-EbookScheduledTask {
     <#
     .SYNOPSIS
         Register a Windows Scheduled Task that runs the pipeline automatically.
     .DESCRIPTION
         Creates a task that fires every N minutes (from settings.json
-        scheduler.interval_minutes).  Also creates the launcher script
+        scheduler.interval_minutes) and is stopped after
+        scheduler.time_limit_hours (8 by default; see Get-EbookTaskTimeLimit).
+        Also creates the launcher script
         (module\Run-Pipeline.ps1) that the task will execute.
         Requires running PowerShell as Administrator once to register.
     .PARAMETER Force
@@ -4995,8 +5015,9 @@ catch {
         $triggers += New-ScheduledTaskTrigger -AtLogOn
     }
 
+    $timeLimit = Get-EbookTaskTimeLimit -Config $cfg
     $settings  = New-ScheduledTaskSettingsSet `
-        -ExecutionTimeLimit (New-TimeSpan -Hours 1) `
+        -ExecutionTimeLimit $timeLimit `
         -RunOnlyIfNetworkAvailable:$false `
         -StartWhenAvailable `
         -MultipleInstances IgnoreNew
@@ -5021,7 +5042,7 @@ catch {
             -ErrorAction Stop |
             Out-Null
 
-        Write-EbookLog "Scheduled task '$taskName' registered (every $intervalMins min)" -Level SUCCESS
+        Write-EbookLog "Scheduled task '$taskName' registered (every $intervalMins min, time limit $($timeLimit.TotalHours) h)" -Level SUCCESS
     } catch {
         Write-EbookLog "Failed to register scheduled task: $_" -Level ERROR
         Write-EbookLog "  Registration requires Administrator privileges. Run PowerShell as Admin." -Level ERROR

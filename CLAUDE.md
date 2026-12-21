@@ -424,8 +424,14 @@ and 0.96. `EB394_LIVE=1 python -m pytest tests/test_classify_source_route.py` ch
   whole) and `scan_bench.py` (`run --ocr-target r9700|spark`).
 - The extractor never starts a whole-book vision OCR by itself. OCR debris on a book with a text layer is a warning
   that names EB-420. Kindle-mode `--ocr` without `--html-extraction` runs the legacy pypdf extractor, not OCR.
-- Not covered: scans that carry an OCR text layer route `text`; whether reading them whole does better is EB-420. A
-  scheduled pipeline run cannot finish a whole-book OCR inside its 1-hour limit (EB-422).
+- Not covered: scans that carry an OCR text layer route `text`; whether reading them whole does better is EB-420.
+- The scheduled pipeline task (`Install-EbookScheduledTask`) stops a run after `scheduler.time_limit_hours`, 8 by
+  default (`Get-EbookTaskTimeLimit`; a value not above zero is ignored, never above 72), not the 1 hour it had (EB-422).
+  A whole-book OCR takes about 14 s a page on the Spark (OCR and text check), so 8 hours is about 2,000 pages. The new
+  limit applies only once the task is registered again (`Install-EbookScheduledTask -Force`, as Administrator). A run
+  stopped at the limit leaves the book in the inbox without a strike; the next run starts it again and reads only
+  the pages not saved (EB-413). Processes the run started (the Python extractor, Calibre) may outlive the stop: not
+  tested.
 - Plan: `docs/plans/2026-12-19-001-feat-eb394-route-scans-to-whole-book-ocr-plan.md`.
 
 ## Calibre time limit (EB-423)
