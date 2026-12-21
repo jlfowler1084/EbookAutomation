@@ -6401,6 +6401,19 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
         log(f"  Off-page text: left out {_offpage_lines} lines ({_offpage_chars} characters) on "
             f"{len(_offpage_pages)} pages, outside the visible page (EB-382)")
 
+    # EB-430: monospace text that is all hidden on its page is a scan's OCR layer, not code.
+    _mono_pages = {p['page_number'] for p in all_paras if p.get('is_monospace')}
+    if _mono_pages:
+        _hidden_pages = _hidden_monospace_pages(pdf_path, _mono_pages, log)
+        _unmarked = 0
+        for p in all_paras:
+            if p.get('is_monospace') and p['page_number'] in _hidden_pages:
+                p['is_monospace'] = False
+                _unmarked += 1
+        if _unmarked:
+            log(f"  Hidden text in a monospace font on {len(_hidden_pages)} pages: {_unmarked} paragraphs are not "
+                f"taken for code (EB-430)")
+
     # ── PyMuPDF fallback on budget exhaustion ─────────────────────────
     content_paras = [p for p in all_paras if not p.get('is_page_marker') and p.get('text', '').strip()]
     if budget_exhausted and len(content_paras) < 50:
@@ -6664,6 +6677,56 @@ def _join_broken_line(left, right):
     return drop
 
 
+# EB-348: monospace fonts, for code-block preservation. No bare 'mono' (it matched "Monotype" foundry fonts) and
+# no 'anon' (too short); 'monotype' is excluded outright (MonotypeCorsiva).
+_MONO_FONTS = (
+    'courier', 'consolas', 'inconsolata', 'menlo', 'monaco',
+    'anonymous', 'dejavusansmono', 'dejavumono', 'ubuntumono',
+    'cascadia', 'firacode', 'fira mono', 'jetbrains',
+    'liberationmono', 'liberation mono', 'andale', 'ptmono', 'pt mono',
+    'ibmplexmono', 'ibm plex mono', 'sourcecodepro', 'source code pro',
+    'robotomono', 'roboto mono', 'spacemono', 'lucidaconsole',
+    'lucida console', 'nimbusmono',
+)
+
+
+def _is_monospace_font(font_name):
+    """EB-348: whether a font name is one of a monospace family."""
+    lower = font_name.lower() if font_name else ''
+    return any(kw in lower for kw in _MONO_FONTS) and 'monotype' not in lower
+
+
+def _hidden_monospace_pages(pdf_path, pages, log):
+    """EB-430: of ``pages`` (1-based), those whose monospace text is all hidden: drawn in PDF text render mode 3,
+    or at opacity 0, as the invisible OCR layer of a scan is. Some scanners (LuraDocument) set that layer in
+    Courier, which says nothing about how the page is printed. A page with any visible monospace text is not
+    returned, nor is a page PyMuPDF cannot read: its marks stay as they were."""
+    import pymupdf
+    found = set()
+    try:
+        doc = pymupdf.open(pdf_path)
+    except Exception as e:  # noqa: BLE001 - without the trace nothing changes
+        log(f"  [WARN] Could not open the PDF to look for hidden text ({type(e).__name__}) - code marks kept")
+        return found
+    with doc:
+        for pg in sorted(pages):
+            try:
+                spans = doc[pg - 1].get_texttrace()
+            except Exception:  # noqa: BLE001 - this page keeps its marks
+                continue
+            hidden = visible = 0
+            for span in spans:
+                if not _is_monospace_font(span.get('font')):
+                    continue
+                if span.get('type') == 3 or span.get('opacity', 1) == 0:
+                    hidden += len(span.get('chars', ()))
+                else:
+                    visible += len(span.get('chars', ()))
+            if hidden and not visible:
+                found.add(pg)
+    return found
+
+
 def _flush_line_group(lines, all_paras):
     """Helper: convert a group of lines with same font properties into a paragraph dict."""
     if not lines:
@@ -6682,25 +6745,8 @@ def _flush_line_group(lines, all_paras):
                   ' '.join(parts))
     text = re.sub(r' +', ' ', text).strip()
     first = lines[0]
-    # EB-348: detect monospace fonts for code-block preservation.
-    # EB-348 fix: removed bare 'mono' (matched "Monotype" foundry fonts) and
-    # 'anon' (too short); expanded to full curated list of real monospace families;
-    # added explicit 'monotype' exclusion guard for e.g. MonotypeCorsiva.
     _fnt = first.get('font_name', first.get('font', ''))
-    _fnt_lower = _fnt.lower() if _fnt else ''
-    _MONO_FONTS = (
-        'courier', 'consolas', 'inconsolata', 'menlo', 'monaco',
-        'anonymous', 'dejavusansmono', 'dejavumono', 'ubuntumono',
-        'cascadia', 'firacode', 'fira mono', 'jetbrains',
-        'liberationmono', 'liberation mono', 'andale', 'ptmono', 'pt mono',
-        'ibmplexmono', 'ibm plex mono', 'sourcecodepro', 'source code pro',
-        'robotomono', 'roboto mono', 'spacemono', 'lucidaconsole',
-        'lucida console', 'nimbusmono',
-    )
-    is_monospace = (
-        any(kw in _fnt_lower for kw in _MONO_FONTS)
-        and 'monotype' not in _fnt_lower
-    )
+    is_monospace = _is_monospace_font(_fnt)
     all_paras.append({
         'text': text,
         'font_size': first['size'],

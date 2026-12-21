@@ -439,6 +439,11 @@ and 0.96. `EB394_LIVE=1 python -m pytest tests/test_classify_source_route.py` ch
 - The extractor never starts a whole-book vision OCR by itself. OCR debris on a book with a text layer is a warning
   that names EB-420. Kindle-mode `--ocr` without `--html-extraction` runs the legacy pypdf extractor, not OCR.
 - Not covered: scans that carry an OCR text layer route `text`; whether reading them whole does better is EB-420.
+  Such a layer is hidden (render mode 3 or opacity 0), and its font and line sizes come from the scan, not the type.
+  Text in a monospace font that is all hidden on its page is not taken for code (`_hidden_monospace_pages`, EB-430): a
+  layer set in Courier had come out as one `<pre>` a page (Phoenix 461, Wilson 517; now none, and Phoenix links 516
+  notes, not 1). Courier that is drawn on the page stays code (Codex). The sizes still split paragraphs and make
+  headings of their first lines on every such scan (csapp 855, Wilson 294): EB-434, to be decided after EB-420.
 - The scheduled pipeline task (`Install-EbookScheduledTask`) stops a run after `scheduler.time_limit_hours`, 8 by
   default (`Get-EbookTaskTimeLimit`; a value not above zero is ignored, never above 72), not the 1 hour it had (EB-422).
   A whole-book OCR takes about 14 s a page on the Spark (OCR and text check), so 8 hours is about 2,000 pages. The new
