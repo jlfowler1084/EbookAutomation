@@ -6766,8 +6766,11 @@ def _mark_adobe_folio_headers(para_dicts: list[dict], log: Callable[[str], None]
     return marked
 
 
-def _mark_a2_running_headers(para_dicts, log):
+def _mark_a2_running_headers(para_dicts, log, body_size=None):
     """Mark para_dicts entries that are A2 running headers.
+
+    With body_size, also the headers the frequency rule below cannot reach (EB-382 D1): see
+    _mark_headers_on_few_pages and _take_off_page_numbered_headers.
 
     Format-agnostic frequency filter: groups paragraphs by normalized text,
     counts distinct page_number values, and marks all occurrences of any
@@ -6787,8 +6790,9 @@ def _mark_a2_running_headers(para_dicts, log):
     literals like window.mainloop() that appear on 6+ distinct pages.
     """
     _mark_adobe_folio_headers(para_dicts, log)
-    _TRAILING_NUM = re.compile(r'\s+\d{1,4}\s*$')
-    _LEADING_NUM = re.compile(r'^\d{1,4}\s+')
+    # EB-382 D1: a run of numbers, for a page number spaced out by letter spacing ("1 02 CODEX MAGICA").
+    _TRAILING_NUM = re.compile(r'(?:\s+\d{1,4})+\s*$')
+    _LEADING_NUM = re.compile(r'^(?:\d{1,4}\s+)+')
     # EB-374: roman-numeral page numbers (front matter: viii, XXIV, …). Strict
     # roman grammar anchored to a whole token so ordinary words don't match as a
     # whole (e.g. "DID" is not valid roman); "MIX" can, but the >=5-page/>=10%
@@ -6935,6 +6939,148 @@ def _mark_a2_running_headers(para_dicts, log):
             f"across {pattern_count} normalized patterns"
             + (f"; stripped {prefix_stripped} welded header prefixes (EB-367)"
                if prefix_stripped else ""))
+
+    if body_size:
+        edge = _page_edge_paragraphs(para_dicts)
+        few = _mark_headers_on_few_pages(para_dicts, body_size, edge)
+        numbered, taken_off = _take_off_page_numbered_headers(para_dicts, body_size, edge)
+        if few or numbered or taken_off:
+            log(f"  Running headers (EB-382 D1): marked {few} on a few pages in small type, "
+                f"{numbered} numbered with their page; took {taken_off} off the start of a paragraph")
+
+
+# ── EB-382 D1: running headers that the frequency rule above misses ─────────────────────────────────────────
+# A copy these rules mark also gets '_header_copy_fix3_saw': before them, FIX 3 in format_paragraphs_as_html saw it
+# and counted it as the copy of its header to keep, and it still counts there (see the A2 skip in that loop).
+_HEADER_RUN_PAGES = 3       # a header is on this many pages or more ...
+_HEADER_RUN_GAP = 2         # ... each within this many pages of the last (2: on the left-hand pages only)
+_HEADER_MAX_CHARS = 60
+_HEADER_EDGE = 2            # a header is among the first or the last this many paragraphs of its page
+_HEADER_ROMAN = r'(?:m{0,4}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3}))'
+_HEADER_NUMBER = r'(?:\d{1,4}|(?=[mdclxvi])' + _HEADER_ROMAN + r')'
+_HEADER_LEAD_NUMBERS = re.compile(r'^(?:' + _HEADER_NUMBER + r'\s+)+', re.IGNORECASE)
+_HEADER_TRAIL_NUMBERS = re.compile(r'(?:\s+' + _HEADER_NUMBER + r')+\s*$', re.IGNORECASE)
+_HEADER_TITLE = r"[A-Z][A-Z’'&.,:\-]*(?:\s+[A-Z][A-Z’'&.,:\-]*)*"
+_TITLE_THEN_FOLIO = re.compile(r'^(?P<title>' + _HEADER_TITLE + r')\s+(?P<folio>\d{1,4})(?=\s|$)')
+_FOLIO_THEN_TITLE = re.compile(r'^(?P<folio>\d{1,4})\s+(?P<title>' + _HEADER_TITLE + r')(?=\s|$)')
+# A label numbered in its own sequence can step with the page by chance (Atomic Habits: the notes of each chapter
+# fill one page, so "CHAPTER 3" stands at the top of page 198): it is never taken for a header's title.
+_HEADER_LABELS = frozenset({'CHAPTER', 'PART', 'BOOK', 'VOLUME', 'SECTION', 'ARTICLE', 'ART', 'STEP', 'LESSON',
+                            'QUESTION', 'Q', 'FIGURE', 'FIG', 'TABLE', 'PLATE', 'EXERCISE', 'UNIT', 'ACT',
+                            'SCENE', 'PSALM', 'NOTE', 'NO', 'PAGE', 'LETTER', 'APPENDIX', 'DAY', 'WEEK'})
+# The first A2 call (STEP 1a2) comes before normalize_encoding, so a header set in an Adobe expert font is still
+# old-style figures (U+F730-F739) and small capitals (U+F761-F77A): Versluis's "MELVILLE 93". The rules read the
+# text through the same mapping; it is one character for one, so a match's positions hold in the text itself.
+_ADOBE_VIEW = str.maketrans({**{0xF730 + i: str(i) for i in range(10)},
+                             **{0xF761 + i: chr(ord('A') + i) for i in range(26)}})
+
+
+def _page_edge_paragraphs(para_dicts):
+    """Indices of the first and last _HEADER_EDGE text paragraphs of each page: where a running header stands.
+
+    Two, not one: a page number can come out as a line of its own beside the header. A figure's labels, which
+    can repeat page after page in the margin band (CSAPP), stand further in.
+    """
+    by_page = {}
+    for idx, p in enumerate(para_dicts):
+        if p.get('is_page_marker') or not p.get('text', '').strip():
+            continue
+        by_page.setdefault(p.get('page_number', 0), []).append(idx)
+    edge = set()
+    for indices in by_page.values():
+        edge.update(indices[:_HEADER_EDGE])
+        edge.update(indices[-_HEADER_EDGE:])
+    return edge
+
+
+def _header_page_runs(pages):
+    """Split sorted page numbers where two are more than _HEADER_RUN_GAP apart; keep the runs long enough."""
+    runs, run = [], []
+    for page in sorted(pages):
+        if run and page - run[-1] > _HEADER_RUN_GAP:
+            runs.append(run)
+            run = []
+        run.append(page)
+    runs.append(run)
+    return [set(r) for r in runs if len(r) >= _HEADER_RUN_PAGES]
+
+
+def _mark_headers_on_few_pages(para_dicts, body_size, edge):
+    """EB-382 D1 (1): a header in small type over a short chapter ("STEP NINE" on pages 84-87 of Twelve Steps).
+
+    A line in the margin band at the edge of its page, smaller than body type and not a footnote, printed the same
+    (numbers and spaces aside) on _HEADER_RUN_PAGES pages close together. Body type is left to the other filters:
+    a chapter title can be set in it at the top of the page, above its own running headers.
+    """
+    groups = {}
+    for idx in edge:
+        p = para_dicts[idx]
+        size = p.get('font_size') or 0
+        if (not p.get('_margin_zone') or p.get('heading_level') or p.get('is_footnote')
+                or p.get('_is_a2_running_header') or not size or size > body_size - 0.5):
+            continue
+        core = re.sub(r'\s+', ' ', p.get('text', '').translate(_ADOBE_VIEW)).strip()
+        core = _HEADER_LEAD_NUMBERS.sub('', _HEADER_TRAIL_NUMBERS.sub('', core)).strip()
+        if len(core) > _HEADER_MAX_CHARS or sum(c.isalpha() for c in core) < 3:
+            continue
+        groups.setdefault(re.sub(r'\s+', '', core), []).append(idx)
+    marked = 0
+    for indices in groups.values():
+        for run in _header_page_runs({para_dicts[i].get('page_number', 0) for i in indices}):
+            for idx in indices:
+                if para_dicts[idx].get('page_number', 0) in run:
+                    para_dicts[idx]['_is_a2_running_header'] = True
+                    para_dicts[idx]['_header_copy_fix3_saw'] = True
+                    marked += 1
+    return marked
+
+
+def _take_off_page_numbered_headers(para_dicts, body_size, edge):
+    """EB-382 D1 (2): a header numbered with its own page, standalone or welded to the first line of the page.
+
+    A header in body type just above the text is joined to its first line by the line builder ("MELVILLE 93 known
+    preference", Versluis), and later to the last word of the page before ("The wellMELVILLE 93 known"). It is a
+    title in capitals and a number at the start of a paragraph in the margin band, where the number is the PDF
+    page less the same offset on _HEADER_RUN_PAGES pages or more: that is what a page number does, at any
+    distance apart. The header is taken off the paragraph, or the paragraph is marked when it is all of it.
+    Returns (marked, taken off).
+    """
+    found = {}  # (title key, offset) -> [(idx, end of the header in the text)]
+    for idx in edge:
+        p = para_dicts[idx]
+        text = p.get('text', '').translate(_ADOBE_VIEW)
+        if (not p.get('_margin_zone') or p.get('heading_level') or p.get('_is_a2_running_header')
+                or (p.get('font_size') or 0) > body_size + 0.5 or not p.get('page_number')):
+            continue
+        m = _TITLE_THEN_FOLIO.match(text) or _FOLIO_THEN_TITLE.match(text)
+        if not m:
+            continue
+        title = m.group('title')
+        words = title.split()
+        if (len(title) > _HEADER_MAX_CHARS or sum(c.isalpha() for c in title) < 3
+                or (len(words) == 1 and words[0].strip('.,:') in _HEADER_LABELS)):
+            continue
+        key = (re.sub(r'\s+', '', title), p['page_number'] - int(m.group('folio')))
+        found.setdefault(key, []).append((idx, m.end()))
+    marked = taken_off = 0
+    for occurrences in found.values():
+        if len({para_dicts[idx]['page_number'] for idx, _ in occurrences}) < _HEADER_RUN_PAGES:
+            continue
+        for idx, end in occurrences:
+            p = para_dicts[idx]
+            rest = p['text'][end:].strip()
+            if not rest:
+                p['_is_a2_running_header'] = True
+                p['_header_copy_fix3_saw'] = True
+                marked += 1
+            elif len(rest) >= 10:
+                # What is left is the first line of the page's text. The joined line was measured with the header
+                # in it, so its look (Pegis: centred, in capitals) is the header's: dressed so, the rest was set as
+                # a heading, and the page rejoin left it apart from the sentence it goes on with.
+                p['text'] = rest
+                p['is_centered'] = p['is_all_caps'] = p['is_bold'] = False
+                taken_off += 1
+    return marked, taken_off
 
 
 def _strip_page_number_debris(para_dicts, log):
@@ -7345,6 +7491,23 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
 
     # Track which running headers have been seen (first occurrence kept as heading)
     running_header_seen = set()
+    # EB-382 D1: the page of the first copy of each running header that the D1 rules marked (see the A2 skip below)
+    marked_header_first_page = {}
+
+    def _running_header_key(text):
+        """The running header text is a copy of, or None: as printed, without a page number at either end
+        ("238 INDEX OF MODERN AUTHORS"), or without a chapter number before it ("5. The Turning Point")."""
+        text_lower = text.lower()
+        text_stripped = re.sub(r'^[\dOoIl]+\s+', '', text_lower).strip()
+        text_stripped = re.sub(r'\s+[\dOoIl]+$', '', text_stripped).strip()
+        text_no_chapnum = re.sub(r'^\d+[\.\):]?\s*', '', text_lower).strip()
+        if text_lower in running_headers:
+            return text_lower
+        if text_stripped in running_headers and text_stripped != text_lower:
+            return text_stripped
+        if text_no_chapnum in running_headers and text_no_chapnum != text_lower:
+            return text_no_chapnum
+        return None
 
     if running_headers:
         log(f"  Running headers detected ({len(running_headers)} patterns, first kept, rest skipped):")
@@ -7474,7 +7637,7 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
 
     # A2 filter: format-agnostic frequency filter for long mixed-case running headers
     # that slip Phase 0's ALL-CAPS envelope and the column-path's candidate gate.
-    _mark_a2_running_headers(para_dicts, log)
+    _mark_a2_running_headers(para_dicts, log, body_size)
 
     # EB-348: Pre-pass — group consecutive monospace paragraphs for <pre> emission.
     # Assigns a 'pre_group_id' to each para in a monospace run (same id per group).
@@ -7657,6 +7820,17 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         # Skip A2 running headers (long mixed-case headers that slip Phase 0 envelope)
         if p.get('_is_a2_running_header'):
             running_header_skipped += 1
+            # FIX 3 below keeps only the first copy of a running header as a heading. A copy marked by the EB-382 D1
+            # rules was that first copy before they marked it, and still stands in for the copies on later pages:
+            # Pegis prints a header numbered on some pages and, centred and larger, unnumbered on others, and once
+            # the numbered ones were marked the first unnumbered one became an h3. Not for its own page: a section
+            # that opens there has its title in the same words under the header (Deadsea, "The Essene Year"). A copy
+            # the frequency rule marks stands in for nothing: a section title in the same words after it
+            # ("ISRAELOLOGY", then "2. Israelology") is the copy FIX 3 keeps.
+            if p.get('_header_copy_fix3_saw'):
+                rh_key = _running_header_key(text)
+                if rh_key is not None:
+                    marked_header_first_page.setdefault(rh_key, p.get('page_number', 0))
             continue
 
         size = p.get('font_size', body_size)
@@ -7685,17 +7859,10 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         text_lower = text.lower()
         text_stripped = re.sub(r'^[\dOoIl]+\s+', '', text_lower).strip()
         text_stripped = re.sub(r'\s+[\dOoIl]+$', '', text_stripped).strip()
-        rh_key = None
-        # Also strip leading chapter number: "5. The Turning Point" → "the turning point"
-        text_no_chapnum = re.sub(r'^\d+[\.\):]?\s*', '', text_lower).strip()
-        if text_lower in running_headers:
-            rh_key = text_lower
-        elif text_stripped in running_headers and text_stripped != text_lower:
-            rh_key = text_stripped
-        elif text_no_chapnum in running_headers and text_no_chapnum != text_lower:
-            rh_key = text_no_chapnum
+        rh_key = _running_header_key(text)
         if rh_key is not None:
-            if rh_key in running_header_seen:
+            if (rh_key in running_header_seen
+                    or marked_header_first_page.get(rh_key, float('inf')) < p.get('page_number', 0)):
                 running_header_skipped += 1
                 continue
             running_header_seen.add(rh_key)
@@ -13355,7 +13522,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
         # Mark A2 running headers BEFORE rejoin so the fragment-merge pass
         # can skip them and prevent running-header text from being absorbed
         # into adjacent body paragraphs across page boundaries.
-        _mark_a2_running_headers(para_dicts, log)
+        _mark_a2_running_headers(para_dicts, log, body_size)
 
         log("\n-- STEP 1b: Rejoining page-boundary fragments ----------")
         para_dicts = rejoin_html_fragments(para_dicts, body_size, log)
