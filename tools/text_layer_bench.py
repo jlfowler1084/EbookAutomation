@@ -4,6 +4,7 @@
     python tools/text_layer_bench.py draw --books FILE [--force]   write the set file (the first freeze)
     python tools/text_layer_bench.py census --library-root DIR    S0 to S3 and the hours a route-all rule would cost
     python tools/text_layer_bench.py draw --freeze [--census FILE] [--force]   seal the judging code's digest
+    python tools/text_layer_bench.py run --arm text|ocr --book ID [--book ID ...] [--quiet-attested-by NAME] [--again]
     python tools/text_layer_bench.py clean --run STAMP         delete one run's local outputs
 
 A scan whose OCR layer is hidden routes ``text`` (EB-394), so it converts from that layer. This bench converts the
@@ -22,14 +23,19 @@ Files:
   pages, pages to skip) and transcription file (``transcriptions/<id>.json``: the drawn passages, and Joe's check of
   one) stay in the work folder. They hold book text; the set file holds only their digests, counts and page numbers.
 - The set file, ``data/batch_reports/eb420-text-layer/set.json``, is tracked.
+- Each route of each book runs in ``runs/<stamp>/<id>/<arm>/`` of the work folder: ``out/`` (what
+  ``Convert-ToKindle`` writes, never ``output/kindle``), ``tmp/`` (the child's TEMP, where the extractor leaves its
+  log), ``convert.log`` and ``record.json``. The record holds codes, counts and digests; the logs hold book text.
 
 Exit codes: 0 done, 1 a verdict that is not a routing candidate (``report``), 2 could not assess, 3 configuration,
-argument or refusal. stdout is exactly one JSON line per command, ``{"event": "<command>_finished", ...}``.
+argument or refusal. stdout is one JSON line per command, ``{"event": "<command>_finished", ...}``; ``run`` prints a
+``run_started`` line before it.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib
 import json
 import logging
 import math
@@ -38,9 +44,10 @@ import random
 import re
 import shutil
 import statistics
+import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from functools import lru_cache
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -102,7 +109,8 @@ TEXT_OF_MARKS = [
     "Recommendation classes, the first that matches: could not assess; keep routing; candidate: route "
     "invisible-layer scans (S0); OCR helps bad layers only; fix structure first; split.",
 ]
-TIME_LIMITS = {"ocr": {"base_s": 600, "per_page_s": 20}, "text": {"base_s": 600, "per_page_s": 2}}
+TIME_LIMITS = {"ocr": {"base_s": 600, "per_page_s": 20}, "text": {"base_s": 600, "per_page_s": 2},
+               "text_check": {"base_s": 600, "per_page_s": 5}}
 NORMALISATION_RULES = [
     "case is ignored",
     "punctuation is ignored, curly quotes included",
@@ -141,6 +149,46 @@ class BenchError(Exception):
         self.code = code
 
 
+def _default_run_child(cmd: list[str], timeout: int, env: dict[str, str], log_path: Path) -> Any:
+    """``scan_bench.run_with_tree_kill``: a kill-on-close job, and the whole process tree stopped at the limit."""
+    return _scan_bench().run_with_tree_kill(cmd, timeout, env=env, log_path=log_path)
+
+
+def _default_read_identity(name: str) -> Any:
+    from llm_targets import identity
+
+    return identity.read_identity(name, identity.load_targets_from_file(), session=identity.make_session())
+
+
+def _default_endpoints() -> dict[str, str | None]:
+    import llm_calllog
+    from llm_targets import identity
+
+    targets = identity.load_targets_from_file()
+    return {name: llm_calllog.endpoint_of(targets[name].base_url) if name in targets else None
+            for name in ("spark", "blackwell")}
+
+
+def _default_call_log(env: Mapping[str, str]) -> Path | None:
+    import llm_calllog
+
+    config = llm_calllog.load_config()
+    return llm_calllog.resolve_path(env=env, config=config) if llm_calllog.is_enabled(config) else None
+
+
+def _default_git_state(root: Path) -> dict:
+    """The checked-out commit, and whether the code a conversion runs (``tools/``, ``module/``) has local changes."""
+    def git(*args: str) -> str | None:
+        try:
+            done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    status = git("status", "--porcelain", "--", "tools", "module")
+    return {"commit": git("rev-parse", "HEAD"), "dirty": None if status is None else bool(status)}
+
+
 @dataclass
 class Deps:
     """What a command needs from outside, so tests can stand in for it."""
@@ -149,6 +197,13 @@ class Deps:
     check_input: Callable[[str], str | None]  # an intake-root refusal code for a path, or None
     now: Callable[[], datetime]
     manifest: Path | None
+    run_child: Callable[[list[str], int, dict[str, str], Path], Any] = _default_run_child
+    read_identity: Callable[[str], Any] = _default_read_identity
+    endpoints: Callable[[], dict[str, str | None]] = _default_endpoints
+    call_log: Callable[[Mapping[str, str]], Path | None] = _default_call_log
+    pwsh: Callable[[], str | None] = lambda: shutil.which("pwsh")
+    git_state: Callable[[Path], dict] = _default_git_state
+    base_env: Mapping[str, str] | None = None
 
 
 @lru_cache(maxsize=1)
@@ -173,6 +228,12 @@ def default_deps() -> Deps:
 def default_work_dir() -> Path:
     base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
     return Path(base) / "EbookAutomation" / "eb420"
+
+
+@lru_cache(maxsize=1)
+def _scan_bench():
+    """``tools/scan_bench.py``, imported when first needed (it pulls in the vision provider)."""
+    return importlib.import_module("scan_bench")
 
 
 def bytes_sha256(data: bytes) -> str:
@@ -667,6 +728,317 @@ def render_census_markdown(census: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+
+# =========================================================================== the two routes (unit 3)
+RUN_SCHEMA = "eb420-run-v1"
+ARMS = ("text", "ocr")
+SCORED_ROLES = ("problem", "control")
+# D3: the text route reads fresh; D4: the OCR route asks for the Spark and keeps the pages it saved (no -NoCache).
+ROUTE_SWITCHES = {"text": "-NoCache -NoTextCheck", "ocr": "-UseOCR -OcrTarget spark -NoTextCheck"}
+# D3's second text run compared two runs while the extractor's order could change between them. PR #285 (EB-429)
+# merged on 2026-12-21, before any run, so one text run is the conversion.
+SECOND_TEXT_RUN = "not_needed:eb429_merged"
+
+_OCR_START_RE = re.compile(r"Kindle: ocr-target start target=(\S+) identity_sha=(\S+) run_id=(\S+)")
+_LAYOUT_RE = re.compile(r"Kindle: page layout: (\d+) headings, (\d+) of (\d+) printed contents entries matched, "
+                        r"(\d+) of (\d+) notes linked")
+_LAYOUT_KEYS = ("headings", "contents_matched", "contents_entries", "notes_linked", "notes")
+_LAYOUT_WARNINGS = {
+    "contents_without_heading": re.compile(r"Kindle: page layout: (\d+) printed contents entries have no heading"),
+    "unaccounted_lines": re.compile(r"Kindle: page layout: (\d+) lines that were read are not in the book"),
+    "broken_off_paragraphs": re.compile(r"Kindle: page layout: (\d+) paragraphs stop in mid-sentence"),
+    "picture_pages_missing": re.compile(r"Kindle: page layout: pictures on (\d+) pages are not in the book"),
+    "whole_page_pictures": re.compile(r"Kindle: page layout: the pictures cut from (\d+) of \d+ pages"),
+}
+# The module's result cache ("cache HIT"), and the extractor's cache in its own log and as the module repeats it.
+_CACHE_HIT_RES = (re.compile(r"Kindle: cache HIT"), re.compile(r"EXTRACTION CACHE HIT"),
+                  re.compile(r"Kindle: served from extraction cache"))
+_CACHE_BYPASS_RE = re.compile(r"Extraction cache bypassed")  # extract_tts_text.py, under --no-cache
+
+
+def build_route_command(pwsh: str, module_psd1: Path, source: Path, out_dir: Path, arm: str) -> list[str]:
+    """The pwsh argv for one route. Every path is a single-quoted literal (``ps_quote``), never interpolated.
+
+    ``Convert-ToKindle`` returns ``Success``; a conversion that did not succeed exits 1, as a thrown error does.
+    """
+    if arm not in ROUTE_SWITCHES:
+        raise ValueError(f"arm must be one of {ARMS}, not {arm!r}")
+    from ps_quote import ps_quote
+
+    script = (f"Import-Module {ps_quote(module_psd1)} -Force; "
+              f"$r = @(Convert-ToKindle -InputFile {ps_quote(source)} -OutputDir {ps_quote(out_dir)} "
+              f"{ROUTE_SWITCHES[arm]}); "
+              f"if (-not ($r.Count -and $r[-1].Success)) {{ exit 1 }}")
+    return [pwsh, "-NoProfile", "-NonInteractive", "-Command", script]
+
+
+def parse_route_log(log_text: str, extractor_log: str = "") -> dict:
+    """What a route's logs say: the route and any refusal (``scan_bench.parse_route_lines``), the OCR start identity,
+    the page-layout counts, and the cache lines. ``extractor_log`` is the extractor's own log, which the module does
+    not repeat: only there does "Extraction cache bypassed" count."""
+    text = log_text or ""
+    facts = _scan_bench().parse_route_lines(text)
+    start = _OCR_START_RE.search(text)
+    facts["ocr_start"] = ({"target": start.group(1), "identity_sha": start.group(2), "run_id": start.group(3)}
+                          if start else None)
+    layout = _LAYOUT_RE.search(text)
+    if layout:
+        counts = dict(zip(_LAYOUT_KEYS, (int(g) for g in layout.groups())))
+        for key, pattern in _LAYOUT_WARNINGS.items():
+            found = pattern.search(text)
+            counts[key] = int(found.group(1)) if found else 0
+        facts["layout"] = counts
+    else:
+        facts["layout"] = None
+    both = text + "\n" + (extractor_log or "")
+    facts["cache_hit"] = any(p.search(both) for p in _CACHE_HIT_RES)
+    facts["cache_bypassed"] = bool(_CACHE_BYPASS_RE.search(extractor_log or ""))
+    return facts
+
+
+def pipeline_hash(tools_dir: Path) -> str | None:
+    """``extract_tts_text._PIPELINE_HASH``, worked out the same way without importing the extractor."""
+    h = hashlib.sha256()
+    try:
+        for name in ("extract_tts_text.py", "ocr_page_layout.py"):
+            h.update((Path(tools_dir) / name).read_bytes())
+    except OSError:
+        return None
+    return h.hexdigest()[:16]
+
+
+def bench_env(base: Mapping[str, str] | None, temp_dir: Path) -> dict[str, str]:
+    """The pinned harness environment (``pins.pinned_env``), job kind ``bench``, with the run's own TEMP and TMP."""
+    from llm_targets import pins
+
+    env = pins.pinned_env(os.environ if base is None else base, job_kind=JOB_KIND)
+    env["TEMP"] = env["TMP"] = str(temp_dir)
+    return env
+
+
+def intermediate_html(out_dir: Path) -> dict | None:
+    """The HTML Calibre was given (``.intermediates/*_kindle.html``), or None unless there is exactly one."""
+    found = sorted((Path(out_dir) / ".intermediates").glob("*_kindle.html"))
+    if len(found) != 1:
+        return None
+    return {"file": found[0].relative_to(out_dir).as_posix(), "sha256": file_sha256(found[0]),
+            "bytes": found[0].stat().st_size}
+
+
+def book_output(out_dir: Path) -> Path | None:
+    """The converted book: the one KFX, else the one AZW3."""
+    for pattern in ("*.kfx", "*.azw3"):
+        found = sorted(Path(out_dir).glob(pattern))
+        if len(found) == 1:
+            return found[0]
+    return None
+
+
+def _identity_view(identity: Any) -> dict | None:
+    if identity is None:
+        return None
+    return {"available": bool(identity.available), "reason": identity.reason or None,
+            "identity_sha": identity.identity_sha or None, "run_id": identity.run_id}
+
+
+def route_problem(arm: str, *, timed_out: bool, exit_code: int | None, facts: dict, html: dict | None,
+                  identity: tuple[Any, Any] | None, calls: dict) -> str | None:
+    """Why a route's conversion cannot be judged, as a fixed code, or None. The order is the order of evidence: a
+    timeout cuts the log short, a refusal starts nothing, and a cache or a changed machine makes the text not this
+    run's."""
+    if timed_out:
+        return "timeout"
+    if arm == "text" and facts.get("route") == "ocr":
+        return "routes_ocr"
+    if facts.get("refusal"):
+        return str(facts["refusal"])
+    if facts.get("cache_hit"):
+        return "cache_hit"
+    if facts.get("route") != arm:
+        return f"route:{facts.get('route') or 'none'}"
+    if arm == "text" and not facts.get("cache_bypassed"):
+        return "cache_not_bypassed"
+    if arm == "ocr":
+        from llm_targets import identity as _identity
+
+        before, after = identity
+        if not after.available:
+            return f"identity_unreadable:{after.reason}"
+        start = facts.get("ocr_start") or {}
+        if (not _identity.same_build(before, after) or start.get("identity_sha") != before.identity_sha
+                or start.get("run_id") != before.run_id):
+            return "identity_changed"
+        if facts.get("ocr_result") != "ok":
+            reason = facts.get("ocr_reason")
+            return f"ocr_not_ok:{facts.get('ocr_result') or 'none'}" + (f":{reason}" if reason else "")
+        pages, reused = facts.get("ocr_pages"), facts.get("ocr_reused")
+        if pages is None or reused is None:
+            return "ocr_counts_missing"
+        if calls["spark"].get("ok", 0) < pages - reused:  # each page read anew needs an answer from the Spark
+            return "spark_calls_short"
+    if exit_code != 0:
+        return f"convert_failed:{exit_code}"
+    if html is None:
+        return "no_intermediate_html"
+    return None
+
+
+def _time_limit(limits: Mapping, key: str, pages: int) -> int:
+    block = limits[key]
+    return int(block["base_s"] + block["per_page_s"] * int(pages))
+
+
+def _child_logs(result: Any) -> str:
+    return (getattr(result, "stdout", "") or "") + "\n" + (getattr(result, "stderr", "") or "")
+
+
+def _text_check_line(stdout: str) -> dict | None:
+    for raw in reversed((stdout or "").splitlines()):
+        raw = raw.strip()
+        if raw.startswith("{"):
+            try:
+                line = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(line, dict) and line.get("event") == "text_check_finished":
+                return line
+    return None
+
+
+def run_text_check(book_file: Path | None, arm_dir: Path, env: dict[str, str], limit: int, deps: Deps) -> dict:
+    """``text_check_book.py`` on the converted book: a secondary figure, so a failure marks only that figure."""
+    if book_file is None:
+        return {"outcome": "could_not_assess", "code": "no_book_output", "exit_code": None, "line": None}
+    cmd = [sys.executable, str(Path(deps.repo_root) / "tools" / "text_check_book.py"), "--input", str(book_file),
+           "--out-dir", str(arm_dir / "text-check")]
+    result = deps.run_child(cmd, limit, env, arm_dir / "text-check.log")
+    line = _text_check_line(getattr(result, "stdout", ""))
+    code = getattr(result, "returncode", None)
+    if getattr(result, "timed_out", False):
+        outcome, why = "could_not_assess", "timeout"
+    elif code in (0, 1) and line is not None:
+        outcome, why = "ok", None
+    elif code == 2:
+        outcome, why = "could_not_assess", str((line or {}).get("reason") or "could_not_assess")
+    else:
+        outcome, why = "could_not_assess", f"error:{code}"
+    return {"outcome": outcome, "code": why, "exit_code": code, "line": line,
+            "elapsed_s": round(float(getattr(result, "elapsed", 0.0) or 0.0), 1)}
+
+
+def _records(work_dir: Path, book_id: str, arm: str) -> list[tuple[Path, dict]]:
+    """Every record of a book and route, oldest run first."""
+    out = []
+    found = (Path(work_dir) / "runs").glob(f"*/{book_id}/{arm}/record.json")
+    for path in sorted(found, key=lambda p: p.parents[2].name):  # by run name, so a "-a2" rerun follows its stamp
+        if not RUN_NAME_RE.match(path.parents[2].name):
+            continue
+        try:
+            out.append((path.parent, json.loads(path.read_text(encoding="utf-8"))))
+        except (OSError, ValueError):
+            out.append((path.parent, {"status": "unreadable"}))
+    return out
+
+
+def _summary(record: dict, **extra: Any) -> dict:
+    return {"outcome": record.get("outcome"), "code": record.get("code"), "attempt": record.get("attempt"), **extra}
+
+
+def run_route(*, book_id: str, row: dict, source: Path, arm: str, stamp: str, set_data: dict, set_sha: str,
+              attested_by: str | None, again: bool, work_dir: Path, deps: Deps, endpoints: dict) -> dict:
+    """One book by one route: start or resume its record, convert, judge what the logs and files show, then run the
+    text check. Returns the line for ``run_finished``. A first record is never replaced."""
+    records = _records(work_dir, book_id, arm)
+    if any(r.get("outcome") == "ok" and r.get("status") == "finished" for _, r in records):
+        return _summary(next(r for _, r in records if r.get("outcome") == "ok"), skipped="finished")
+    unfinished = [(d, r) for d, r in records if r.get("status") != "finished"]
+    if unfinished:
+        arm_dir, record = unfinished[-1]
+        record["resumed"] = int(record.get("resumed") or 0) + 1
+    elif records and not again:
+        return _summary(records[0][1], skipped="not_assessed_first")
+    else:
+        attempt = len(records) + 1
+        arm_dir = Path(work_dir) / "runs" / stamp / book_id / arm
+        if (arm_dir / "record.json").exists():  # a run in the same second: never write over a record
+            arm_dir = Path(work_dir) / "runs" / f"{stamp}-a{attempt}" / book_id / arm
+        record = {"attempt": attempt, "resumed": 0}
+
+    identity_before = None
+    if arm == "ocr":
+        identity_before = deps.read_identity("spark")
+        if not identity_before.available:  # nothing is converted, so nothing is attempted or recorded
+            return {"outcome": "not_started", "code": f"unavailable:{identity_before.reason}"}
+
+    out_dir, temp_dir = arm_dir / "out", arm_dir / "tmp"
+    for folder in (out_dir, temp_dir):
+        if folder.exists():
+            shutil.rmtree(folder)
+        folder.mkdir(parents=True)
+    env = bench_env(deps.base_env, temp_dir)
+    log_path = deps.call_log(env)
+    git = deps.git_state(Path(deps.repo_root)) or {}
+    record.update({
+        "schema": RUN_SCHEMA, "ticket": "EB-420", "book": book_id, "arm": arm, "role": row.get("role"),
+        "stamp": arm_dir.parents[1].name, "status": "started", "outcome": None, "code": None,
+        "scored": record["attempt"] == 1 and row.get("role") in SCORED_ROLES,
+        "started_at": _iso(deps.now()), "finished_at": None,
+        "set_sha256": set_sha, "frozen": bool(set_data.get("code_sha256")),
+        "code_sha256": set_data.get("code_sha256"), "judging_code_sha256": judging_code_sha256(),
+        "commit": git.get("commit"), "code_dirty": git.get("dirty"),
+        "pipeline_hash": pipeline_hash(Path(deps.repo_root) / "tools"), "source_sha256": row.get("sha256"),
+        "quiet_attested_by": attested_by if arm == "ocr" else None,
+        "waiver": bool(set_data.get("waiver")) if arm == "ocr" else False,
+        "time_limit_s": _time_limit(set_data["time_limits"], arm, row["pages"]),
+        "second_text_run": SECOND_TEXT_RUN if arm == "text" else None,
+    })
+    write_json(arm_dir / "record.json", record)
+
+    module = Path(deps.repo_root) / "module" / "EbookAutomation.psd1"
+    cmd = build_route_command(deps.pwsh() or "pwsh", module, source, out_dir, arm)
+    from conversion_side_by_side import arm_calls, call_log_mark
+
+    mark = call_log_mark(log_path)
+    result = deps.run_child(cmd, record["time_limit_s"], env, arm_dir / "convert.log")
+    calls = {name: arm_calls(log_path, mark, endpoints.get(name), job_kind=JOB_KIND) for name in ("spark", "blackwell")}
+    identity_after = deps.read_identity("spark") if arm == "ocr" else None
+    extractor_log = "\n".join(p.read_text(encoding="utf-8", errors="replace")
+                              for p in sorted(temp_dir.glob("kindle_py_out_*.txt")))
+    facts = parse_route_log(_child_logs(result), extractor_log)
+    timed_out = bool(getattr(result, "timed_out", False))
+    html = None if timed_out else intermediate_html(out_dir)
+    code = route_problem(arm, timed_out=timed_out, exit_code=getattr(result, "returncode", None), facts=facts,
+                         html=html, identity=(identity_before, identity_after), calls=calls)
+    warnings = []
+    text_failed = calls["blackwell"].get("failed", 0) + calls["blackwell"].get("skipped", 0)
+    if text_failed:
+        warnings.append(f"text_model_calls_failed:{text_failed}")
+    if arm == "text" and sum(calls["spark"].values()):
+        warnings.append(f"spark_calls_on_text_route:{sum(calls['spark'].values())}")
+    record.update({
+        "exit_code": getattr(result, "returncode", None), "timed_out": timed_out,
+        "elapsed_s": round(float(getattr(result, "elapsed", 0.0) or 0.0), 1),
+        "route": {k: facts.get(k) for k in ("route", "route_reason", "refusal")},
+        "cache": {"bypassed": facts["cache_bypassed"], "hit": facts["cache_hit"]},
+        "ocr": ({"result": facts.get("ocr_result"), "reason": facts.get("ocr_reason"), "pages": facts.get("ocr_pages"),
+                 "reused": facts.get("ocr_reused"), "failed_attempts": calls["spark"].get("failed", 0)}
+                if arm == "ocr" else None),
+        "layout": facts["layout"],
+        "identity": ({"before": _identity_view(identity_before), "after": _identity_view(identity_after),
+                      "logged": facts.get("ocr_start")} if arm == "ocr" else None),
+        "calls": calls, "html": html, "warnings": warnings,
+    })
+    record["outcome"], record["code"] = ("could_not_assess", code) if code else ("ok", None)
+    record["text_check"] = None
+    if not code:
+        limit = _time_limit(set_data["time_limits"], "text_check", row["pages"])
+        record["text_check"] = run_text_check(book_output(out_dir), arm_dir, env, limit, deps)
+    record["status"] = "finished"
+    record["finished_at"] = _iso(deps.now())
+    write_json(arm_dir / "record.json", record)
+    return _summary(record)
+
+
 # =========================================================================== command line
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str):  # exit 3, not argparse's 2 (2 means "could not assess" here)
@@ -701,6 +1073,15 @@ def build_parser() -> argparse.ArgumentParser:
     ce.add_argument("--archive-dir", default=None, help="archive PDFs (default $ARCHIVE_DIR or archive/)")
     ce.add_argument("--library-root", required=True, help="the library to count (names are never written)")
     ce.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR), help="where census-<stamp>.json/.md go")
+
+    r = sub.add_parser("run", help="convert books by one route and record what happened")
+    r.add_argument("--arm", required=True, choices=ARMS)
+    r.add_argument("--book", required=True, action="append", help="a set-file id; repeat for more books")
+    r.add_argument("--books", default=None, help="books file (default <work-dir>\\books.json)")
+    r.add_argument("--quiet-attested-by", default=None, metavar="NAME",
+                   help="who attests the Spark is otherwise quiet (Joe, in person; never given for him)")
+    r.add_argument("--again", action="store_true",
+                   help="after a first record that could not be assessed, run again (listed, never scored)")
 
     c = sub.add_parser("clean", help="delete one run's local outputs")
     c.add_argument("--run", required=True, metavar="STAMP")
@@ -802,6 +1183,54 @@ def _cmd_census(args, deps: Deps, work_dir: Path) -> int:
                    library_distinct=census["library"]["pdfs_distinct"])
 
 
+def _cmd_run(args, deps: Deps, work_dir: Path) -> int:
+    _main_tree_only(deps)
+    set_data, set_sha = load_set(_set_path(args, deps))
+    rows = {r.get("id"): r for r in set_data["books"]}
+    books = {b["id"]: b for b in load_books(Path(args.books) if args.books else work_dir / "books.json",
+                                            deps.manifest)}
+    ids = list(dict.fromkeys(args.book))
+    for book_id in ids:
+        if book_id not in rows:
+            raise BenchError(f"not_in_set:{book_id}")
+        if rows[book_id].get("role") in SCORED_ROLES:
+            if not set_data.get("code_sha256"):
+                raise BenchError("not_frozen")
+            if set_data["code_sha256"] != judging_code_sha256():
+                raise BenchError("code_changed")
+        if book_id not in books:
+            raise BenchError(f"not_in_books:{book_id}")
+        source = Path(books[book_id]["path"])
+        if not source.is_file():
+            raise BenchError(f"book_missing:{book_id}")
+        if file_sha256(source) != rows[book_id].get("sha256"):
+            raise BenchError(f"sha_mismatch:{book_id}")
+        if args.arm == "ocr":
+            refusal = deps.check_input(str(source))
+            if refusal:
+                raise BenchError(f"{refusal}:{book_id}")
+    attested = (args.quiet_attested_by or "").strip() or None
+    if args.arm == "ocr" and not attested and not set_data.get("waiver"):
+        raise BenchError("quiet_not_attested")
+    if deps.call_log(bench_env(deps.base_env, work_dir)) is None:
+        raise BenchError("call_log_disabled")
+    if not deps.pwsh():
+        raise BenchError("pwsh_missing")
+    if not (Path(deps.repo_root) / "module" / "EbookAutomation.psd1").is_file():
+        raise BenchError("module_missing")
+    endpoints = deps.endpoints()
+    stamp = deps.now().astimezone(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    _emit({"event": "run_started", "stamp": stamp, "arm": args.arm, "books": ids})
+    results: dict[str, dict] = {}
+    for book_id in ids:
+        results[book_id] = run_route(
+            book_id=book_id, row=rows[book_id], source=Path(books[book_id]["path"]), arm=args.arm, stamp=stamp,
+            set_data=set_data, set_sha=set_sha, attested_by=attested, again=args.again, work_dir=work_dir,
+            deps=deps, endpoints=endpoints)
+    assessed = all(r.get("outcome") == "ok" for r in results.values())
+    return _finish("run", EXIT_OK if assessed else EXIT_NOT_ASSESSED, stamp=stamp, arm=args.arm, books=results)
+
+
 def _cmd_clean(args, work_dir: Path) -> int:
     if not RUN_NAME_RE.match(args.run):
         raise BenchError("bad_run_name")
@@ -824,6 +1253,8 @@ def main(argv: list[str] | None = None, *, deps: Deps | None = None) -> int:
             return _cmd_draw(args, deps, work_dir)
         if args.command == "census":
             return _cmd_census(args, deps, work_dir)
+        if args.command == "run":
+            return _cmd_run(args, deps, work_dir)
         if args.command == "clean":
             return _cmd_clean(args, work_dir)
     except BenchError as exc:

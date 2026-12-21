@@ -511,3 +511,569 @@ def test_freeze_records_the_census_digest(tmp_path, capsys):
     assert code == 0
     data = json.loads(w.set_path.read_text(encoding="utf-8"))
     assert data["census_sha256"] == tlb.file_sha256(census) and data["census_file"] == "census.json"
+
+
+# =========================================================================== unit 3: the two routes (run)
+from types import SimpleNamespace  # noqa: E402
+
+from llm_targets import identity as ident  # noqa: E402
+
+SPARK_EP = "127.0.0.1:13000"
+TEXT_EP = "localhost:8000"
+SHA_A = "a" * 64
+SHA_B = "b" * 64
+
+
+def spark(sha: str = SHA_A, run_id: str = "run-1", available: bool = True, reason: str = ""):
+    if not available:
+        return ident.TargetIdentity.unavailable("spark", reason or "tunnel")
+    return ident.TargetIdentity(machine="spark", available=True, identity_sha=sha, run_id=run_id)
+
+
+def log_line(message: str, level: str = "INFO") -> str:
+    return f"[18:00:00] [{level:<7}] {message}"
+
+
+def text_log(route: str = "text") -> str:
+    return "\n".join([
+        log_line(f"Kindle: route={route} reason=text_layer low_text_pages=0/24"),
+        log_line("Kindle: cache BYPASSED (-NoCache flag)"),
+        log_line("Kindle: extracted 120 KB of clean HTML in 3.1s", "SUCCESS"),
+    ])
+
+
+def ocr_log(pages: int = 24, reused: int = 20, sha: str = SHA_A, run_id: str = "run-1",
+            result: str = "ok", extra: str = "") -> str:
+    end = (f"Kindle: ocr-target end target=spark result=ok identity_sha={sha} run_id={run_id} "
+           f"pages={pages} reused={reused}") if result == "ok" else \
+        f"Kindle: ocr-target end target=spark result={result} reason=page_failed -- nothing published"
+    return "\n".join([
+        log_line("Kindle: route=ocr reason=forced low_text_pages=24/24"),
+        log_line(f"Kindle: ocr-target start target=spark identity_sha={sha} run_id={run_id} "
+                 f"base_url=http://127.0.0.1:13000/v1 model=sb-flash-unc n_ctx=32768"),
+        log_line("Kindle: cache BYPASSED (-NoCache flag)"),
+        log_line("Kindle: page layout: 41 headings, 30 of 32 printed contents entries matched, 700 of 769 notes linked"),
+        log_line("Kindle: page layout: 2 printed contents entries have no heading in the book", "WARN"),
+        log_line("Kindle: page layout: 3 paragraphs stop in mid-sentence (pages 4, 9, 11)", "WARN"),
+        log_line(end, "SUCCESS" if result == "ok" else "ERROR"),
+        extra,
+    ])
+
+
+class Child:
+    """A stand-in for pwsh/Convert-ToKindle and text_check_book.py: writes what a real run leaves behind."""
+
+    def __init__(self, world: "RunWorld"):
+        self.world = world
+        self.stdout = text_log()
+        self.py_log = f"Extraction cache bypassed (--no-cache)\n{SENTINEL} a line of the book\n"
+        self.returncode = 0
+        self.timed_out = False
+        self.html_files = 1
+        self.kfx = True
+        self.calls: list[dict] = [{"job_kind": "bench", "endpoint": TEXT_EP, "outcome": "ok"}] * 2
+        self.text_check = (1, {"event": "text_check_finished", "exit_code": 1, "reason": None, "claims": 4,
+                               "pages_checked": 20, "pages_unanswered": []})
+        self.commands: list[list[str]] = []
+        self.envs: list[dict] = []
+        self.timeouts: list[int] = []
+
+    def __call__(self, cmd, timeout, env, log_path):
+        self.commands.append(list(cmd))
+        self.envs.append(dict(env))
+        self.timeouts.append(timeout)
+        if str(cmd[1]).endswith("text_check_book.py"):
+            code, line = self.text_check
+            return SimpleNamespace(returncode=code, stdout="noise\n" + json.dumps(line) + "\n", stderr="",
+                                   elapsed=2.0, timed_out=False)
+        arm_dir = Path(log_path).parent
+        out = arm_dir / "out"
+        Path(env["TEMP"], "kindle_py_out_1.txt").write_text(self.py_log, encoding="utf-8")
+        for i in range(self.html_files):
+            inter = out / ".intermediates"
+            inter.mkdir(parents=True, exist_ok=True)
+            (inter / f"Book {i}_kindle.html").write_text(f"<h1>{SENTINEL}</h1><p>{i}</p>", encoding="utf-8")
+        if self.kfx:
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "Book.kfx").write_bytes(b"kfx")
+        with open(self.world.call_log, "a", encoding="utf-8") as fh:
+            for line in self.calls:
+                fh.write(json.dumps(line) + "\n")
+        return SimpleNamespace(returncode=None if self.timed_out else self.returncode, stdout=self.stdout,
+                               stderr="", elapsed=12.5, timed_out=self.timed_out)
+
+
+class RunWorld(World):
+    def __init__(self, tmp_path: Path):
+        super().__init__(tmp_path)
+        (self.root / "module").mkdir(parents=True)
+        (self.root / "module" / "EbookAutomation.psd1").write_text("@{}", encoding="utf-8")
+        (self.root / "tools").mkdir(parents=True)
+        (self.root / "tools" / "extract_tts_text.py").write_text("# extractor\n", encoding="utf-8")
+        (self.root / "tools" / "ocr_page_layout.py").write_text("# layout\n", encoding="utf-8")
+        (self.root / "tools" / "text_check_book.py").write_text("# check\n", encoding="utf-8")
+        self.call_log = tmp_path / "calls.jsonl"
+        self.call_log.write_text(json.dumps({"job_kind": "production", "endpoint": TEXT_EP, "outcome": "ok"}) + "\n",
+                                 encoding="utf-8")
+        self.call_log_enabled = True
+        self.child = Child(self)
+        self.identities: list = []
+        self.identity_reads = 0
+
+    def read_identity(self, name: str):
+        assert name == "spark"
+        self.identity_reads += 1
+        return self.identities.pop(0) if self.identities else spark()
+
+    def deps(self) -> tlb.Deps:
+        base = super().deps()
+        base.run_child = self.child
+        base.read_identity = self.read_identity
+        base.endpoints = lambda: {"spark": SPARK_EP, "blackwell": TEXT_EP}
+        base.call_log = lambda env: self.call_log if self.call_log_enabled else None
+        base.pwsh = lambda: "pwsh"
+        base.git_state = lambda root: {"commit": "c0ffee", "dirty": False}
+        base.base_env = {"PATH": "x", "LOCAL_LLM_BASE_URL": "http://elsewhere:1/v1", "EBOOK_LLM_JOB_KIND": "production"}
+        return base
+
+    def records(self, book_id: str, arm: str) -> list[dict]:
+        found = sorted((self.work / "runs").glob(f"*/{book_id}/{arm}/record.json"))
+        return [json.loads(p.read_text(encoding="utf-8")) for p in found]
+
+
+def run_world(tmp_path: Path, *, freeze: bool = True) -> RunWorld:
+    w = RunWorld(tmp_path)
+    w.add("P1", "problem", 24)
+    w.add("S1", "smoke", 21)
+    w.add("C1", "control", 22)
+    w.write_books()
+    for book_id in ("P1", "S1", "C1"):
+        w.write_reference(book_id)
+        w.transcribe(book_id)
+    assert w.run("draw")[0] == 0
+    if freeze:
+        assert w.run("draw", "--freeze")[0] == 0
+    return w
+
+
+def run_lines(capsys) -> list[dict]:
+    return [json.loads(x) for x in capsys.readouterr().out.strip().splitlines() if x.startswith("{")]
+
+
+# --------------------------------------------------------------------------- the commands
+def test_the_text_command_reads_fresh_and_never_asks_for_ocr():
+    cmd = tlb.build_route_command("pwsh", Path("C:/m/E.psd1"), Path("C:/b/x.pdf"), Path("C:/o"), "text")
+    script = cmd[-1]
+    assert cmd[:2] == ["pwsh", "-NoProfile"]
+    assert "Convert-ToKindle" in script and "-NoCache" in script and "-NoTextCheck" in script
+    assert "-UseOCR" not in script and "-OcrTarget" not in script
+
+
+def test_the_ocr_command_asks_for_the_spark_and_keeps_saved_pages():
+    script = tlb.build_route_command("pwsh", Path("C:/m/E.psd1"), Path("C:/b/x.pdf"), Path("C:/o"), "ocr")[-1]
+    assert "-UseOCR" in script and "-OcrTarget spark" in script and "-NoTextCheck" in script
+    assert "-NoCache" not in script
+
+
+def test_a_path_with_a_curly_apostrophe_and_a_dollar_reaches_the_command_single_quoted():
+    src = Path("C:/books/Joe\u2019s $(Get-Date) book.pdf")
+    script = tlb.build_route_command("pwsh", Path("C:/m/E.psd1"), src, Path("C:/o"), "text")[-1]
+    assert "-InputFile 'C:" in script and "Joe\u2019\u2019s $(Get-Date) book.pdf'" in script
+    assert '"' not in script
+
+
+def test_a_failed_conversion_exits_non_zero_from_the_command():
+    script = tlb.build_route_command("pwsh", Path("C:/m/E.psd1"), Path("C:/b/x.pdf"), Path("C:/o"), "text")[-1]
+    assert ".Success" in script and "exit 1" in script
+
+
+def test_an_unknown_route_is_refused():
+    with pytest.raises(ValueError):
+        tlb.build_route_command("pwsh", Path("C:/m/E.psd1"), Path("C:/b/x.pdf"), Path("C:/o"), "both")
+
+
+# --------------------------------------------------------------------------- the log
+def test_the_log_gives_the_route_and_the_cache_lines():
+    facts = tlb.parse_route_log(text_log(), "Extraction cache bypassed (--no-cache)\n")
+    assert facts["route"] == "text" and facts["cache_bypassed"] is True and facts["cache_hit"] is False
+
+
+def test_the_bypass_line_counts_only_from_the_extractor_log():
+    assert tlb.parse_route_log(text_log() + "\nExtraction cache bypassed", "")["cache_bypassed"] is False
+
+
+@pytest.mark.parametrize("module_line, py_line", [
+    (log_line("Kindle: cache HIT -- 'x.pdf' was previously converted (score: 90/100)"), ""),
+    ("", "EXTRACTION CACHE HIT (score 88)"),
+])
+def test_either_cache_hit_is_seen(module_line, py_line):
+    assert tlb.parse_route_log(text_log() + "\n" + module_line, py_line)["cache_hit"] is True
+
+
+def test_the_ocr_end_line_gives_pages_reused_and_the_start_identity():
+    facts = tlb.parse_route_log(ocr_log(pages=498, reused=498), "")
+    assert (facts["ocr_result"], facts["ocr_pages"], facts["ocr_reused"]) == ("ok", 498, 498)
+    assert facts["ocr_start"] == {"target": "spark", "identity_sha": SHA_A, "run_id": "run-1"}
+
+
+def test_the_page_layout_line_is_parsed_into_counts():
+    layout = tlb.parse_route_log(ocr_log(), "")["layout"]
+    assert layout == {"headings": 41, "contents_matched": 30, "contents_entries": 32, "notes_linked": 700,
+                      "notes": 769, "contents_without_heading": 2, "unaccounted_lines": 0,
+                      "broken_off_paragraphs": 3, "picture_pages_missing": 0, "whole_page_pictures": 0}
+
+
+def test_a_log_without_a_layout_line_has_no_layout():
+    assert tlb.parse_route_log(text_log(), "")["layout"] is None
+
+
+# --------------------------------------------------------------------------- a run, end to end
+def test_a_text_run_records_its_route_window_html_and_text_check(tmp_path, capsys):
+    w = run_world(tmp_path)
+    capsys.readouterr()
+    code, _ = w.run("run", "--arm", "text", "--book", "P1")
+    lines = run_lines(capsys)
+    assert code == 0
+    assert [x["event"] for x in lines] == ["run_started", "run_finished"]
+    (rec,) = w.records("P1", "text")
+    assert rec["status"] == "finished" and rec["outcome"] == "ok" and rec["code"] is None
+    assert rec["attempt"] == 1 and rec["scored"] is True and rec["role"] == "problem"
+    assert rec["route"]["route"] == "text" and rec["cache"] == {"bypassed": True, "hit": False}
+    assert rec["calls"]["blackwell"]["ok"] == 2 and rec["calls"]["spark"]["ok"] == 0
+    html = next((w.work / "runs").glob("*/P1/text/out/.intermediates/*_kindle.html"))
+    assert rec["html"]["sha256"] == tlb.file_sha256(html)
+    assert rec["commit"] == "c0ffee" and rec["pipeline_hash"] and len(rec["pipeline_hash"]) == 16
+    assert rec["second_text_run"] == "not_needed:eb429_merged"
+    assert rec["text_check"]["outcome"] == "ok" and rec["text_check"]["line"]["claims"] == 4
+    assert rec["identity"] is None
+    assert rec["set_sha256"] and rec["time_limit_s"] == 600 + 2 * 24
+
+
+def test_a_run_record_holds_no_book_text(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.run("run", "--arm", "text", "--book", "P1")
+    assert SENTINEL not in json.dumps(w.records("P1", "text"))
+
+
+def test_the_child_gets_the_pinned_bench_environment_and_its_own_temp(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.run("run", "--arm", "text", "--book", "P1")
+    env = w.child.envs[0]
+    assert env["EBOOK_LLM_JOB_KIND"] == "bench"
+    assert env["LOCAL_LLM_BASE_URL"] == "" and env["EBOOK_OCR_DEFAULT_TARGET"] == "none"
+    temp = Path(env["TEMP"])
+    assert env["TMP"] == env["TEMP"] and temp.parent.name == "text" and temp.is_relative_to(w.work)
+
+
+def test_the_output_goes_to_the_work_folder_never_output_kindle(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.run("run", "--arm", "text", "--book", "P1")
+    script = w.child.commands[0][-1]
+    out = script.split("-OutputDir '", 1)[1].split("'", 1)[0]
+    assert Path(out).is_relative_to(w.work / "runs") and "output" not in Path(out).parts
+
+
+def test_an_ocr_run_records_pages_reused_identity_and_failed_attempts(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.stdout = ocr_log(pages=24, reused=20)
+    w.child.calls = [{"job_kind": "bench", "endpoint": SPARK_EP, "outcome": "failed"}] + \
+                    [{"job_kind": "bench", "endpoint": SPARK_EP, "outcome": "ok"}] * 4
+    code, _ = w.run("run", "--arm", "ocr", "--book", "P1", "--quiet-attested-by", "Joe")
+    (rec,) = w.records("P1", "ocr")
+    assert code == 0 and rec["outcome"] == "ok"
+    assert rec["ocr"] == {"result": "ok", "reason": None, "pages": 24, "reused": 20, "failed_attempts": 1}
+    assert rec["identity"]["before"]["identity_sha"] == SHA_A and rec["identity"]["after"]["run_id"] == "run-1"
+    assert rec["layout"]["notes_linked"] == 700 and rec["quiet_attested_by"] == "Joe"
+    assert rec["time_limit_s"] == 600 + 20 * 24
+    assert w.child.timeouts[0] == 600 + 20 * 24
+
+
+def test_a_text_run_of_a_book_that_routes_ocr_gives_routes_ocr(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.stdout = text_log(route="ocr") + "\n" + log_line("Kindle: route refused reason=route:no_target", "ERROR")
+    w.child.returncode = 1
+    code, _ = w.run("run", "--arm", "text", "--book", "P1")
+    (rec,) = w.records("P1", "text")
+    assert code == 2 and (rec["outcome"], rec["code"]) == ("could_not_assess", "routes_ocr")
+
+
+@pytest.mark.parametrize("route_line, code", [
+    ("Kindle: route=text reason=text_layer low_text_pages=0/24", "route:text"),
+    ("Kindle: extracting text... (3s elapsed)", "route:none"),
+])
+def test_an_ocr_run_that_did_not_take_the_ocr_route_cannot_be_assessed(tmp_path, capsys, route_line, code):
+    w = run_world(tmp_path)
+    w.child.stdout = ocr_log(reused=24).replace("Kindle: route=ocr reason=forced low_text_pages=24/24", route_line)
+    w.run("run", "--arm", "ocr", "--book", "P1", "--quiet-attested-by", "Joe")
+    assert w.records("P1", "ocr")[0]["code"] == code
+
+
+def test_a_cache_hit_cannot_be_assessed(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.stdout = text_log() + "\n" + log_line("Kindle: cache HIT -- 'x' was previously converted (score: 9/100)")
+    w.run("run", "--arm", "text", "--book", "P1")
+    assert w.records("P1", "text")[0]["code"] == "cache_hit"
+
+
+def test_a_text_run_without_the_bypass_line_cannot_be_assessed(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.py_log = "nothing about the cache\n"
+    w.run("run", "--arm", "text", "--book", "P1")
+    assert w.records("P1", "text")[0]["code"] == "cache_not_bypassed"
+
+
+def test_an_ocr_target_refusal_gives_its_code(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.stdout = log_line("Kindle: route=ocr reason=forced low_text_pages=24/24") + "\n" + \
+        log_line("Kindle: ocr-target refused target=spark reason=unavailable:tunnel", "ERROR")
+    w.child.returncode = 1
+    w.child.html_files = 0
+    code, _ = w.run("run", "--arm", "ocr", "--book", "P1", "--quiet-attested-by", "Joe")
+    rec = w.records("P1", "ocr")[0]
+    assert code == 2 and (rec["outcome"], rec["code"]) == ("could_not_assess", "unavailable:tunnel")
+    assert rec["text_check"] is None
+
+
+def test_a_spark_that_changed_during_the_run_cannot_be_assessed(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.stdout = ocr_log(reused=24)
+    w.identities = [spark(), spark(run_id="run-2")]
+    w.run("run", "--arm", "ocr", "--book", "P1", "--quiet-attested-by", "Joe")
+    assert w.records("P1", "ocr")[0]["code"] == "identity_changed"
+
+
+def test_a_spark_unreadable_after_the_run_cannot_be_assessed(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.stdout = ocr_log(reused=24)
+    w.identities = [spark(), spark(available=False, reason="stale_status")]
+    w.run("run", "--arm", "ocr", "--book", "P1", "--quiet-attested-by", "Joe")
+    assert w.records("P1", "ocr")[0]["code"] == "identity_unreadable:stale_status"
+
+
+def test_a_logged_identity_other_than_the_one_read_cannot_be_assessed(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.stdout = ocr_log(reused=24, sha=SHA_B)
+    w.run("run", "--arm", "ocr", "--book", "P1", "--quiet-attested-by", "Joe")
+    assert w.records("P1", "ocr")[0]["code"] == "identity_changed"
+
+
+def test_an_ocr_result_that_is_not_ok_cannot_be_assessed(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.stdout = ocr_log(result="failed")
+    w.child.returncode = 1
+    w.run("run", "--arm", "ocr", "--book", "P1", "--quiet-attested-by", "Joe")
+    assert w.records("P1", "ocr")[0]["code"] == "ocr_not_ok:failed:page_failed"
+
+
+def test_fewer_spark_answers_than_pages_read_cannot_be_assessed(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.stdout = ocr_log(pages=24, reused=0)
+    w.child.calls = [{"job_kind": "bench", "endpoint": SPARK_EP, "outcome": "ok"}] * 23 + \
+                    [{"job_kind": "production", "endpoint": SPARK_EP, "outcome": "ok"}] * 5
+    w.run("run", "--arm", "ocr", "--book", "P1", "--quiet-attested-by", "Joe")
+    assert w.records("P1", "ocr")[0]["code"] == "spark_calls_short"
+
+
+def test_a_failed_attempt_a_retry_recovered_is_assessable_and_counted(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.stdout = ocr_log(pages=24, reused=22)
+    w.child.calls = [{"job_kind": "bench", "endpoint": SPARK_EP, "outcome": o} for o in ("ok", "failed", "ok")]
+    w.run("run", "--arm", "ocr", "--book", "P1", "--quiet-attested-by", "Joe")
+    rec = w.records("P1", "ocr")[0]
+    assert rec["outcome"] == "ok" and rec["ocr"]["failed_attempts"] == 1
+
+
+def test_a_child_past_its_limit_is_recorded_as_timeout(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.timed_out = True
+    code, _ = w.run("run", "--arm", "text", "--book", "P1")
+    rec = w.records("P1", "text")[0]
+    assert code == 2 and rec["code"] == "timeout" and rec["timed_out"] is True and rec["exit_code"] is None
+
+
+@pytest.mark.parametrize("files", [0, 2])
+def test_no_single_intermediate_html_cannot_be_assessed(tmp_path, capsys, files):
+    w = run_world(tmp_path)
+    w.child.html_files = files
+    w.run("run", "--arm", "text", "--book", "P1")
+    rec = w.records("P1", "text")[0]
+    assert rec["code"] == "no_intermediate_html" and rec["html"] is None
+
+
+def test_a_failed_conversion_with_clean_lines_cannot_be_assessed(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.returncode = 1
+    w.run("run", "--arm", "text", "--book", "P1")
+    assert w.records("P1", "text")[0]["code"] == "convert_failed:1"
+
+
+def test_a_text_check_that_could_not_assess_marks_only_that_figure(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.text_check = (2, {"event": "text_check_finished", "exit_code": 2, "reason": "unavailable"})
+    code, _ = w.run("run", "--arm", "text", "--book", "P1")
+    rec = w.records("P1", "text")[0]
+    assert code == 0 and rec["outcome"] == "ok"
+    assert (rec["text_check"]["outcome"], rec["text_check"]["code"]) == ("could_not_assess", "unavailable")
+
+
+def test_the_text_check_reads_the_converted_book(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.run("run", "--arm", "text", "--book", "P1")
+    check = w.child.commands[1]
+    assert check[1].endswith("text_check_book.py") and check[check.index("--input") + 1].endswith("Book.kfx")
+    assert w.child.envs[1]["EBOOK_LLM_JOB_KIND"] == "bench"
+
+
+def test_without_a_converted_book_the_text_check_cannot_be_assessed(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.kfx = False
+    w.run("run", "--arm", "text", "--book", "P1")
+    rec = w.records("P1", "text")[0]
+    assert rec["outcome"] == "ok" and rec["text_check"]["code"] == "no_book_output"
+    assert len(w.child.commands) == 1
+
+
+# --------------------------------------------------------------------------- reruns
+def test_a_finished_route_is_skipped(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.run("run", "--arm", "text", "--book", "P1")
+    capsys.readouterr()
+    code, _ = w.run("run", "--arm", "text", "--book", "P1")
+    finished = run_lines(capsys)[-1]
+    assert code == 0 and len(w.child.commands) == 2 and len(w.records("P1", "text")) == 1
+    assert finished["books"]["P1"]["skipped"] == "finished"
+
+
+def test_a_rerun_after_could_not_assess_needs_again_and_is_listed_not_scored(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.returncode = 1
+    w.run("run", "--arm", "text", "--book", "P1")
+    first_path = next((w.work / "runs").glob("*/P1/text/record.json"))
+    first_bytes = first_path.read_bytes()
+    w.run("run", "--arm", "text", "--book", "P1")
+    assert len(w.records("P1", "text")) == 1
+    w.child.returncode = 0
+    w.run("run", "--arm", "text", "--book", "P1", "--again")  # the same second as the first run
+    first, second = w.records("P1", "text")
+    assert first_path.read_bytes() == first_bytes
+    assert (second["attempt"], second["scored"], second["outcome"]) == (2, False, "ok")
+
+
+def test_an_interrupted_record_is_resumed_in_place(tmp_path, capsys):
+    w = run_world(tmp_path)
+    arm_dir = w.work / "runs" / "20261220-100000" / "P1" / "text"
+    tlb.write_json(arm_dir / "record.json", {"schema": tlb.RUN_SCHEMA, "book": "P1", "arm": "text", "attempt": 1,
+                                             "status": "started", "resumed": 0})
+    (arm_dir / "out").mkdir(parents=True)
+    (arm_dir / "out" / "stale.kfx").write_bytes(b"old")
+    w.run("run", "--arm", "text", "--book", "P1")
+    (rec,) = w.records("P1", "text")
+    assert rec["status"] == "finished" and rec["attempt"] == 1 and rec["resumed"] == 1
+    assert not (arm_dir / "out" / "stale.kfx").exists()
+
+
+# --------------------------------------------------------------------------- refusals
+def _refusal(w: RunWorld, capsys, *argv: str) -> str:
+    capsys.readouterr()
+    code, line = w.run(*argv, capsys=capsys)
+    assert code == 3 and w.child.commands == []
+    return line["reason"]
+
+
+def test_a_spark_run_without_attestation_or_waiver_exits_3(tmp_path, capsys):
+    w = run_world(tmp_path)
+    assert _refusal(w, capsys, "run", "--arm", "ocr", "--book", "P1") == "quiet_not_attested"
+
+
+def test_joes_waiver_in_the_set_file_stands_for_the_attestation(tmp_path, capsys):
+    w = run_world(tmp_path)
+    data = json.loads(w.set_path.read_text(encoding="utf-8"))
+    data["waiver"] = {"by": "Joe", "date": "2026-12-21"}
+    tlb.write_json(w.set_path, data)
+    w.child.stdout = ocr_log(reused=24)
+    code, _ = w.run("run", "--arm", "ocr", "--book", "P1")
+    rec = w.records("P1", "ocr")[0]
+    assert code == 0 and rec["quiet_attested_by"] is None and rec["waiver"] is True
+
+
+def test_a_disabled_call_log_refuses_to_start(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.call_log_enabled = False
+    assert _refusal(w, capsys, "run", "--arm", "text", "--book", "P1") == "call_log_disabled"
+
+
+def test_a_scored_book_needs_the_frozen_set(tmp_path, capsys):
+    w = run_world(tmp_path, freeze=False)
+    assert _refusal(w, capsys, "run", "--arm", "text", "--book", "P1") == "not_frozen"
+
+
+def test_the_smoke_book_runs_before_the_freeze_and_is_never_scored(tmp_path, capsys):
+    w = run_world(tmp_path, freeze=False)
+    code, _ = w.run("run", "--arm", "text", "--book", "S1")
+    rec = w.records("S1", "text")[0]
+    assert code == 0 and rec["scored"] is False and rec["frozen"] is False
+
+
+def test_judging_code_changed_since_the_freeze_is_refused(tmp_path, capsys, monkeypatch):
+    w = run_world(tmp_path)
+    monkeypatch.setattr(tlb, "judging_code_sha256", lambda: "f" * 64)
+    assert _refusal(w, capsys, "run", "--arm", "text", "--book", "P1") == "code_changed"
+
+
+def test_failed_text_model_calls_and_spark_calls_on_the_text_route_are_warned(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.calls = [{"job_kind": "bench", "endpoint": TEXT_EP, "outcome": o} for o in ("ok", "failed", "skipped")] + \
+                    [{"job_kind": "bench", "endpoint": SPARK_EP, "outcome": "ok"}]
+    w.run("run", "--arm", "text", "--book", "P1")
+    rec = w.records("P1", "text")[0]
+    assert rec["outcome"] == "ok"
+    assert rec["warnings"] == ["text_model_calls_failed:2", "spark_calls_on_text_route:1"]
+
+
+def test_a_book_not_in_the_set_is_refused(tmp_path, capsys):
+    w = run_world(tmp_path)
+    assert _refusal(w, capsys, "run", "--arm", "text", "--book", "X9") == "not_in_set:X9"
+
+
+def test_a_book_whose_file_changed_is_refused(tmp_path, capsys):
+    w = run_world(tmp_path)
+    make_pdf(w.books_dir / "P1.pdf", 24, text="changed " * 30)
+    assert _refusal(w, capsys, "run", "--arm", "text", "--book", "P1") == "sha_mismatch:P1"
+
+
+def test_an_ocr_book_under_an_intake_root_is_refused(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.refused.add("P1")
+    assert _refusal(w, capsys, "run", "--arm", "ocr", "--book", "P1",
+                    "--quiet-attested-by", "Joe") == "intake_source:under_root:P1"
+
+
+def test_a_spark_unavailable_before_the_run_starts_nothing(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.identities = [spark(available=False, reason="tunnel")]
+    capsys.readouterr()
+    code, _ = w.run("run", "--arm", "ocr", "--book", "P1", "--quiet-attested-by", "Joe")
+    finished = run_lines(capsys)[-1]
+    assert code == 2 and w.child.commands == [] and w.records("P1", "ocr") == []
+    assert finished["books"]["P1"] == {"outcome": "not_started", "code": "unavailable:tunnel"}
+
+
+def test_a_run_from_a_worktree_is_refused_before_anything_starts(tmp_path, capsys):
+    w = run_world(tmp_path)
+    deps = w.deps()
+    deps.repo_root = tmp_path / ".worktrees" / "x"
+    code = tlb.main(["--work-dir", str(w.work), "run", "--arm", "text", "--book", "P1"], deps=deps)
+    assert code == 3 and w.child.commands == []
+
+
+def test_records_sort_by_run_name_not_by_path(tmp_path):
+    for name, attempt in (("20261221-180000-a2", 2), ("20261221-180000", 1), ("20261222-090000", 3)):
+        tlb.write_json(tmp_path / "runs" / name / "P1" / "text" / "record.json", {"attempt": attempt})
+    tlb.write_json(tmp_path / "runs" / "notes" / "P1" / "text" / "record.json", {"attempt": 9})
+    assert [r["attempt"] for _, r in tlb._records(tmp_path, "P1", "text")] == [1, 2, 3]
+
+
+def test_the_pipeline_hash_is_the_extractors_own():
+    import extract_tts_text
+
+    assert tlb.pipeline_hash(Path(tlb.TOOLS_DIR)) == extract_tts_text._PIPELINE_HASH
