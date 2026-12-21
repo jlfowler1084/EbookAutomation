@@ -43,6 +43,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 from llm_targets.pins import pinned_env  # noqa: E402
 from proc_tree import ProcessJob, kill_process_tree as _kill_process_tree  # noqa: E402
+from ps_quote import ps_quote  # noqa: E402
 
 
 def harness_env():
@@ -684,9 +685,10 @@ def run_extraction(pdf_path, use_pdfminer=True, test_name="test"):
 
 def run_kfx_conversion(pdf_path):
     """Run the full Convert-ToKindle PowerShell pipeline including KFX."""
+    # EB-421: single-quoted literals (ps_quote), so $, a backtick or a curly quote in a path reaches PowerShell as is.
     ps_cmd = (
-        f'Import-Module "{PROJECT_ROOT / "module" / "EbookAutomation.psd1"}" -Force; '
-        f'Convert-ToKindle -InputFile "{pdf_path}" -UsePdfminer'
+        f'Import-Module {ps_quote(PROJECT_ROOT / "module" / "EbookAutomation.psd1")} -Force; '
+        f'Convert-ToKindle -InputFile {ps_quote(pdf_path)} -UsePdfminer'
     )
     # Scale timeout based on file size (matches batch_qa.py pattern from EB-83)
     file_size_mb = os.path.getsize(pdf_path) / (1024 * 1024)

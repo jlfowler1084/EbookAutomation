@@ -59,6 +59,7 @@ if _settings_path.exists():
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from llm_targets.pins import pinned_env  # noqa: E402
+from ps_quote import ps_quote  # noqa: E402
 
 
 def harness_env() -> dict:
@@ -699,9 +700,10 @@ def run_kfx_conversion_for_book(pdf_path):
     if not module_path.exists():
         module_path = PROJECT_ROOT / "EbookAutomation.psd1"
 
+    # EB-421: single-quoted literals (ps_quote), so $, a backtick or a curly quote in a path reaches PowerShell as is.
     ps_cmd = (
-        f'Import-Module "{module_path}" -Force; '
-        f'Convert-ToKindle -InputFile "{pdf_path}" -UsePdfminer -NoCache -NoAutoOcr'
+        f'Import-Module {ps_quote(module_path)} -Force; '
+        f'Convert-ToKindle -InputFile {ps_quote(pdf_path)} -UsePdfminer -NoCache -NoAutoOcr'
     )
     # -NoAutoOcr (EB-394): a sweep converts every book from its text layer, so a
     # scan with no text layer is not read whole by the local vision model, which

@@ -68,6 +68,8 @@ from llm_providers.local_provider import CONSERVATIVE_UNKNOWN_N_CTX  # noqa: E40
 from llm_targets import pins as _pins  # noqa: E402
 import llm_text_identity as _text_identity  # noqa: E402
 from proc_tree import ProcessJob, kill_process_tree as _kill_process_tree  # noqa: E402
+# EB-421: the one quoting function, shared with test_pipeline and batch_qa (its docstring explains the rules).
+from ps_quote import PS_SINGLE_QUOTES as _PS_SINGLE_QUOTES, ps_quote as _ps_quote  # noqa: E402,F401
 
 logger = logging.getLogger("scan_bench")
 
@@ -1508,41 +1510,6 @@ def extract_splat_keys(psm1_text: str, splat: str) -> list[str]:
     text = extract_pipeline_text_before_call(psm1_text)
     pattern = re.compile(r"\$" + re.escape(splat) + r"\.([A-Za-z][A-Za-z0-9]*)\s*=(?!=)")
     return sorted(set(pattern.findall(text)))
-
-
-# Every character PowerShell reads as a single quote (about_Quoting_Rules).
-_PS_SINGLE_QUOTES = ("'", "\u2018", "\u2019", "\u201a", "\u201b")
-
-
-def _ps_quote(value: str | os.PathLike) -> str:
-    """Wrap ``value`` in a PowerShell *single*-quoted string literal.
-
-    PowerShell single-quoted strings do no interpolation at all: no
-    ``$var``/``$(...)`` command-substitution expansion, and no backtick
-    escape processing -- the sole special character is the quote delimiter
-    itself, escaped by doubling (``'`` -> ``''``). Using this for every path
-    embedded in a ``-Command`` string (instead of a double-quoted string,
-    which DOES interpolate ``$`` and honours backtick escapes) neutralises a
-    double quote, a backtick, and a ``$(...)`` subexpression embedded in a
-    path -- exactly the character classes this corpus's third-party-sourced
-    filenames are known to contain (brackets, curly apostrophes; see
-    ``resolve_source_path`` / ``check_sources`` docstrings). A raw double
-    quote or ``$(`` inside the payload still appears literally inside the
-    quoted string, but PowerShell's single-quoted parser never treats it as
-    syntactically significant there -- it cannot end the string early or
-    trigger substitution.
-
-    PowerShell's tokenizer counts four more characters as single quotes, for
-    opening, closing and escaping alike: U+2018, U+2019 (the curly apostrophe
-    in every "Anna's Archive" file name), U+201A and U+201B. Each one is
-    doubled too, so a curly apostrophe cannot end the literal early (EB-392:
-    five corpus books failed to convert in under a second, pwsh exit 1 with
-    nothing on stderr). A doubled quote reads back as that same character.
-    """
-    text = str(value)
-    for quote in _PS_SINGLE_QUOTES:
-        text = text.replace(quote, quote + quote)
-    return "'" + text + "'"
 
 
 def build_convert_command(
