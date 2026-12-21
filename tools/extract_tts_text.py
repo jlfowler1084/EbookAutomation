@@ -5354,16 +5354,18 @@ def fix_ocr_artifacts(paragraphs, log, bookmark_titles=None, heading_indices=Non
     return paragraphs, fix_stats
 
 
-def _table_to_html(page, table):
+def _table_to_html(table):
     """Convert a PyMuPDF Table object to a semantic HTML <table> string.
 
-    Each cell is extracted via page.get_textbox() so that the text is taken
-    directly from the PDF glyph stream (same source as get_text("dict")),
-    not from OCR.  Empty cells are preserved as empty <td> elements so that
-    the column structure survives the Calibre round-trip.
+    The cell text comes from table.extract(), which reads the characters
+    find_tables() already collected from the PDF's glyph stream (not OCR) and
+    gives a cell the characters whose middle lies inside it.  page.get_textbox()
+    took every character whose box touched the cell, so in a table set on tight
+    rows each cell also held the row above or below, and it walked the whole
+    page once per cell (EB-382 D4: vSphere 1.2 s became 19 s).  Empty and merged
+    cells are kept as empty cells so the column structure survives Calibre.
 
     Args:
-        page: The pymupdf.Page the table belongs to.
         table: A pymupdf.table.Table object (returned by page.find_tables()).
 
     Returns:
@@ -5371,21 +5373,21 @@ def _table_to_html(page, table):
     """
     from html import escape as _esc
     lines = ['<table border="1" cellpadding="4" cellspacing="0" style="border-collapse:collapse;margin:1em 0;">']
-    for row_idx, row in enumerate(table.rows):
+    for row_idx, row in enumerate(table.extract()):
         lines.append('  <tr>')
         tag = 'th' if row_idx == 0 else 'td'
-        for cell in row.cells:
-            if cell is None:
-                # Merged/spanned cell — emit empty td to preserve column count
-                lines.append(f'    <{tag}></{tag}>')
-            else:
-                cell_text = page.get_textbox(cell).strip()
-                # Normalize internal newlines to spaces
-                cell_text = ' '.join(cell_text.split())
-                lines.append(f'    <{tag}>{_esc(cell_text)}</{tag}>')
+        for cell_text in row:
+            # None is a merged/spanned cell: an empty cell keeps the column count
+            cell_text = ' '.join((cell_text or '').split())
+            lines.append(f'    <{tag}>{_esc(cell_text)}</{tag}>')
         lines.append('  </tr>')
     lines.append('</table>')
     return '\n'.join(lines)
+
+
+# EB-382 D4: the smallest grid find_tables() may report that is taken for a table.
+_TABLE_MIN_ROWS = 2
+_TABLE_MIN_COLS = 2
 
 
 def _extract_html_with_pymupdf_columns(pdf_path, log, page_range=None, use_tables=False):
@@ -5446,30 +5448,24 @@ def _extract_html_with_pymupdf_columns(pdf_path, log, page_range=None, use_table
             # Collect table bounding boxes so that text blocks overlapping a
             # detected table region can be suppressed (avoiding double-emission).
             _table_bboxes = []  # list of (x0, y0, x1, y1) for each detected table
-            if use_tables:
+            # EB-382 D4: each table becomes a block of its own, placed in reading order with the text blocks
+            # (its column, by its top edge) instead of before the page's text.
+            _table_blocks = []
+            # find_tables() builds cells from the page's vector graphics (its default "lines" strategy), so a
+            # page that draws nothing cannot hold a table and is not searched.
+            if use_tables and page.get_cdrawings():
                 try:
                     _tab_result = page.find_tables()
-                    for _t in _tab_result.tables:
-                        _table_html = _table_to_html(page, _t)
+                    # A table has two rows and two columns at least: a single row is a frame drawn round the
+                    # text (a scan's page edge, a box), not a table.
+                    _found = [_t for _t in _tab_result.tables
+                              if _t.row_count >= _TABLE_MIN_ROWS and _t.col_count >= _TABLE_MIN_COLS]
+                    for _t in _found:
                         _table_bboxes.append(_t.bbox)
-                        # Emit as a raw-HTML para_dict so format_paragraphs_as_html
-                        # passes it through unchanged.
-                        all_paras.append({
-                            'text': '[TABLE]',
-                            'raw_html': _table_html,
-                            'is_raw_html': True,
-                            'font_size': 0,
-                            'is_bold': False,
-                            'is_italic': False,
-                            'is_centered': False,
-                            'is_all_caps': False,
-                            'page_number': pg,
-                            'line_count': 0,
-                            'char_count': len(_table_html),
-                            'is_page_marker': False,
-                        })
-                    if _tab_result.tables:
-                        log(f"    Page {pg}: {len(_tab_result.tables)} table(s) detected and emitted")
+                        _table_blocks.append({"bbox": tuple(_t.bbox), "lines": [],
+                                              "_table_html": _table_to_html(_t)})
+                    if _found:
+                        log(f"    Page {pg}: {len(_found)} table(s) detected and emitted")
                 except Exception as _te:
                     log(f"    [WARN] find_tables() on page {pg} failed: {_te} — skipping table detection for this page")
 
@@ -5507,6 +5503,7 @@ def _extract_html_with_pymupdf_columns(pdf_path, log, page_range=None, use_table
                             sw[round(span["size"] * 2) / 2] += n
                 dom_size = max(sw, key=sw.get, default=0.0) if sw else 0.0
                 text_blocks.append((block, dom_size))
+            text_blocks.extend((tb, 0.0) for tb in _table_blocks)  # EB-382 D4: no text, so no size
 
             # Estimate body font size from upper 60% of page (above footnote zone)
             upper_sizes = defaultdict(int)
@@ -5540,7 +5537,8 @@ def _extract_html_with_pymupdf_columns(pdf_path, log, page_range=None, use_table
                 # 1. Hard threshold (y >= 85%): always footnote
                 # 2. Soft threshold (y >= 60% AND font < 90% of body): likely footnote
                 is_fn = False
-                if span_ratio <= 0.70:  # only classify column blocks as footnotes
+                # only classify column blocks as footnotes; a table is never one (EB-382 D4)
+                if span_ratio <= 0.70 and "_table_html" not in block:
                     if y0 >= footnote_y_hard:
                         is_fn = True
                     elif (y0 >= footnote_y_soft and page_body_size > 0
@@ -5593,6 +5591,22 @@ def _extract_html_with_pymupdf_columns(pdf_path, log, page_range=None, use_table
             )
 
             for block in ordered:
+                if "_table_html" in block:  # EB-382 D4: passed through format_paragraphs_as_html unchanged
+                    all_paras.append({
+                        'text': '[TABLE]',
+                        'raw_html': block["_table_html"],
+                        'is_raw_html': True,
+                        'font_size': 0,
+                        'is_bold': False,
+                        'is_italic': False,
+                        'is_centered': False,
+                        'is_all_caps': False,
+                        'page_number': pg,
+                        'line_count': 0,
+                        'char_count': len(block["_table_html"]),
+                        'is_page_marker': False,
+                    })
+                    continue
                 x0, y0, x1, y1 = block["bbox"]
                 _is_footnote_block = id(block) in footnote_blocks
                 _is_header_candidate = id(block) in header_candidate_blocks
@@ -5891,7 +5905,9 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                 reason = "Column extraction forced (--force-columns)"
             log(f"  {reason} — using PyMuPDF HTML extraction")
             try:
-                para_dicts, body_size = _extract_html_with_pymupdf_columns(pdf_path, log, page_range=page_range)
+                # EB-382 D4: a column book's ruled tables come out as tables, not as run-together paragraphs.
+                para_dicts, body_size = _extract_html_with_pymupdf_columns(pdf_path, log, page_range=page_range,
+                                                                           use_tables=True)
                 if any(not p.get('is_page_marker') for p in para_dicts):
                     log("  [EXTRACTION_PATH] pymupdf_columns")
                     return para_dicts, body_size
