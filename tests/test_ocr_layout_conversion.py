@@ -145,18 +145,19 @@ def test_a_picture_that_is_in_the_book_is_not_missing(scan, tmp_path, read_by_oc
     assert html.count("<figure>") == 1 and result["ocr_layout"]["picture_pages"] == []
 
 
-def engraved_scan(tmp_path, on_page):
-    """Four page scans of paper only, but one holds a framed engraving filled with hatching (EB-414)."""
+def engraved_scan(tmp_path, *on_pages, box=(80, 200, 240, 340)):
+    """Four page scans of paper only, but these hold a framed engraving filled with hatching (EB-414)."""
     fitz = pytest.importorskip("fitz")
     np = pytest.importorskip("numpy")
     pytest.importorskip("scipy")
+    x0, y0, x1, y1 = box
     document = fitz.open()
     for n in range(1, 5):
         gray = np.full((600, 348), 235, np.uint8)
-        if n == on_page:
-            gray[200:202, 80:240] = gray[338:340, 80:240] = gray[200:340, 80:82] = gray[200:340, 238:240] = 20
-            for y in range(200, 340):
-                gray[y, 80 + (y % 5):240:5] = 20
+        if n in on_pages:
+            gray[y0:y0 + 2, x0:x1] = gray[y1 - 2:y1, x0:x1] = gray[y0:y1, x0:x0 + 2] = gray[y0:y1, x1 - 2:x1] = 20
+            for y in range(y0, y1):
+                gray[y, x0 + (y % 5):x1:5] = 20
         pixmap = fitz.Pixmap(fitz.csGRAY, 348, 600, gray.tobytes(), False)
         document.new_page(width=400, height=600).insert_image(fitz.Rect(0, 0, 348, 600), pixmap=pixmap)
     document.save(tmp_path / "engraved.pdf")
@@ -174,6 +175,13 @@ def test_a_picture_in_the_page_scan_is_cut_out_and_set_before_its_caption(tmp_pa
     assert (tmp_path / "images" / "scan_003_01.jpg").is_file()
     assert html.index('id="page_3"') < html.index("<figure>") < html.index("FIG. 1")
     assert result["ocr_layout"]["pictures_cut"] == 1 and result["ocr_layout"]["picture_pages"] == []
+    assert result["ocr_layout"]["whole_page_pictures"] == []
+
+
+def test_pictures_that_cover_most_of_their_page_on_most_pages_are_named(tmp_path, read_by_ocr):
+    result, _ = convert(engraved_scan(tmp_path, 2, 3, 4, box=(20, 30, 328, 570)), tmp_path, use_gemini=True)
+    assert result["ocr_layout"]["pictures_cut"] == 3
+    assert result["ocr_layout"]["whole_page_pictures"] == [2, 3, 4]   # EB-424: worth a look at those pages
 
 
 def test_a_page_with_a_picture_of_its_own_is_not_cut_as_well(tmp_path, read_by_ocr, monkeypatch):

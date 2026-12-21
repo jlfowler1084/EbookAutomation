@@ -317,6 +317,12 @@ Describe 'Convert-ToKindle -OcrTarget' {
             ($script:Logs | Where-Object { $_ -like '*[[]WARN]*page layout: pictures on 3 pages are not in the book (pages 2, 8, 9)*' }).Count | Should -Be 1
         }
 
+        It 'warns when the pictures cut from most pages cover most of their page (EB-424)' {
+            $script:ChildJson = '{"html_path": "x", "ocr_book": {"provider": "local", "pages": 5, "reused": 5}, "ocr_layout": {"pages": 5, "h1": 1, "contents_entries": 0, "contents_matched": 0, "notes": 0, "notes_linked": 0, "unaccounted_lines": 0, "broken_off_pages": [], "picture_pages": [], "whole_page_pictures": [2, 3, 4]}}'
+            Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -UseGemini | Out-Null
+            ($script:Logs | Where-Object { $_ -like '*[[]WARN]*page layout: the pictures cut from 3 of 5 pages cover most of their page (pages 2, 3, 4)*' }).Count | Should -Be 1
+        }
+
         It 'says so when the named machine had nothing to read (EB-413)' {
             $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark
             $result.Success | Should -BeTrue

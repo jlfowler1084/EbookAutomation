@@ -370,7 +370,11 @@ stamp ("Digitized by ...") and the page scans themselves are kept out of the boo
 Pictures of a scan (EB-414): `tools/scan_pictures.py` (`cut_scan_pictures`) cuts them out of the page scans by fixed rules,
 never by a model (the OCR's own image boxes were wrong on most pages), and `render_book_body` sets each just before its
 caption. Every size is measured in the page's letter height. Page 1 (the cover) and pages with images of their own are
-left alone; before the text begins only a plate (a quarter of the page or more) counts. To change a rule, add an invented
+left alone; before the text begins only a plate (a quarter of the page or more) counts. A thin ruled frame round most of a
+page's letters (an older page reprinted inside a rule) is left out like the scan's dark edge, and the pictures inside it are
+found on their own (EB-424: the Pivot had 23 whole pages cut, now its 5 maps); on a page of under 300 letters the frame is a
+plate's and stays. When the pictures cut from most of a book's pages cover most of their page, `ocr_layout.whole_page_pictures`
+names those pages and the log warns: look at them. To change a rule, add an invented
 page to `tests/test_scan_pictures.py` first, then cut again: no OCR is needed. It needs numpy and scipy (optional; without
 them no picture is cut and the log says so). Known limits: a ruled table could be taken for a picture, and a crop can
 carry the top of its caption. A contents page that the model loses in a long run of dots, or that times out over

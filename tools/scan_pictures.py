@@ -13,7 +13,9 @@ Every size is counted in the page's own letter height, so the rules hold at any 
 - two pictures whose corners meet are two pictures when one box round both would take in the text
   beside them; text a picture encloses (an inscription in its frame) stays in it;
 - left out: drop capitals, rules, braces, the dark edge of the scan (a band along its border; a
-  plate cut tight reaches the border too but lies mostly inside), a page that is mostly dark (the
+  plate cut tight reaches the border too but lies mostly inside), the ruled frame round a page of
+  text (an older page reprinted inside a rule: the pictures inside it are found on their own; on a
+  page of few letters the frame is a plate's and stays), a page that is mostly dark (the
   binding: a board or endpaper), a mark wholly outside the text
   (a thumb or a shadow in the margin), the first page (the conversion makes the Kindle cover of
   it), and before the text begins, any mark smaller than a plate (a library's stamp).
@@ -37,6 +39,9 @@ LARGE = 3.5                                             # a mark this many lette
 LETTERS_OF_A_TEXT_PAGE = 300                            # a page with fewer letters has no text area
 EDGE_BAND = 0.08                                        # the scan's dark edge lies this close to its border
 TAKEN_IN = 40                                           # open letters a picture's box may hold: labels
+FRAME_RULE = 0.5                                        # a frame's rule is at most this many letters thick
+PAGE_FRAME_HOLDS = 0.5                                  # a frame round this share of a page's letters is the page's
+PAGE_SIZED = 0.5                                        # a picture this share of its page covers most of it
 
 
 def _threshold(gray) -> int:
@@ -133,11 +138,29 @@ def find_pictures(gray) -> list[Box]:
         in_band = ndimage.mean(from_border < EDGE_BAND * min(page_height, page_width), labels=labels, index=touching)
         inside[touching[np.asarray(in_band) < 0.9] - 1] = True
     letter = _letter_height(heights[inside], page_height)
+    pixels = np.bincount(labels.ravel())[1:]
+    middle_x, middle_y = (left + right) // 2, (top + bottom) // 2
+    small = inside & (heights >= 3) & (heights <= 2 * letter) & (widths <= 3 * letter)
+    if small.sum() >= LETTERS_OF_A_TEXT_PAGE:
+        # A ruled frame round the page's text (an older page reprinted inside a rule) is no picture:
+        # a thin outline that holds most of the page's letters. It is left out as the dark edge is,
+        # and the pictures inside it are found on their own (EB-424). A page of few letters keeps
+        # its frame: there it frames a plate.
+        letters_at = np.flatnonzero(small)
+        for m in np.flatnonzero(inside & (heights >= LARGE * letter) & (widths >= LARGE * letter)) + 1:
+            i = m - 1
+            if pixels[i] > FRAME_RULE * letter * 2 * (heights[i] + widths[i]):
+                continue                                # ink across its box, not a rule round it
+            held = ndimage.binary_fill_holes(labels[top[i]:bottom[i], left[i]:right[i]] == m)
+            xs, ys = middle_x[letters_at], middle_y[letters_at]
+            within = (xs >= left[i]) & (xs < right[i]) & (ys >= top[i]) & (ys < bottom[i])
+            holds = held[ys[within] - top[i], xs[within] - left[i]].sum()
+            if holds >= PAGE_FRAME_HOLDS * len(letters_at):
+                inside[i] = False
 
     large = inside & (heights >= LARGE * letter) & (widths >= LARGE * letter)
     # A stroke is long and fine: thin, or a slanting line that leaves its box nearly empty. A word
     # whose letters touch in the scan is long too, but a whole letter high and full.
-    pixels = np.bincount(labels.ravel())[1:]
     fine = (np.minimum(heights, widths) <= letter / 2) | (pixels <= 0.15 * heights * widths)
     stroke = inside & ~large & fine & (np.maximum(heights, widths) >= LARGE * letter)
     if not large.any():
@@ -157,7 +180,6 @@ def find_pictures(gray) -> list[Box]:
                 int(max(right[m - 1] for m in marks)), int(max(bottom[m - 1] for m in marks)))
 
     letters = np.flatnonzero(inside & ~large & ~stroke) + 1
-    middle_x, middle_y = (left + right) // 2, (top + bottom) // 2
     found = []
     for marks in parts.values():
         anchors = [m for m in marks if large[m - 1]]
@@ -186,7 +208,6 @@ def find_pictures(gray) -> list[Box]:
     found = [b for b in found if max(b[2] - b[0], b[3] - b[1]) >= 8 * letter
              and min(b[2] - b[0], b[3] - b[1]) >= 4 * letter]
 
-    small = inside & (heights >= 3) & (heights <= 2 * letter) & (widths <= 3 * letter)
     if small.sum() >= LETTERS_OF_A_TEXT_PAGE:
         text_left, text_right = np.percentile(left[small], 1), np.percentile(right[small], 99)
         found = [b for b in found if b[2] > text_left and b[0] < text_right]
@@ -226,13 +247,26 @@ def _render(page, dpi: int):
     return gray
 
 
+def whole_page_pictures(found: dict[int, list[dict]], pages: int) -> list[int]:
+    """The pages whose cut picture covers most of the page, when that is so on most of the book's pages.
+
+    A book of text with a plate here and there names none. When most pages give a page-sized picture,
+    something on every page was taken for one (EB-424: the ruled frame round a reprinted page), and the
+    pages are worth a look.
+    """
+    sized = sorted(page for page, pictures in found.items()
+                   if any(p.get("page_share", 0) >= PAGE_SIZED for p in pictures))
+    return sized if pages and len(sized) > pages / 2 else []
+
+
 def cut_scan_pictures(pdf_path: str, output_dir: str, log: Callable[[str], None], *,
                       first_text_page: int | None = None, skip_pages: Iterable[int] = ()) -> dict[int, list[dict]]:
     """Cut the pictures out of the page scans into ``output_dir/images``.
 
-    Returns ``{page: [{"path": "images/...", "width": w, "height": h}, ...]}``, the shape of
-    ``extract_pdf_images``. Pages in ``skip_pages`` have pictures of their own and are left alone;
-    before ``first_text_page`` only a plate counts as a picture.
+    Returns ``{page: [{"path": "images/...", "width": w, "height": h, "page_share": s}, ...]}``, the
+    shape of ``extract_pdf_images`` plus the share of its page each picture covers. Pages in
+    ``skip_pages`` have pictures of their own and are left alone; before ``first_text_page`` only a
+    plate counts as a picture.
     """
     try:
         import numpy  # noqa: F401
@@ -246,6 +280,7 @@ def cut_scan_pictures(pdf_path: str, output_dir: str, log: Callable[[str], None]
     images_dir = os.path.join(output_dir, "images")
     found: dict[int, list[dict]] = {}
     doc = pymupdf.open(pdf_path)
+    pages = len(doc)
     try:
         for index, page in enumerate(doc):
             number = index + 1
@@ -271,11 +306,16 @@ def cut_scan_pictures(pdf_path: str, output_dir: str, log: Callable[[str], None]
                 pix = page.get_pixmap(dpi=dpi, clip=clip, colorspace=colour)
                 name = f"scan_{number:03d}_{n:02d}.jpg"
                 pix.save(os.path.join(images_dir, name), jpg_quality=85)
-                pictures.append({"path": f"images/{name}", "width": pix.width, "height": pix.height})
+                pictures.append({"path": f"images/{name}", "width": pix.width, "height": pix.height,
+                                 "page_share": round(_area((bx0, by0, bx1, by1)) / gray.size, 3)})
             found[number] = pictures
     finally:
         doc.close()
     total = sum(map(len, found.values()))
     log(f"  Pictures cut from the page scans: {total} picture{'' if total == 1 else 's'}"
         f" on {len(found)} page{'' if len(found) == 1 else 's'}")
+    whole = whole_page_pictures(found, pages)
+    if whole:
+        log(f"  WARNING: the pictures cut from {len(whole)} of {pages} pages cover most of their page"
+            f" (pages {', '.join(map(str, whole))}): look at them; a frame round the text may have been cut as a picture")
     return found

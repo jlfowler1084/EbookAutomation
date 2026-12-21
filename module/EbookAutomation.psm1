@@ -991,6 +991,12 @@ function Write-OcrLayoutSummary {
     if ($pictures.Count -gt 0) {
         Write-EbookLog "Kindle: page layout: pictures on $($pictures.Count) pages are not in the book (pages $($pictures -join ', '))" -Level WARN
     }
+    # EB-424: page-sized pictures on most pages mean something on every page was cut as a picture.
+    $whole = @($Layout.whole_page_pictures | Where-Object { $_ })
+    if ($whole.Count -gt 0) {
+        Write-EbookLog ("Kindle: page layout: the pictures cut from $($whole.Count) of $([int]$Layout.pages) pages cover most of " +
+            "their page (pages $($whole -join ', ')); look at them, a frame round the text may have been cut as a picture") -Level WARN
+    }
 }
 
 # EB-411: run the text check of a converted book (tools\text_check_book.py) on the local text machine.
