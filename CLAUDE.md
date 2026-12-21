@@ -28,6 +28,9 @@ not bash/Unix syntax. Claude Code's default bash shell does NOT apply here.
 - Single book: `python tools/test_pipeline.py "Oil Kings"`
 - Quick (HTML only): `python tools/test_pipeline.py --quick`
 - Columns: `powershell -File tools/test_columns.ps1`
+- A harness that puts a path in a `pwsh -Command` string quotes it with `tools/ps_quote.py` (`ps_quote`, a
+  single-quoted literal), so `$`, a backtick or a curly quote in a book's name reaches PowerShell as it is. In a
+  double-quoted path, `$(...)` in a file name ran as code (EB-392, EB-421: scan_bench, test_pipeline, batch_qa).
 
 After ANY pipeline code change:
 1. Run `test_pipeline.py` against all test cases
