@@ -5855,6 +5855,90 @@ def _extract_chunked(pdf_path, log, force_columns=False, chunk_size=200, total_p
     return all_para_dicts, body_size
 
 
+# EB-382 D2: pdfminer adds a space wherever two glyphs of a line are more than word_margin (0.05) of the
+# glyph's size apart. Gaps below are in that unit.
+_LETTER_GAP_MAX = 0.1   # in body type, an added space at a smaller gap is letter spacing ...
+_WORD_GAP_MIN = 0.15    # ... unless the line has no word space of its own (a space glyph, or a gap this wide)
+_WORD_RUN_MIN = 3.0     # ... and the small gaps cut it into runs this long on average: then they are its word spaces
+_LONE_LETTERS_LEFT = 3  # ... and the drop would leave this many single letters in a row: the spacing straddles the line
+_LONE_LETTER_RUN = re.compile(r'(?<!\S)[^\W\d_](?:\s+[^\W\d_]){%d,}(?!\S)' % (_LONE_LETTERS_LEFT - 1))
+_IN_WORD_MARKS = "'\u2019\u2010\u2011-"     # inside a word, as letters are: apostrophes, hyphens
+_CLOSING_MARKS = ",.;:!?)]}\u201d\u2019\u2026"  # set close after a word
+_OPENING_MARKS = "\"([{\u201c\u2018"           # set close before a word
+
+
+def _is_word_glyph(ch):
+    """A letter or digit, an Adobe small capital or old-style figure (normalised later), or an in-word mark."""
+    return bool(ch) and (ch.isalnum() or ch in _IN_WORD_MARKS
+                         or '\uf730' <= ch <= '\uf739' or '\uf761' <= ch <= '\uf77a')
+
+
+def _page_body_size(elements):
+    """The commonest glyph size on a page, rounded to 0.5 pt as the line builder rounds it, or None."""
+    from collections import Counter
+    from pdfminer.layout import LTChar, LTTextBox, LTTextLine
+    sizes = Counter()
+    for element in elements:
+        if not isinstance(element, LTTextBox):
+            continue
+        for line in element:
+            if not isinstance(line, LTTextLine):
+                continue
+            for ch in line:
+                if isinstance(ch, LTChar) and ch.get_text().strip():
+                    sizes[round(ch.size * 2) / 2] += 1
+    return sizes.most_common(1)[0][0] if sizes else None
+
+
+def _drop_letter_spacing_spaces(char_data, body_size):
+    """EB-382 D2: drop the spaces pdfminer added between the letters of a body-type line set with letter spacing.
+
+    char_data is the line builder's list of (text, size, font, x0, y0, x1, y1); a space pdfminer added has no
+    coordinates. A line whose letters are spaced out (tracking, or spacing that justifies the line) has gaps just
+    over pdfminer's margin, so its words come out split ("W i th"). In body type, an added space between two glyphs
+    less than _LETTER_GAP_MAX apart is letter spacing and is dropped. The exception is a line with no word space of
+    its own whose small gaps cut it into word-length runs: there the small gaps are the word spaces, as in a book
+    that separates words by a narrow gap and no space glyph. Headings and other sizes are left as they are.
+
+    A line is changed whole or not at all. Where the drop would leave single letters standing in a row, the letter
+    spacing straddles _LETTER_GAP_MAX (the uneven glyph boxes of an OCR layer: "I NT R O D UCTION"); half a word
+    joined is worse than every letter apart, which the heading passes collapse (Phase 3e), so the line is kept.
+    """
+    if body_size is None:
+        return char_data
+    placed = [k for k, e in enumerate(char_data) if e[3] is not None]
+    small = []                # added spaces at a letter-sized gap between two body-type glyphs
+    has_word_space = any(e[0] == ' ' and e[3] is not None for e in char_data)
+    for a, b in zip(placed, placed[1:]):
+        prev, nxt = char_data[a], char_data[b]
+        if prev[0] == ' ' or nxt[0] == ' ':
+            continue
+        unit = max(nxt[5] - nxt[3], nxt[6] - nxt[4])
+        if unit <= 0:
+            continue
+        gap = (nxt[3] - prev[5]) / unit
+        if gap >= _WORD_GAP_MIN:
+            has_word_space = True
+        added = [k for k in range(a + 1, b) if char_data[k][0] == ' ']
+        # Letter spacing is inside a word, with the marks set close to it: never after a bullet or a dash.
+        before = prev[0][-1:]
+        in_word = ((_is_word_glyph(before) or (before and before in _OPENING_MARKS))
+                   and (_is_word_glyph(nxt[0][:1]) or nxt[0][:1] in _CLOSING_MARKS))
+        if added and gap < _LETTER_GAP_MAX and nxt[1] == body_size and in_word:
+            small.extend(added)
+    if not small:
+        return char_data
+    if not has_word_space:
+        letters = sum(1 for k in placed if char_data[k][0].strip())
+        if letters / (len(small) + 1) >= _WORD_RUN_MIN:
+            return char_data
+    drop = set(small)
+    kept = [e for k, e in enumerate(char_data) if k not in drop]
+    if _LONE_LETTER_RUN.search(''.join(e[0] for e in kept)):
+        return char_data
+    return kept
+
+
 def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=None,
                                use_pymupdf_tables=False):
     """
@@ -5987,6 +6071,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
 
         # Collect all text lines on this page with font metadata
         page_lines = []
+        page_body_size = _page_body_size(elements)  # EB-382 D2
         for element in elements:  # iterate pre-resolved elements, NOT page_layout
             if not isinstance(element, LTTextBox):
                 continue
@@ -6032,6 +6117,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                         char_data.append((char.get_text(), sz, char.fontname, char.x0, char.y0, char.x1, char.y1))
                     elif isinstance(char, LTAnno):
                         char_data.append((char.get_text(), 0, None, None, None, None, None))
+                char_data = _drop_letter_spacing_spaces(char_data, page_body_size)
 
                 if char_total == 0:
                     continue
@@ -7018,6 +7104,9 @@ code {{ font-family: monospace; font-size: 0.9em; }}
 </head><body>
 '''
 
+# EB-382 D2: a contents entry has a chapter number before its title and a page number after it.
+_CONTENTS_ENTRY_NUMBERS = re.compile(r'^\d{1,3}\s.*\s\d{1,4}$')
+
 
 def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Untitled',
                               skip_footnotes=False, page_images=None):
@@ -7698,7 +7787,10 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             if rh_key in running_header_seen:
                 running_header_skipped += 1
                 continue
-            running_header_seen.add(rh_key)
+            # EB-382 D2: a contents entry ("15 Title 295", a number at both ends) is kept but is not the copy
+            # kept for the header; otherwise the chapter title it lists is skipped as a repeat.
+            if rh_key == text_lower or not _CONTENTS_ENTRY_NUMBERS.match(text_lower):
+                running_header_seen.add(rh_key)
 
         # A paragraph looks like a heading if it's bold, or centered+short
         looks_like_heading = bold or (centered and char_count < 120)
