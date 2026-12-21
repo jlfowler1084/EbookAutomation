@@ -864,8 +864,9 @@ class _Reader:
             return cuts_sentence or (has_number and unfinished) or self._shortens(plain, following)
         if cuts_sentence or (unfinished and not _is_caps(plain)):
             return True
-        # The same words head other pages. Is this one the title they repeat?
-        if _is_caps(plain) and similar and not all(caps for _, caps in similar):
+        # The same words head other pages. Is this one the title they repeat? Only if most of them are not in capitals:
+        # among headers in capitals, the one first page that prints the title in small letters is no contrast (EB-432).
+        if _is_caps(plain) and similar and sum(caps for _, caps in similar) * 2 <= len(similar):
             return False
         if has_number and similar and not _hashes(line):
             return True                                 # a title has its text below it, not the page number

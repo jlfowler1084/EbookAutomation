@@ -375,7 +375,10 @@ OCR saw a picture, a plate or a caption there, but no picture of that page is in
 inside a sentence whose own words the OCR read as lines (a bare mark such as "Fig. 2", or the model's note on a picture;
 then the words inside the picture; then its title in capitals) becomes one caption, the mark and the title, which the
 sentence goes on over; the words inside it are left out and counted as `dropped_picture_words` (`_map_words`, EB-425: the
-Pivot's 4 maps, 33 lines). Without that evidence, without a title in capitals, or with lines on two pages, nothing changes. The scanner's
+Pivot's 4 maps, 33 lines). Without that evidence, without a title in capitals, or with lines on two pages, nothing changes. A line in capitals whose
+words head other pages is the title they repeat only while at most half of those pages print it in capitals; otherwise it
+is a page header (EB-432: the Pivot's title in capitals over its page number stayed on pages 9 and 11 because its first
+page gives the title in small letters). The scanner's
 stamp ("Digitized by ...") and the page scans themselves are kept out of the book's images (`extract_pdf_images`).
 Pictures of a scan (EB-414): `tools/scan_pictures.py` (`cut_scan_pictures`) cuts them out of the page scans by fixed rules,
 never by a model (the OCR's own image boxes were wrong on most pages), and `render_book_body` sets each just before its
