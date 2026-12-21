@@ -570,10 +570,12 @@ class Child:
         self.returncode = 0
         self.timed_out = False
         self.html_files = 1
+        self.html: dict[str, str] = {}   # arm -> the intermediate HTML to write (default: a sentinel page)
         self.kfx = True
         self.calls: list[dict] = [{"job_kind": "bench", "endpoint": TEXT_EP, "outcome": "ok"}] * 2
         self.text_check = (1, {"event": "text_check_finished", "exit_code": 1, "reason": None, "claims": 4,
-                               "pages_checked": 20, "pages_unanswered": []})
+                               "pages": 24, "pages_checked": 20, "pages_empty": 4, "pages_failed": 0,
+                               "pages_not_checked": 0})
         self.commands: list[list[str]] = []
         self.envs: list[dict] = []
         self.timeouts: list[int] = []
@@ -592,7 +594,8 @@ class Child:
         for i in range(self.html_files):
             inter = out / ".intermediates"
             inter.mkdir(parents=True, exist_ok=True)
-            (inter / f"Book {i}_kindle.html").write_text(f"<h1>{SENTINEL}</h1><p>{i}</p>", encoding="utf-8")
+            page = self.html.get(arm_dir.name, f"<h1>{SENTINEL}</h1><p>{i}</p>")
+            (inter / f"Book {i}_kindle.html").write_text(page, encoding="utf-8")
         if self.kfx:
             out.mkdir(parents=True, exist_ok=True)
             (out / "Book.kfx").write_bytes(b"kfx")
@@ -1077,3 +1080,324 @@ def test_the_pipeline_hash_is_the_extractors_own():
     import extract_tts_text
 
     assert tlb.pipeline_hash(Path(tlb.TOOLS_DIR)) == extract_tts_text._PIPELINE_HASH
+
+
+
+# =========================================================================== unit 4: the measures (measure)
+PASSAGE_TEXT = "the quick brown fox " * 20   # World.transcribe's passage text, 80 words
+
+
+def book_html(*, passages: bool = True, extra: str = "", notes: int = 2, false_headings: int = 0,
+              chapter: str = "The First Chapter") -> str:
+    refs = "".join(f'<sup><a id="noteref_{n}" href="#endnote_{n}">{n}</a></sup>' for n in range(notes))
+    endnotes = "".join(f'<p><a id="endnote_{n}"></a><a href="#noteref_{n}">{n}.</a> Note {n}.</p>'
+                       for n in range(notes))
+    body = f"<p>{PASSAGE_TEXT}{refs}</p>" if passages else "<p>other words entirely</p>"
+    false = "".join(f"<h2>It was a line of the text {n}</h2>" for n in range(false_headings))
+    return (f"<html><head><title>{SENTINEL}</title></head><body><h1>Preface</h1>{body}{extra}"
+            f"<h1>CHAPTER I.<br/>{chapter}</h1>{false}<p>{SENTINEL} more words here</p>{endnotes}"
+            "</body></html>")
+
+
+def measured_world(tmp_path: Path, **html) -> RunWorld:
+    w = run_world(tmp_path)
+    w.child.html = {"text": book_html(**html.get("text", {})), "ocr": book_html(**html.get("ocr", {}))}
+    w.run("run", "--arm", "text", "--book", "P1")
+    w.child.stdout = ocr_log(reused=24)
+    w.run("run", "--arm", "ocr", "--book", "P1", "--quiet-attested-by", "Joe")
+    return w
+
+
+def measures_of(w: RunWorld, book_id: str = "P1") -> dict:
+    return json.loads((w.work / "measures" / f"{book_id}.json").read_text(encoding="utf-8"))
+
+
+def test_measure_gives_both_routes_their_numbers(tmp_path, capsys):
+    w = measured_world(tmp_path, ocr={"false_headings": 3, "notes": 5})
+    capsys.readouterr()
+    code, line = w.run("measure", "--book", "P1", capsys=capsys)
+    m = measures_of(w)
+    assert code == 0 and line["event"] == "measure_finished"
+    text, ocr = m["routes"]["text"], m["routes"]["ocr"]
+    assert text["code"] is None and text["E"] == 0.0 and ocr["E"] == 0.0
+    assert (text["F"], text["F_found"], text["entries"], text["P"]) == (1.0, 2, 2, 0)
+    assert ocr["P"] == 3 and (text["N"], ocr["N"]) == (2, 5)
+    assert text["body_words"] > 80 and len(text["passages"]) == 8
+    assert all(p["status"] == "aligned" and p["errors"] == 0 for p in text["passages"])
+    assert ocr["layout"]["notes_linked"] == 700 and text["layout"] is None
+    assert m["code_sha256"] == tlb.judging_code_sha256() and m["records"]["text"]["attempt"] == 1
+    assert line["books"]["P1"]["text"] == {"E": 0.0, "code": None}
+
+
+def test_the_text_check_figures_are_per_ten_thousand_words(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.html = {"text": book_html()}
+    w.child.text_check = (1, {"event": "text_check_finished", "exit_code": 1, "reason": None, "claims": 3,
+                              "pages": 52, "pages_empty": 2, "pages_failed": 1, "pages_not_checked": 0})
+    w.run("run", "--arm", "text", "--book", "P1")
+    w.run("measure", "--book", "P1")
+    tc = measures_of(w)["routes"]["text"]["text_check"]
+    words = measures_of(w)["routes"]["text"]["body_words"]
+    assert tc["claims_per_10k"] == pytest.approx(3 * 10000 / words) and tc["unanswered_share"] == 0.02
+    assert tc["code"] is None
+
+
+def test_too_many_unanswered_pages_make_the_text_check_figure_unassessed(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.html = {"text": book_html()}
+    w.child.text_check = (1, {"event": "text_check_finished", "exit_code": 1, "reason": None, "claims": 3,
+                              "pages": 52, "pages_empty": 2, "pages_failed": 1, "pages_not_checked": 1})
+    w.run("run", "--arm", "text", "--book", "P1")
+    w.run("measure", "--book", "P1")
+    tc = measures_of(w)["routes"]["text"]["text_check"]
+    assert tc["code"] == "unanswered_pages" and tc["claims_per_10k"] is None
+
+
+def test_debris_is_counted_per_ten_thousand_words(tmp_path, capsys):
+    w = measured_world(tmp_path, text={"extra": "<p>I(J) {'.ir !!! ok</p>"})
+    w.run("measure", "--book", "P1")
+    text = measures_of(w)["routes"]["text"]
+    assert text["debris"] == 3 and text["debris_per_10k"] == pytest.approx(3 * 10000 / text["body_words"])
+
+
+def test_measure_holds_no_book_text(tmp_path, capsys):
+    w = measured_world(tmp_path, ocr={"passages": False})
+    capsys.readouterr()
+    w.run("measure", "--book", "P1")
+    out = capsys.readouterr().out
+    assert SENTINEL not in out and "quick" not in out
+    stored = (w.work / "measures" / "P1.json").read_text(encoding="utf-8")
+    assert SENTINEL not in stored and "quick" not in stored
+    tracked = "".join(p.read_text(encoding="utf-8") for p in (w.root / "data").rglob("*") if p.is_file())
+    assert SENTINEL not in tracked and "quick" not in tracked
+
+
+def test_a_route_that_could_not_be_assessed_keeps_its_code(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.returncode = 1
+    w.run("run", "--arm", "text", "--book", "P1")
+    code, _ = w.run("measure", "--book", "P1")
+    routes = measures_of(w)["routes"]
+    assert code == 2 and routes["text"]["code"] == "convert_failed:1" and routes["text"]["E"] is None
+    assert routes["ocr"]["code"] == "not_run"
+
+
+@pytest.mark.parametrize("change, expected", [("edit", "html_changed"), ("remove", "html_missing")])
+def test_an_html_changed_or_removed_after_its_run_cannot_be_measured(tmp_path, capsys, change, expected):
+    w = measured_world(tmp_path)
+    html = next((w.work / "runs").glob("*/P1/text/out/.intermediates/*_kindle.html"))
+    if change == "edit":
+        html.write_text(book_html() + " ", encoding="utf-8")
+    else:
+        html.unlink()
+    code, _ = w.run("measure", "--book", "P1")
+    assert code == 2 and measures_of(w)["routes"]["text"]["code"] == expected
+
+
+def test_a_possibly_absent_passage_is_listed_locally_and_leaves_e_open(tmp_path, capsys):
+    w = measured_world(tmp_path, ocr={"passages": False})
+    capsys.readouterr()
+    code, line = w.run("measure", "--book", "P1", capsys=capsys)
+    ocr = measures_of(w)["routes"]["ocr"]
+    absent = json.loads((w.work / "absent" / "P1.json").read_text(encoding="utf-8"))
+    assert code == 2 and ocr["E"] is None and len(ocr["unjudged"]) == 8
+    assert {a["arm"] for a in absent["passages"]} == {"ocr"} and len(absent["passages"]) == 8
+    assert all(len(a["search_words"]) == 3 for a in absent["passages"])
+    assert "search_words" not in json.dumps(measures_of(w))
+    assert line["books"]["P1"]["unjudged"] == 8
+
+
+def _judge_all(w: RunWorld, answer: str, arm: str = "ocr") -> Path:
+    absent = json.loads((w.work / "absent" / "P1.json").read_text(encoding="utf-8"))
+    path = w.work / "judgments" / "P1.json"
+    tlb.write_json(path, {f"{a['arm']}:{a['page']}": answer for a in absent["passages"] if a["arm"] == arm})
+    return path
+
+
+def test_a_confirmed_absent_passage_counts_its_words_and_the_judgments_are_sealed(tmp_path, capsys):
+    w = measured_world(tmp_path, ocr={"passages": False})
+    w.run("measure", "--book", "P1")
+    path = _judge_all(w, "absent")
+    code, _ = w.run("measure", "--book", "P1")
+    m = measures_of(w)
+    seal = json.loads((w.root / "data" / "batch_reports" / "eb420-text-layer" / "judgments-seal.json")
+                      .read_text(encoding="utf-8"))
+    assert code == 0 and m["routes"]["ocr"]["E"] == 1000.0 and m["routes"]["text"]["E"] == 0.0
+    assert seal["books"]["P1"]["sha256"] == tlb.file_sha256(path) == m["judgments_sha256"]
+
+
+def test_judgments_edited_after_sealing_are_refused(tmp_path, capsys):
+    w = measured_world(tmp_path, ocr={"passages": False})
+    w.run("measure", "--book", "P1")
+    _judge_all(w, "absent")
+    w.run("measure", "--book", "P1")
+    _judge_all(w, "aligner_miss")
+    capsys.readouterr()
+    code, line = w.run("measure", "--book", "P1", capsys=capsys)
+    assert code == 3 and line["reason"] == "judgments_changed:P1"
+
+
+def test_a_reseal_keeps_the_digest_it_replaces(tmp_path, capsys):
+    w = measured_world(tmp_path, ocr={"passages": False})
+    w.run("measure", "--book", "P1")
+    first = tlb.file_sha256(_judge_all(w, "absent"))
+    w.run("measure", "--book", "P1")
+    _judge_all(w, "aligner_miss")
+    code, _ = w.run("measure", "--book", "P1", "--reseal", "P1")
+    seal = json.loads((w.root / "data" / "batch_reports" / "eb420-text-layer" / "judgments-seal.json")
+                      .read_text(encoding="utf-8"))
+    m = measures_of(w)
+    assert seal["books"]["P1"]["history"][0]["sha256"] == first and m["judgments_sha256"] != first
+    # every passage was an aligner miss, so neither route has an E left: measured, but not assessable
+    assert code == 2 and len(m["accuracy"]["excluded"]) == 8
+    assert m["routes"]["ocr"]["E"] is None and m["routes"]["text"]["E"] is None
+
+
+@pytest.mark.parametrize("which", ["reference", "transcriptions"])
+def test_a_reference_or_transcription_changed_since_the_draw_is_refused(tmp_path, capsys, which):
+    w = measured_world(tmp_path)
+    path = w.work / which / "P1.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["edited"] = True
+    tlb.write_json(path, data)
+    capsys.readouterr()
+    code, line = w.run("measure", "--book", "P1", capsys=capsys)
+    name = "reference" if which == "reference" else "transcription"
+    assert code == 3 and line["reason"] == f"{name}_changed:P1"
+
+
+def test_measuring_a_scored_book_needs_the_frozen_judging_code(tmp_path, capsys, monkeypatch):
+    w = measured_world(tmp_path)
+    monkeypatch.setattr(tlb, "judging_code_sha256", lambda: "f" * 64)
+    capsys.readouterr()
+    code, line = w.run("measure", "--book", "P1", capsys=capsys)
+    assert code == 3 and line["reason"] == "code_changed"
+
+
+def test_later_attempts_are_listed_beside_the_first(tmp_path, capsys):
+    w = run_world(tmp_path)
+    w.child.returncode = 1
+    w.run("run", "--arm", "text", "--book", "P1")
+    w.child.returncode = 0
+    w.child.html = {"text": book_html()}
+    w.run("run", "--arm", "text", "--book", "P1", "--again")
+    w.run("measure", "--book", "P1")
+    m = measures_of(w)
+    assert m["routes"]["text"]["code"] == "convert_failed:1"
+    assert [r["attempt"] for r in m["listed"]["text"]] == [2] and m["listed"]["text"][0]["outcome"] == "ok"
+
+
+def test_measure_without_a_book_measures_every_book_with_a_record(tmp_path, capsys):
+    w = measured_world(tmp_path)
+    capsys.readouterr()
+    code, line = w.run("measure", capsys=capsys)
+    assert set(line["books"]) == {"P1"}
+
+
+def test_a_judgment_for_a_passage_that_aligned_is_refused(tmp_path, capsys):
+    w = measured_world(tmp_path, ocr={"passages": False})
+    w.run("measure", "--book", "P1")
+    page = json.loads((w.work / "absent" / "P1.json").read_text(encoding="utf-8"))["passages"][0]["page"]
+    tlb.write_json(w.work / "judgments" / "P1.json", {f"text:{page}": "aligner_miss"})
+    capsys.readouterr()
+    code, line = w.run("measure", "--book", "P1", capsys=capsys)
+    assert code == 3 and line["reason"] == "judgment_unlisted:P1"
+    assert not (w.root / "data" / "batch_reports" / "eb420-text-layer" / "judgments-seal.json").exists()
+
+
+@pytest.mark.parametrize("bad", [["ocr:3"], {"ocr:3": "maybe"}, {"OCR 3": "absent"}])
+def test_a_malformed_judgments_file_is_refused(tmp_path, capsys, bad):
+    w = measured_world(tmp_path, ocr={"passages": False})
+    tlb.write_json(w.work / "judgments" / "P1.json", bad)
+    capsys.readouterr()
+    code, line = w.run("measure", "--book", "P1", capsys=capsys)
+    assert code == 3 and line["reason"] == "judgments_invalid:P1"
+
+
+def test_measure_refuses_a_book_not_in_the_set_and_a_worktree(tmp_path, capsys):
+    w = measured_world(tmp_path)
+    capsys.readouterr()
+    assert w.run("measure", "--book", "ZZ", capsys=capsys)[1]["reason"] == "not_in_set:ZZ"
+    deps = w.deps()
+    deps.repo_root = tmp_path / ".worktrees" / "x"
+    code = tlb.main(["--work-dir", str(w.work), "measure", "--book", "P1"], deps=deps)
+    assert code == 3 and json.loads(capsys.readouterr().out.strip().splitlines()[-1])["reason"] == "worktree"
+
+
+
+@pytest.mark.parametrize("check, expected", [
+    ((2, {"event": "text_check_finished", "exit_code": 2, "reason": "unavailable"}), "unavailable"),
+    ((1, {"event": "text_check_finished", "exit_code": 1, "reason": None, "claims": 3}), "line_incomplete"),
+])
+def test_a_text_check_without_its_figure_keeps_a_code_and_leaves_e_alone(tmp_path, capsys, check, expected):
+    w = run_world(tmp_path)
+    w.child.html = {"text": book_html()}
+    w.child.text_check = check
+    w.run("run", "--arm", "text", "--book", "P1")
+    w.run("measure", "--book", "P1")
+    text = measures_of(w)["routes"]["text"]
+    assert text["text_check"]["code"] == expected and text["text_check"]["claims_per_10k"] is None
+    assert text["code"] is None and text["E"] == 0.0
+
+
+def test_an_unfinished_record_is_not_measured(tmp_path, capsys):
+    w = measured_world(tmp_path)
+    path = next((w.work / "runs").glob("*/P1/text/record.json"))
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record["status"] = "started"
+    tlb.write_json(path, record)
+    w.run("measure", "--book", "P1")
+    assert measures_of(w)["routes"]["text"]["code"] == "unfinished"
+
+
+def test_removing_sealed_judgments_is_refused(tmp_path, capsys):
+    w = measured_world(tmp_path, ocr={"passages": False})
+    w.run("measure", "--book", "P1")
+    path = _judge_all(w, "absent")
+    w.run("measure", "--book", "P1")
+    path.unlink()
+    capsys.readouterr()
+    code, line = w.run("measure", "--book", "P1", capsys=capsys)
+    assert code == 3 and line["reason"] == "judgments_missing:P1"
+
+
+def test_measuring_a_scored_book_of_an_unfrozen_set_is_refused(tmp_path, capsys):
+    w = run_world(tmp_path, freeze=False)
+    capsys.readouterr()
+    code, line = w.run("measure", "--book", "P1", capsys=capsys)
+    assert code == 3 and line["reason"] == "not_frozen"
+
+
+def test_measure_uses_the_marks_in_the_set_file(tmp_path, capsys):
+    w = measured_world(tmp_path, ocr={"passages": False})
+    data = json.loads(w.set_path.read_text(encoding="utf-8"))
+    data["marks"]["absent_window"] = 0.0   # nothing is possibly absent: every passage is scored where it best fits
+    tlb.write_json(w.set_path, data)
+    w.run("measure", "--book", "P1")
+    ocr = measures_of(w)["routes"]["ocr"]
+    assert ocr["unjudged"] == [] and all(p["status"] == "aligned" for p in ocr["passages"]) and ocr["E"] > 900
+    assert measures_of(w)["marks"]["absent_window"] == 0.0
+
+
+
+def test_a_near_heading_matches_by_the_similarity_mark_in_the_set_file(tmp_path, capsys):
+    w = measured_world(tmp_path, text={"chapter": "The First Chapters"})
+    w.run("measure", "--book", "P1")
+    assert (measures_of(w)["routes"]["text"]["F_found"], measures_of(w)["routes"]["text"]["P"]) == (2, 0)
+    data = json.loads(w.set_path.read_text(encoding="utf-8"))
+    data["marks"]["heading_similarity"] = 0.99
+    tlb.write_json(w.set_path, data)
+    w.run("measure", "--book", "P1")
+    assert (measures_of(w)["routes"]["text"]["F_found"], measures_of(w)["routes"]["text"]["P"]) == (1, 1)
+
+
+def test_a_refusal_on_one_book_seals_nothing_for_another(tmp_path, capsys):
+    w = measured_world(tmp_path, ocr={"passages": False})
+    w.run("measure", "--book", "P1")
+    _judge_all(w, "absent")
+    path = w.work / "reference" / "C1.json"
+    path.write_text(path.read_text(encoding="utf-8") + " ", encoding="utf-8")
+    capsys.readouterr()
+    code, line = w.run("measure", "--book", "P1", "--book", "C1", capsys=capsys)
+    assert code == 3 and line["reason"] == "reference_changed:C1"
+    assert not (w.root / "data" / "batch_reports" / "eb420-text-layer" / "judgments-seal.json").exists()

@@ -5,6 +5,7 @@
     python tools/text_layer_bench.py census --library-root DIR    S0 to S3 and the hours a route-all rule would cost
     python tools/text_layer_bench.py draw --freeze [--census FILE] [--force]   seal the judging code's digest
     python tools/text_layer_bench.py run --arm text|ocr --book ID [--book ID ...] [--quiet-attested-by NAME] [--again]
+    python tools/text_layer_bench.py measure [--book ID ...] [--reseal ID]   each route's numbers from its first record
     python tools/text_layer_bench.py clean --run STAMP         delete one run's local outputs
 
 A scan whose OCR layer is hidden routes ``text`` (EB-394), so it converts from that layer. This bench converts the
@@ -26,6 +27,11 @@ Files:
 - Each route of each book runs in ``runs/<stamp>/<id>/<arm>/`` of the work folder: ``out/`` (what
   ``Convert-ToKindle`` writes, never ``output/kindle``), ``tmp/`` (the child's TEMP, where the extractor leaves its
   log), ``convert.log`` and ``record.json``. The record holds codes, counts and digests; the logs hold book text.
+- ``measure`` judges the first record of each route (later attempts are listed, never scored) and writes
+  ``measures/<id>.json`` (numbers, page numbers and codes) and ``absent/<id>.json`` (the passages the aligner could
+  not place, with three of their rarer words to search the route for: book text, local). The judge answers each in
+  ``judgments/<id>.json``, ``{"<arm>:<page>": "absent" | "aligner_miss"}``; its digest is sealed at first use in the
+  tracked ``judgments-seal.json`` beside the set file, and a later edit is refused unless ``--reseal ID`` records it.
 
 Exit codes: 0 done, 1 a verdict that is not a routing candidate (``report``), 2 could not assess, 3 configuration,
 argument or refusal. stdout is one JSON line per command, ``{"event": "<command>_finished", ...}``; ``run`` prints a
@@ -60,6 +66,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 from ocr_bench import file_sha256, text_sha256, write_json  # noqa: E402,F401 - shared helpers, re-exported
+import text_layer_judge as judge  # noqa: E402 - the frozen judging code
 
 logger = logging.getLogger("text_layer_bench")
 
@@ -1039,6 +1046,164 @@ def run_route(*, book_id: str, row: dict, source: Path, arm: str, stamp: str, se
     return _summary(record)
 
 
+# =========================================================================== the measures (unit 4)
+MEASURE_SCHEMA = "eb420-measures-v1"
+SEAL_SCHEMA = "eb420-judgments-seal-v1"
+SEAL_FILE = "judgments-seal.json"
+_JUDGMENT_KEY_RE = re.compile(r"^(?:text|ocr):\d+$")
+_UNMEASURED = ("body_words", "debris", "debris_per_10k", "F", "F_found", "entries", "P", "headings", "N",
+               "references", "E", "errors", "words", "absent", "text_check")
+
+
+def _sealed_file(path: Path, expected: str | None, name: str, book_id: str) -> tuple[dict, str]:
+    """A local file whose digest the set file holds: refused when it is missing or differs."""
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        raise BenchError(f"missing_{name}:{book_id}") from None
+    if bytes_sha256(raw) != expected:
+        raise BenchError(f"{name}_changed:{book_id}")
+    return json.loads(raw.decode("utf-8")), bytes_sha256(raw)
+
+
+def _read_judgments(work_dir: Path, book_id: str) -> tuple[dict, str | None]:
+    path = Path(work_dir) / "judgments" / f"{book_id}.json"
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return {}, None
+    except OSError:
+        raise BenchError(f"judgments_unreadable:{book_id}") from None
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        raise BenchError(f"judgments_invalid:{book_id}") from None
+    if not isinstance(data, dict) or not all(
+            _JUDGMENT_KEY_RE.match(k) and v in judge.JUDGMENTS for k, v in data.items()):
+        raise BenchError(f"judgments_invalid:{book_id}")
+    return data, bytes_sha256(raw)
+
+
+def _load_seal(path: Path) -> dict:
+    if not path.exists():
+        return {"schema": SEAL_SCHEMA, "ticket": "EB-420", "books": {}}
+    data, _ = _read_json(path, "seal_unreadable", "seal_invalid")
+    if data.get("schema") != SEAL_SCHEMA or not isinstance(data.get("books"), dict):
+        raise BenchError("seal_invalid")
+    return data
+
+
+def _check_seal(seal: dict, book_id: str, digest: str | None, reseal: set[str]) -> None:
+    entry = seal["books"].get(book_id)
+    if entry is None:
+        return
+    if digest is None:
+        raise BenchError(f"judgments_missing:{book_id}")
+    if digest != entry.get("sha256") and book_id not in reseal:
+        raise BenchError(f"judgments_changed:{book_id}")
+
+
+def _seal(seal: dict, book_id: str, digest: str | None, now: str) -> bool:
+    """Seal a book's judgments at first use, or record a reseal; True when the seal changed."""
+    if digest is None:
+        return False
+    entry = seal["books"].get(book_id)
+    if entry is None:
+        seal["books"][book_id] = {"sha256": digest, "sealed_at": now, "history": []}
+        return True
+    if entry.get("sha256") == digest:
+        return False
+    entry.setdefault("history", []).append(
+        {"sha256": entry.get("sha256"), "sealed_at": entry.get("sealed_at"), "replaced_at": now})
+    entry["sha256"], entry["sealed_at"] = digest, now
+    return True
+
+
+def _route_html(arm_dir: Path | None, record: dict | None) -> tuple[str | None, str | None]:
+    """The route's code when it cannot be measured, else its intermediate HTML as the run recorded it."""
+    if record is None:
+        return "not_run", None
+    if record.get("status") == "unreadable":
+        return "record_unreadable", None
+    if record.get("status") != "finished":
+        return "unfinished", None
+    if record.get("outcome") != "ok":
+        return str(record.get("code") or "could_not_assess"), None
+    html = record.get("html") or {}
+    try:
+        raw = (Path(arm_dir) / "out" / str(html["file"])).read_bytes()
+    except (KeyError, OSError):
+        return "html_missing", None
+    if bytes_sha256(raw) != html.get("sha256"):
+        return "html_changed", None
+    return None, raw.decode("utf-8", errors="replace")
+
+
+def _record_view(record: dict) -> dict:
+    return {"stamp": record.get("stamp"), "attempt": record.get("attempt"), "outcome": record.get("outcome"),
+            "code": record.get("code"), "set_sha256": record.get("set_sha256"),
+            "html_sha256": (record.get("html") or {}).get("sha256")}
+
+
+def measure_book(*, book_id: str, row: dict, set_data: dict, set_sha: str, work_dir: Path, seal: dict,
+                 reseal: set[str], now: str) -> dict:
+    """The measures of both routes of one book, the passages to search, and the judgments' digest. Refuses (raises)
+    before anything is written."""
+    ref, ref_sha = _sealed_file(Path(work_dir) / "reference" / f"{book_id}.json", row.get("reference_sha256"),
+                                "reference", book_id)
+    trans, trans_sha = _sealed_file(Path(work_dir) / "transcriptions" / f"{book_id}.json",
+                                    row.get("transcription_sha256"), "transcription", book_id)
+    judgments, judgments_sha = _read_judgments(work_dir, book_id)
+    _check_seal(seal, book_id, judgments_sha, reseal)
+    marks = set_data["marks"]
+    routes: dict[str, dict] = {}
+    records: dict[str, dict | None] = {}
+    listed: dict[str, list[dict]] = {}
+    measured: dict[str, dict] = {}
+    for arm in ARMS:
+        found = _records(work_dir, book_id, arm)
+        arm_dir, record = found[0] if found else (None, None)
+        records[arm] = _record_view(record) if record is not None else None
+        listed[arm] = [_record_view(r) for _, r in found[1:]]
+        code, html = _route_html(arm_dir, record)
+        layout = (record or {}).get("layout")
+        if code:
+            routes[arm] = {"code": code, **dict.fromkeys(_UNMEASURED), "passages": [], "unjudged": [],
+                           "layout": layout}
+            continue
+        try:
+            numbers = judge.route_measures(html, trans["passages"], ref["contents_entries"],
+                                           similarity=marks["heading_similarity"],
+                                           absent_window=marks["absent_window"])
+        except ValueError:
+            raise BenchError(f"transcription_invalid:{book_id}") from None
+        numbers["text_check"] = judge.text_check_figure(record.get("text_check"), numbers["body_words"],
+                                                        marks["unanswered_pages_max"])
+        measured[arm] = numbers
+        routes[arm] = {"code": None, **numbers, "layout": layout}
+    possibly = {f"{arm}:{p['page']}": (arm, p) for arm, numbers in measured.items()
+                for p in numbers["passages"] if p["status"] == "possibly_absent"}
+    if any(key not in possibly for key in judgments):
+        raise BenchError(f"judgment_unlisted:{book_id}")
+    accuracy = judge.book_accuracy({arm: numbers["passages"] for arm, numbers in measured.items()}, judgments)
+    for arm in measured:
+        routes[arm].update(accuracy[arm])
+    absent = [{"arm": arm, "page": p["page"], "matched_share": p["matched_share"], "search_words": p["search_words"],
+               "judgment": judgments.get(key)} for key, (arm, p) in possibly.items()]
+    for numbers in measured.values():  # the words to search for are book text: only the local absent file has them
+        for p in numbers["passages"]:
+            p.pop("search_words", None)
+    measures = {
+        "schema": MEASURE_SCHEMA, "ticket": "EB-420", "book": book_id, "role": row.get("role"),
+        "scored": row.get("role") in SCORED_ROLES, "measured_at": now, "set_sha256": set_sha,
+        "frozen_code_sha256": set_data.get("code_sha256"), "code_sha256": judging_code_sha256(),
+        "reference_sha256": ref_sha, "transcription_sha256": trans_sha, "judgments_sha256": judgments_sha,
+        "marks": {k: marks[k] for k in ("heading_similarity", "absent_window", "unanswered_pages_max")},
+        "records": records, "listed": listed, "accuracy": {"excluded": accuracy["excluded"]}, "routes": routes,
+    }
+    return {"measures": measures, "absent": {"book": book_id, "passages": absent}, "judgments_sha256": judgments_sha}
+
+
 # =========================================================================== command line
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str):  # exit 3, not argparse's 2 (2 means "could not assess" here)
@@ -1082,6 +1247,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="who attests the Spark is otherwise quiet (Joe, in person; never given for him)")
     r.add_argument("--again", action="store_true",
                    help="after a first record that could not be assessed, run again (listed, never scored)")
+
+    m = sub.add_parser("measure", help="each route's measures from its first record; the passages to search")
+    m.add_argument("--book", action="append", default=None,
+                   help="a set-file id; repeat for more (default every book with a record)")
+    m.add_argument("--reseal", action="append", default=[], metavar="ID",
+                   help="seal a book's changed judgments again (the digest it replaces is kept)")
 
     c = sub.add_parser("clean", help="delete one run's local outputs")
     c.add_argument("--run", required=True, metavar="STAMP")
@@ -1231,6 +1402,48 @@ def _cmd_run(args, deps: Deps, work_dir: Path) -> int:
     return _finish("run", EXIT_OK if assessed else EXIT_NOT_ASSESSED, stamp=stamp, arm=args.arm, books=results)
 
 
+def _cmd_measure(args, deps: Deps, work_dir: Path) -> int:
+    _main_tree_only(deps)
+    set_path = _set_path(args, deps)
+    set_data, set_sha = load_set(set_path)
+    rows = {r.get("id"): r for r in set_data["books"]}
+    if args.book:
+        ids = list(dict.fromkeys(args.book))
+        for book_id in ids:
+            if book_id not in rows:
+                raise BenchError(f"not_in_set:{book_id}")
+    else:
+        ids = [r["id"] for r in set_data["books"] if any(_records(work_dir, r["id"], arm) for arm in ARMS)]
+    seal_path = set_path.parent / SEAL_FILE
+    seal = _load_seal(seal_path)
+    reseal = set(args.reseal)
+    now = _iso(deps.now())
+    results: dict[str, dict] = {}
+    for book_id in ids:  # every refusal before anything is written
+        if rows[book_id].get("role") in SCORED_ROLES:
+            if not set_data.get("code_sha256"):
+                raise BenchError("not_frozen")
+            if set_data["code_sha256"] != judging_code_sha256():
+                raise BenchError("code_changed")
+        results[book_id] = measure_book(book_id=book_id, row=rows[book_id], set_data=set_data, set_sha=set_sha,
+                                        work_dir=work_dir, seal=seal, reseal=reseal, now=now)
+    sealed = False
+    for book_id, result in results.items():
+        sealed = _seal(seal, book_id, result["judgments_sha256"], now) or sealed
+        write_json(work_dir / "measures" / f"{book_id}.json", result["measures"])
+        write_json(work_dir / "absent" / f"{book_id}.json", result["absent"])
+    if sealed:
+        write_json(seal_path, seal)
+    books: dict[str, dict] = {}
+    for book_id, result in results.items():
+        routes = result["measures"]["routes"]
+        books[book_id] = {arm: {"E": routes[arm]["E"], "code": routes[arm]["code"]} for arm in ARMS}
+        books[book_id]["unjudged"] = sum(len(routes[arm]["unjudged"]) for arm in ARMS)
+    assessed = bool(books) and all(b[arm]["E"] is not None for b in books.values() for arm in ARMS)
+    return _finish("measure", EXIT_OK if assessed else EXIT_NOT_ASSESSED, books=books,
+                   **({} if books else {"reason": "no_records"}))
+
+
 def _cmd_clean(args, work_dir: Path) -> int:
     if not RUN_NAME_RE.match(args.run):
         raise BenchError("bad_run_name")
@@ -1255,6 +1468,8 @@ def main(argv: list[str] | None = None, *, deps: Deps | None = None) -> int:
             return _cmd_census(args, deps, work_dir)
         if args.command == "run":
             return _cmd_run(args, deps, work_dir)
+        if args.command == "measure":
+            return _cmd_measure(args, deps, work_dir)
         if args.command == "clean":
             return _cmd_clean(args, work_dir)
     except BenchError as exc:
