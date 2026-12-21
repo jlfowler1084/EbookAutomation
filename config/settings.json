@@ -65,7 +65,8 @@
   "scheduler": {
     "interval_minutes": 15,
     "task_name": "EbookAutomation",
-    "run_on_login": true
+    "run_on_login": true,
+    "time_limit_hours": 8
   },
   "notifications": {
     "enabled": true,
