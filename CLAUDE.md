@@ -31,6 +31,12 @@ not bash/Unix syntax. Claude Code's default bash shell does NOT apply here.
 - A harness that puts a path in a `pwsh -Command` string quotes it with `tools/ps_quote.py` (`ps_quote`, a
   single-quoted literal), so `$`, a backtick or a curly quote in a book's name reaches PowerShell as it is. In a
   double-quoted path, `$(...)` in a file name ran as code (EB-392, EB-421: scan_bench, test_pipeline, batch_qa).
+- The Kindle HTML extractor gives the same output on every run (EB-429), so one run of master is enough to compare a
+  change against. pdfminer orders a page's text boxes by memory address when its distances tie, and pieces of one
+  printed line share a height, so `extract_with_pdfminer_html` reads lines at one height from left to right. Before
+  that, the order changed with the hash seed and with any change to the code run before it (Mexico: 5 runs, 5
+  different files). Not checked: the plain-text pdfminer extractor (`TextConverter`), which writes pdfminer's own box
+  order.
 
 After ANY pipeline code change:
 1. Run `test_pipeline.py` against all test cases
