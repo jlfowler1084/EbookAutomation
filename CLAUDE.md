@@ -371,7 +371,11 @@ new prompt makes every saved page unusable. The result's `ocr_layout` block hold
 log repeats them; read it first when a book looks wrong: `contents_entries` against `contents_matched`, `notes` against
 `notes_linked`, `unaccounted_lines` (read, but neither printed nor left out for a named reason; should be 0),
 `broken_off_pages` (a paragraph stops in mid-sentence there: look at the page), `pictures_cut`, and `picture_pages` (the
-OCR saw a picture, a plate or a caption there, but no picture of that page is in the book: look at the page). The scanner's
+OCR saw a picture, a plate or a caption there, but no picture of that page is in the book: look at the page). A picture
+inside a sentence whose own words the OCR read as lines (a bare mark such as "Fig. 2", or the model's note on a picture;
+then the words inside the picture; then its title in capitals) becomes one caption, the mark and the title, which the
+sentence goes on over; the words inside it are left out and counted as `dropped_picture_words` (`_map_words`, EB-425: the
+Pivot's 4 maps, 33 lines). Without that evidence, without a title in capitals, or with lines on two pages, nothing changes. The scanner's
 stamp ("Digitized by ...") and the page scans themselves are kept out of the book's images (`extract_pdf_images`).
 Pictures of a scan (EB-414): `tools/scan_pictures.py` (`cut_scan_pictures`) cuts them out of the page scans by fixed rules,
 never by a model (the OCR's own image boxes were wrong on most pages), and `render_book_body` sets each just before its

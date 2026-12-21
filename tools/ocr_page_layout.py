@@ -70,8 +70,11 @@ _CAPTION = re.compile(r"^(?:\d{1,2}\.\s*(?=fig))?(?:fig(?:ure)?s?|plate|illustra
 _CAPTION_LINE = re.compile(r"^\W*(?:fig(?:ure)?s?|plate|illustration)\b\.?\s*(?:\d+|[ivxlc]+\b)\.?\s*([—–:]|$)", re.I)
 _SHOWS = re.compile(r"\w+\.?\s*[\d.]+\s+[a-z]{3}")               # "Figure 3 shows that", no caption
 _TABLE = re.compile(r"\W*table\b", re.I)
+# A figure mark and nothing more ("Fig. 2", "Fig.3."): the title of its picture is printed elsewhere, below it (EB-425).
+_BARE_MARK = re.compile(r"^\W*(?:fig(?:ure)?s?|plate|map)\b\.?\s*(?:\d{1,3}|[ivxlc]+)\.?$", re.I)
+_TITLE_WORDS = 3                                   # a picture's title in capitals has as many words of two letters or more
 # The OCR model's own notes on pictures: their place on the page, or what it saw there.
-_PICTURE = re.compile(r"<!--.*?-->|^\s*\[(?:image|illustration|picture|figure|photo(?:graph)?|drawing|engraving|diagram)\b[^\]]*\]\s*$",
+_PICTURE = re.compile(r"<!--.*?-->|^\s*\[(?:image|illustration|picture|figure|photo(?:graph)?|drawing|engraving|diagram|map)\b[^\]]*\]\s*$",
                       re.I)
 _LIST_OF = re.compile(r"^(?:list of )?(?:illustrations|figures|plates|maps|engravings|tables)$", re.I)
 _LIST_ITEM = re.compile(r"^(?:\(?\d{1,4}[.)]|[•·–-])\s")
@@ -1417,6 +1420,61 @@ def _find_plates(reader: _Reader) -> None:
             cut = text[-1].kind == "para" and len(text[-1].text.split()) > 12 and _stops_short(text[-1].text)
 
 
+def _map_words(reader: _Reader, noted: set[int]) -> None:
+    """A picture inside a sentence whose own words the OCR read as lines (EB-425): a bare figure mark, or the model's
+    note on a picture, then the words printed inside the picture (places, a date, the scale, the engraver), then its
+    title in capitals; the sentence stops above the picture and goes on below the title. The mark and the title become
+    the caption, which the sentence then goes on over. The words inside the picture are left out: the picture shows
+    them. Without that evidence, or without a title in capitals to say where the picture ends, nothing changes."""
+
+    def beside(block: Block) -> bool:
+        plain = _plain(block.text)
+        size = len(plain.split())
+        return block.kind in ("para", "line") and (size <= 6 or (_is_caps(plain) and size <= 25))
+
+    def is_title(block: Block) -> bool:
+        plain = _plain(block.text)
+        return (_is_caps(plain) and not _is_caption(block.text)
+                and sum(len(word) > 1 for word in _WORD.findall(plain)) >= _TITLE_WORDS)
+
+    flat = [(page, block) for page in reader.pages for block in page.blocks]
+    i = -1
+    while i + 1 < len(flat):
+        i += 1
+        above = flat[i][1]
+        if (above.kind != "para" or len(above.text.split()) <= 6 or not _stops_short(above.text)
+                or _is_caption(above.text)):
+            continue
+        j = i + 1
+        while j < len(flat) and beside(flat[j][1]):
+            j += 1
+        if j == i + 1 or j == len(flat):
+            continue
+        page, below = flat[i + 1][0], flat[j][1]          # a picture and its words lie on one page
+        run = [block for _, block in flat[i + 1:j]]
+        marks = [block for block in run if _BARE_MARK.match(_plain(block.text))]
+        title: list[Block] = []
+        for block in reversed(run):
+            if not is_title(block):
+                break
+            title.insert(0, block)
+        goes_on = below.kind == "para" and len(below.text.split()) > 6 and _starts_lower(below.text) and (
+            _opens_like_prose(below.text))
+        if (not goes_on or not title or any(p is not page for p, _ in flat[i + 2:j])
+                or any(_is_caption(block.text) for block in run if not any(block is mark for mark in marks))
+                or not (marks or page.number in noted)):
+            continue
+        kept = {id(block) for block in marks + title}
+        for block in run:
+            if id(block) not in kept:
+                reader.dropped.append((block.page, "picture_words", block.text.strip()))
+                reader.report["dropped_picture_words"] += 1
+        caption = Block("para", " ".join(block.text.strip() for block in marks + title), page.number, role="plate")
+        at = next(n for n, block in enumerate(page.blocks) if block is run[0])
+        page.blocks[at:at + len(run)] = [caption]
+        flat[i + 1:j] = [(page, caption)]
+
+
 def _find_misread_marks(page: _Page, report: Counter) -> None:
     """Small note numbers read as apostrophes ("He sold the mill.'") are note marks again, where
     between two marks that were read there are as many of them as notes without a mark."""
@@ -1976,6 +2034,7 @@ def layout_book(text: str) -> BookLayout:
     _drop_repeated_text(reader.pages, reader)
     _carry_notes_over(reader)
     _note_tokens(reader.pages, reader.notes, report)
+    _map_words(reader, {page for page, _, _ in pictures})
 
     if contents_pages:
         first = contents_pages[0]

@@ -662,7 +662,7 @@ def test_a_caption_after_a_finished_paragraph_stays_where_it_is():
 
 
 @pytest.mark.parametrize("picture", ["<!-- Image (268, 413, 461, 471) -->", "[Image of a mill with a wheel]",
-                                     "[Illustration: a mill]"])
+                                     "[Illustration: a mill]", "[Map Image]"])
 def test_a_picture_note_of_the_model_is_not_printed(picture):
     layout = layout_book(book(f"The mill stood by the river.\n\n{picture}\n\nIt was sold.", LONG))
     assert lines(render_book_body(layout)) == ["The mill stood by the river.", "It was sold.", LONG]
@@ -1228,3 +1228,65 @@ def test_the_next_papers_part_heading_on_the_last_page_of_an_offprint_does_not_s
     html = render_book_body(layout)
     assert "start-reading" not in html                   # the Kindle opens at the beginning
     assert len(headings(html)) == 1                      # the Part IV is still a heading of the book
+
+
+# ── A map inside a sentence, its lettering read by the OCR (EB-425) ──────────────────────────
+# The Pivot's maps: a bare figure mark above the map, the words printed inside it (places, the date, the scale,
+# the engraver), then its title in capitals below it; the sentence stops above the map and goes on below it.
+
+MAP_WORDS = "A.D. 1190\nR U S S I A\nMILES\n500\nSmith & Sons, Ltd.\nThe Mill Institute."
+MAP_TITLE = "THE MILLS OF THE VALLEY\nAT THE TIME OF THE FLOOD,\n(AFTER THE OLD ATLAS.)"
+BROKEN, GOES_ON = f"{LONG} The forest reached from the old", f"bridge to the weir, and the mill stood in it. {LONG}"
+WHOLE = f"{LONG} The forest reached from the old bridge to the weir, and the mill stood in it. {LONG}"
+TITLE = "THE MILLS OF THE VALLEY AT THE TIME OF THE FLOOD, (AFTER THE OLD ATLAS.)"
+
+
+@pytest.mark.parametrize("mark, caption", [("Fig. 2", f"Fig. 2 {TITLE}"), ("Fig.3.", f"Fig.3. {TITLE}"),
+                                           ("[Map Image]", TITLE)])
+def test_a_sentence_broken_by_a_map_is_whole_and_the_words_inside_the_map_are_left_out(mark, caption):
+    layout = layout_book(book(f"{BROKEN}\n\n{mark}\n{MAP_WORDS}\n{MAP_TITLE}\n\n{GOES_ON}", LONG))
+    html = render_book_body(layout)
+    assert lines(html)[:3] == [WHOLE, caption, LONG]
+    assert f'<p class="caption">{caption}</p>' in html
+    assert layout.report["dropped_picture_words"] == 6
+    assert layout.report["unaccounted_lines"] == 0 and layout.report["broken_off_pages"] == []
+    assert sorted(why for _, why, _ in layout.dropped if why == "picture_words") == ["picture_words"] * 6
+    assert layout.report["picture_pages"] == [1]
+
+
+@pytest.mark.parametrize("pages", [
+    (BROKEN, f"Fig. 2\n{MAP_WORDS}\n{MAP_TITLE}\n\n{GOES_ON}", LONG),        # the map at the top of the next page
+    (f"{BROKEN}\n\nFig. 2\n{MAP_WORDS}\n{MAP_TITLE}", GOES_ON, LONG),        # the map at the foot of the page
+])
+def test_a_map_at_a_page_turn_inside_the_sentence(pages):
+    layout = layout_book(book(*pages))
+    assert lines(render_book_body(layout))[:2] == [WHOLE, f"Fig. 2 {TITLE}"]
+    assert layout.report["dropped_picture_words"] == 6 and layout.report["unaccounted_lines"] == 0
+
+
+def test_a_name_in_capitals_just_above_the_title_is_the_maps_and_a_title_line_has_three_words():
+    layout = layout_book(book(f"{BROKEN}\n\nFig. 4\n{MAP_WORDS}\nTHE WEIR\nTHE RIVER AND ITS MILLS\nEQUAL AREA DRAWING\n\n{GOES_ON}",
+                              LONG))
+    assert lines(render_book_body(layout))[:2] == [WHOLE, "Fig. 4 THE RIVER AND ITS MILLS EQUAL AREA DRAWING"]
+    assert [text for _, why, text in layout.dropped if why == "picture_words"][-1] == "THE WEIR"
+    assert layout.report["dropped_picture_words"] == 7
+
+
+def test_the_map_cut_from_the_scan_goes_after_the_whole_sentence_and_before_its_title():
+    layout = layout_book(book(f"{BROKEN}\n\nFig. 2\n{MAP_WORDS}\n{MAP_TITLE}\n\n{GOES_ON}", LONG))
+    html = render_book_body(layout, {1: [picture("map")]})
+    assert figures_and_lines(html)[:3] == [WHOLE, "[map]", f"Fig. 2 {TITLE}"]
+
+
+@pytest.mark.parametrize("pages, kept", [
+    ((f"{BROKEN}\n\n{MAP_WORDS}\n{MAP_TITLE}\n\n{GOES_ON}",), "R U S S I A"),     # no figure mark, no picture note
+    ((f"{BROKEN}\n\nFig. 6\n\nThe Mill.\n\nFIG. 7.—The Mill.\n\nD. M. FELICI FILIO SVO\n\n{GOES_ON}",),
+     "FIG. 7.—The Mill."),                                                         # a caption with its own title
+    ((f"{BROKEN}\n\nFig. 2\n{MAP_WORDS}\nThe mills of the valley\n\n{GOES_ON}",), "R U S S I A"),  # no title in capitals
+    ((f"{BROKEN}\n\nFig. 2\n{MAP_WORDS}\n{MAP_TITLE}\n\nBridges were few. {LONG}",), "R U S S I A"),  # the sentence does not go on
+    ((f"{BROKEN}\n\nFig. 2\n{MAP_WORDS}", f"{MAP_TITLE}\n\n{GOES_ON}"), "R U S S I A"),  # lines on two pages: no one picture
+])
+def test_short_lines_inside_a_sentence_that_are_not_a_maps_lettering_stay(pages, kept):
+    layout = layout_book(book(*pages, LONG))
+    assert layout.report.get("dropped_picture_words", 0) == 0
+    assert kept in " ".join(lines(render_book_body(layout)))       # printed, not left out
