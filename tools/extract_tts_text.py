@@ -5677,9 +5677,10 @@ def _extract_html_with_pymupdf_columns(pdf_path, log, page_range=None, use_table
                     line_text = ''.join(line_parts).strip()
                     if not line_text:
                         continue
-                    # Hyphenated line break: remove hyphen and join to next line
-                    if parts and parts[-1].endswith('-') and line_text and line_text[0].islower():
-                        parts[-1] = parts[-1][:-1] + line_text
+                    # A word broken by a hyphen at the line end is joined as printed (EB-382 D5)
+                    joined = _join_broken_line(parts[-1], line_text) if parts else None
+                    if joined is not None:
+                        parts[-1] = joined
                     else:
                         parts.append(line_text)
 
@@ -5855,6 +5856,137 @@ def _extract_chunked(pdf_path, log, force_columns=False, chunk_size=200, total_p
     return all_para_dicts, body_size
 
 
+# EB-382 D2: pdfminer adds a space wherever two glyphs of a line are more than word_margin (0.05) of the
+# glyph's size apart. Gaps below are in that unit.
+_LETTER_GAP_MAX = 0.1   # in body type, an added space at a smaller gap is letter spacing ...
+_WORD_GAP_MIN = 0.15    # ... unless the line has no word space of its own (a space glyph, or a gap this wide)
+_WORD_RUN_MIN = 3.0     # ... and the small gaps cut it into runs this long on average: then they are its word spaces
+_LONE_LETTERS_LEFT = 3  # ... and the drop would leave this many single letters in a row: the spacing straddles the line
+_LONE_LETTER_RUN = re.compile(r'(?<!\S)[^\W\d_](?:\s+[^\W\d_]){%d,}(?!\S)' % (_LONE_LETTERS_LEFT - 1))
+_IN_WORD_MARKS = "'\u2019\u2010\u2011-"     # inside a word, as letters are: apostrophes, hyphens
+_CLOSING_MARKS = ",.;:!?)]}\u201d\u2019\u2026"  # set close after a word
+_OPENING_MARKS = "\"([{\u201c\u2018"           # set close before a word
+
+
+def _is_word_glyph(ch):
+    """A letter or digit, an Adobe small capital or old-style figure (normalised later), or an in-word mark."""
+    return bool(ch) and (ch.isalnum() or ch in _IN_WORD_MARKS
+                         or '\uf730' <= ch <= '\uf739' or '\uf761' <= ch <= '\uf77a')
+
+
+def _page_body_size(elements):
+    """The commonest glyph size on a page, rounded to 0.5 pt as the line builder rounds it, or None."""
+    from collections import Counter
+    from pdfminer.layout import LTChar, LTTextBox, LTTextLine
+    sizes = Counter()
+    for element in elements:
+        if not isinstance(element, LTTextBox):
+            continue
+        for line in element:
+            if not isinstance(line, LTTextLine):
+                continue
+            for ch in line:
+                if isinstance(ch, LTChar) and ch.get_text().strip():
+                    sizes[round(ch.size * 2) / 2] += 1
+    return sizes.most_common(1)[0][0] if sizes else None
+
+
+def _drop_letter_spacing_spaces(char_data, body_size):
+    """EB-382 D2: drop the spaces pdfminer added between the letters of a body-type line set with letter spacing.
+
+    char_data is the line builder's list of (text, size, font, x0, y0, x1, y1); a space pdfminer added has no
+    coordinates. A line whose letters are spaced out (tracking, or spacing that justifies the line) has gaps just
+    over pdfminer's margin, so its words come out split ("W i th"). In body type, an added space between two glyphs
+    less than _LETTER_GAP_MAX apart is letter spacing and is dropped. The exception is a line with no word space of
+    its own whose small gaps cut it into word-length runs: there the small gaps are the word spaces, as in a book
+    that separates words by a narrow gap and no space glyph. Headings and other sizes are left as they are.
+
+    A line is changed whole or not at all. Where the drop would leave single letters standing in a row, the letter
+    spacing straddles _LETTER_GAP_MAX (the uneven glyph boxes of an OCR layer: "I NT R O D UCTION"); half a word
+    joined is worse than every letter apart, which the heading passes collapse (Phase 3e), so the line is kept.
+    """
+    if body_size is None:
+        return char_data
+    placed = [k for k, e in enumerate(char_data) if e[3] is not None]
+    small = []                # added spaces at a letter-sized gap between two body-type glyphs
+    has_word_space = any(e[0] == ' ' and e[3] is not None for e in char_data)
+    for a, b in zip(placed, placed[1:]):
+        prev, nxt = char_data[a], char_data[b]
+        if prev[0] == ' ' or nxt[0] == ' ':
+            continue
+        unit = max(nxt[5] - nxt[3], nxt[6] - nxt[4])
+        if unit <= 0:
+            continue
+        gap = (nxt[3] - prev[5]) / unit
+        if gap >= _WORD_GAP_MIN:
+            has_word_space = True
+        added = [k for k in range(a + 1, b) if char_data[k][0] == ' ']
+        # Letter spacing is inside a word, with the marks set close to it: never after a bullet or a dash.
+        before = prev[0][-1:]
+        in_word = ((_is_word_glyph(before) or (before and before in _OPENING_MARKS))
+                   and (_is_word_glyph(nxt[0][:1]) or nxt[0][:1] in _CLOSING_MARKS))
+        if added and gap < _LETTER_GAP_MAX and nxt[1] == body_size and in_word:
+            small.extend(added)
+    if not small:
+        return char_data
+    if not has_word_space:
+        letters = sum(1 for k in placed if char_data[k][0].strip())
+        if letters / (len(small) + 1) >= _WORD_RUN_MIN:
+            return char_data
+    drop = set(small)
+    kept = [e for k, e in enumerate(char_data) if k not in drop]
+    if _LONE_LETTER_RUN.search(''.join(e[0] for e in kept)):
+        return char_data
+    return kept
+
+
+def _pdf_page_visible_boxes(pdf_path, page_numbers=None):
+    """EB-382 D3: the part of each page a reader sees, in pdfminer's layout coordinates.
+
+    A viewer shows the crop box clipped to the media box. Printers put slugs, download stamps and the
+    back of a wraparound cover outside it, and pdfminer, which measures a page by its media box, reads
+    them. Both boxes are normalised (a file may give either one upside down), intersected, and mapped by
+    the transform ``PDFPageInterpreter.process_page`` applies to the page's content, so the box lines up
+    with the page's text even where the media box is inverted or the page is rotated.
+
+    Returns one entry per page, in the order ``extract_pages`` yields them for the same
+    ``page_numbers``: a box ``(x0, y0, x1, y1)``, or None where no box can be trusted (nothing is
+    filtered on that page).
+    """
+    from pdfminer.pdfpage import PDFPage
+    from pdfminer.utils import apply_matrix_rect
+
+    def _norm(rect):
+        x0, y0, x1, y1 = (float(v) for v in rect)
+        return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
+
+    boxes = []
+    with open(pdf_path, 'rb') as fh:
+        for page in PDFPage.get_pages(fh, pagenos=page_numbers):
+            try:
+                x0, y0, x1, y1 = page.mediabox
+                # Same transform as pdfminer's PDFPageInterpreter.process_page.
+                if page.rotate == 90:
+                    ctm = (0, -1, 1, 0, -y0, x1)
+                elif page.rotate == 180:
+                    ctm = (-1, 0, 0, -1, x1, y1)
+                elif page.rotate == 270:
+                    ctm = (0, 1, -1, 0, y1, -x0)
+                else:
+                    ctm = (1, 0, 0, 1, -x0, -y0)
+                media = _norm(page.mediabox)
+                crop = _norm(page.cropbox) if page.cropbox else media
+                visible = (max(media[0], crop[0]), max(media[1], crop[1]),
+                           min(media[2], crop[2]), min(media[3], crop[3]))
+                if visible[2] - visible[0] < 1 or visible[3] - visible[1] < 1:
+                    boxes.append(None)
+                    continue
+                boxes.append(apply_matrix_rect(ctm, visible))
+            except Exception:  # noqa: BLE001 - a malformed box filters nothing
+                boxes.append(None)
+    return boxes
+
+
 def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=None,
                                use_pymupdf_tables=False):
     """
@@ -5941,6 +6073,17 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
         _pdfminer_page_numbers = set(range(_pr_start, min(_pr_end, 99999)))
         log(f"  pdfminer extraction: pages {_pr_start + 1}-{_pr_end}")
 
+    # EB-382 D3: a line wholly outside the visible page (slug, download stamp, back of a wraparound
+    # cover) is not part of the book. Per line, so a tight crop box never clips a real line's letters.
+    try:
+        _visible_boxes = _pdf_page_visible_boxes(pdf_path, _pdfminer_page_numbers)
+    except Exception as e:  # noqa: BLE001 - without boxes nothing is filtered
+        log(f"  [WARN] Could not read the page boxes ({type(e).__name__}) - off-page text is kept")
+        _visible_boxes = []
+    _offpage_lines = 0
+    _offpage_chars = 0
+    _offpage_pages = set()
+
     for page_num, page_layout in enumerate(
             extract_pages(pdf_path, laparams=laparams, page_numbers=_pdfminer_page_numbers)):
         total_pages += 1
@@ -5977,6 +6120,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
         page_width = page_layout.width
         page_height = page_layout.height
         page_heights[pg] = page_height
+        _visible = _visible_boxes[page_num] if page_num < len(_visible_boxes) else None
 
         # Insert page marker
         all_paras.append({
@@ -5987,6 +6131,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
 
         # Collect all text lines on this page with font metadata
         page_lines = []
+        page_body_size = _page_body_size(elements)  # EB-382 D2
         for element in elements:  # iterate pre-resolved elements, NOT page_layout
             if not isinstance(element, LTTextBox):
                 continue
@@ -5995,6 +6140,13 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                     continue
                 raw_text = line.get_text().strip()
                 if not raw_text:
+                    continue
+                if _visible is not None and (
+                        line.x1 <= _visible[0] or line.x0 >= _visible[2]
+                        or line.y1 <= _visible[1] or line.y0 >= _visible[3]):
+                    _offpage_lines += 1
+                    _offpage_chars += len(raw_text)
+                    _offpage_pages.add(pg)
                     continue
 
                 # Collect font info from LTChar objects and detect superscripts.
@@ -6032,6 +6184,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                         char_data.append((char.get_text(), sz, char.fontname, char.x0, char.y0, char.x1, char.y1))
                     elif isinstance(char, LTAnno):
                         char_data.append((char.get_text(), 0, None, None, None, None, None))
+                char_data = _drop_letter_spacing_spaces(char_data, page_body_size)
 
                 if char_total == 0:
                     continue
@@ -6228,6 +6381,9 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
         log(f"  [WARN] Extraction completed with {pages_skipped} page(s) skipped due to timeout")
     if budget_exhausted:
         log(f"  [WARN] Extracted {total_pages} of unknown total pages before budget exhaustion")
+    if _offpage_lines:
+        log(f"  Off-page text: left out {_offpage_lines} lines ({_offpage_chars} characters) on "
+            f"{len(_offpage_pages)} pages, outside the visible page (EB-382)")
 
     # ── PyMuPDF fallback on budget exhaustion ─────────────────────────
     content_paras = [p for p in all_paras if not p.get('is_page_marker') and p.get('text', '').strip()]
@@ -6437,18 +6593,73 @@ def _fix_word_merges_html(para_dicts, log):
     return total_fixes
 
 
+_BROKEN_WORD_DICTIONARY = None  # pyspellchecker's word list, loaded on first use (False: not installed)
+
+
+def _broken_word_dictionary():
+    global _BROKEN_WORD_DICTIONARY
+    if _BROKEN_WORD_DICTIONARY is None:
+        try:
+            from spellchecker import SpellChecker
+            _BROKEN_WORD_DICTIONARY = SpellChecker()
+        except Exception:  # noqa: BLE001 - without it a soft hyphen is assumed, as before EB-382
+            _BROKEN_WORD_DICTIONARY = False
+    return _BROKEN_WORD_DICTIONARY or None
+
+
+def _join_broken_line(left, right):
+    """EB-382 D5: join a line that ends in a hyphen to the next, as the book prints the word.
+
+    Returns the joined text, or None when ``left`` does not end in a word broken by a hyphen (no
+    hyphen, a spaced or doubled hyphen used as a dash, nothing word-like after it); the caller then
+    joins the lines as it always has.
+
+    Before a lower-case letter, the hyphen goes when the halves make a dictionary word ("chal-" +
+    "lenge"), stays when they do not but each half is a word ("self-" + "made", "twenty-" +
+    "first"), and goes otherwise (a word the dictionary does not know). It always stays before a
+    capital or a digit ("anti-Semitism", "1914-1918", "COVID-19"), after a number ("19th-century")
+    and after an abbreviation in capitals ("NATO-led"), except inside a run of capitals, where a word
+    breaks like any other ("CHAL-" + "LENGE"). Nothing is ever put between the halves.
+    """
+    if not left.endswith('-'):
+        return None
+    head_m = re.search(r'([^\W_]+)-$', left)        # letters or digits right up to the hyphen ("--" fails)
+    tail_m = re.match(r'[^\W_]+', right)
+    if not head_m or not tail_m:
+        return None
+    head, tail = head_m.group(1), tail_m.group(0)
+    keep, drop = left + right, left[:-1] + right
+    if tail[0].isdigit() or any(c.isdigit() for c in head):
+        return keep
+    if tail[0].isupper():
+        if not (len(head) > 1 and head.isupper() and len(tail) > 1 and tail.isupper()):
+            return keep
+    elif len(head) > 1 and head.isupper():
+        return keep
+    words = _broken_word_dictionary()
+    if words is None:
+        return drop
+    head_word = re.search(r'[^\W\d_]+$', head).group(0).lower()
+    tail_word = re.match(r'[^\W\d_]+', tail).group(0).lower()
+    if head_word + tail_word in words:
+        return drop
+    if head_word in words and tail_word in words:
+        return keep
+    return drop
+
+
 def _flush_line_group(lines, all_paras):
     """Helper: convert a group of lines with same font properties into a paragraph dict."""
     if not lines:
         return
-    # Join lines, handling hyphenated word breaks: "chal-" + "lenge" → "challenge"
+    # Join lines; a word broken by a hyphen is joined as printed (EB-382 D5): "chal-" + "lenge" ->
+    # "challenge", "self-" + "made" -> "self-made".
     parts = []
-    for k, ln in enumerate(lines):
+    for ln in lines:
         t = ln['text']
-        if parts and parts[-1].endswith('-') and t and t[0].islower():
-            # Hyphenated break: remove trailing hyphen and join without space
-            parts[-1] = parts[-1][:-1]
-            parts.append(t)
+        joined = _join_broken_line(parts[-1], t) if parts and t else None
+        if joined is not None:
+            parts[-1] = joined
         else:
             parts.append(t)
     text = re.sub(r'[\u00a0\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\t]+', ' ',
@@ -6664,11 +6875,9 @@ def rejoin_html_fragments(para_dicts, body_size, log):
             should_merge = False
 
         if should_merge:
-            separator = ' ' if not a_text.endswith('-') else ''
-            if a_text.endswith('-'):
-                # Hyphenated word break — join without hyphen
-                a_text = a_text[:-1]
-            a['text'] = a_text + separator + b_text
+            # A word broken by a hyphen is joined as printed (EB-382 D5)
+            joined = _join_broken_line(a_text, b_text)
+            a['text'] = joined if joined is not None else a_text + ' ' + b_text
             a['char_count'] = len(a['text'])
             a['line_count'] = a.get('line_count', 1) + b.get('line_count', 1)
             # Clear B so it's skipped later
@@ -7163,6 +7372,9 @@ code {{ font-family: monospace; font-size: 0.9em; }}
 </style>
 </head><body>
 '''
+
+# EB-382 D2: a contents entry has a chapter number before its title and a page number after it.
+_CONTENTS_ENTRY_NUMBERS = re.compile(r'^\d{1,3}\s.*\s\d{1,4}$')
 
 
 def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Untitled',
@@ -7865,7 +8077,10 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
                     or marked_header_first_page.get(rh_key, float('inf')) < p.get('page_number', 0)):
                 running_header_skipped += 1
                 continue
-            running_header_seen.add(rh_key)
+            # EB-382 D2: a contents entry ("15 Title 295", a number at both ends) is kept but is not the copy
+            # kept for the header; otherwise the chapter title it lists is skipped as a repeat.
+            if rh_key == text_lower or not _CONTENTS_ENTRY_NUMBERS.match(text_lower):
+                running_header_seen.add(rh_key)
 
         # A paragraph looks like a heading if it's bold, or centered+short
         looks_like_heading = bold or (centered and char_count < 120)
