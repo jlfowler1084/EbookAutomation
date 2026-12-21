@@ -1,0 +1,109 @@
+{
+  "_note": "Synthetic (EB-400): the shape of an A2 pilot stuck response (SCRUM-292), not a real report. Every page has the same score, 65, and one ordinary issue, so only Matcher 4 can flag it.",
+  "pages": [
+    {
+      "page_number": 1,
+      "page_type": "body",
+      "score": 65,
+      "pass": false,
+      "issues": [
+        {
+          "description": "Spacing between two paragraphs differs from the rest of the page",
+          "category": "layout",
+          "severity": "minor"
+        }
+      ]
+    },
+    {
+      "page_number": 2,
+      "page_type": "body",
+      "score": 65,
+      "pass": false,
+      "issues": [
+        {
+          "description": "Spacing between two paragraphs differs from the rest of the page",
+          "category": "layout",
+          "severity": "minor"
+        }
+      ]
+    },
+    {
+      "page_number": 3,
+      "page_type": "body",
+      "score": 65,
+      "pass": false,
+      "issues": [
+        {
+          "description": "Spacing between two paragraphs differs from the rest of the page",
+          "category": "layout",
+          "severity": "minor"
+        }
+      ]
+    },
+    {
+      "page_number": 4,
+      "page_type": "body",
+      "score": 65,
+      "pass": false,
+      "issues": [
+        {
+          "description": "Spacing between two paragraphs differs from the rest of the page",
+          "category": "layout",
+          "severity": "minor"
+        }
+      ]
+    },
+    {
+      "page_number": 5,
+      "page_type": "body",
+      "score": 65,
+      "pass": false,
+      "issues": [
+        {
+          "description": "Spacing between two paragraphs differs from the rest of the page",
+          "category": "layout",
+          "severity": "minor"
+        }
+      ]
+    },
+    {
+      "page_number": 6,
+      "page_type": "body",
+      "score": 65,
+      "pass": false,
+      "issues": [
+        {
+          "description": "Spacing between two paragraphs differs from the rest of the page",
+          "category": "layout",
+          "severity": "minor"
+        }
+      ]
+    },
+    {
+      "page_number": 7,
+      "page_type": "body",
+      "score": 65,
+      "pass": false,
+      "issues": [
+        {
+          "description": "Spacing between two paragraphs differs from the rest of the page",
+          "category": "layout",
+          "severity": "minor"
+        }
+      ]
+    },
+    {
+      "page_number": 8,
+      "page_type": "body",
+      "score": 65,
+      "pass": false,
+      "issues": [
+        {
+          "description": "Spacing between two paragraphs differs from the rest of the page",
+          "category": "layout",
+          "severity": "minor"
+        }
+      ]
+    }
+  ]
+}

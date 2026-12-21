@@ -274,39 +274,25 @@ def test_corpus_json_structure() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Integration: live fixture from SCRUM-283 artifacts
+# Integration: report shapes from the SCRUM-283 and A2 pilot runs (EB-400)
 # ---------------------------------------------------------------------------
+# Tracked, synthetic fixtures. These tests once read live reports from the
+# git-ignored data/ and output/kindle folders, so they passed, failed or skipped
+# with whatever a later run had written there.
 
-def _find_scrum283_max_dir() -> Path:
-    """Find the SCRUM-283 Max smoke artifact dir, walking up past git worktree layout."""
-    target = "scrum283_unit5b_6book_smoke_qwen_vl_max"
-    candidate = Path(__file__).resolve().parent.parent
-    for _ in range(4):  # walk up at most 4 levels
-        d = candidate / "data" / target
-        if d.exists():
-            return d
-        candidate = candidate.parent
-    return Path(__file__).resolve().parent.parent / "data" / target  # not found → skip
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "fingerprint"
 
 
-SCRUM283_MAX_DIR = _find_scrum283_max_dir()
+def _pages(name: str) -> list[dict]:
+    with open(FIXTURES / name, encoding="utf-8") as f:
+        pages = json.load(f)["pages"]
+    assert pages, f"No pages in {name}"
+    return pages
 
 
-@pytest.mark.skipif(
-    not SCRUM283_MAX_DIR.exists(),
-    reason="SCRUM-283 Max smoke artifacts not present",
-)
 def test_integration_python_max_report_flagged() -> None:
-    """Live Python-in-easy-steps Max report: all pages should be flagged via Matcher 3."""
-    python_reports = list(SCRUM283_MAX_DIR.glob("Python*.json"))
-    assert python_reports, "Python Max report not found in artifact directory"
-
-    with open(python_reports[0], encoding="utf-8") as f:
-        report = json.load(f)
-
-    pages = report.get("pages", [])
-    assert pages, "No pages in Python Max report"
-
+    """Python-in-easy-steps Max report shape: all pages should be flagged via Matcher 3."""
+    pages = _pages("scrum283_python_max.json")
     detector = FallbackFingerprintDetector.from_corpus(CORPUS_PATH)
     flagged = detector.detect(pages, DEFAULT_SETTINGS)
 
@@ -469,63 +455,29 @@ def test_matcher4_backward_compatible_defaults() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Matcher 4 integration: live A2 pilot fixtures
+# Matcher 4 integration: A2 pilot report shapes (fixtures above, EB-400)
 # ---------------------------------------------------------------------------
 
-def _find_a2_pilot_dir() -> Path:
-    """Locate the A2 pilot VQA report directory (post-SCRUM-290 outputs)."""
-    candidate = Path(__file__).resolve().parent.parent
-    for _ in range(4):
-        d = candidate / "output" / "kindle"
-        if d.exists():
-            return d
-        candidate = candidate.parent
-    return Path(__file__).resolve().parent.parent / "output" / "kindle"
-
-
-A2_PILOT_DIR = _find_a2_pilot_dir()
-FOUCAULT_REPORT = A2_PILOT_DIR / "Microsoft Word - Foucault's Pendulum - Miriam_visual_qa_report.json"
-MAPREDUCE_REPORT = A2_PILOT_DIR / "mapreduce-osdi04_visual_qa_report.json"
-
-
-@pytest.mark.skipif(
-    not FOUCAULT_REPORT.exists(),
-    reason="Foucault A2 pilot report not present",
+SETTINGS_MATCHER4_OFF = FingerprintSettings(
+    empty_issues_score_threshold=80,
+    substring_corpus=(),
+    match_category_scores_collapse=False,
+    match_uniform_score_responses=False,
 )
-def test_integration_foucault_a2_report_flagged() -> None:
-    """Live Foucault report from A2 pilot: 8×65 → Matcher 4 flags all 8 pages."""
-    with open(FOUCAULT_REPORT, encoding="utf-8") as f:
-        report = json.load(f)
-    pages = report.get("pages", [])
-    assert pages, "No pages in Foucault report"
 
+
+@pytest.mark.parametrize("name", ["a2_foucault_8x65.json", "a2_mapreduce_8x85.json"])
+def test_integration_a2_report_flagged(name: str) -> None:
+    """A2 pilot stuck responses (Foucault 8x65, MapReduce 8x85): Matcher 4 flags all 8 pages."""
+    pages = _pages(name)
     detector = FallbackFingerprintDetector.from_corpus(CORPUS_PATH)
+
     flagged = detector.detect(pages, SETTINGS_UNIFORM_ONLY)
-
     assert len(flagged) == len(pages), (
-        f"Expected all {len(pages)} Foucault pages flagged via Matcher 4, "
-        f"got {len(flagged)}: {sorted(flagged)}"
+        f"Expected all {len(pages)} pages of {name} flagged via Matcher 4, got {len(flagged)}: {sorted(flagged)}"
     )
-
-
-@pytest.mark.skipif(
-    not MAPREDUCE_REPORT.exists(),
-    reason="MapReduce A2 pilot report not present",
-)
-def test_integration_mapreduce_a2_report_flagged() -> None:
-    """Live MapReduce report from A2 pilot: 8×85 → Matcher 4 flags all 8 pages."""
-    with open(MAPREDUCE_REPORT, encoding="utf-8") as f:
-        report = json.load(f)
-    pages = report.get("pages", [])
-    assert pages, "No pages in MapReduce report"
-
-    detector = FallbackFingerprintDetector.from_corpus(CORPUS_PATH)
-    flagged = detector.detect(pages, SETTINGS_UNIFORM_ONLY)
-
-    assert len(flagged) == len(pages), (
-        f"Expected all {len(pages)} MapReduce pages flagged via Matcher 4, "
-        f"got {len(flagged)}: {sorted(flagged)}"
-    )
+    # Without Matcher 4 nothing is flagged: the flags above are its own.
+    assert detector.detect(pages, SETTINGS_MATCHER4_OFF) == set()
 
 
 # ---------------------------------------------------------------------------
