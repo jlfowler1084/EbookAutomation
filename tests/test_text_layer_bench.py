@@ -127,7 +127,18 @@ def test_hidden_share_of_visible_text_is_zero(tmp_path):
 
 def test_hidden_share_of_a_book_without_text_is_none_not_zero(tmp_path):
     share = tlb.hidden_share(make_pdf(tmp_path / "a.pdf", 3, text=""))
-    assert share["s0"] is None and share["chars"] == 0
+    assert share["s0"] is None and share["chars"] == 0 and share["pages_with_text"] == 0
+
+
+def test_hidden_share_counts_the_pages_that_decide_it(tmp_path):
+    """A no-text scan with one visible cover page reads 0.0 from that page alone; the count shows it."""
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), "Downloaded from somewhere " * 5)
+    for _ in range(4):
+        doc.new_page()
+    doc.save(tmp_path / "a.pdf")
+    share = tlb.hidden_share(tmp_path / "a.pdf")
+    assert share["s0"] == 0.0 and share["pages_with_text"] == 1 and share["pages_sampled"] == 5
 
 
 def test_hidden_share_samples_at_most_the_given_pages(tmp_path):
@@ -365,3 +376,138 @@ def test_clean_removes_one_run_folder_only(tmp_path, capsys):
     assert code == 0 and keep.exists() and not gone.exists()
     code, line = w.run("clean", "--run", "..", capsys=capsys)
     assert code == 3 and line["reason"] == "bad_run_name"
+
+
+# =========================================================================== unit 2: the census
+def test_s2_counts_a_run_of_four_letters_once_and_a_double_letter_never():
+    sig = tlb.text_signals("KKKKK Mississippi " + "word " * 998)
+    assert sig["words"] == 1000 and sig["runs_per_1kw"] == 1.0
+
+
+def test_s1_counts_cid_codes_per_thousand_words():
+    sig = tlb.text_signals("(cid:12) " * 10 + "word " * 90)
+    assert sig["words"] == 90 and sig["cid_per_1kw"] == 111.11  # the codes are not counted as words
+
+
+def test_s3_is_the_share_of_words_on_the_frozen_list():
+    sig = tlb.text_signals("The OF and Zanzibar Quetzal")
+    assert sig["common_share"] == 0.6 and len(tlb.COMMON_WORDS) > 100
+    assert tlb.text_signals("")["common_share"] is None
+
+
+def test_a_page_whose_trace_fails_is_counted_unreadable_not_visible(tmp_path, monkeypatch):
+    pdf = make_pdf(tmp_path / "a.pdf", 3, hidden=True)
+    real = pymupdf.Page.get_texttrace
+
+    def flaky(self):
+        if self.number == 1:
+            raise RuntimeError("bad page")
+        return real(self)
+
+    monkeypatch.setattr(pymupdf.Page, "get_texttrace", flaky)
+    share = tlb.hidden_share(pdf)
+    assert share["pages_unreadable"] == 1 and share["s0"] == 1.0
+
+
+def test_hours_of_a_route_all_rule():
+    hours = tlb.route_hours([100, 300, 500, 700, 900])
+    assert hours["books"] == 5 and hours["pages_median"] == 500
+    assert hours["spark_hours_median"] == round(500 * 12 / 3600, 2)
+    assert hours["spark_hours_total"] == round(2500 * 12 / 3600, 2)
+    assert hours["text_check_hours_total"] == round(2500 * 2 / 3600, 2)
+    assert tlb.route_hours([])["books"] == 0
+    assert tlb.route_hours(list(range(1, 21)))["pages_p90"] == 18  # nearest rank: the 18th of 20
+    assert tlb.route_hours(list(range(1, 11)))["pages_p90"] == 9
+
+
+class CensusWorld(World):
+    def __init__(self, tmp_path: Path):
+        super().__init__(tmp_path)
+        self.archive = tmp_path / "archive"
+        self.library = tmp_path / "library"
+        self.manifest = tmp_path / "manifest.json"
+
+    def deps(self) -> tlb.Deps:
+        deps = super().deps()
+        deps.manifest = self.manifest
+        return deps
+
+
+def census_world(tmp_path: Path) -> CensusWorld:
+    w = CensusWorld(tmp_path)
+    b1 = make_pdf(tmp_path / "bench" / "B1.pdf", 4, hidden=False)
+    a1 = make_pdf(tmp_path / "bench" / "A1.pdf", 5, hidden=True)
+    w.manifest.write_text(json.dumps({"books": [
+        {"id": "A1", "track": "A", "source_path": str(a1), "sha256": tlb.file_sha256(a1)},
+        {"id": "B1", "track": "B", "source_path": str(b1), "sha256": tlb.file_sha256(b1)}]}), encoding="utf-8")
+    make_pdf(w.archive / "b.pdf", 6, hidden=True)
+    make_pdf(w.archive / "a.pdf", 7, hidden=False)
+    w.add("P1", "problem", 8)
+    w.entries.append({"id": "A1", "role": "smoke"})
+    w.write_books()
+    make_pdf(w.library / f"{SENTINEL} one.pdf", 9, hidden=True)
+    make_pdf(w.library / "sub" / "two.pdf", 10, hidden=False)
+    make_pdf(w.library / "sub" / "copy of one.pdf", 9, hidden=True)  # same size and pages: one book
+    (w.library / "broken.pdf").write_bytes(b"%PDF-1.4 not really")
+    return w
+
+
+def test_census_writes_ids_signals_edges_and_hours_without_names(tmp_path, capsys):
+    w = census_world(tmp_path)
+    out = tmp_path / "out"
+    code, line = w.run("census", "--books", str(w.work / "books.json"), "--archive-dir", str(w.archive),
+                       "--library-root", str(w.library), "--out-dir", str(out), capsys=capsys)
+    assert code == 0, line
+    record = json.loads(Path(line["record"]).read_text(encoding="utf-8"))
+    assert record["schema"] == tlb.CENSUS_SCHEMA
+    rows = {r["id"]: r for r in record["bench_archive"]}
+    assert set(rows) == {"A1", "B1", "ARC00", "ARC01"}  # archive ids follow the sorted file names
+    assert rows["ARC00"]["s0"] == 0.0 and rows["ARC01"]["s0"] == 1.0 and rows["A1"]["s0"] == 1.0
+    signals = {r["id"] for r in record["scored_signals"]}
+    assert signals == {"P1", "A1", "B1"}  # the scored books, A1 and Track B
+    assert record["library"]["pdfs_distinct"] == 2 and record["library"]["errors"] == 1
+    assert record["library"]["s0_bands"]["ge_0_90"] == 1
+    assert record["hours"]["library"]["books"] == 1
+    text = Path(line["record"]).read_text(encoding="utf-8") + Path(line["markdown"]).read_text(encoding="utf-8")
+    assert SENTINEL not in text and "one.pdf" not in text and "two" not in text
+    assert line["census_sha256"] == tlb.file_sha256(Path(line["record"]))
+
+
+def test_census_lists_the_edge_books(tmp_path):
+    rows = [
+        {"id": "X1", "s0": 0.7, "classification": "scan_with_text"},
+        {"id": "X2", "s0": 0.95, "classification": "digital_native"},
+        {"id": "X3", "s0": 1.0, "classification": "scan_with_text"},
+        {"id": "X4", "s0": None, "classification": "scan_only"},
+    ]
+    assert tlb.edge_lists(rows) == {"s0_0_50_to_0_90": ["X1"], "invisible_but_digital_native": ["X2"]}
+
+
+def test_census_lists_an_unreadable_bench_book_and_goes_on(tmp_path, capsys):
+    w = census_world(tmp_path)
+    (w.archive / "c.pdf").write_bytes(b"not a pdf")
+    out = tmp_path / "out"
+    code, line = w.run("census", "--books", str(w.work / "books.json"), "--archive-dir", str(w.archive),
+                       "--library-root", str(w.library), "--out-dir", str(out), capsys=capsys)
+    assert code == 0
+    record = json.loads(Path(line["record"]).read_text(encoding="utf-8"))
+    assert {r["id"]: r.get("error") for r in record["bench_archive"]}["ARC02"] == "unreadable"
+
+
+def test_census_without_its_library_root_exits_3(tmp_path, capsys):
+    w = census_world(tmp_path)
+    code, line = w.run("census", "--books", str(w.work / "books.json"), "--archive-dir", str(w.archive),
+                       "--library-root", str(tmp_path / "nowhere"), "--out-dir", str(tmp_path / "out"),
+                       capsys=capsys)
+    assert code == 3 and line["reason"] == "library_root_missing"
+
+
+def test_freeze_records_the_census_digest(tmp_path, capsys):
+    w = ready_world(tmp_path)
+    assert w.run("draw", "--books", str(w.work / "books.json"), capsys=capsys)[0] == 0
+    census = tmp_path / "census.json"
+    census.write_text('{"schema": "x"}', encoding="utf-8")
+    code, line = w.run("draw", "--freeze", "--census", str(census), capsys=capsys)
+    assert code == 0
+    data = json.loads(w.set_path.read_text(encoding="utf-8"))
+    assert data["census_sha256"] == tlb.file_sha256(census) and data["census_file"] == "census.json"

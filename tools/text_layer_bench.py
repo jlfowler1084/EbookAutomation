@@ -2,7 +2,8 @@
 
     python tools/text_layer_bench.py prepare --books FILE      the drawn controls and each book's passage pages
     python tools/text_layer_bench.py draw --books FILE [--force]   write the set file (the first freeze)
-    python tools/text_layer_bench.py draw --freeze [--force]   seal the judging code's digest (the second freeze)
+    python tools/text_layer_bench.py census --library-root DIR    S0 to S3 and the hours a route-all rule would cost
+    python tools/text_layer_bench.py draw --freeze [--census FILE] [--force]   seal the judging code's digest
     python tools/text_layer_bench.py clean --run STAMP         delete one run's local outputs
 
 A scan whose OCR layer is hidden routes ``text`` (EB-394), so it converts from that layer. This bench converts the
@@ -31,12 +32,16 @@ import argparse
 import hashlib
 import json
 import logging
+import math
 import os
 import random
 import re
 import shutil
+import statistics
 import sys
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterable
+from functools import lru_cache
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -106,6 +111,22 @@ NORMALISATION_RULES = [
     "an old spelling is right only if it matches the print",
 ]
 
+CENSUS_SCHEMA = "eb420-census-v1"
+SPARK_S_PER_PAGE = 12      # whole-book OCR on the Spark (EB-422 measured about 12 s a page for OCR alone)
+TEXT_CHECK_S_PER_PAGE = 2  # tools/text_check_book.py on the Blackwell
+_CID_RE = re.compile(r"\(cid:\d+\)")
+_WORD_RE = re.compile(r"[A-Za-z]+")
+_RUN_RE = re.compile(r"([A-Za-z])\1{3,}")  # four or more of one letter: "KKKKK" once, "Mississippi" never
+# S3's list, frozen with the census (the planning probe's list): the share of a text's words that are on it.
+COMMON_WORDS = frozenset((
+    "the of and to a in that is was he for it with as his on be at by i this had not are but from or have an they "
+    "which one you were her all she there would their we him been has when who will more no if out so said what up "
+    "its about into than them can only other new some could time these two may then do first any my now such like "
+    "our over man me even most made after also did many before must through back years where much your way well "
+    "down should because each just those people how too little state good very make world still own see men work "
+    "long get here between both life being under never day same another know while last might us great old year "
+    "off come since against go came right used take three").split())
+
 # The judging code: one file, so the freeze digest covers exactly the code that decides a verdict.
 JUDGING_CODE = ("text_layer_judge.py",)
 
@@ -130,11 +151,17 @@ class Deps:
     manifest: Path | None
 
 
-def _default_check_input(path: str) -> str | None:
-    from llm_targets import resolve as rs
+@lru_cache(maxsize=1)
+def _intake_sources() -> tuple:
     import intake_input_check
 
-    res = rs.check_input(path, find_sources=lambda: intake_input_check.default_find_sources(None))
+    return tuple(intake_input_check.default_find_sources(None))
+
+
+def _default_check_input(path: str) -> str | None:
+    from llm_targets import resolve as rs
+
+    res = rs.check_input(path, find_sources=_intake_sources)
     return None if res.ok else res.reason
 
 
@@ -217,11 +244,12 @@ def hidden_share(path: Path, sample_pages: int = S0_SAMPLE_PAGES) -> dict:
 
     Invisible is PDF text render mode 3 or opacity 0, as a scan's OCR layer is drawn (EB-430's test without its
     font condition). A book with no characters gives ``None``, not 0. A page PyMuPDF cannot trace is counted
-    unreadable and adds nothing.
+    unreadable and adds nothing. ``pages_with_text`` shows when a few pages decide it: a no-text scan whose
+    downloader added a cover page of visible text gives 0.0 from that page alone (A5: 1 of 25).
     """
     import pymupdf
 
-    hidden = chars = unreadable = 0
+    hidden = chars = unreadable = with_text = 0
     with pymupdf.open(path) as doc:
         picks = _sample_pages(doc.page_count, sample_pages)
         for index in picks:
@@ -230,13 +258,16 @@ def hidden_share(path: Path, sample_pages: int = S0_SAMPLE_PAGES) -> dict:
             except Exception:  # noqa: BLE001 - counted, never read as visible
                 unreadable += 1
                 continue
+            page_chars = 0
             for span in spans:
                 count = len(span.get("chars", ()))
+                page_chars += count
                 chars += count
                 if span.get("type") == 3 or span.get("opacity", 1) == 0:
                     hidden += count
+            with_text += bool(page_chars)
     return {"s0": round(hidden / chars, 4) if chars else None, "chars": chars, "hidden": hidden,
-            "pages_sampled": len(picks), "pages_unreadable": unreadable}
+            "pages_sampled": len(picks), "pages_with_text": with_text, "pages_unreadable": unreadable}
 
 
 # =========================================================================== the draws
@@ -426,7 +457,7 @@ def load_set(path: Path) -> tuple[dict, str]:
     return data, bytes_sha256(raw)
 
 
-def freeze_set(path: Path, now: datetime, *, force: bool = False) -> dict:
+def freeze_set(path: Path, now: datetime, *, force: bool = False, census: Path | None = None) -> dict:
     data, _ = load_set(path)
     if data.get("code_sha256"):
         if not force:
@@ -435,8 +466,205 @@ def freeze_set(path: Path, now: datetime, *, force: bool = False) -> dict:
             {"code_sha256": data["code_sha256"], "frozen_at": data.get("frozen_at")})
     data["code_sha256"] = judging_code_sha256()
     data["frozen_at"] = _iso(now)
+    if census is not None:
+        if not Path(census).is_file():
+            raise BenchError("census_missing")
+        data["census_sha256"] = file_sha256(Path(census))
+        data["census_file"] = Path(census).name
     write_json(path, data)
     return data
+
+
+# =========================================================================== the census (unit 2)
+def text_signals(text: str) -> dict:
+    """S1 to S3 of a text: ``(cid:N)`` codes and runs of one letter per 1,000 words, and the common-word share.
+
+    Words are runs of Latin letters, counted after the cid codes are taken out. No words gives ``None`` shares.
+    """
+    cids = len(_CID_RE.findall(text))
+    words = _WORD_RE.findall(_CID_RE.sub(" ", text))
+    n = len(words)
+    if not n:
+        return {"words": 0, "cid_per_1kw": None, "runs_per_1kw": None, "common_share": None, "cid": cids}
+    return {"words": n, "cid_per_1kw": round(1000 * cids / n, 2),
+            "runs_per_1kw": round(1000 * len(_RUN_RE.findall(" ".join(words))) / n, 2),
+            "common_share": round(sum(1 for w in words if w.lower() in COMMON_WORDS) / n, 3), "cid": cids}
+
+
+def book_text_signals(path: Path) -> dict:
+    """S1 to S3 on every page, read by pdfminer as the text route reads it."""
+    from pdfminer.high_level import extract_text
+
+    return text_signals(extract_text(str(path)))
+
+
+def route_hours(pages: list[int]) -> dict:
+    """What a route-all rule costs for books of these page counts: per book first, then in all."""
+    if not pages:
+        return {"books": 0}
+    ordered = sorted(pages)
+    p90 = ordered[max(0, math.ceil(0.9 * len(ordered)) - 1)]  # nearest rank
+    median = statistics.median(ordered)
+    total = sum(ordered)
+    return {"books": len(ordered), "pages_median": median, "pages_p90": p90, "pages_total": total,
+            "spark_hours_median": round(median * SPARK_S_PER_PAGE / 3600, 2),
+            "spark_hours_p90": round(p90 * SPARK_S_PER_PAGE / 3600, 2),
+            "spark_hours_total": round(total * SPARK_S_PER_PAGE / 3600, 2),
+            "text_check_hours_total": round(total * TEXT_CHECK_S_PER_PAGE / 3600, 2)}
+
+
+def edge_lists(rows: Iterable[dict]) -> dict:
+    """The books a rule on S0 would have to look at: S0 from 0.50 to under 0.90, and the invisible books the
+    classifier calls ``digital_native``."""
+    rows = list(rows)
+    return {
+        "s0_0_50_to_0_90": [r["id"] for r in rows if r.get("s0") is not None and 0.50 <= r["s0"] < S0_THRESHOLD],
+        "invisible_but_digital_native": [r["id"] for r in rows if r.get("s0") is not None
+                                         and r["s0"] >= S0_THRESHOLD and r.get("classification") == "digital_native"],
+    }
+
+
+def _classification(path: Path) -> str | None:
+    try:
+        from classify_source import classify_pdf
+
+        return classify_pdf(str(path)).get("classification")
+    except Exception:  # noqa: BLE001 - a book the classifier cannot read has no verdict
+        return None
+
+
+def bench_archive_rows(manifest: Path | None, archive_dir: Path) -> list[tuple[str, Path, str | None]]:
+    """The scan-bench rows, then the archive's PDFs as ``ARC00``... in sorted order, as the EB-394 record."""
+    rows: list[tuple[str, Path, str | None]] = []
+    if manifest is not None and Path(manifest).is_file():
+        for book in json.loads(Path(manifest).read_text(encoding="utf-8"))["books"]:
+            rows.append((str(book["id"]), Path(book["source_path"]), book.get("track")))
+    for index, path in enumerate(sorted(Path(archive_dir).glob("*.pdf"))):
+        rows.append((f"ARC{index:02d}", path, "archive"))
+    return rows
+
+
+def _s0_row(book_id: str, path: Path) -> dict:
+    try:
+        facts = book_facts(path)
+        share = hidden_share(path)
+    except Exception:  # noqa: BLE001 - listed and passed over: the census goes on
+        return {"id": book_id, "error": "unreadable"}
+    return {"id": book_id, "sha256": facts["sha256"], "pages": facts["pages"], "s0": share["s0"],
+            "pages_with_text": share["pages_with_text"], "pages_sampled": share["pages_sampled"],
+            "pages_unreadable": share["pages_unreadable"], "classification": _classification(path)}
+
+
+def library_rows(root: Path, check_input: Callable[[str], str | None]) -> tuple[list[dict], int]:
+    """S0 of every distinct PDF under ``root`` (one per size and page count), with no name kept."""
+    import pymupdf
+
+    seen: set[tuple[int, int]] = set()
+    rows: list[dict] = []
+    errors = 0
+    for path in sorted(Path(root).rglob("*.pdf")):
+        try:
+            size = path.stat().st_size
+            with pymupdf.open(path) as doc:
+                if doc.needs_pass:
+                    errors += 1
+                    continue
+                pages = doc.page_count
+            if pages == 0 or (size, pages) in seen:
+                continue
+            seen.add((size, pages))
+            rows.append({"pages": pages, "s0": hidden_share(path)["s0"], "intake": bool(check_input(str(path)))})
+        except Exception:  # noqa: BLE001 - counted, never named
+            errors += 1
+    return rows, errors
+
+
+def _bands(rows: list[dict]) -> dict:
+    values = [r["s0"] for r in rows]
+    return {"none": sum(1 for v in values if v is None),
+            "lt_0_50": sum(1 for v in values if v is not None and v < 0.50),
+            "0_50_to_0_90": sum(1 for v in values if v is not None and 0.50 <= v < S0_THRESHOLD),
+            "ge_0_90": sum(1 for v in values if v is not None and v >= S0_THRESHOLD)}
+
+
+def build_census(*, books: list[dict], manifest: Path | None, archive_dir: Path, library_root: Path,
+                 deps: Deps, drawn_controls: Iterable[str] = ()) -> dict:
+    started = time.monotonic()
+    bench = bench_archive_rows(manifest, archive_dir)
+    archive_rows = [_s0_row(book_id, path) for book_id, path, _ in bench]
+    tracks = {book_id: track for book_id, _, track in bench}
+    paths = {book_id: path for book_id, path, _ in bench}
+    drawn = set(drawn_controls)
+    scored = [(b["id"], Path(b["path"]), b["role"]) for b in books if b["role"] != "pool" or b["id"] in drawn]
+    known = {s[0] for s in scored}
+    scored += [(book_id, paths[book_id], "track_b") for book_id, track in tracks.items()
+               if track == "B" and book_id not in known]
+    signals = []
+    for book_id, path, role in scored:
+        row = {"id": book_id, "role": "control" if role == "pool" else role}
+        try:
+            row.update({"pages": book_facts(path)["pages"], "s0": hidden_share(path)["s0"],
+                        **book_text_signals(path)})
+        except Exception:  # noqa: BLE001 - listed and passed over
+            row["error"] = "unreadable"
+        signals.append(row)
+    lib, lib_errors = library_rows(library_root, deps.check_input)
+    invisible = [r for r in lib if r["s0"] is not None and r["s0"] >= S0_THRESHOLD]
+    return {
+        "schema": CENSUS_SCHEMA, "ticket": "EB-420", "created": _iso(deps.now()),
+        "s0_threshold": S0_THRESHOLD, "s0_sample_pages": S0_SAMPLE_PAGES,
+        "rates": {"spark_s_per_page": SPARK_S_PER_PAGE, "text_check_s_per_page": TEXT_CHECK_S_PER_PAGE},
+        "common_words_sha256": text_sha256(" ".join(sorted(COMMON_WORDS))),
+        "bench_archive": archive_rows, "edges": edge_lists(archive_rows), "scored_signals": signals,
+        "library": {"pdfs_distinct": len(lib), "errors": lib_errors, "s0_bands": _bands(lib),
+                    "under_intake": sum(1 for r in lib if r["intake"]),
+                    "invisible_rows": sorted([r["pages"], r["intake"]] for r in invisible)},
+        "hours": {"bench_archive": route_hours([r["pages"] for r in archive_rows
+                                                if r.get("s0") is not None and r["s0"] >= S0_THRESHOLD]),
+                  "library": route_hours([r["pages"] for r in invisible]),
+                  "library_outside_intake": route_hours([r["pages"] for r in invisible if not r["intake"]])},
+        "seconds": round(time.monotonic() - started, 1),
+    }
+
+
+def render_census_markdown(census: dict) -> str:
+    def num(v: Any) -> str:
+        return "-" if v is None else str(v)
+
+    lines = [f"# EB-420 census, {census['created']}", "",
+             "Counts, ids and digests only. S0 is the share of characters drawn invisible on "
+             f"{census['s0_sample_pages']} sampled pages; S1 to S3 are read by pdfminer on every page.", "",
+             "## Scored books, A1 and Track B", "",
+             "| id | role | pages | S0 | S1 cid/1kw | S2 runs/1kw | S3 common |", "|---|---|---|---|---|---|---|"]
+    for r in census["scored_signals"]:
+        lines.append(f"| {r['id']} | {r['role']} | {num(r.get('pages'))} | {num(r.get('s0'))} | "
+                     f"{num(r.get('cid_per_1kw'))} | {num(r.get('runs_per_1kw'))} | {num(r.get('common_share'))} |")
+    lines += ["", "## Bench and archive", "", "| id | pages | S0 | sampled pages with text | classifier |",
+              "|---|---|---|---|---|"]
+    for r in census["bench_archive"]:
+        with_text = f"{r['pages_with_text']} of {r['pages_sampled']}" if "pages_with_text" in r else "-"
+        lines.append(f"| {r['id']} | {num(r.get('pages'))} | {num(r.get('s0', r.get('error')))} | {with_text} | "
+                     f"{num(r.get('classification'))} |")
+    edges = census["edges"]
+    lib = census["library"]
+    lines += ["", "## Edges", "",
+              f"- S0 from 0.50 to under 0.90: {', '.join(edges['s0_0_50_to_0_90']) or 'none'}",
+              f"- S0 0.90 or more but called digital_native: "
+              f"{', '.join(edges['invisible_but_digital_native']) or 'none'}", "",
+              "## Library", "",
+              f"{lib['pdfs_distinct']} distinct PDFs ({lib['errors']} unreadable or encrypted), "
+              f"{lib['under_intake']} under an intake root. S0 bands: " +
+              ", ".join(f"{k} {v}" for k, v in lib["s0_bands"].items()) + ".", "",
+              "## Hours of a route-all rule", "",
+              f"At {census['rates']['spark_s_per_page']} s a page on the Spark and "
+              f"{census['rates']['text_check_s_per_page']} s a page for the text check.", "",
+              "| books | n | pages median | p90 | Spark h per book (median) | Spark h total | text check h total |",
+              "|---|---|---|---|---|---|---|"]
+    for name, h in census["hours"].items():
+        lines.append(f"| {name} | {h['books']} | {num(h.get('pages_median'))} | {num(h.get('pages_p90'))} | "
+                     f"{num(h.get('spark_hours_median'))} | {num(h.get('spark_hours_total'))} | "
+                     f"{num(h.get('text_check_hours_total'))} |")
+    return "\n".join(lines) + "\n"
 
 
 # =========================================================================== command line
@@ -465,6 +693,14 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--seed", type=int, default=DRAW_SEED)
     d.add_argument("--freeze", action="store_true", help="record the judging code's digest in the set file")
     d.add_argument("--force", action="store_true", help="overwrite the set file, or freeze again (recorded)")
+
+    d.add_argument("--census", default=None, help="with --freeze: the committed census record to seal")
+
+    ce = sub.add_parser("census", help="S0 on the bench, archive and library; S1 to S3 on the scored books")
+    ce.add_argument("--books", default=None, help="books file (default <work-dir>\\books.json)")
+    ce.add_argument("--archive-dir", default=None, help="archive PDFs (default $ARCHIVE_DIR or archive/)")
+    ce.add_argument("--library-root", required=True, help="the library to count (names are never written)")
+    ce.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR), help="where census-<stamp>.json/.md go")
 
     c = sub.add_parser("clean", help="delete one run's local outputs")
     c.add_argument("--run", required=True, metavar="STAMP")
@@ -518,7 +754,7 @@ def _cmd_draw(args, deps: Deps, work_dir: Path) -> int:
     _main_tree_only(deps)
     out = _set_path(args, deps)
     if args.freeze:
-        data = freeze_set(out, deps.now(), force=args.force)
+        data = freeze_set(out, deps.now(), force=args.force, census=Path(args.census) if args.census else None)
         return _finish("draw", EXIT_OK, frozen=True, code_sha256=data["code_sha256"],
                        set_sha256=load_set(out)[1])
     previous = out.read_bytes() if out.exists() else None
@@ -536,6 +772,34 @@ def _cmd_draw(args, deps: Deps, work_dir: Path) -> int:
     write_json(out, data)
     return _finish("draw", EXIT_OK, books=len(data["books"]), controls=data["controls"]["drawn"],
                    set_sha256=load_set(out)[1])
+
+
+def _cmd_census(args, deps: Deps, work_dir: Path) -> int:
+    _main_tree_only(deps)
+    library = Path(args.library_root)
+    if not library.is_dir():
+        raise BenchError("library_root_missing")
+    archive = Path(args.archive_dir) if args.archive_dir else Path(
+        os.environ.get("ARCHIVE_DIR") or Path(deps.repo_root) / "archive")
+    if not archive.is_dir():
+        raise BenchError("archive_missing")
+    books = load_books(Path(args.books) if args.books else work_dir / "books.json", deps.manifest)
+    drawn: list[str] = []
+    set_path = _set_path(args, deps)
+    if set_path.is_file():
+        drawn = load_set(set_path)[0].get("controls", {}).get("drawn", [])
+    census = build_census(books=books, manifest=deps.manifest, archive_dir=archive, library_root=library,
+                          deps=deps, drawn_controls=drawn)
+    out_dir = Path(args.out_dir)
+    out_dir = out_dir if out_dir.is_absolute() else Path(deps.repo_root) / out_dir
+    stamp = deps.now().astimezone(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    record = out_dir / f"census-{stamp}.json"
+    markdown = out_dir / f"census-{stamp}.md"
+    write_json(record, census)
+    markdown.write_text(render_census_markdown(census), encoding="utf-8")
+    return _finish("census", EXIT_OK, record=str(record), markdown=str(markdown),
+                   census_sha256=file_sha256(record), edges=census["edges"],
+                   library_distinct=census["library"]["pdfs_distinct"])
 
 
 def _cmd_clean(args, work_dir: Path) -> int:
@@ -558,6 +822,8 @@ def main(argv: list[str] | None = None, *, deps: Deps | None = None) -> int:
             return _cmd_prepare(args, deps, work_dir)
         if args.command == "draw":
             return _cmd_draw(args, deps, work_dir)
+        if args.command == "census":
+            return _cmd_census(args, deps, work_dir)
         if args.command == "clean":
             return _cmd_clean(args, work_dir)
     except BenchError as exc:
