@@ -58,9 +58,9 @@
     "headings": {
       "h1": 4,
       "h2": 8,
-      "h3": 35
+      "h3": 33
     },
-    "toc_entries": 47,
+    "toc_entries": 45,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 593,
     "footnote_unlinked": 121,
@@ -694,9 +694,9 @@
     "headings": {
       "h1": 1,
       "h2": 13,
-      "h3": 33
+      "h3": 26
     },
-    "toc_entries": 47,
+    "toc_entries": 40,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 0,
     "footnote_unlinked": 0,
@@ -805,6 +805,19 @@
           "em_tags"
         ],
         "reason": "F1: a chapter label on a line of its own is no longer rejoined. Volume 2's \"CHAPTER IX\" label had been welded into an italic paragraph on page 323; it is now its own h3. h3 +1, toc_entries +1, em_tags -1; word count unchanged."
+      },
+      {
+        "ticket": "EB-382",
+        "date": "2026-12-20",
+        "books": [
+          "Mexico",
+          "Genesis (Barton)"
+        ],
+        "fields": [
+          "headings",
+          "toc_entries"
+        ],
+        "reason": "D1: running headers numbered with their page, or in small type on a few pages, are marked. Each heading removed was a running-header copy set as an h3 in mid-chapter: Mexico's \"Chapter 1\" and \"Chapter 3\" (8.5 pt, its real chapter titles are h2), Genesis (Barton)'s three headers with their page numbers. Once marked, a numbered copy still stands in for the header's later copies in FIX 3, so Genesis (Barton) also loses four more 7 pt header copies (\"ENGAGING AGAIN WITH THE SCRIPTURES\", \"UNDERSTANDING THE HISTORY\", two with their page numbers) that FIX 3 had kept as the first copy left. Its part titles stay. h3 and toc_entries move by exactly those; no other field moved on the 35-book snapshot."
       }
     ]
   },
