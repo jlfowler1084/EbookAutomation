@@ -87,6 +87,46 @@ def test_a_header_that_cuts_a_sentence_is_dropped():
     assert "the book which the clerk was holding" in re.sub(r"<[^>]+>", "", html)
 
 
+def reprinted_paper(count=10):
+    """A paper reprinted in a collection (EB-432): the collection's first page gives its title in small letters; the
+    paper's own pages carry its title in capitals, beside the page number on even pages and over it on odd ones."""
+    pages = [f"## The old mills of York (1876)\n\nJohn Smith\n\n{BODY}"]
+    for n in range(422, 421 + count):
+        head = f"{n} THE OLD MILLS OF YORK." if n % 2 == 0 else f"THE OLD MILLS OF YORK.\n{n}"
+        pages.append(f"{head}\n\n{BODY}")
+    return pages
+
+
+def test_a_header_in_capitals_over_its_page_number_goes_when_the_page_goes_on_with_a_capital():
+    pages = reprinted_paper()
+    pages[5] = f"426 THE OLD MILLS OF YORK.\n\n{BODY}\n\nThe miller sold his corn to the family of"
+    pages[6] = f"THE OLD MILLS OF YORK.\n427\n\nSmith, who kept the bridge and the toll that went with it.\n\n{BODY}"
+    html = html_of(*pages)
+    text = re.sub(r"<[^>]+>", "", html)
+    assert "OLD MILLS" not in html and not re.search(r">\s*42\d\s*<", html)
+    assert "the family of Smith, who kept the bridge" in text
+    assert [text for _, text in headings(html)] == ["The old mills of York (1876)"]
+
+
+@pytest.mark.parametrize("in_capitals, in_small_letters, header", [
+    (0, 8, False), (4, 4, False), (5, 3, True), (8, 0, True)])
+def test_a_line_in_capitals_over_its_page_number_is_a_header_when_most_pages_print_it_in_capitals(
+        in_capitals, in_small_letters, header):
+    """EB-432: the line is the title the other pages repeat only while at most half of them print it in capitals."""
+    styles = ["{n} THE OLD MILLS OF YORK."] * in_capitals + ["{n} *The Old Mills of York.*"] * in_small_letters
+    pages = [f"{style.format(n=421 + i + (i >= 4))}\n\n{BODY}" for i, style in enumerate(styles)]
+    pages.insert(4, f"THE OLD MILLS OF YORK.\n425\n\n{BODY}")
+    html = html_of(*pages)
+    assert ("OLD MILLS" not in html) == header
+
+
+def test_a_title_in_capitals_among_headers_in_capitals_stays_a_heading():
+    pages = reprinted_paper()
+    pages[4] = f"## THE OLD MILLS OF YORK.\n\n{BODY}"
+    html = html_of(*pages)
+    assert [text for _, text in headings(html)] == ["The old mills of York (1876)", "The Old Mills of York"]
+
+
 def test_misread_header_is_still_recognised():
     pages = numbered_pages("The Old Mill.", 6)
     pages[3] = f"*Thc Old Mili.*\n\n{BODY}"
