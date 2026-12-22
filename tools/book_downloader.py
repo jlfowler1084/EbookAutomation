@@ -60,6 +60,68 @@ LOG = logging.getLogger("book_downloader")
 # Database
 # ---------------------------------------------------------------------------
 
+def _create_schema(conn: sqlite3.Connection) -> None:
+    """Create the queue tables on ``conn`` (also used by the in-memory dry run)."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS books (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            author TEXT NOT NULL,
+            md5 TEXT DEFAULT '',
+            format TEXT NOT NULL,
+            file_size TEXT DEFAULT '',
+            status TEXT DEFAULT 'pending',
+            local_path TEXT DEFAULT '',
+            download_url TEXT DEFAULT '',
+            download_source TEXT DEFAULT '',
+            retry_count INTEGER DEFAULT 0,
+            max_retries INTEGER DEFAULT 5,
+            last_error TEXT DEFAULT '',
+            session_id INTEGER,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            completed_at TIMESTAMP DEFAULT NULL
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS download_sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            completed_at TIMESTAMP DEFAULT NULL,
+            total_books INTEGER DEFAULT 0,
+            completed_count INTEGER DEFAULT 0,
+            failed_count INTEGER DEFAULT 0,
+            status TEXT DEFAULT 'running',
+            output_root TEXT DEFAULT ''
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS download_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            book_title TEXT NOT NULL,
+            book_author TEXT NOT NULL,
+            format TEXT NOT NULL,
+            local_path TEXT,
+            downloaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            file_size TEXT DEFAULT '',
+            md5 TEXT DEFAULT ''
+        )
+    """)
+
+
+def _pending_query(session_id: int | None, limit: int) -> tuple[str, list]:
+    """The SQL for the pending selection: one place, so a dry run cannot drift."""
+    # EB-356: build the full WHERE clause BEFORE ORDER BY.
+    query = "SELECT * FROM books WHERE status IN ('pending', 'downloading')"
+    params: list = []
+    if session_id is not None:
+        query += " AND session_id = ?"
+        params.append(session_id)
+    query += " ORDER BY id"
+    query += f" LIMIT {limit}"
+    return query, params
+
+
 class DownloadDB:
     """SQLite-backed download queue manager."""
 
@@ -70,51 +132,7 @@ class DownloadDB:
 
     def _init_db(self):
         with sqlite3.Connection(self.db_path) as conn:
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS books (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    title TEXT NOT NULL,
-                    author TEXT NOT NULL,
-                    md5 TEXT DEFAULT '',
-                    format TEXT NOT NULL,
-                    file_size TEXT DEFAULT '',
-                    status TEXT DEFAULT 'pending',
-                    local_path TEXT DEFAULT '',
-                    download_url TEXT DEFAULT '',
-                    download_source TEXT DEFAULT '',
-                    retry_count INTEGER DEFAULT 0,
-                    max_retries INTEGER DEFAULT 5,
-                    last_error TEXT DEFAULT '',
-                    session_id INTEGER,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    completed_at TIMESTAMP DEFAULT NULL
-                )
-            """)
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS download_sessions (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    completed_at TIMESTAMP DEFAULT NULL,
-                    total_books INTEGER DEFAULT 0,
-                    completed_count INTEGER DEFAULT 0,
-                    failed_count INTEGER DEFAULT 0,
-                    status TEXT DEFAULT 'running',
-                    output_root TEXT DEFAULT ''
-                )
-            """)
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS download_history (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    book_title TEXT NOT NULL,
-                    book_author TEXT NOT NULL,
-                    format TEXT NOT NULL,
-                    local_path TEXT,
-                    downloaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    file_size TEXT DEFAULT '',
-                    md5 TEXT DEFAULT ''
-                )
-            """)
+            _create_schema(conn)
             conn.commit()
 
     def start_session(self, output_root: str) -> int:
@@ -158,17 +176,7 @@ class DownloadDB:
     def get_pending(self, session_id: int | None = None,
                     limit: int = 100) -> list[dict]:
         """Get pending/download-in-progress books."""
-        # EB-356: build the full WHERE clause BEFORE ORDER BY. Previously the
-        # session filter was appended after "ORDER BY id", producing
-        # "... ORDER BY id AND session_id = ? LIMIT" — invalid filtering that
-        # returned rows from every session.
-        query = "SELECT * FROM books WHERE status IN ('pending', 'downloading')"
-        params: list = []
-        if session_id is not None:
-            query += " AND session_id = ?"
-            params.append(session_id)
-        query += " ORDER BY id"
-        query += f" LIMIT {limit}"
+        query, params = _pending_query(session_id, limit)
         with sqlite3.Connection(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute(query, params).fetchall()
@@ -754,6 +762,77 @@ def load_books_from_json(json_path: str) -> list[dict]:
     return []
 
 
+def _open_queue_copy(output_root: str) -> sqlite3.Connection:
+    """EB-357: an in-memory copy of the queue, read without writing anything.
+
+    The real ``state.db`` (if there is one) is opened read-only and immutable, so
+    no journal, -wal or -shm file appears, and its rows are copied into memory.
+    Nothing is created under ``output_root``, not even the folder.
+    """
+    mem = sqlite3.connect(":memory:")
+    db_file = Path(output_root) / "state.db"
+    if db_file.is_file():
+        src = sqlite3.connect(db_file.resolve().as_uri() + "?mode=ro&immutable=1",
+                              uri=True)
+        try:
+            src.backup(mem)
+        finally:
+            src.close()
+    _create_schema(mem)
+    mem.row_factory = sqlite3.Row
+    return mem
+
+
+def dry_run_json_selection(output_root: str, raw: list[dict],
+                           default_format: str) -> list[dict]:
+    """What a real ``--json`` run would download now, computed in memory.
+
+    Queues the file's entries exactly as the real run does, then makes the real
+    run's selection (``get_pending()``: every pending row, older ones included).
+    """
+    mem = _open_queue_copy(output_root)
+    try:
+        for book in raw:
+            fmt = book.get("format", default_format) or default_format
+            mem.execute(
+                """
+                INSERT INTO books
+                    (title, author, format, download_url, md5, file_size,
+                     download_source, session_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (book.get("title", "Unknown Title"), book.get("author", ""),
+                 fmt, book.get("download_url", ""), book.get("md5", ""),
+                 book.get("file_size", ""), book.get("source", ""), None),
+            )
+        query, params = _pending_query(None, 100)
+        return [dict(r) for r in mem.execute(query, params).fetchall()]
+    finally:
+        mem.close()
+
+
+def dry_run_ids_selection(output_root: str, book_ids: list[int]) -> list[dict]:
+    """What a real ``--ids`` run would download now (read-only, in memory)."""
+    mem = _open_queue_copy(output_root)
+    try:
+        placeholders = ",".join("?" for _ in book_ids)
+        rows = mem.execute(
+            f"SELECT * FROM books WHERE id IN ({placeholders}) "
+            "AND status IN ('pending', 'failed')",
+            book_ids,
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        mem.close()
+
+
+def print_dry_run(books: list[dict]) -> None:
+    print(f"\nDry run \u2014 {len(books)} book(s) to download:\n")
+    for b in books:
+        print(f"  #{b['id']} {b['title']} by {b['author']} [{b['format']}]")
+        print(f"    URL: {b['download_url']}")
+
+
 def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
@@ -770,6 +849,31 @@ def main() -> int:
     )
 
     if args.command == "download":
+        # EB-357: a dry run never builds BookDownloader (its constructor creates
+        # the output root and state.db). It prints what a real run would pick,
+        # computed on a copy of the queue held in memory.
+        if args.dry_run and not (args.list or args.resume or args.stats
+                                 or args.history):
+            if args.ids:
+                book_ids = parse_ids_string(args.ids)
+                found = dry_run_ids_selection(args.output_dir, book_ids)
+                if not found:
+                    print(f"No pending/failed books found with IDs: {args.ids}")
+                    print("Nothing is queued for those IDs.")
+                    return 1
+                print_dry_run(found)
+                return 0
+            if args.json:
+                raw = load_books_from_json(args.json)
+                if not raw:
+                    print(f"No books found in {args.json}")
+                    return 1
+                print_dry_run(dry_run_json_selection(
+                    args.output_dir, raw, args.format))
+                return 0
+            print("Error: Provide --ids, --json, or --list")
+            return 1
+
         downloader = BookDownloader(
             output_root=args.output_dir,
             max_retries=args.max_retries,
@@ -844,16 +948,10 @@ def main() -> int:
             print("Error: Provide --ids, --json, or --list")
             return 1
 
-        if args.dry_run:
-            print(f"\nDry run — {len(books_to_download)} book(s) to download:\n")
-            for b in books_to_download:
-                print(f"  #{b['id']} {b['title']} by {b['author']} [{b['format']}]")
-                print(f"    URL: {b['download_url']}")
-            return 0
-
-        # Run downloads — EB-356: pass the explicit selection (--ids / --json)
-        # so run() downloads exactly those books instead of re-pulling the
-        # entire pending queue.
+        # Run downloads — EB-356: pass the explicit selection (--ids / --json).
+        # NOTE (EB-357): on the --json path that selection is get_pending(), i.e.
+        # every pending row in state.db, not only the file's entries, so the
+        # EB-356 wording "exactly those books" holds for --ids only.
         result = downloader.run(limit=args.limit, books=books_to_download)
         return 0
 
