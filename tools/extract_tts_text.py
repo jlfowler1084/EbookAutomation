@@ -1271,6 +1271,83 @@ def _small_image_places(doc):
     return places
 
 
+_TURNED_ORIENTATIONS = ("rot90", "rot270", "transpose", "transverse")
+
+
+def _placement_orientation(transform):
+    """How a page draws a picture, from PyMuPDF's placement transform (EB-144).
+
+    ``transform`` is ``(a, b, c, d, e, f)`` from ``page.get_image_info()``: it maps the stored image, as
+    fractions (u across the columns, v down the rows), to the page in top-left, y-down units, without the
+    page's /Rotate:  x = a*u + c*v + e,  y = b*u + d*v + f.  An upright placement has a > 0 and d > 0.
+
+    Returns 'identity', 'flip' (upside down), 'mirror' (left to right), 'rot180', 'rot90' (counter-clockwise),
+    'rot270' (clockwise), 'transpose' or 'transverse' (a turn with a mirror), or 'other' for anything that is
+    not a flip or a quarter turn (a real skew or an angle, or a picture with no size).
+    """
+    try:
+        a, b, c, d = (float(v) for v in tuple(transform)[:4])
+    except (TypeError, ValueError):
+        return "other"
+    near = 0.02                                   # a tilt under 2% of the side is a rounding of the matrix
+    if abs(a) > 0 and abs(d) > 0 and abs(b) <= near * abs(a) and abs(c) <= near * abs(d):
+        return {(True, True): "identity", (True, False): "flip",
+                (False, True): "mirror", (False, False): "rot180"}[(a > 0, d > 0)]
+    if abs(b) > 0 and abs(c) > 0 and abs(a) <= near * abs(b) and abs(d) <= near * abs(c):
+        return {(True, True): "rot90", (False, False): "rot270",
+                (False, True): "transpose", (True, False): "transverse"}[(b < 0, c > 0)]
+    return "other"
+
+
+def _orient_image_bytes(image_bytes, ext, orientation, log):
+    """Turn a saved picture's pixels to match ``orientation``; same format, JPEG at quality 95.
+
+    Returns ``(bytes, ext, (width, height))``, or ``None`` when the picture cannot be turned (it stays as
+    saved, and the log says so).
+    """
+    try:
+        import io
+        from PIL import Image as _PILImage
+        ops = {"flip": _PILImage.Transpose.FLIP_TOP_BOTTOM, "mirror": _PILImage.Transpose.FLIP_LEFT_RIGHT,
+               "rot180": _PILImage.Transpose.ROTATE_180, "rot90": _PILImage.Transpose.ROTATE_90,
+               "rot270": _PILImage.Transpose.ROTATE_270, "transpose": _PILImage.Transpose.TRANSPOSE,
+               "transverse": _PILImage.Transpose.TRANSVERSE}
+        with _PILImage.open(io.BytesIO(image_bytes)) as pil_img:
+            fmt = pil_img.format
+            icc = pil_img.info.get("icc_profile")
+            turned = pil_img.transpose(ops[orientation])
+            buf = io.BytesIO()
+            if fmt == "JPEG":
+                turned.save(buf, format="JPEG", quality=95, icc_profile=icc)
+            elif fmt == "PNG":
+                turned.save(buf, format="PNG", icc_profile=icc)
+            else:
+                raise ValueError(f"unexpected format {fmt}")
+            return buf.getvalue(), ext, turned.size
+    except Exception as e:
+        log(f"  [warn] image orientation ({orientation}) failed, saved as stored: {e}")
+        return None
+
+
+def _page_placements(page):
+    """Each picture placement on ``page`` as ``(xref, bbox, orientation)``, in the order PyMuPDF lists them."""
+    try:
+        infos = page.get_image_info(xrefs=True)
+    except Exception:
+        return []
+    return [(info.get("xref", 0), tuple(info["bbox"]), _placement_orientation(info.get("transform")))
+            for info in infos if info.get("bbox") is not None and info.get("transform") is not None]
+
+
+def _first_placement(placements, xref, rect):
+    """The orientation of the placement at ``rect`` (the first one PyMuPDF reports for ``xref``), or None."""
+    box = (rect.x0, rect.y0, rect.x1, rect.y1)
+    for p_xref, bbox, orientation in placements:
+        if p_xref == xref and all(abs(a - b) <= 0.5 for a, b in zip(bbox, box)):
+            return orientation
+    return None
+
+
 def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
                        min_size_kb=3, skip_full_page=True, max_page_share=None):
     """Extract embedded images from a PDF, saving to output_dir/images/.
@@ -1303,6 +1380,8 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
     small_images = []
     total_extracted = 0
     total_skipped = 0
+    saved_orientation = {}       # xref -> how its first placement draws it (EB-144)
+    n_oriented = n_angled = n_unknown = n_later = 0
 
     try:
         doc = pymupdf.open(pdf_path)
@@ -1312,6 +1391,7 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
                 page_height = page.rect.height
                 page_width = page.rect.width
                 page_images = []
+                placements = None
                 if max_page_share and page_idx == 0:
                     small_images = _small_image_places(doc)
 
@@ -1335,6 +1415,11 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
                     # Skip duplicate xrefs (logos, watermarks reused across pages)
                     if xref in seen_xrefs:
                         total_skipped += 1
+                        if xref in saved_orientation:
+                            if placements is None:
+                                placements = _page_placements(page)
+                            n_later += sum(1 for p_xref, _, o in placements
+                                           if p_xref == xref and o != saved_orientation[xref])
                         continue
                     seen_xrefs.add(xref)
 
@@ -1384,6 +1469,21 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
                         total_skipped += 1
                         continue
 
+                    # How the page draws this picture, from its first placement (EB-144). The transform is
+                    # the page's own for that placement: PyMuPDF reports it in the content's coordinates,
+                    # without the page's /Rotate, so a turned sheet does not turn its pictures.
+                    if placements is None:
+                        placements = _page_placements(page)
+                    orientation = _first_placement(placements, xref, r)
+                    if orientation is None:
+                        n_unknown += 1
+                    elif orientation == "other":
+                        n_angled += 1
+                    saved_orientation[xref] = orientation
+                    n_later += sum(1 for p_xref, bbox, o in placements
+                                   if p_xref == xref and o != orientation
+                                   and not all(abs(a - b) <= 0.5 for a, b in zip(bbox, (r.x0, r.y0, r.x1, r.y1))))
+
                     # Save image — convert JPEG2000/CMYK to standard JPEG/PNG
                     ext = base_image["ext"]
                     image_bytes = base_image["image"]
@@ -1421,6 +1521,12 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
                             except Exception:
                                 total_skipped += 1
                                 continue  # Skip entirely — undecodable image
+
+                    if orientation in ("flip", "mirror", "rot180") + _TURNED_ORIENTATIONS:
+                        turned = _orient_image_bytes(image_bytes, ext, orientation, log)
+                        if turned is not None:
+                            image_bytes, ext, (img_width, img_height) = turned
+                            n_oriented += 1
 
                     filename = f"img_{page_idx + 1:03d}_{img_index:02d}.{ext}"
                     filepath = os.path.join(images_dir, filename)
@@ -1488,6 +1594,11 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
     if total_extracted > 0:
         log(f"  Images: extracted {total_extracted} across {len(images_by_page)} pages"
             f" ({total_skipped} skipped: small/full-page/duplicate)")
+        if n_oriented or n_angled or n_unknown or n_later:
+            log(f"  Images: {n_oriented} oriented to match the page (flip or turn), "
+                f"{n_angled} placed at an angle (saved as stored), "
+                f"{n_unknown} placement not found (saved as stored), "
+                f"{n_later} later placement(s) drawn another way (first placement kept)")
     elif total_skipped > 0:
         log(f"  Images: none suitable ({total_skipped} skipped: small/full-page/duplicate)")
 
