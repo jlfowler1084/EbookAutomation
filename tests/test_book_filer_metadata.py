@@ -2,6 +2,8 @@ import sys
 import zipfile
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from book_filer.metadata import BookMetadata, extract_metadata
 
@@ -231,3 +233,76 @@ def test_placeholder_inside_a_longer_field_is_kept(tmp_path):
     meta = extract_metadata(pdf)
     assert meta.title == "The someTitle Affair"
     assert meta.author == "Ann someAuthor"
+
+
+# --- EB-438: one junk-metadata rule (tools/junk_metadata.py), shared with pattern_db ---
+
+_REAL_TITLE = "A Real Title"
+_REAL_AUTHOR = "Andrew Scott Cooper"
+
+
+def test_word_template_metadata_is_scrubbed(tmp_path):
+    """Word's 'Microsoft Word - Document1' and the account 'Administrator' count as missing."""
+    pdf = tmp_path / "Jane Roe - A Made-Up Book.pdf"
+    _make_pdf(pdf, "Microsoft Word - Document1", "Administrator")
+    meta = extract_metadata(pdf)
+    assert meta.title is None
+    assert meta.author is None
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Untitled", "unnamed", "Document", "Document1", "document12", "Microsoft Word", "someTitle",
+        "Microsoft Word - Chapter 3.doc", "microsoft powerpoint - Lecture 4.ppt",
+        "MICROSOFT EXCEL - Budget.xls", "  untitled  ",
+    ],
+)
+def test_junk_title_is_scrubbed(tmp_path, title):
+    pdf = tmp_path / "book.pdf"
+    _make_pdf(pdf, title, _REAL_AUTHOR)
+    meta = extract_metadata(pdf)
+    assert meta.title is None
+    assert meta.author == _REAL_AUTHOR
+
+
+@pytest.mark.parametrize(
+    "author",
+    [
+        "Administrator", "admin", "Owner", "user", "Windows User", "Microsoft Office User", "someAuthor",
+        "Microsoft Word", "Adobe InDesign", "LaTeX",  # software names pattern_db lists
+        "svejk", "Svejk, Josef",  # the filer's own handle list
+        "jroe", "jdoe42", "JDoe42", "j_smith",  # one-word user handles
+    ],
+)
+def test_junk_author_is_scrubbed(tmp_path, author):
+    pdf = tmp_path / "book.pdf"
+    _make_pdf(pdf, _REAL_TITLE, author)
+    meta = extract_metadata(pdf)
+    assert meta.title == _REAL_TITLE
+    assert meta.author is None
+
+
+@pytest.mark.parametrize("title", ["Microsoft Word 2019 Step by Step", "Document Management Handbook"])
+def test_real_title_that_starts_like_junk_is_kept(tmp_path, title):
+    pdf = tmp_path / "book.pdf"
+    _make_pdf(pdf, title, _REAL_AUTHOR)
+    assert extract_metadata(pdf).title == title
+
+
+@pytest.mark.parametrize("author", ["Plato", "Origen", "Homer", "Admin, Jane", "jane doe"])
+def test_real_author_is_kept(tmp_path, author):
+    """A capitalized single name stays; 'Admin, Jane' is not the whole word 'admin'; two
+    lower-case words are not a one-word handle."""
+    pdf = tmp_path / "book.pdf"
+    _make_pdf(pdf, _REAL_TITLE, author)
+    assert extract_metadata(pdf).author == author
+
+
+def test_junk_epub_metadata_is_scrubbed(tmp_path):
+    epub = tmp_path / "book.epub"
+    _make_epub(epub, "Untitled", "Administrator", "2011-01-01")
+    meta = extract_metadata(epub)
+    assert meta.title is None
+    assert meta.author is None
+    assert meta.year == 2011
