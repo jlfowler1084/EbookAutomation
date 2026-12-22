@@ -118,3 +118,10 @@ def test_an_ordinary_paragraph_with_a_first_line_indent_is_unchanged(tmp_path):
     paras = _paragraphs(pdf)
     assert "An indented first line of prose in body type that goes on over a second line. A second paragraph " \
            "starts here." in paras
+
+
+def test_table_rows_and_listing_line_numbers_in_small_type_are_not_notes(tmp_path):
+    pdf = tmp_path / "h.pdf"
+    page = _notes_page([(LEFT, "1 1969 2606 53.5"), (LEFT, "2 1970 2711 54.1"), (LEFT, "3 1971 2800 55.0")])
+    _write_pdf(pdf, [_body_page(), _body_page(), _body_page(), page])
+    assert "1 1969 2606 53.5 2 1970 2711 54.1 3 1971 2800 55.0" in _paragraphs(pdf)

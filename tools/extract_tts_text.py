@@ -5912,7 +5912,9 @@ def _page_body_size(elements):
 
 
 _NOTE_SAMPLE_PAGES = 30
-_NOTE_START_RE = re.compile(r'^(\d{1,4})(?:\.\s*|\s+)(?=\S)')
+# A note's number is followed by its text, which begins with a letter, a quote or a bracket: table rows and the line
+# numbers of a listing ("3 1969 2606", "21 } ;") are not notes.
+_NOTE_START_RE = re.compile(r'^(\d{1,4})(?:\.\s*|\s+)(?=[^\W\d_]|["\u201c\u2018\'(\[\u00ab])')
 
 
 def _book_text_metrics(pdf_path, laparams, sample=_NOTE_SAMPLE_PAGES):
