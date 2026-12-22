@@ -207,6 +207,69 @@ def test_atomic_habits_canary():
 
 
 # ---------------------------------------------------------------------------
+# EB-389: a candidate that starts inside a word is not a running header
+# ---------------------------------------------------------------------------
+
+def test_eb389_phrase_inside_word_not_a_weld():
+    """'AI GPT' inside 'OpenAI GPT' on 10 pages (invented text) is body text."""
+    pages = []
+    for pg in range(1, 51):
+        if pg <= 10:
+            pages.append((pg, f"Earlier systems such as OpenAI GPT {pg} used a left to right model."))
+        else:
+            pages.append((pg, f"Normal body text on page {pg}."))
+    result = detect(_make_html(pages))
+    assert result.weld_total == 0
+    assert result.status == "clean"
+    assert result.findings == []
+
+
+def test_eb389_phrase_inside_word_at_paragraph_end():
+    """The same phrase ending the paragraph (glued-end shape) is not a weld either."""
+    pages = []
+    for pg in range(1, 51):
+        if pg <= 10:
+            pages.append((pg, f"The comparison on page {pg} is with OpenAI GPT"))
+        else:
+            pages.append((pg, f"Normal body text on page {pg}."))
+    assert detect(_make_html(pages)).weld_total == 0
+
+
+def test_eb389_real_header_after_in_word_phrase_still_found():
+    """A body paragraph holding 'OpenAI GPT' AND a real welded header: the header counts."""
+    pages = []
+    for pg in range(1, 51):
+        if pg <= 8:
+            pages.append((pg, f"PILGRIM PEOPLE {pg} compared with OpenAI GPT in the body text here."))
+        else:
+            pages.append((pg, f"Normal body text on page {pg}."))
+    result = detect(_make_html(pages))
+    assert result.weld_total == 8
+    assert [f.normalized for f in result.findings] == ["pilgrim people"]
+
+
+def test_eb389_known_weld_shapes_still_counted():
+    """EB-367/372/374 shapes: arabic prefix, curly/straight apostrophe, roman prefix."""
+    shapes = [
+        "PILGRIM PEOPLE {n} the body text continues with more content here.",
+        "THE PILGRIM\u2019S WAY {n} the body text continues with more content here.",
+        "THE PILGRIM'S WAY {n} the body text continues with more content here.",
+        "viii ON FIRST PRINCIPLES the body text continues with more content here.",
+        "XXIV ON FIRST PRINCIPLES the body text continues with more content here.",
+        "The body text precedes ON FIRST PRINCIPLES {n}",
+    ]
+    for shape in shapes:
+        pages = []
+        for pg in range(1, 51):
+            if pg <= 8:
+                pages.append((pg, shape.format(n=pg)))
+            else:
+                pages.append((pg, f"Normal body text on page {pg}."))
+        result = detect(_make_html(pages))
+        assert result.weld_total == 8, f"shape not counted: {shape!r} -> {result.weld_total}"
+
+
+# ---------------------------------------------------------------------------
 # Glue-position classification
 # ---------------------------------------------------------------------------
 
