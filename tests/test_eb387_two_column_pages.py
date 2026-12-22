@@ -39,10 +39,11 @@ def _quiet(_msg: str) -> None:
     pass
 
 
-def _line(page, x: float, y: float, text: str, size: float = 10, limit: float | None = None) -> None:
+def _line(page, x: float, y: float, text: str, size: float = 10, limit: float | None = None,
+          font: str = "helv") -> None:
     if limit is not None:
-        assert fitz.get_text_length(text, fontname="helv", fontsize=size) <= limit - x, text
-    page.insert_text((x, y), text, fontname="helv", fontsize=size)
+        assert fitz.get_text_length(text, fontname=font, fontsize=size) <= limit - x, text
+    page.insert_text((x, y), text, fontname=font, fontsize=size)
 
 
 PROSE_LINES = 30
@@ -53,16 +54,28 @@ def _prose_page(page, n: int, lines: int = PROSE_LINES, top: float = 80) -> None
         _line(page, MARGIN, top + (i - 1) * 14, f"S{n:03d}x{i:02d} {PROSE}", limit=WIDTH - MARGIN)
 
 
+HEAD_SIZE = 11                     # a head in larger type than the columns, as Pegis prints its index's
+
+
 def _index_page(page, n: int, lines: int = 30, size: float = 9, top: float = 80, leading: float = 12,
-                intro: int = 0, margin_y: float | None = None, mark: bool = False) -> None:
+                intro: int = 0, margin_y: float | None = None, mark: bool = False, split_head: bool = False,
+                note: bool = False) -> None:
     """A running head (a title in the middle, the folio at the outer edge), an optional intro across the page, then
     two columns of entries, some with a turned-over line indented as an index sets it. With ``margin_y``, a line in
     small type in the outer margin at that height, outside the width of the column beside or above it (a footer, or
     a scan's mark at the edge of the page); with ``mark``, a short rule in the middle of the foot margin, across the
-    line of the gutter."""
+    line of the gutter. With ``split_head``, the head is printed in two pieces in larger type, one above each column
+    (Pegis's index); with ``note``, a note in small type is set across the page under the columns."""
     folio_x = RIGHT[1] - 20 if n % 2 else LEFT[0]
-    _line(page, 180, 50, f"H{n:03d}x01 Index", size)
-    _line(page, folio_x, 50, f"F{n:03d}x01", size)
+    if split_head:
+        _line(page, 120, 50, f"H{n:03d}x01 Index", HEAD_SIZE, limit=LEFT[1])
+        _line(page, RIGHT[0], 50, f"H{n:03d}x02 Authors", HEAD_SIZE, limit=RIGHT[1] - 20)
+        _line(page, folio_x, 50, f"F{n:03d}x01", HEAD_SIZE)
+    else:
+        _line(page, 180, 50, f"H{n:03d}x01 Index", size)
+        _line(page, folio_x, 50, f"F{n:03d}x01", size)
+    if note:
+        _line(page, MARGIN, HEIGHT - 20, f"N{n:03d}x01 {PROSE}", 7, limit=WIDTH - MARGIN)
     if margin_y is not None:
         _line(page, RIGHT[1] + 6 if n % 2 else 6, margin_y, f"G{n:03d}x01 Index", 6,
               limit=WIDTH if n % 2 else LEFT[0] - 4)
@@ -180,18 +193,86 @@ def test_the_order_of_pdfminers_boxes_does_not_change_the_columns(tmp_path, monk
     assert [p.get("text") for p in _read(path)] == as_given
 
 
-def test_a_column_reaching_the_foot_of_the_page_does_not_make_the_next_one_a_footnote(tmp_path):
-    """Index type is smaller than the body, and a smaller line in the bottom 15% of the page is taken for a
-    footnote. The left column runs into that band; the top of the right column is not a footnote for it."""
-    path = _index_book(tmp_path, prose_pages=8, index_pages=2, intro=0, lines=44)
+def test_a_column_reaching_the_foot_of_the_page_is_not_a_footnote(tmp_path):
+    """Index type is smaller than the body, and a smaller line in the bottom 15% of the page is taken for a footnote.
+    Both columns run into that band. A column's lines in its own type are the column's text, not notes, however low
+    they stand, and a column is not cut where the band begins (Pegis's index: read column by column, each column's
+    foot had become a footnote block of its own, 32 more). A note in smaller type under the columns is a footnote."""
+    path = _index_book(tmp_path, prose_pages=8, index_pages=2, intro=0, lines=44, note=True)
     paras = _read(path)
     tokens = _tokens_by_page(paras)
-    assert tokens[9][2:4] == ["A009x01", "A009x02"]                    # read column by column
-    flagged = [p for p in paras if p.get("is_footnote")]
-    assert flagged                                                      # the foot of each column, as before
-    for p in flagged:
-        rows = [int(m.group(3)) for m in TOKEN.finditer(p.get("text", ""))]
-        assert rows and min(rows) > 30, p["text"][:80]
+    for n in (9, 10):
+        assert tokens[n][2:4] == [f"A{n:03d}x01", f"A{n:03d}x02"]       # read column by column
+        assert tokens[n][-1] == f"N{n:03d}x01"                          # the note after both columns
+    for p in paras:
+        kinds = {m.group(1) for m in TOKEN.finditer(p.get("text", ""))}
+        if kinds & {"A", "B"}:
+            assert not p.get("is_footnote"), p["text"][:80]
+            assert len(kinds) == 1, p["text"][:80]
+        if "N" in kinds:
+            assert p.get("is_footnote"), p["text"][:80]
+    for n in (9, 10):
+        for side in "AB":
+            holding = [p for p in paras if f"{side}{n:03d}x" in p.get("text", "")]
+            assert len(holding) == 1, f"{side} column of page {n} in {len(holding)} paragraphs"
+
+
+def _head_first(n: int, tokens: list[str]) -> list[str]:
+    """The tokens of a head line by line, left to right: the folio is at the left on an even page."""
+    return sorted(tokens, key=lambda t: (t[0] != "F") if n % 2 == 0 else (t[0] == "F"))
+
+
+def test_a_head_printed_in_two_pieces_is_read_before_the_columns(tmp_path):
+    """Pegis's index prints its head in two pieces, one above each column, in larger type than the entries. Each
+    piece lies on its own side of the gutter, so it was taken as its column's first line, and the right piece was
+    read after the left column, in the middle of the page. A line in other type than its column's own, wholly above
+    the highest line of both columns in their own type, is the head of the page, as such a line wholly below them is
+    its foot."""
+    path = _index_book(tmp_path, prose_pages=8, index_pages=4, intro=0, split_head=True)
+    log: list[str] = []
+    tokens = _tokens_by_page(_read(path, log.append))
+    assert any("[EXTRACTION_PATH] html_extraction" in line for line in log)
+    for n in range(9, 13):
+        head = _head_first(n, [f"F{n:03d}x01", f"H{n:03d}x01", f"H{n:03d}x02"])
+        columns = [f"A{n:03d}x{i:02d}" for i in range(1, 31)] + [f"B{n:03d}x{i:02d}" for i in range(1, 31)]
+        assert tokens[n] == head + columns, f"page {n}"
+
+
+@pytest.mark.parametrize("split_head", [False, True], ids=["one_piece_head", "two_piece_head"])
+def test_the_head_of_a_page_read_column_by_column_is_a_running_head_candidate(tmp_path, split_head):
+    """The column extractor takes a block in the top 15% of the page, no wider than 70% of it, for a running-head
+    candidate, and format_paragraphs_as_html drops its repeats on 3 pages or more. A page read column by column gives
+    its head the same: a paragraph of head lines there is a candidate; no paragraph with a column's text or on a page
+    of prose is one."""
+    path = _index_book(tmp_path, prose_pages=8, index_pages=4, intro=0, split_head=split_head)
+    paras = _read(path)
+    flagged = [p for p in paras if p.get("_is_running_header_candidate")]
+    heads = [p for p in paras if TOKEN.search(p.get("text", "")) and TOKEN.search(p["text"]).group(1) in "HF"]
+    assert len(heads) >= 4
+    for p in paras:
+        kinds = {m.group(1) for m in TOKEN.finditer(p.get("text", ""))}
+        if not kinds:
+            continue
+        if kinds <= {"H", "F"}:
+            assert p.get("_is_running_header_candidate"), p["text"][:80]
+        else:
+            assert not p.get("_is_running_header_candidate"), p["text"][:80]
+    assert {p["page_number"] for p in flagged} == set(range(9, 13))
+
+
+def test_a_head_welded_to_the_text_below_it_is_no_longer_a_candidate():
+    """The page rejoin welds a paragraph that ends without a stop to a short one after it. Welded to a column's text,
+    a head is no longer only a head: a repeat of it must never take that text with it."""
+    head = {"text": "H010x01 Index", "font_size": 10, "is_bold": False, "is_italic": False, "page_number": 10,
+            "_is_running_header_candidate": True, "_column_head": True}
+    entry = {"text": "A010x01 acorn, harvest, 12", "font_size": 10, "is_bold": False, "is_italic": False,
+             "page_number": 10}
+    paras = ett.rejoin_html_fragments([dict(head), dict(entry)], 10, _quiet)
+    assert "A010x01" in paras[0]["text"]                                   # the rejoin welds them, as before
+    assert not paras[0].get("_is_running_header_candidate")
+    other = dict(head, text="H011x01 Index", page_number=11)
+    paras = ett.rejoin_html_fragments([dict(head), dict(other)], 10, _quiet)
+    assert paras[0].get("_is_running_header_candidate")                 # two heads welded are still a head
 
 
 def test_a_mark_in_the_margin_beside_a_column_does_not_keep_the_page_in_the_order_by_height(tmp_path):
@@ -222,6 +303,78 @@ def test_a_footer_at_the_foot_of_the_page_is_read_after_the_columns(tmp_path):
         head = sorted([f"H{n:03d}x01", f"F{n:03d}x01"], key=lambda t: t[0] != ("F" if n % 2 == 0 else "H"))
         columns = [f"A{n:03d}x{i:02d}" for i in range(1, 31)] + [f"B{n:03d}x{i:02d}" for i in range(1, 31)]
         assert tokens[n] == head + columns + [f"G{n:03d}x01"], f"page {n}"
+
+
+def _year(n: int, i: int) -> str:
+    """The number on line ``i`` of the left column of page ``n``: 3 figures on page 9, 4 on later pages."""
+    return str(100 * n + i)
+
+
+def _catalogue_page(page, n: int, lines: int = 30, size: float = 9, top: float = 80, leading: float = 12) -> None:
+    """Monumental Christianity's catalogue: a head, the folio alone in smaller type at the outer edge, then two
+    columns; in the left one each work's title in italic, and its year under it in roman on a line of its own."""
+    folio_x = RIGHT[1] - 20 if n % 2 else LEFT[0]
+    _line(page, 180, 50, f"H{n:03d}x01 Index", size)
+    _line(page, folio_x, 50, str(400 + n), size - 1)
+    for i in range(1, lines + 1):
+        y = top + (i - 1) * leading
+        if i % 2:
+            _line(page, LEFT[0], y, f"A{n:03d}x{i:02d} Title of a work", size, limit=LEFT[1], font="heit")
+        else:
+            _line(page, LEFT[0], y, _year(n, i), size, limit=LEFT[1])
+    for i in range(1, lines + 1):
+        _line(page, RIGHT[0], top + (i - 1) * leading, f"B{n:03d}x{i:02d} {ENTRY[i % len(ENTRY)]}", size,
+              limit=RIGHT[1])
+
+
+def _formatted(path: Path) -> str:
+    """The book through the steps of process_kindle_html that drop page numbers: EB-212's (STEP 1d), and the
+    formatter's own (a paragraph of 1 to 3 figures, FIX 3, FIX 8)."""
+    paras, body = ett.extract_with_pdfminer_html(str(path), _quiet)
+    ett._mark_a2_running_headers(paras, _quiet, body)
+    paras = ett.rejoin_html_fragments(paras, body, _quiet)
+    ett._strip_page_number_debris(paras, _quiet)
+    html, _ = ett.format_paragraphs_as_html(paras, body, [], _quiet)
+    return html
+
+
+def test_a_lone_number_inside_a_column_is_not_a_folio(tmp_path):
+    """Read column by column, a year on a line of its own under an italic title is a paragraph of its own, and the
+    page-number filters dropped it (Monumental Christianity's catalogue, pp.477-496: 6 years lost; in the order by
+    height each had been glued to a line of the other column). A lone number inside a column is not a folio: it is
+    kept, in its place. The folio above the columns still is one and is dropped, as before."""
+    doc = fitz.open()
+    for n in range(1, 13):
+        page = doc.new_page(width=WIDTH, height=HEIGHT)
+        if n <= 8:
+            _prose_page(page, n)
+        else:
+            _catalogue_page(page, n)
+    path = tmp_path / "catalogue.pdf"
+    doc.save(path)
+    doc.close()
+    words = re.sub(r"<[^>]+>", " ", _formatted(path)).split()
+    for n in range(9, 13):
+        years = {_year(n, i) for i in range(2, 31, 2)}
+        column = [w for w in words if w.startswith(f"A{n:03d}x") or w in years]
+        assert column == [f"A{n:03d}x{i:02d}" if i % 2 else _year(n, i) for i in range(1, 31)], f"page {n}"
+        assert str(400 + n) not in words, f"the folio of page {n}"
+
+
+def test_a_number_inside_a_column_is_not_taken_for_a_running_head():
+    """FIX 3 reads a number at the start of a paragraph as a chapter number, so "1829-" passed for a copy of a stray
+    "-" that stands on five pages, and was dropped (Monumental Christianity). Inside a column it is a year."""
+    def para(text: str, page: int, **extra) -> dict:
+        return {"text": text, "page_number": page, "font_size": 10.0, "is_bold": False, "is_italic": False,
+                "is_all_caps": False, "is_centered": False, "char_count": len(text), **extra}
+
+    paras = []
+    for page in range(1, 7):
+        paras += [para(f"P{page:03d}x01 {PROSE}.", page), para("-", page)]
+    paras += [para("1829-", 7, _column_text=True), para("1830-", 7)]
+    html, _ = ett.format_paragraphs_as_html(paras, 10.0, [], _quiet)
+    assert "1829-" in html
+    assert "1830-" not in html                                          # outside a column, as before
 
 
 # ── Negative anchors: pages that are not set in two columns keep the order by height ─────────────────────────────

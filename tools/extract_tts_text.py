@@ -6239,6 +6239,8 @@ _COLUMN_OVERHANG = 0.1      # a line that reaches across the gutter by this shar
 _COLUMN_INNER_GAP = 3.0     # pt: a stretch this wide inside a column that none of its lines covers splits it
 _COLUMN_RULE_TOL = 2.0      # pt
 _COLUMN_TOP_SPREAD = 4.0    # line heights between the tops of the two columns, below the head
+# Marks a lone number inside a column in the formatter's HTML until FIX 8 has taken the page numbers out; then removed.
+_COLUMN_NUMBER_KEPT = '<!--EB-387 number inside a column-->'
 
 
 def _pages_in_two_columns(pdf_path, page_numbers=None):
@@ -6323,10 +6325,12 @@ def _column_reading_order(lines, graphics=()):
     middle 40% of the text's width that the fewest lines cross. A line left of it is in the left column, right of it
     in the right column (reaching across it by a tenth of its own width or less, it stays on its side), and a line
     across it is set across the page: a title, an intro, a note, a page number. The head is every line wholly above
-    the top of the column that starts lower: a running head and its folio, a title, an intro. The foot of the page
-    is every line of a column in other type than the column's own, wholly below both columns' lines in their own
-    type: a footer or a folio in the margin (Nowlin's index: it had set the foot of the columns at the edge of the
-    page, so a rule beside the folio crossed the gutter "between" them). The page is in two columns when
+    the top of the column that starts lower: a running head and its folio, a title, an intro; and every line of a
+    column in other type than the column's own, wholly above both columns' lines in their own type: a head printed
+    in two pieces, one above each column (Pegis's index). The foot of the page is every line of a column in other
+    type than the column's own, wholly below both columns' lines in their own type: a footer or a folio in the margin
+    (Nowlin's index: it had set the foot of the columns at the edge of the page, so a rule beside the folio crossed
+    the gutter "between" them). The page is in two columns when
     - each column has _COLUMN_MIN_LINES lines below the head;
     - below the head, the two columns start within _COLUMN_TOP_SPREAD line heights of each other (Monumental
       Christianity p.290: a text runs down the right of a figure and goes on at the foot of the left, under it; a
@@ -6342,7 +6346,8 @@ def _column_reading_order(lines, graphics=()):
     - no rule or box edge crosses the gutter between the top and the foot of the columns (a ruled table's rows).
     The order is the head, the left column, the right column, then the lines across the gutter below them and the
     foot of the page, each top to bottom and, at one height, left to right (EB-429). The first line of the right
-    column is marked ``_starts_column``: it starts a paragraph, as a block of the column extractor does.
+    column is marked ``_starts_column``: it starts a paragraph, as a block of the column extractor does. The lines of
+    the head are marked ``_column_head``, and the lines of each column in its own type ``_column_text``.
     """
     if len(lines) < 2 * _COLUMN_MIN_LINES:
         return None
@@ -6373,13 +6378,20 @@ def _column_reading_order(lines, graphics=()):
     if len(left) < _COLUMN_MIN_LINES or len(right) < _COLUMN_MIN_LINES:
         return None
     # The foot of the page: a line in other type than its column's, wholly below the lowest line of both columns in
-    # their own type (a footer or a folio in the margin), is no part of the columns.
+    # their own type (a footer or a folio in the margin), is no part of the columns. Nor is its head: such a line
+    # wholly above the highest line of both columns in their own type (a head printed in two pieces, one above each
+    # column: Pegis's index had read the right piece after the left column).
     sides = [(side, _column_type_size(side)) for side in (left, right)]
-    bottom = min(ln['y0'] for side, size in sides for ln in side if abs(ln['size'] - size) <= 0.5)
+    own = [ln for side, size in sides for ln in side if abs(ln['size'] - size) <= 0.5]
+    bottom = min(ln['y0'] for ln in own)
+    ceiling = max(ln['y1'] for ln in own)
     below = {id(ln) for side, size in sides for ln in side if ln['y1'] <= bottom and abs(ln['size'] - size) > 0.5}
+    above = {id(ln) for side, size in sides for ln in side if ln['y0'] >= ceiling and abs(ln['size'] - size) > 0.5}
     furniture = [ln for ln in left + right if id(ln) in below]
-    left = [ln for ln in left if id(ln) not in below]
-    right = [ln for ln in right if id(ln) not in below]
+    head += [ln for ln in left + right if id(ln) in above]
+    in_head |= above
+    left = [ln for ln in left if id(ln) not in below and id(ln) not in above]
+    right = [ln for ln in right if id(ln) not in below and id(ln) not in above]
     if len(left) < _COLUMN_MIN_LINES or len(right) < _COLUMN_MIN_LINES:
         return None
     heights = sorted(ln['y1'] - ln['y0'] for ln in left + right)
@@ -6410,6 +6422,12 @@ def _column_reading_order(lines, graphics=()):
 
     right = _from_the_top(right)
     right[0]['_starts_column'] = True
+    for ln in head:
+        ln['_column_head'] = True
+    for side, size in ((left, _column_type_size(left)), (right, _column_type_size(right))):
+        for ln in side:
+            if abs(ln['size'] - size) <= 0.5:
+                ln['_column_text'] = True
     return _from_the_top(head) + _from_the_top(left) + right + _from_the_top(foot + furniture)
 
 
@@ -6810,6 +6828,13 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
             if _in_columns is not None:
                 page_lines = _in_columns
                 _column_pages.append(pg)
+                # The column extractor takes a block in the top 15% of the page, no wider than 70% of it, for a
+                # running-head candidate (format_paragraphs_as_html drops its repeats): the head of a page read
+                # column by column gets the same.
+                for ln in page_lines:
+                    if (ln.get('_column_head') and page_height - ln['y1'] < page_height * 0.15
+                            and ln['x1'] - ln['x0'] <= page_width * 0.70):
+                        ln['_head_candidate'] = True
 
         # EB-428: where a notes section sets one-line notes in a row, each note number starts a paragraph.
         # Note contexts only: the footnote zone (bottom 15% of the page), or type smaller than the book's body.
@@ -6874,6 +6899,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
             crossing_into_footnotes = (
                 prev['y0'] >= footnote_threshold and
                 ln['y0'] < footnote_threshold
+                and not (prev.get('_column_text') and ln.get('_column_text'))  # EB-387: a column goes on
             )
 
             if (same_size and same_bold and same_italic and align_ok and not big_gap and not crossing_into_footnotes
@@ -7035,6 +7061,11 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
         y0_max = p.get('y0_max')
         if y0_max is not None and (y0_max / ph >= 0.85 or y_ratio <= 0.15):
             p['_margin_zone'] = True
+
+        # EB-387: a column's own text, on a page read column by column, is no note, however low it stands; a note
+        # under it is set in other type.
+        if p.get('_column_text'):
+            continue
 
         # Font size ratio relative to body
         size_ratio = font_sz / body_size
@@ -7319,6 +7350,13 @@ def _flush_line_group(lines, all_paras):
                 rows.append([ln['y0'], 0, ' ' * max(0, round((ln['code_x0'] - _left) / cell)) + ln['text'].rstrip()])
             rows[-1][1] = ln['x1']
         text = '\n'.join(r[2] for r in rows)
+    # EB-387: a paragraph of a page read column by column, made of its head's lines only, or of a column's text.
+    if all(ln.get('_column_head') for ln in lines):
+        extra['_column_head'] = True
+        if all(ln.get('_head_candidate') for ln in lines):
+            extra['_is_running_header_candidate'] = True
+    if all(ln.get('_column_text') for ln in lines):
+        extra['_column_text'] = True
     all_paras.append({
         'text': text,
         'font_size': first['size'],
@@ -7520,6 +7558,11 @@ def rejoin_html_fragments(para_dicts, body_size, log):
             a['text'] = joined if joined is not None else a_text + ' ' + b_text
             a['char_count'] = len(a['text'])
             a['line_count'] = a.get('line_count', 1) + b.get('line_count', 1)
+            if a.get('_column_head') and not b.get('_column_head'):
+                # EB-387: a head welded to the text below it is no longer only a head, and a repeat of it must not
+                # take that text with it.
+                a.pop('_column_head')
+                a.pop('_is_running_header_candidate', None)
             # Clear B so it's skipped later
             b['text'] = ''
             b['char_count'] = 0
@@ -7963,9 +8006,11 @@ def _strip_page_number_debris(para_dicts, log):
         if not text:
             continue
 
-        # Pattern 1: pure-digit paragraph (collapsed length 1-6, total text ≤ 8 chars)
+        # Pattern 1: pure-digit paragraph (collapsed length 1-6, total text ≤ 8 chars). A lone number inside a column
+        # of a page read column by column is no page number (EB-387: a year under a title, in Monumental Christianity's
+        # catalogue).
         collapsed = re.sub(r'\s', '', text)
-        if re.match(r'^\d{1,6}$', collapsed) and len(text) <= 8:
+        if re.match(r'^\d{1,6}$', collapsed) and len(text) <= 8 and not p.get('_column_text'):
             log(f"  [EB-212] Page-num para stripped: '{text}'")
             p['text'] = ''
             stripped += 1
@@ -8718,8 +8763,9 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         size = p.get('font_size', body_size)
 
         # Strip standalone page numbers (1-3 digit paragraphs at body/small font size)
-        # Don't strip decorative chapter numbers (large heading fonts like 42pt)
-        if re.match(r'^\d{1,3}$', text) and size <= body_size + 1:
+        # Don't strip decorative chapter numbers (large heading fonts like 42pt), nor a lone number inside a column
+        # (EB-387)
+        if re.match(r'^\d{1,3}$', text) and size <= body_size + 1 and not p.get('_column_text'):
             continue
 
         # Skip TOC page content (but keep the "Contents" heading itself as h1)
@@ -8742,6 +8788,9 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         text_stripped = re.sub(r'^[\dOoIl]+\s+', '', text_lower).strip()
         text_stripped = re.sub(r'\s+[\dOoIl]+$', '', text_stripped).strip()
         rh_key = _running_header_key(text)
+        if rh_key is not None and p.get('_column_text') and not any(c.isalpha() for c in text):
+            # EB-387: a number inside a column ("1829-") is no chapter number before a running header ("-")
+            rh_key = None
         if rh_key is not None:
             if (rh_key in running_header_seen
                     or marked_header_first_page.get(rh_key, float('inf')) < p.get('page_number', 0)):
@@ -9016,6 +9065,10 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             tag = 'p'
             is_heading = False
             display_text = f'<strong>{escaped_text}</strong>'
+
+        # EB-387: a lone number inside a column is no page number, and FIX 8 below must not take it for one
+        if p.get('_column_text') and re.fullmatch(r'\d{1,4}', text.strip()):
+            display_text = _COLUMN_NUMBER_KEPT + display_text
 
         if tag == 'blockquote':
             # FIX: Split embedded attribution from blockquote text.
@@ -9424,6 +9477,10 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
     if _page_num_count > 0:
         html = _page_num_pattern.sub('', html)
         log(f"  FIX 8: Stripped {_page_num_count} standalone page number paragraph(s)")
+    _column_numbers = html.count(_COLUMN_NUMBER_KEPT)
+    if _column_numbers:
+        html = html.replace(_COLUMN_NUMBER_KEPT, '')
+        log(f"  Lone numbers inside a column kept (EB-387): {_column_numbers}")
 
     # FIX 5: Insert synthetic Front Matter h1 for pre-Part h2s.
     has_part_h1 = bool(re.search(
