@@ -2810,7 +2810,10 @@ _GARBAGE_TITLES = {'untitled', 'document', 'microsoft word', 'unnamed'}
 # authoring tools (e.g. Pdf995) write the literal text "None" instead of
 # leaving the field empty, which previously slipped through and ended up
 # in output filenames as "<Author> - None.kfx".
-_GARBAGE_PLACEHOLDERS = {'none', 'null', 'n/a', 'na', 'undefined', 'nil'}
+# EB-376: a PDF template's own field names, written as one word: the whole
+# field, in any case, counts as missing. "Some Title" (two words) is kept.
+_GARBAGE_PLACEHOLDERS = {'none', 'null', 'n/a', 'na', 'undefined', 'nil',
+                         'someauthor', 'sometitle'}
 
 
 def _clean_meta_field(value, field_type='generic'):

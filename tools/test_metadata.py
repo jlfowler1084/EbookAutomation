@@ -119,6 +119,20 @@ class TestMetadataHelpers(unittest.TestCase):
         self.assertEqual('None Such Press', pattern_db._clean_meta_field('None Such Press', field_type='publisher'))
         self.assertEqual('None of the Above', pattern_db._clean_meta_field('None of the Above', field_type='title'))
 
+    def test_clean_filters_template_placeholders_eb376(self):
+        """EB-376: a PDF template's literal someAuthor / someTitle counts as missing."""
+        for value in ('someAuthor', 'SomeAuthor', 'SOMEAUTHOR', '  someauthor '):
+            for ft in ('author', 'generic'):
+                self.assertIsNone(pattern_db._clean_meta_field(value, field_type=ft), (value, ft))
+        for value in ('someTitle', 'SomeTitle', 'SOMETITLE', ' sometitle '):
+            for ft in ('title', 'generic'):
+                self.assertIsNone(pattern_db._clean_meta_field(value, field_type=ft), (value, ft))
+
+    def test_clean_keeps_some_title_two_words_and_lowercase_names_eb376(self):
+        self.assertEqual('Some Title', pattern_db._clean_meta_field('Some Title', field_type='title'))
+        self.assertEqual('bell hooks', pattern_db._clean_meta_field('bell hooks', field_type='author'))
+        self.assertEqual('The someTitle Affair', pattern_db._clean_meta_field('The someTitle Affair', field_type='title'))
+
     def test_extract_year_from_pdf_date(self):
         self.assertEqual('2019', pattern_db._extract_year("D:20190415120000+00'00'"))
         self.assertEqual('2005', pattern_db._extract_year('D:20050101'))
@@ -851,6 +865,42 @@ class TestExtractMetadataPdf995EndToEnd(unittest.TestCase):
         # Year must be the publication year (1989) from the filename, NOT the PDF
         # creationDate year (2006).
         self.assertEqual(data.get('year'), '1989')
+
+
+class TestExtractMetadataPlaceholderEndToEnd(unittest.TestCase):
+    """EB-376: a PDF whose metadata is the template's someTitle / someAuthor is
+    named from its file name by `extract-metadata`."""
+
+    def setUp(self):
+        try:
+            import fitz
+        except ImportError:
+            self.skipTest('PyMuPDF not installed')
+        self.tmp_dir = tempfile.mkdtemp()
+        self.db_path = os.path.join(self.tmp_dir, 'test.db')
+        self.output_file = os.path.join(self.tmp_dir, 'meta.json')
+        self.script = str(Path(__file__).resolve().parent / 'pattern_db.py')
+        self.pdf_path = os.path.join(self.tmp_dir, 'Jane Roe - A Made-Up Book.pdf')
+        doc = fitz.open()
+        doc.new_page()
+        doc.set_metadata({'title': 'someTitle', 'author': 'someAuthor'})
+        doc.save(self.pdf_path)
+        doc.close()
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def test_placeholder_metadata_gives_way_to_file_name(self):
+        cmd = [sys.executable, self.script, '--db-path', self.db_path,
+               'extract-metadata', '--file', self.pdf_path,
+               '--output-file', self.output_file]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, f'stderr: {result.stderr}')
+        with open(self.output_file, encoding='utf-8') as f:
+            data = json.load(f)
+        self.assertEqual(data.get('title'), 'A Made-Up Book')
+        self.assertEqual(data.get('authors'), 'Jane Roe')
 
 
 if __name__ == '__main__':

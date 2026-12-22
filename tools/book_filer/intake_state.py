@@ -1,7 +1,8 @@
 """EB-402 Unit 5: the decision record's format, and the one answer to "where is this row now".
 
 The decision record is append-only, one JSON object a line, with a running number on every entry. Each
-batch has its own journal. In this unit both are only read; a missing record means no row is decided.
+batch has its own journal. The journals are only read here. The record is written by ``decide`` and
+``approve`` (Unit 6) through ``append_entries``; a missing record means no row is decided.
 
 An entry: ``n``, ``row_id``, ``action``, and for an approval ``content_hash``, ``route``, ``shelf``,
 ``name``, ``folder``, ``token``, ``flags``, ``how``, ``corrected``, ``typed_shelf``, ``typed_name``,
@@ -11,6 +12,7 @@ entry's number), and for intent ``src`` and ``dst``, for skip ``outcome`` (void,
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -57,6 +59,57 @@ def read_jsonl(path: Path) -> list[dict]:
             raise StateError(f"a line of {path.name} cannot be read") from None
         out.append(record)
     return out
+
+
+def numbers_missing(review_dir: Path) -> list[int]:
+    """The numbers below the highest one that no entry carries. A gap means a line was lost."""
+    numbers = {entry["n"] for entry in read_jsonl(Path(review_dir) / DECISIONS_FILE)}
+    return sorted(set(range(1, max(numbers, default=0) + 1)) - numbers)
+
+
+def set_aside_torn_tail(review_dir: Path) -> bool:
+    """A record that does not end in a line break ends in a write that was cut off. Appending to it would
+    glue the next entry onto the torn text and make both unreadable. The torn tail goes to a side file
+    (``decisions.torn-N.bin``, never read back) and the record is cut back to its last whole line.
+    Returns True when a tail was set aside."""
+    review_dir = Path(review_dir)
+    path = review_dir / DECISIONS_FILE
+    if not path.exists():
+        return False
+    data = path.read_bytes()
+    if not data or data.endswith(b"\n"):
+        return False
+    cut = data.rfind(b"\n") + 1
+    index = 1
+    while (review_dir / f"decisions.torn-{index}.bin").exists():
+        index += 1
+    side = review_dir / f"decisions.torn-{index}.bin"
+    with open(side, "xb") as fh:
+        fh.write(data[cut:])
+        fh.flush()
+        os.fsync(fh.fileno())
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data[:cut])
+    os.replace(tmp, path)
+    return True
+
+
+def append_entries(review_dir: Path, entries: list[dict]) -> list[dict]:
+    """Number the entries after the highest number in the record and append them in one write, flushed
+    to disk before this returns. A torn tail is set aside first. Returns the numbered entries."""
+    review_dir = Path(review_dir)
+    review_dir.mkdir(parents=True, exist_ok=True)
+    set_aside_torn_tail(review_dir)
+    path = review_dir / DECISIONS_FILE
+    last = max((entry["n"] for entry in read_jsonl(path)), default=0)
+    numbered = [{**entry, "n": last + offset} for offset, entry in enumerate(entries, start=1)]
+    if numbered:
+        text = "".join(json.dumps(entry, sort_keys=True) + "\n" for entry in numbered)
+        with open(path, "ab") as fh:
+            fh.write(text.encode("utf-8"))
+            fh.flush()
+            os.fsync(fh.fileno())
+    return numbered
 
 
 def row_states(review_dir: Path) -> dict[str, RowState]:
