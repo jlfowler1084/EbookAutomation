@@ -282,6 +282,7 @@
     {"path": "tools/extract_tts_text.py", "type": "python_script", "min_lines": 9636},
     {"path": "tools/preflight_analysis.py", "type": "python_script", "min_lines": 899},
     {"path": "tools/pattern_db.py", "type": "python_script", "min_lines": 2704},
+    {"path": "tools/junk_metadata.py", "type": "python_script", "min_lines": 90},
     {"path": "tools/batch_qa.py", "type": "python_script", "min_lines": 1800},
     {"path": "tools/fix_engine.py", "type": "python_script", "min_lines": 705},
     {"path": "tools/visual_qa.py", "type": "python_script", "min_lines": 1100},

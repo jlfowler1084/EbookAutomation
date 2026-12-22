@@ -37,6 +37,15 @@ not bash/Unix syntax. Claude Code's default bash shell does NOT apply here.
   that, the order changed with the hash seed and with any change to the code run before it (Mexico: 5 runs, 5
   different files). Not checked: the plain-text pdfminer extractor (`TextConverter`), which writes pdfminer's own box
   order.
+- The double-space and ligature-split counters (`extract_baseline_from_html`, read by the baselines, the scan-bench
+  metrics and batch_qa's `DOUBLE_SPACES` and `LIGATURE_SPLITS_HIGH` flags) count what a reader sees (EB-388). A run of
+  spaces counts only inside one text node of the body, outside `<pre>`: not a space on each side of an inline tag, not
+  the `<head>`, not the indentation after a line break in the HTML source. A ligature split is counted with inline tags
+  removed, so `Th<em>e` is one word. On the 45-book kit: double spaces 322 to 4, ligature splits 78 to 73. A scan-bench
+  baseline promoted before EB-388 holds the old counts.
+- `tools/check_header_bleed.py` counts running headers welded into paragraphs. A candidate phrase may not start inside
+  a word (EB-389: BERT had 13 false welds); the real weld shapes are in `tests/fixtures/header_bleed_pilgrim_prefix.html`
+  (6 of 6 still caught).
 
 After ANY pipeline code change:
 1. Run `test_pipeline.py` against all test cases
@@ -178,6 +187,34 @@ Three extraction paths based on PDF characteristics:
 3. **PyMuPDF column-aware** — for multi-column layouts
 
 Modes: `full` (default), `headings-only`, `toc-only`, `metadata`
+
+- Pictures (`extract_pdf_images`) are saved as the page shows them (EB-144): a picture the page draws flipped or turned
+  a quarter is turned back by its placement (PyMuPDF `get_image_info`), not by the page's /Rotate. Fate of Empires'
+  cover had been saved upside down. One placed as is keeps its raw bytes; a skewed one is saved as before and counted
+  in the log. Image masks (stencils) saved as raw bitmaps are EB-436.
+- Code blocks (EB-348, EB-435, EB-363): a line set in a monospaced face is code: "mono" anywhere in the font's name
+  (not Monotype, Monoton or Monofett) or a face on `_MONO_FONTS` (`_is_monospace_font`). A run of code lines becomes one
+  `<pre>` that keeps its indentation and inner spacing, with no link markup inside. A scan's hidden OCR layer set in
+  Courier is not code (EB-430). Python Crash Course: 0 code blocks, now 1,159, and 120 code lines are no longer `h3`.
+  Open: a listing at a page turn (EB-446), text that is not a listing taken for code (EB-447), and the zero-heading
+  bookmark fallback, which still overwrites the first paragraph after a page anchor (EB-448).
+- Italic runs (`_merge_italic_runs`, EB-386): adjacent `<em>` runs merge with one space between them, except where the
+  piece before is a ligature piece ("Th" alone, or a word ending in fi or fl) and the piece after starts in lower case
+  and the two make a dictionary word: then the joint closes ("Th e" becomes "The"). STEP 1c mends such splits in plain
+  text but skips a word that holds a tag. Mexico: 38 joints, ligature splits 22 to 1 (the one left is a web address
+  whose text layer has the space). Not covered: the same split in a heading or in `<strong>`, and other italic words
+  broken inside a multi-run phrase (EB-453).
+- Pictures of a scan's own text (EB-184): `extract_pdf_images` leaves out a picture stored at 1 bit a pixel (an image
+  mask, or 1 bit per component: JBIG2, CCITT) whose box holds 90% or more of its page's text-layer characters
+  (`skip_page_text`; off for books laid out from OCR, whose pictures are EB-443's). Such a picture is a layered scan's
+  text mask: saved, it showed as a black box with white letters. Kass: 755 pictures, now 51; its Kindle file 781.8 MB,
+  now 3.38 MB. A page without a text layer keeps its pictures. Known limit: a 1-bit diagram whose labels are its
+  page's only text is left out too. A scan with no text layer at all (Beale) routes to whole-book OCR, where pictures
+  over 0.6 of the page are left out (`max_page_share`); its smaller text masks stay for now (EB-443, which EB-184 waits
+  on).
+- Calibre packs only the files the HTML links, so unused files in `images/` never reach the book; `Convert-ToKindle`
+  logs both counts (EB-444). `batch_qa` flags `KINDLE_FILE_OVERSIZED` when the Kindle file is over 5 times its source,
+  with `size_ratio`, `picture_bytes` and `picture_share`.
 
 ### Pipeline Architecture
 `inbox/ → pre-flight analysis → extraction → HTML generation → heading classification → TOC generation → bookmark reconciliation → footnote linking → Calibre conversion → KFX output → optional TTS`
@@ -591,7 +628,7 @@ from `runs/` into `data/scan_bench/baselines/<label>/`, which IS a tracked, PR-l
 report JSON — no `.kfx`, no `.intermediates/`) — see the Worktree Policy section above:
 `data/scan_bench/baselines/**` is not exempt from worktree enforcement.
 
-## Chapter detection (EB-383, EB-426)
+## Chapter detection (EB-383, EB-426, EB-427)
 Fixes for books where the extractor found no chapters, each measured on the 10 baseline books and the 8 EB-383 books
 (`processing/batch-2026-06-07`) before and after. 14 of the 18 came out the same as before.
 - A chapter label on a line of its own ("Chapter II", "CHAPTER ONE", "Part 2", "Volume IV") is never joined to the line
@@ -607,10 +644,29 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   536 words of body, now 34,840).
 - The heading counter in `test_pipeline` (`extract_baseline_from_html`, `validate_html`) and `batch_qa` counts a heading
   written over two lines (`re.DOTALL`). Baseline counts moved by exactly what that adds on master's output.
-- Not done: the chapter level as the largest size that recurs on 3 pages or more (branch `fix/EB-383-f2-chapter-size`).
-  It finds Versluis's 15 chapters, but the inline note linker (`_link_inline_note_paragraphs`) stops at the next
-  `h1`/`h2`, and Versluis has its notes in one block at the back: 370 notes linked, then 13. It waits on a note-linking
-  change (EB-427).
+- The chapter level (h1) is the largest heading size used on 3 pages or more, else the largest (F2, EB-427): Versluis's
+  one 30 pt line no longer makes its 15 chapter titles h3. On the 45-book kit it finds chapters in Versluis (h1 0, now
+  15), Israelology, Return of the Gods, Genesis (Barton), the Dead Sea calendar book, Codex Magica and Sarker. Known
+  cost: on scans with an OCR layer, many lines that were already false h3 headings become h1 (h1 count: Kass 1 to 28,
+  Phoenix 1 to 8, Pegis 1 to 9, Wilson 1 to 3; EB-434). The inline note linker (`_link_inline_note_paragraphs`) stops
+  at the next `h1`/`h2`, so the notes the new chapters cut off are paired run by run (see "Note entries").
+
+## Note entries (EB-428, EB-427)
+- One-line note entries in a row (EB-428): in note contexts only (the footnote zone, or type more than 0.75 pt smaller
+  than the body, from `_book_text_metrics`), a line that starts with the next note number followed by a letter, quote
+  or bracket, at the notes' left edge, after a line that ends short, starts a new paragraph
+  (`extract_with_pdfminer_html`). On the 45-book kit 14 books change and none loses a word: someAuthor links 9 more
+  notes, r09 81 more (118 gained, 37 lost, all on the reference's own page), block1 one fewer; genesis6's numbered
+  contents and endnotes stand one entry to a paragraph (2,563 more paragraphs). Known cost: r09's title-case running
+  headers land mid-sentence more often (48 to 72; EB-441). Open: one anchor per note number (EB-439), block1's chained
+  pairing (EB-440).
+- Notes in one block at the back (EB-427): when the chapter-bounded pass (Strategy 5, `_link_inline_note_paragraphs`)
+  links under 20% of the references, `_pair_back_of_book_notes` splits the references and the notes after the last reference into runs (a new
+  run where the numbering falls back) and pairs the k-th run with the k-th, only when both sides have the same number of
+  runs and each pair ends on the same number (a run of notes may end one past its references). Versluis: 544 links, all
+  in their own chapter's run (370 before, about 202 of them in another chapter's). Mexico keeps its 593. Open: the
+  window's 40,000-character floor reaches past a short chapter (EB-450: block1, r06); with pairing refused, the last
+  chapter's window takes in the whole block (EB-451); block1 links most of its footnotes far from their page (EB-452).
 
 ## Chapter Alignment Verification
 Cross-references detected chapters against source PDF TOC/bookmarks.
@@ -628,18 +684,41 @@ Model: `gemini-2.0-flash` via `google-genai` SDK. API key in `.env`.
 Priority hierarchy: CLI args → embedded PDF metadata → filename parsing → user prompt.
 Fields: title, author, series, series_number, publisher, year.
 
+Embedded metadata that is not real counts as missing, so the file name gives the field. One rule,
+`tools/junk_metadata.py`, serves both copies (`tools/pattern_db.py` and `tools/book_filer/metadata.py`): whole field,
+trimmed, case ignored. A title is missing when it is a placeholder (`someTitle`, EB-376), untitled, unnamed, document,
+`Document1` and the like, or `Microsoft Word - <name>` (also PowerPoint and Excel). An author is missing when it is a
+placeholder (`someAuthor`), an account name (Administrator, Owner, User, ...), a software name, or a one-word handle
+(one token, all lower case or with a digit or underscore); a capitalized single name such as Plato stays (EB-438). On
+the 102 PDFs of `archive/` and `processing/` this changed one title. A change to what the filer derives needs a fresh
+manifest and Joe's sign-off before the next apply: the signed GREEN verdict binds the manifest's digest, and the
+actuator refuses a stale one.
+
+## Book intake decisions (EB-402)
+`tools/book_intake.py decide` and `approve` write Joe's decisions on the review sheet to the decision record and move
+nothing. Both refuse to start without a console, and their real runs are Joe's. `decide` takes the cells he typed and
+judges each (token, shelf from the taxonomy, a typed name through `intake_dest.destination` in `tools/book_filer/`);
+`approve [GROUP]` takes the rows of a group that need no decision of their own. Both rebuild the sheet; exit 1 with
+"sheet out of date" means the record is complete and the sheet could not be rewritten. `tools/book_filer/move.py` has
+a strict mode (`os.rename`, refused when the destination exists, fixed outcome codes) that nothing calls yet. A
+session never opens the files under `data/book_intake/review/` (sheet, legend, decisions, batches, journals): they
+hold real file names. Units 8-11 (the mover and the rest) are still to come.
+
 ## Kindle Email Delivery
 Converts to KFX and emails to Kindle device via configured SMTP.
 Config in `settings.json`: `kindle_email`, `smtp_server`, `smtp_port`.
 
-## BookFinder downloads (EB-357, EB-442)
+## BookFinder downloads (EB-357, EB-442, EB-445)
 `tools/book_downloader.py download` (wrapped by `Invoke-EbookBookDownload`) keeps its queue in `state.db` under
 the output root (`F:\Books\_Inbox\BookFinder` by default). A dry run with `--ids`, `--json` or `--resume` (on the
 wrapper, `-DryRun` with `-Ids`, `-File`, piped search results or `-Resume`) writes nothing, not even the folder or the
 database: it reads a copy of the queue held in memory (`_open_queue_copy` opens the real `state.db` read-only) and
 prints what a real run would download; for `--resume`, the failed rows of every session (EB-442). `--list`, `--stats`
 and `--history` only read, so `--dry-run` with any of them is refused (exit 2; the wrapper logs an ERROR and does not
-call Python). A real `--json` run downloads every pending row, older ones included, not only the rows of that file.
+call Python). A real `--json` run downloads only the entries of its file (EB-445). An entry that an earlier session
+left pending is that row (matched by md5, else URL, else title, author and format; only a row still pending or
+downloading matches) and is fetched once; other pending rows stay queued for `--list` and `--ids`, and the dry run
+makes the same selection. `--limit` does not cap an explicit selection (`--ids` or `--json`).
 
 ## FOH Daily Brief Generation
 Scrapes FOH (Friends of Habersham) forum, summarizes with Claude, generates formatted brief.

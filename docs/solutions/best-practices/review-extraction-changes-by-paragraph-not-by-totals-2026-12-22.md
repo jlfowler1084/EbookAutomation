@@ -2,8 +2,9 @@
 title: "Review an extraction change paragraph by paragraph, not by totals: a word count hid lost prose"
 date: 2026-12-22
 category: best-practices
-module: extract_tts_text.py reviews on the 45-book measurement kit (EB-435/EB-363, EB-428, EB-427)
+module: extract_tts_text.py reviews on the 45-book measurement kit (EB-435/EB-363, EB-428, EB-427, EB-386, EB-184, EB-388, EB-387)
 problem_type: best_practice
+last_updated: 2026-12-22
 component: testing_framework
 severity: high
 related_components: [tooling, development_workflow]
@@ -13,7 +14,7 @@ applies_when:
   - a change adds text in some places (code kept, notes split out) and may drop it in others
   - writing a quick checker that compares HTML text with a PDF's text layer
   - an agent's numbers are about to be posted to Jira or a PR
-tags: [measurement-kit, prose-loss, word-totals, note-links, running-headers, checker-bugs, extraction-review, eb-435]
+tags: [measurement-kit, prose-loss, word-totals, note-links, running-headers, checker-bugs, extraction-review, eb-435, three-way-composition, counters, page-runs]
 ---
 
 # Review an extraction change paragraph by paragraph, not by totals: a word count hid lost prose
@@ -32,6 +33,9 @@ On 2026-12-21/22 three extraction PRs were measured on a 45-book kit. It has 35 
 The streams reported per-book totals (words, h1/h2/h3, linked and unlinked notes), and the totals looked good every
 time. Six things that mattered were found only by checks one level below the totals. The kit's tools lived in the
 session's scratch folder; what each check counts is described here so it can be rebuilt.
+
+Sections 7 to 9 come from the merges that followed: #301 (EB-386), #302 (EB-184), #304 (EB-388), the final trace of
+master against the base, and #305 (EB-387), which the kit held back for Joe.
 
 ## Guidance
 
@@ -106,6 +110,72 @@ used (the main tree's `tools/test_pipeline.py` and `tools/batch_qa.py`), and the
 ASSESS", exit 2) to compare two labels counted by different code. #296 changes those counters (it stops counting
 double spaces inside `<pre>`), so every label is recounted after it merges.
 
+### 7. When two changes touch the same book, compose them before merging the second
+
+#294 was merged after #295, and both had changed block1 and deadsea. The question is whether the combined output is
+each change's own edit and nothing else. `compose3.py` answers it per book: a three-way `git merge-file` of master's
+output (base), master plus the first change (A) and master plus the second (B) must give exactly the output of master
+plus both (AB).
+
+- At line level, 43 of 45 books composed exactly.
+- Mask counters that renumber before judging the other two (`--norm-ids` turns the digits in `id` and `href="#..."`
+  into a mask). Deadsea then composed exactly: the second change had only renumbered `heading_N` ids.
+- For note links, compose per reference (`links3.py`): which note each reference reaches under base, A, B and AB. In
+  block1, 40 references were re-pointed by both changes: 25 took #294's result, 3 took #295's and 12 took neither. One
+  that only #295 re-pointed broke in the combination. In the combined run, 26 of these 41 reach a note with their own
+  number and 15 are unlinked, 14 of them as #294 left them. By page distance, the combined run sends one more link to
+  an earlier page than the two changes do apart.
+- Calibrate first. Four identical labels must compose exactly. Dropping one change from AB must fail exactly the books
+  that change touches (without #294, Versluis and Return of the Gods fail and Fate of Empires still composes).
+
+### 8. Make sure the kit measures what you think it does
+
+- **Corpus mode is skipped in a worktree.** The test-corpus PDFs are gitignored, so a worktree runs without them and
+  says nothing. Copy the PDFs in for the run and delete them afterwards. Never junction them (CLAUDE.md, the
+  2026-04-22 data loss).
+- **A cache hit changes the output.** `validate_against_baseline.py` and `recapture_baselines.py` do not pass
+  `--no-cache`. The extraction cache (`data/ebook_patterns.db`, keyed by `_PIPELINE_HASH`) lives in each worktree,
+  and a cached run placed figures differently from a fresh one. Run both in a fresh worktree.
+- **Calibrate a checker on controls before its first real run.** `pics_only.py`'s first version read bit depth from
+  the saved PNGs, and none of kass's 755 pictures is 1-bit as a file. The bit depth exists only in the PDF. Four
+  controls found this before any verdict: an identical pair, a text-only change, one 1-bit page-text picture removed
+  and one JPEG removed.
+- **The base can move between test and merge.** #303 (one test file) landed after #302's checks, so a squash would
+  have landed a tree no one had tested. Read `origin/master` just before merging. If it moved, merge it in, test that
+  head, and merge with `--match-head-commit`.
+- **Compare a page change over the run of pages, not page by page.** #305 (EB-387) regroups the lines of two-column
+  pages, so a paragraph that runs over a page turn moves words between two pages. The page check compares the letters
+  (every character but spaces and hyphens) over each run of consecutive changed pages: a run with the same letters is a
+  move, and a lost or changed word still shows. A changed page that is not the change's own, nor next to one, is a
+  finding. Nine invented controls, before any real book, gave the expected verdict each time.
+- **Mask what is numbered through the book.** One heading inserted early renumbers every later `heading_N` id, and
+  Codex showed 107 pages changed by ids alone.
+- **Take every log line of a book read in chunks.** The extractor reads a long book in chunks and logs one line per
+  chunk. A check that read only the first line called the pages of later chunks unexpected (block1, kass, pegis).
+- **Match a snapshot to its code by hash, not by ancestry.** Integration branches merged PR branches into master, and
+  the PRs were squash-merged, so no snapshot's head is an ancestor of the master commits after it. The extractor hash
+  each snapshot recorded, matched against every master commit's file as checked out (CRLF), put the snapshots in one
+  chain: base, EB-144, G (EB-435/363), H (EB-428), I (EB-427), EB-386, EB-184. Each of the 29 books that differ from the
+  base to the final master was changed by a named step, and none was changed and changed back.
+- **A diff's "changed runs" counts places, not paragraphs.** genesis6 under #295 had 530 changed runs and 2,563 more
+  paragraphs. A draft note said "530 more paragraphs"; re-checking it against the kit caught it.
+
+### 9. A counter is a model of what a reader sees: check what it counts
+
+EB-388 changed two counters. One tested change measured it: the same 45 HTML files read by the old and the new
+counters, with no new extraction. Every changed count was split into named parts. A count that rose, or any other
+field that moved, would have stopped it.
+
+- Double spaces went from 322 to 4. 203 pairs, in 10 books, were a space on each side of an inline tag (`sup` 152,
+  `em` 94, `strong` 14), which no reader sees. 115 were in Sherlock.
+- A diagnosis had called Sherlock's runs "double spaces the source EPUB has". Read one by one, 34 of its 38 runs (115
+  pairs) were the indentation of wrapped lines in the HTML source, all in the Project Gutenberg header and licence.
+  The 4 left are real.
+- Ligature splits went from 78 to 73 on master's HTML. The 5 removed were all `Th<em>e`: an italic title's first
+  ligature outside its `<em>`. That is a real fault, but not a split, and it is now EB-454. On the kit before #301 the
+  same change read 100 to 95, because #301 had not yet joined most splits in the extractor. Measure a counter change on
+  the master it will land on.
+
 ## Why This Matters
 
 Joe says yes to an extraction PR on the numbers posted with it, and a fix for one book has broken others before
@@ -119,6 +189,9 @@ paragraphs looked invented, and had the error run the other way, lost text could
 - When a word count rises on a change meant to add text: check that nothing was dropped elsewhere.
 - When note-link counts fall: look at where the links land before calling it a regression.
 - When a checker reports text missing from the source: show one case on its page first.
+- When a second change touches books the first one changed: compose the two before merging the second.
+- When a change moves text between pages: compare letters over each run of changed pages, not page by page.
+- When a counter changes: read the same HTML with the old and the new counter, and name every part of the difference.
 
 ## Examples
 
@@ -142,4 +215,5 @@ paragraphs looked invented, and had the error run the other way, lost text could
 - `docs/solutions/logic-errors/chapter-detection-books-with-no-chapters-eb383-2026-12-19.md`: EB-383's F2, which
   #294 completes.
 - Plan: `docs/plans/2026-12-21-002-fix-local-backlog-after-audit-plan.md`.
-- Tickets EB-435, EB-363, EB-428, EB-427, EB-439, EB-440 and EB-441; PRs #294, #295 and #296.
+- Tickets EB-435, EB-363, EB-428, EB-427, EB-439, EB-440, EB-441, EB-386, EB-184, EB-388, EB-454 and EB-387; PRs
+  #294, #295, #296, #301, #302, #304 and #305 (held).
