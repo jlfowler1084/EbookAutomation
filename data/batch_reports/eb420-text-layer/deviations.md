@@ -175,3 +175,25 @@ set file's digest was `47022069eac44c3a6393acc2e7075e71335ab034d71ea45d4e7a4a08b
     - **ARC14 and ARC31** had not started.
     The sign-out also ended the Spark's tunnel and the Blackwell's server. No arm was started while a machine it needs was
     down.
+
+## 2026-12-22: a word-joining defect in the text route is inside E (a note, not a departure)
+
+20. **EB-462 is in every text arm.** The step that mends words split at a ligature (`_fix_ligature_splits`) also changes
+    text that was right. It has two effects: it joins the first part of a hyphenated word to the next word and drops what
+    stood between them, and it glues two whole words into one that is not a word. The defect is on master and in every
+    conversion from a text layer; whole-book OCR does not pass through that step. So the text route is measured with it,
+    as production has it today.
+    How much of E it accounts for, in the sealed passages of the four books measured so far:
+
+    | Book | Wrong words, text route | From EB-462 | E as measured | E without it |
+    |---|---|---|---|---|
+    | A6 | 45 of 660 | 8 (pages 26 and 338) | 68.2 | 56.1 |
+    | Genesis | 10 of 646 | 0 | 15.5 | 15.5 |
+    | Origen | 132 of 651 | 0 | 202.8 | 202.8 |
+    | A1 (smoke) | 43 of 643 | 0 | 66.9 | 66.9 |
+
+    A wrong word counts here when the converted book has it joined and the PDF's own text layer near that page does not.
+    The first version of this count looked only for the first effect and found none anywhere. A control (the step run on
+    the true text of the passages) showed that it missed the second, so the count was made again for both.
+    The frozen verdicts and E stay as measured. No verdict so far turns on it. The same count is made for Phase C's books
+    before the final report.
