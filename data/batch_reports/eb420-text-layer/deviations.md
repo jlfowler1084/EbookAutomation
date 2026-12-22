@@ -141,3 +141,37 @@ set file's digest was `47022069eac44c3a6393acc2e7075e71335ab034d71ea45d4e7a4a08b
     18.7 s a page against A6's 11.8 s and wrote a median of 900 tokens a page against A6's 466. The time between page
     calls was shorter than A6's (about 2.3 s against 3.2 s), so the text arms running beside it did not slow it.
     The limit stays as frozen. Raising it after seeing this result would choose the rule by its outcome.
+
+## 2026-12-22: what P counts on Genesis, and an eye check beside it (Joe's decision)
+
+18. **P counts a printed section heading that the contents does not list.** P is every h1 to h3 beyond the one that opens
+    each contents entry. Genesis is an edited volume whose contents lists its chapters and not their sections. The OCR
+    route makes the sections headings; the text route mostly leaves them in the body (the words of 101 of the OCR
+    route's 128 headings are on the text route, but not in a heading), and it makes headings of running heads. Two of
+    the OCR route's headings were looked at on the page images (pages 21 and 40): both are printed section headings. So
+    Genesis's P (OCR 113, text 28), the only reason its verdict is `mixed`, charges the OCR route at least in part for
+    headings the book prints. On A6 P decided nothing (88 and 85).
+    Joe's decision (2026-12-22): P and the verdicts stay as frozen, and an eye check of the headings P counts stands
+    beside P in the final report. It is listed only and changes no verdict and no class. `heading_eye_check.py` in this
+    folder fixes the method, committed before anything was judged and before any Phase C book was measured:
+    - Up to 12 of the headings P counts are drawn from each route by hash, and the two routes' lines are listed together
+      in hash order. The judge gets the line and the page image, not the route; the key is kept in another folder.
+    - The judge answers `heading` (the page prints the line as a heading of a part, chapter, section or other division,
+      misread letters allowed), `running_head` (or a page number), `title_matter` (title page, copyright page, contents
+      list), `other` (body text, caption, note, words in a picture) or `not_on_page`.
+    - The judges are subagents of the model that runs the plan, one a book. The report gives the counts for each route.
+    - Every book with two measured routes is judged, and A1 (the smoke book, never scored) as a check of the method.
+
+## 2026-12-22: Windows was signed out during Phase C's text arms (a note, not a departure)
+
+19. **Two text arms were cut off.** Phase C's text arms began at 21:41Z on `fa3930a`. Windows was signed out and in again
+    at 21:49Z, which ended every process of the session.
+    - **B5** had finished its conversion (435 s). Its text check was stopped 17 s in, while Calibre was rendering the
+      book, so the record says `error:3` for the check. The bench never replaces a first record. The check is a
+      secondary figure and decides nothing, so it is run again by hand, with the bench's own function, on the same
+      converted book, and the final report names it as run apart.
+    - **Wilson** had finished its conversion and was in its text check. Its record was never closed, so the bench
+      resumes it: the book is converted again, and the record says `resumed: 1`.
+    - **ARC14 and ARC31** had not started.
+    The sign-out also ended the Spark's tunnel and the Blackwell's server. No arm was started while a machine it needs was
+    down.
