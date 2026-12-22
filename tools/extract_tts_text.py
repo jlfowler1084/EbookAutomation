@@ -1348,8 +1348,40 @@ def _first_placement(placements, xref, rect):
     return None
 
 
+PAGE_TEXT_SHARE = 0.9      # EB-184: a 1-bit picture holding this share of its page's text-layer characters
+
+
+def _is_one_bit(doc, img_info):
+    """A picture stored at 1 bit a pixel: an image mask, or 1 bit per component (JBIG2, CCITT)."""
+    if len(img_info) > 4 and img_info[4] == 1:
+        return True
+    try:
+        return doc.xref_get_key(img_info[0], "ImageMask")[1] == "true"
+    except Exception:
+        return False
+
+
+def _text_layer_words(page):
+    """``(x0, y0, x1, y1, characters)`` for each word of the page's text layer (hidden text included)."""
+    try:
+        return [(w[0], w[1], w[2], w[3], len(w[4])) for w in page.get_text("words")]
+    except Exception:
+        return []
+
+
+def _holds_page_text(words, rect, share=PAGE_TEXT_SHARE):
+    """True when ``rect`` holds at least ``share`` of the page's text-layer characters, a word counting
+    where its middle is. A page without a text layer gives no evidence: False."""
+    total = sum(n for *_, n in words)
+    if not total:
+        return False
+    inside = sum(n for x0, y0, x1, y1, n in words
+                 if rect.x0 <= (x0 + x1) / 2 <= rect.x1 and rect.y0 <= (y0 + y1) / 2 <= rect.y1)
+    return inside >= share * total
+
+
 def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
-                       min_size_kb=3, skip_full_page=True, max_page_share=None):
+                       min_size_kb=3, skip_full_page=True, max_page_share=None, skip_page_text=True):
     """Extract embedded images from a PDF, saving to output_dir/images/.
 
     Uses PyMuPDF for reliable image extraction with bounding box positions.
@@ -1359,6 +1391,12 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
     ``max_page_share`` (books read by OCR, EB-412) also skips an image that covers more than this
     share of its page: it is the scan of the page whose text we already have. It skips stamps too:
     "Digitized by ..." is a small picture at the same spot on every page, each with its own specks.
+
+    ``skip_page_text`` (EB-184) skips a 1-bit picture (an image mask, or 1 bit per component, such as
+    JBIG2 or CCITT) whose box holds at least 90% of its page's text-layer characters: a scan's picture
+    of the text the book already has (Kass, Schurer). Saved, each showed as a dark box and the Kindle
+    file grew to 50 times the PDF. A page without a text layer keeps its pictures. Books laid out from
+    OCR pass False: their pictures are EB-443's.
 
     Returns:
         dict mapping page_number (1-based) to list of image dicts:
@@ -1382,6 +1420,7 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
     total_skipped = 0
     saved_orientation = {}       # xref -> how its first placement draws it (EB-144)
     n_oriented = n_angled = n_unknown = n_later = 0
+    n_page_text = 0              # 1-bit pictures of their page's text (EB-184)
 
     try:
         doc = pymupdf.open(pdf_path)
@@ -1392,6 +1431,7 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
                 page_width = page.rect.width
                 page_images = []
                 placements = None
+                page_words = None        # read only for a page with a 1-bit picture (EB-184)
                 if max_page_share and page_idx == 0:
                     small_images = _small_image_places(doc)
 
@@ -1468,6 +1508,14 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
                            for place in small_images) >= 3:
                         total_skipped += 1
                         continue
+
+                    # A scan's 1-bit picture of its page's text (EB-184): the text layer is already the book.
+                    if skip_page_text and _is_one_bit(doc, img_info):
+                        if page_words is None:
+                            page_words = _text_layer_words(page)
+                        if _holds_page_text(page_words, r):
+                            n_page_text += 1
+                            continue
 
                     # How the page draws this picture, from its first placement (EB-144). The transform is
                     # the page's own for that placement: PyMuPDF reports it in the content's coordinates,
@@ -1601,6 +1649,9 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
                 f"{n_later} later placement(s) drawn another way (first placement kept)")
     elif total_skipped > 0:
         log(f"  Images: none suitable ({total_skipped} skipped: small/full-page/duplicate)")
+    if n_page_text:
+        log(f"  Images: {n_page_text} left out as pictures of their page's text "
+            f"(1-bit, holding {PAGE_TEXT_SHARE:.0%} or more of the page's text-layer characters)")
 
     return images_by_page
 
@@ -14313,7 +14364,8 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
         try:
             html_dir = os.path.dirname(output_path) or '.'
             page_images = extract_pdf_images(pdf_path, html_dir, log,
-                                             max_page_share=0.6 if _ocr_layout else None)
+                                             max_page_share=0.6 if _ocr_layout else None,
+                                             skip_page_text=not _ocr_layout)
         except Exception as e:
             log(f"  Image extraction failed (non-blocking): {e}")
             page_images = {}
@@ -15692,10 +15744,12 @@ Examples:
                         if not args.no_images:
                             try:
                                 _html_dir = os.path.dirname(html_output) or '.'
+                                _read_by_ocr = str(_cached['extraction_method']).startswith(
+                                    ('local_vision', 'gemini'))
                                 _page_images = extract_pdf_images(
                                     input_path, _html_dir, log_fn,
-                                    max_page_share=0.6 if str(_cached['extraction_method']).startswith(
-                                        ('local_vision', 'gemini')) else None)
+                                    max_page_share=0.6 if _read_by_ocr else None,
+                                    skip_page_text=not _read_by_ocr)
                                 if _page_images:
                                     _cached_html = _inject_images_into_html(_cached_html, _page_images, log_fn)
                             except Exception as _img_err:
