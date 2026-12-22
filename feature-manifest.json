@@ -141,6 +141,24 @@
       "file": "module/EbookAutomation.psm1",
       "description": "Validate an ebook file for format, size, and basic integrity",
       "key_parameters": ["FilePath", "MaxSizeMB"]
+    },
+    {
+      "name": "Invoke-EbookBookSearch",
+      "file": "module/EbookAutomation.psm1",
+      "description": "Search LibGen and Anna's Archive for ebooks",
+      "key_parameters": ["Title", "Titles", "Author", "Format", "Top", "Sources", "Column", "PassThru"]
+    },
+    {
+      "name": "Invoke-EbookBookDownload",
+      "file": "module/EbookAutomation.psm1",
+      "description": "Download books from search results with resume and retry",
+      "key_parameters": ["InputObject", "Ids", "File", "Format", "OutputDir", "MaxRetries", "Timeout", "DryRun", "Resume", "List", "Stats", "History", "Limit"]
+    },
+    {
+      "name": "Invoke-EbookBookDownloadFromList",
+      "file": "module/EbookAutomation.psm1",
+      "description": "Search for and download books from a file of titles",
+      "key_parameters": ["FilePath", "Format", "OutputDir", "MaxRetries", "DryRun", "SkipFormatCheck"]
     }
   ],
 
