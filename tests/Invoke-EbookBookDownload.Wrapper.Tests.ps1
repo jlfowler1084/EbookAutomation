@@ -75,4 +75,52 @@ Describe 'Invoke-EbookBookDownload wrapper (EB-356 quoting + param-set fixes)' {
                 -OutputDir $script:outDir *>&1 | Out-Null
         } | Should -Not -Throw
     }
+
+    # EB-357: a dry run writes nothing, on the -Ids path too.
+    It 'EB-357: -Ids -DryRun passes --dry-run to the tool (python call stubbed)' {
+        $argLog = Join-Path $TestDrive 'eb357_args.txt'
+        $stub = Join-Path $TestDrive 'eb357_stub.ps1'
+        'param() ; $args | Out-File -FilePath $env:EB357_ARGLOG -Encoding utf8' |
+            Set-Content -Path $stub -Encoding utf8
+        $env:EB357_ARGLOG = $argLog
+        try {
+            # The module reads its config in begin{}; point it at the stub through the mock.
+            Mock -ModuleName EbookAutomation Get-EbookConfig {
+                [pscustomobject]@{ paths = [pscustomobject]@{ python = $env:EB357_STUB } }
+            }
+            $env:EB357_STUB = $stub
+            Invoke-EbookBookDownload -Ids '5,6' -DryRun -OutputDir $script:outDir *>&1 | Out-Null
+        } finally {
+            Remove-Item Env:\EB357_STUB -ErrorAction SilentlyContinue
+            Remove-Item Env:\EB357_ARGLOG -ErrorAction SilentlyContinue
+        }
+        $logged = (Get-Content $argLog) -join ' '
+        $logged | Should -Match '--ids'
+        $logged | Should -Match '--dry-run'
+    }
+
+    It 'EB-357: -Ids without -DryRun does not pass --dry-run' {
+        $argLog = Join-Path $TestDrive 'eb357_args2.txt'
+        $stub = Join-Path $TestDrive 'eb357_stub2.ps1'
+        'param() ; $args | Out-File -FilePath $env:EB357_ARGLOG -Encoding utf8' |
+            Set-Content -Path $stub -Encoding utf8
+        $env:EB357_ARGLOG = $argLog
+        $env:EB357_STUB = $stub
+        try {
+            Mock -ModuleName EbookAutomation Get-EbookConfig {
+                [pscustomobject]@{ paths = [pscustomobject]@{ python = $env:EB357_STUB } }
+            }
+            Invoke-EbookBookDownload -Ids '5,6' -OutputDir $script:outDir *>&1 | Out-Null
+        } finally {
+            Remove-Item Env:\EB357_STUB -ErrorAction SilentlyContinue
+            Remove-Item Env:\EB357_ARGLOG -ErrorAction SilentlyContinue
+        }
+        ((Get-Content $argLog) -join ' ') | Should -Not -Match '--dry-run'
+    }
+
+    It 'EB-357: -Ids -DryRun against a missing output root creates nothing (real tool)' {
+        $missing = Join-Path $TestDrive "eb357_missing_$(Get-Random)\root"
+        Invoke-EbookBookDownload -Ids '1' -DryRun -OutputDir $missing *>&1 | Out-Null
+        Test-Path (Split-Path $missing -Parent) | Should -BeFalse
+    }
 }

@@ -8128,6 +8128,8 @@ function Invoke-EbookBookDownload {
         }
         elseif ($PSCmdlet.ParameterSetName -eq 'ById') {
             $argsList = @('download', '--ids', $Ids, '-f', $Format)
+            # EB-357: a dry run lists what a real run would download and writes nothing.
+            if ($DryRun) { $argsList += '--dry-run' }
         }
         elseif ($PSCmdlet.ParameterSetName -eq 'FromFile' -and $File) {
             # EB-356: no manual quotes — splatted native args are passed verbatim.
