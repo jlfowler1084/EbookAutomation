@@ -140,6 +140,7 @@
     }
   },
   "visual_qa": {
+    "_comment": "SB-301: local_model sb-vision is on demand, not always up. SecondBrain's R9700 node holds one model at a time and rests held, possibly with the image server or nothing resident. Claim vision before a local VQA run or an -OcrTarget r9700 job; no EbookAutomation code does it. Command and rules: CLAUDE.md, 'R9700 node: on demand'.",
     "enabled": false,
     "dpi": 100,
     "max_pages": 8,

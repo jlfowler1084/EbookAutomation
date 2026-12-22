@@ -291,8 +291,8 @@ report now carries a `provider_resolved` block (`base_url`, `model_requested`, `
 resolved target and the probed server identity at startup — rather than trusting config or `.env` in
 isolation.
 
-**Adaptive context budget (EB-350/EB-392):** `sb-vision` currently serves `n_ctx` 8192 (SB-231 will
-raise it to 32768); `LocalVisionProvider` probes `/v1/models` (`data[].meta.n_ctx`) and `/props`
+**Adaptive context budget (EB-350/EB-392):** `sb-vision` serves `n_ctx` 32768 (SB-231), when it is
+running at all (*R9700 node: on demand*); `LocalVisionProvider` probes `/v1/models` (`data[].meta.n_ctx`) and `/props`
 (`total_slots`, `model_path`, `build_info`) and sizes batch size / output budget to fit whatever
 window it finds, so an 8192 server degrades to smaller batches instead of silently overflowing into
 `api_failure`. An explicit `--n-ctx` (or `LOCAL_LLM_N_CTX` env var) always wins over the probe —
@@ -348,6 +348,42 @@ eight fields, and `/tier-status` must be under 30 s old, serving and provenance-
 targets exist only for task types that passed measurement (later stages).
 `tools/llm_target_probe.py --target blackwell|r9700|spark` sends synthetic requests in each EA request
 shape and writes a pass/fail record to `data/batch_reports/eb403-spark/` (run the known-good machines first).
+
+## R9700 node: on demand (SB-301)
+SecondBrain's R9700 holds one model at a time: `sb-vision` (8080), `sb-reason` (8081) or the image server
+`sb-image` (8082). It rests held, with whatever ran last still loaded or nothing at all, and nothing starts by
+itself after a reboot. **Claim vision before any local VQA run or `-OcrTarget r9700` job.** No EA code claims
+it. From this workstation (the key accepts the cable address):
+
+```powershell
+$ssh = "$env:USERPROFILE\.ssh"
+ssh -n -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=none `
+    -o "UserKnownHostsFile=$ssh\known_hosts.r9700-linux" -o HostKeyAlias=192.168.1.33 `
+    -i "$ssh\id_ed25519_r9700ctl_swap" r9700ctl@10.10.50.3 claim-vision
+```
+
+It prints one JSON line. `status` in place of `claim-vision` only reads the state.
+- **Go only on exit 0 with `"resident":"vision"`.** Allow 210 s; a cold start takes about 50 s.
+- **`held` (exit 10):** Joe has reserved the node, or a deploy is running. Stop and say so. Never work around it.
+- **`busy` (exit 10):** another switch is running. Try again later.
+- **`start-failed` (exit 12):** claim once more, then stop and report.
+- **A claim stops whatever is running, an image batch included.** Run `status` first, and ask before stopping a
+  resident `image`.
+- Nothing to do afterwards: vision stays loaded and held.
+
+**The image server, for the illustration pipeline (not built yet).** Z-Image-Turbo behind the OpenAI images API:
+- **Endpoint:** `http://10.10.50.3:8082/v1/images/generations`, by IP address only (a DNS name gets 403).
+- **Key:** `Authorization: Bearer`, read from Bitwarden at run time. Never put it in argv, logs or manifests.
+- **Batch:** run `claim-image`, and go only on exit 0 with `"resident":"image"`. When a connection drops, make one
+  `status` call and fail with `taken-away` (another model is resident), `down` (nothing is) or `held` (a new
+  claim was refused). Never fall back to a paid provider silently.
+- **Seed and steps go inside the prompt text:**
+  `<sd_cpp_extra_args>{"seed":4242,"sample_params":{"sample_steps":4}}</sd_cpp_extra_args>`. As a JSON field they are
+  ignored without an error, and 20 steps run.
+- **Never resend after a client-side timeout.** The render continues, and the resend queues behind it.
+- **Provenance:** one record per image, as SecondBrain's `docs/schemas/image-manifest.v1.md` defines.
+
+Full runbook: SecondBrain `.claude/sb-qwen-service/tools/r9700/README.md`.
 It prints one stdout JSON line (`probe_finished`), `--identity-only` is the read-only identity check (no
 request, no record), and exit codes are 0 pass, 1 shape failed, 2 could not assess or unavailable, 3 config
 or infra error.
