@@ -188,3 +188,46 @@ def test_lowercase_real_author_is_preserved(tmp_path):
     _make_epub(epub, "A Real Title", "bell hooks", "2011-01-01")
     meta = extract_metadata(epub)
     assert meta.author == "bell hooks"
+
+
+def test_pdf_placeholder_template_metadata_is_scrubbed(tmp_path):
+    """EB-376: a PDF template's literal someAuthor / someTitle counts as missing."""
+    pdf = tmp_path / "Jane Roe - A Made-Up Book.pdf"
+    _make_pdf(pdf, "someTitle", "someAuthor")
+    meta = extract_metadata(pdf)
+    assert meta.title is None
+    assert meta.author is None
+
+
+def test_placeholder_match_ignores_case_and_padding(tmp_path):
+    for title, author in [("SomeTitle", "SomeAuthor"), ("SOMETITLE", "SOMEAUTHOR"), ("  sometitle ", " someauthor ")]:
+        pdf = tmp_path / "book.pdf"
+        _make_pdf(pdf, title, author)
+        meta = extract_metadata(pdf)
+        assert meta.title is None, title
+        assert meta.author is None, author
+
+
+def test_placeholder_epub_metadata_is_scrubbed(tmp_path):
+    epub = tmp_path / "book.epub"
+    _make_epub(epub, "someTitle", "someAuthor", "2011-01-01")
+    meta = extract_metadata(epub)
+    assert meta.title is None
+    assert meta.author is None
+
+
+def test_two_word_some_title_and_lowercase_name_are_kept(tmp_path):
+    """Only the whole one-word placeholder goes: "Some Title" and "bell hooks" stay."""
+    pdf = tmp_path / "book.pdf"
+    _make_pdf(pdf, "Some Title", "bell hooks")
+    meta = extract_metadata(pdf)
+    assert meta.title == "Some Title"
+    assert meta.author == "bell hooks"
+
+
+def test_placeholder_inside_a_longer_field_is_kept(tmp_path):
+    pdf = tmp_path / "book.pdf"
+    _make_pdf(pdf, "The someTitle Affair", "Ann someAuthor")
+    meta = extract_metadata(pdf)
+    assert meta.title == "The someTitle Affair"
+    assert meta.author == "Ann someAuthor"

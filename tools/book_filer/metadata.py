@@ -22,7 +22,11 @@ _ISBN_RE = re.compile(r"(\d{13}|\d{9}[\dXx])")
 # instead of leaving it empty (e.g. Pdf995 writes the text "None"). Mirrors
 # pattern_db._GARBAGE_PLACEHOLDERS (SCRUM-322), kept in sync deliberately:
 # pattern_db is the source of truth but is too heavy a dependency to import here.
-_GARBAGE_PLACEHOLDERS = frozenset({"none", "null", "n/a", "na", "undefined", "nil"})
+# EB-376: "someauthor" / "sometitle" are a PDF template's own field names; the whole
+# field, in any case, counts as missing ("Some Title", two words, is kept).
+_GARBAGE_PLACEHOLDERS = frozenset(
+    {"none", "null", "n/a", "na", "undefined", "nil", "someauthor", "sometitle"}
+)
 
 # PDF authoring tools whose embedded metadata is junk: they inject the filename
 # as the title field, the literal "None" as author, and the PDF generation date
