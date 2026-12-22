@@ -171,6 +171,8 @@ Produces a JSON report scoring heading hierarchy, TOC accuracy, footnote renderi
 
 Text analysis uses Flash through `sb-chat` at `http://localhost:8000/v1`; vision QA and OCR use `sb-vision` at `http://192.168.1.33:8080/v1`. The URL/model settings are separate so the text gateway cannot accidentally receive page images. `.env` overrides `config/settings.json`, so check both when changing servers.
 
+`sb-vision` is on demand. Its node runs one model at a time and may have another one loaded, or none, so claim it before a local visual QA run or an `-OcrTarget r9700` job. The command is in `CLAUDE.md`, *R9700 node: on demand*.
+
 Local QA grades one page per request by default. Tests on poor OCR found that multi-page requests could repeat one page's defect on clean pages and exhaust the output budget. Scores from different batch sizes are not comparable; re-run the determinism gate after changing the batch size or server.
 
 The September 2026 check still found unsupported formatting claims and score variation with the 32K, single-slot vision server. Treat current scores as diagnostic, corroborate defects against page renders, and keep the scan-bench trust gate enabled. Repeatability alone does not establish that a finding is accurate.
