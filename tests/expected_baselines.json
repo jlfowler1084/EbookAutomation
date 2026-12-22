@@ -77,7 +77,7 @@
     "blockquotes": 1,
     "em_tags": 934,
     "attributions": 0,
-    "ligature_splits": 22,
+    "ligature_splits": 1,
     "double_spaces": 0,
     "standalone_page_numbers": 0,
     "has_front_matter_h1": false,
@@ -913,6 +913,17 @@
           "toc_entries"
         ],
         "reason": "F2: the chapter level is the largest heading size that appears on 3 pages or more (EB-383), not the largest size used once. Return of the Gods: the 25 pt chapter titles (55 on 55 pages) become the h1 candidates and the one 30 pt line on page 1 an h3; its Notes and About Jonathan Cahn sections are h1 (+2), its one promotional line is no longer a heading (h3 -1). Genesis (Barton): the 21 pt chapter titles (10 on 10 pages) are the h1 candidates, and chapters 11 and 13 are now found as h2 (+2) and one more h3 (Reading Genesis). No other field moved on the 45-book snapshot."
+      },
+      {
+        "ticket": "EB-386",
+        "date": "2026-12-22",
+        "books": [
+          "Mexico"
+        ],
+        "fields": [
+          "ligature_splits"
+        ],
+        "reason": "A word split at a ligature across two italic runs is joined when the runs merge (_merge_italic_runs). 22 -> 1: the 21 such splits in italic titles go (20 \"Th e\", 1 \"Th at\"); the one left is a web address on p.184 whose text layer has the space. The same joints also close 17 splits the counter does not list (\"Th eory\" 14, \"Th ings\" 2, \"Th ird\" 1), so the word count drops by 38. No other field moved against master (b1ebf4a)."
       }
     ]
   }

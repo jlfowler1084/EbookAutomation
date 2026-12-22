@@ -14011,6 +14011,40 @@ def _fix_ligature_splits(para_dicts, log):
         log(f"  Ligature fixes applied to {total_fixes} paragraphs")
 
 
+# EB-386: the joint between two italic runs, and the two pieces of a word split at a ligature around it.
+_ITALIC_RUN_JOINT = re.compile(r'\s*</em>\s*<em>\s*')
+# Before the joint, a ligature as STEP 1c reads one: a "Th" standing alone (its Phase 3c), or a word
+# that ends in fi or fl, ffi and ffl included (its Phase 3d).
+_LIGATURE_PIECE_BEFORE = re.compile(r'(?<![^\W\d_])(?:[Tt]h|[^\W\d_]*f[il])$')
+# After the joint, the rest of the word, starting in lower case.
+_LIGATURE_PIECE_AFTER = re.compile(r'[a-z][^\W\d_]*')
+
+
+def _merge_italic_runs(html):
+    """Merge adjacent italic runs into one, each joint a single space (STEP 2, and STEP 3 again).
+
+    EB-386: pdfminer gives a ligature ("Th", "fi") and the rest of its word as two pieces. When the
+    space between them is not set in the italic font, each piece is its own run:
+    ``<em>Th </em> <em>e Foo</em>``. STEP 1c mends "Th e" in plain text but skips a word that holds a
+    tag, so the merge used to print "Th e". Such a joint is now closed up when the piece before it is
+    a ligature as STEP 1c reads one and the two pieces make a dictionary word ("The", "Theory",
+    "figures"). A word that only ends in "th" ("Macbeth"), an abbreviation with its point ("S. Th."),
+    pieces that make no word ("Th and U") and every other joint keep the space, as before; so does
+    every joint when the dictionary is not installed.
+    """
+    def _joint(m):
+        after = _LIGATURE_PIECE_AFTER.match(html, m.end())
+        if after:
+            before = _LIGATURE_PIECE_BEFORE.search(html, max(0, m.start() - 40), m.start())
+            if before:
+                words = _broken_word_dictionary()
+                if words is not None and (before.group(0) + after.group(0)).lower() in words:
+                    return ''
+        return ' '
+
+    return _ITALIC_RUN_JOINT.sub(_joint, html)
+
+
 def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=False,
                         skip_footnotes=False, apply_ai_fixes=False,
                         tesseract_path=None, poppler_path=None, ocr_dpi=300,
@@ -14584,7 +14618,8 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
     # tags: <em>The </em> <em>New </em> <em>York</em>.  When tags are stripped,
     # trailing space + inter-tag space = double space.  Merge consecutive
     # same-type tags and collapse any remaining text-content double spaces.
-    html = re.sub(r'\s*</em>\s*<em>\s*', ' ', html)
+    # EB-386: an italic word split at a ligature across two runs is closed up here.
+    html = _merge_italic_runs(html)
     html = re.sub(r'\s*</strong>\s*<strong>\s*', ' ', html)
     # Normalize trailing whitespace inside closing inline tags to prevent
     # double spaces at tag boundaries: "word </em> next" → "word</em> next"
@@ -14747,7 +14782,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                         html, heading_registry = format_paragraphs_as_html(
                             para_dicts, body_size, bookmarks, log, title=title,
                             skip_footnotes=skip_footnotes, page_images=page_images)
-                        html = re.sub(r'\s*</em>\s*<em>\s*', ' ', html)
+                        html = _merge_italic_runs(html)  # EB-386, as in STEP 2
                         html = re.sub(r'\s*</strong>\s*<strong>\s*', ' ', html)
                         html = re.sub(r'\s+(</em>)\s*', r'\1 ', html)
                         html = re.sub(r'\s+(</strong>)\s*', r'\1 ', html)
