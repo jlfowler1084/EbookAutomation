@@ -41,10 +41,10 @@ def _quiet(_msg: str) -> None:
 
 
 def _line(page, x: float, y: float, text: str, size: float = 10, limit: float | None = None,
-          font: str = "helv") -> None:
+          font: str = "helv", render_mode: int = 0) -> None:
     if limit is not None:
         assert fitz.get_text_length(text, fontname=font, fontsize=size) <= limit - x, text
-    page.insert_text((x, y), text, fontname=font, fontsize=size)
+    page.insert_text((x, y), text, fontname=font, fontsize=size, render_mode=render_mode)
 
 
 PROSE_LINES = 30
@@ -311,21 +311,24 @@ def _year(n: int, i: int) -> str:
     return str(100 * n + i)
 
 
-def _catalogue_page(page, n: int, lines: int = 30, size: float = 9, top: float = 80, leading: float = 12) -> None:
+def _catalogue_page(page, n: int, lines: int = 30, size: float = 9, top: float = 80, leading: float = 12,
+                    roman: str = "helv", italic: str = "heit", render_mode: int = 0) -> None:
     """Monumental Christianity's catalogue: a head, the folio alone in smaller type at the outer edge, then two
-    columns; in the left one each work's title in italic, and its year under it in roman on a line of its own."""
+    columns; in the left one each work's title in italic, and its year under it in roman on a line of its own.
+    ``roman``, ``italic`` and ``render_mode`` 3 make it a scan's hidden OCR layer in a monospace face."""
+    kw = {"render_mode": render_mode}
     folio_x = RIGHT[1] - 20 if n % 2 else LEFT[0]
-    _line(page, 180, 50, f"H{n:03d}x01 Index", size)
-    _line(page, folio_x, 50, str(400 + n), size - 1)
+    _line(page, 180, 50, f"H{n:03d}x01 Index", size, font=roman, **kw)
+    _line(page, folio_x, 50, str(400 + n), size - 1, font=roman, **kw)
     for i in range(1, lines + 1):
         y = top + (i - 1) * leading
         if i % 2:
-            _line(page, LEFT[0], y, f"A{n:03d}x{i:02d} Title of a work", size, limit=LEFT[1], font="heit")
+            _line(page, LEFT[0], y, f"A{n:03d}x{i:02d} Title of a work", size, limit=LEFT[1], font=italic, **kw)
         else:
-            _line(page, LEFT[0], y, _year(n, i), size, limit=LEFT[1])
+            _line(page, LEFT[0], y, _year(n, i), size, limit=LEFT[1], font=roman, **kw)
     for i in range(1, lines + 1):
         _line(page, RIGHT[0], top + (i - 1) * leading, f"B{n:03d}x{i:02d} {ENTRY[i % len(ENTRY)]}", size,
-              limit=RIGHT[1])
+              limit=RIGHT[1], font=roman, **kw)
 
 
 def _formatted(path: Path) -> str:
@@ -402,6 +405,22 @@ def test_a_lone_number_inside_a_column_joins_the_entry_above(tmp_path):
     html = _formatted(_catalogue_book(tmp_path, _catalogue_page, "catalogue2.pdf"))
     assert not re.search(r"<p>\s*\d{1,4}\s*</p>", html)
     assert all(str(400 + n) not in html.split() for n in range(9, 13))
+
+
+def test_a_lone_number_joins_the_entry_above_in_a_hidden_ocr_layer(tmp_path):
+    """A scan's OCR layer set in a monospace face and hidden (Wilson, Phoenix): its paragraphs are code paragraphs
+    (EB-435), whose prose text is taken back once the page's monospace text is found all hidden (EB-430). The number
+    joined to the entry above must be in that prose text too: it was lost (Wilson 5 locators, Phoenix 2)."""
+    def hidden(page, n):
+        _catalogue_page(page, n, size=8, roman="cour", italic="coit", render_mode=3)
+
+    paras = _read(_catalogue_book(tmp_path, hidden, "hidden.pdf"))
+    assert _lone_numbers(paras) == []
+    texts = [_plain(p["text"]) for p in paras if not p.get("is_page_marker")]
+    for n in range(9, 13):
+        for i in range(1, 31, 2):
+            title = [t for t in texts if t.startswith(f"A{n:03d}x{i:02d} ")]
+            assert len(title) == 1 and title[0].endswith(" " + _year(n, i + 1)), (n, i, title)
 
 
 def _locator_page(page, n: int, size: float = 9, top: float = 80, leading: float = 12) -> None:

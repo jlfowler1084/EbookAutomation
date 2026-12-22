@@ -7393,16 +7393,26 @@ def _join_lone_column_numbers(paras, start):
     own style breaks it off that entry; alone, it would pass for a page number. The entry above may be set in another
     size (an index whose entries begin a point larger). A number with nothing above it in its column (the first line of
     a column) stays a paragraph of its own. Works on ``paras[start:]``, the paragraphs of one page; returns how many
-    numbers were joined."""
+    numbers were joined.
+
+    A code paragraph (EB-435) holds its lines in ``text`` and its prose in ``prose_text``, which a scan's hidden OCR
+    layer in a monospace face turns back to (EB-430): the number goes into both, as a line of its own in the code."""
+    def _joined(left, right):
+        return _join_broken_line(left, right) or f'{left} {right}'
+
     joined = 0
     i = max(start + 1, 1)
     while i < len(paras):
         p, prev = paras[i], paras[i - 1]
-        if (p.get('_column_text') and p.get('_column_side')
-                and re.fullmatch(r'\d{1,4}', re.sub(r'<[^>]+>', '', p['text']).strip())
+        number = re.sub(r'<[^>]+>', '', p['text']).strip()
+        if (p.get('_column_text') and p.get('_column_side') and re.fullmatch(r'\d{1,4}', number)
                 and prev.get('_column_side') == p['_column_side']
                 and prev.get('page_number') == p.get('page_number')):
-            prev['text'] = _join_broken_line(prev['text'], p['text']) or f"{prev['text']} {p['text']}"
+            if prev.get('prose_text') is not None:
+                prev['prose_text'] = _joined(prev['prose_text'], p.get('prose_text') or number)
+                prev['text'] = f"{prev['text']}\n{p['text']}"
+            else:
+                prev['text'] = _joined(prev['text'], p.get('prose_text') or p['text'])
             prev['line_count'] += p['line_count']
             prev['char_count'] = len(prev['text'])
             prev['y0_min'] = min(prev['y0_min'], p['y0_min'])
