@@ -383,7 +383,7 @@ def test_a_number_inside_a_column_is_not_taken_for_a_running_head():
 def test_a_number_inside_a_column_is_not_a_heading():
     """A short bold paragraph is an h3, and an h3 on a bookmarked page takes the bookmark's title when its own text,
     a leading number taken off, begins that title; a bare number leaves nothing, which begins every title. So a
-    locator turned over in a bold index column became the word "Index" (The Knock, p.412: 2 locators). Inside a
+    locator turned over in a bold index column became the bookmark's title (The Knock, p.412: 2 locators). Inside a
     column a lone number is the column's text."""
     def para(text: str, page: int, **extra) -> dict:
         return {"text": text, "page_number": page, "font_size": 10.0, "is_bold": False, "is_italic": False,
