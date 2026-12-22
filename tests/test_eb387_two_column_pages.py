@@ -362,6 +362,107 @@ def test_a_lone_number_inside_a_column_is_not_a_folio(tmp_path):
         assert str(400 + n) not in words, f"the folio of page {n}"
 
 
+def _catalogue_book(tmp_path: Path, page_kind, name: str) -> Path:
+    doc = fitz.open()
+    for n in range(1, 13):
+        page = doc.new_page(width=WIDTH, height=HEIGHT)
+        if n <= 8:
+            _prose_page(page, n)
+        else:
+            page_kind(page, n)
+    path = tmp_path / name
+    doc.save(path)
+    doc.close()
+    return path
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"<[^>]+>", "", text).strip()
+
+
+def _lone_numbers(paras: list[dict], first_page: int = 9) -> list[str]:
+    """The paragraphs that are only a number, on the two-column pages, folios (above the columns) aside."""
+    folios = {str(400 + n) for n in range(first_page, 13)}
+    return [_plain(p["text"]) for p in paras if not p.get("is_page_marker") and p.get("page_number", 0) >= first_page
+            and re.fullmatch(r"\d{1,4}", _plain(p.get("text", ""))) and _plain(p["text"]) not in folios]
+
+
+def test_a_lone_number_inside_a_column_joins_the_entry_above(tmp_path):
+    """A lone number inside a column belongs to the entry above it in the same column (Joe, 2026-12-22): a year under
+    the title of a work (Monumental Christianity's catalogue), a locator turned over (an index). It is joined to that
+    entry's paragraph, not left as a paragraph of its own, which the validate guard on standalone page numbers counts
+    (Mexico, p.200). The folio above the columns is still dropped."""
+    paras = _read(_catalogue_book(tmp_path, _catalogue_page, "catalogue.pdf"))
+    assert _lone_numbers(paras) == []
+    texts = [_plain(p["text"]) for p in paras if not p.get("is_page_marker")]
+    for n in range(9, 13):
+        for i in range(1, 31, 2):
+            title = [t for t in texts if t.startswith(f"A{n:03d}x{i:02d} ")]
+            assert len(title) == 1 and title[0].endswith(" " + _year(n, i + 1)), (n, i, title)
+    html = _formatted(_catalogue_book(tmp_path, _catalogue_page, "catalogue2.pdf"))
+    assert not re.search(r"<p>\s*\d{1,4}\s*</p>", html)
+    assert all(str(400 + n) not in html.split() for n in range(9, 13))
+
+
+def _locator_page(page, n: int, size: float = 9, top: float = 80, leading: float = 12) -> None:
+    """An index whose entries begin in larger type than the rest (The Knock: 8.5 pt over 7.5 pt): in the left column
+    14 entries in the column's own type, then 8 entries whose first line is a point larger, each followed by a lone
+    locator in the column's type, turned over from it."""
+    _line(page, 180, 50, f"H{n:03d}x01 Index", size)
+    for i in range(1, 31):
+        y = top + (i - 1) * leading
+        if i <= 14:
+            _line(page, LEFT[0], y, f"A{n:03d}x{i:02d} Aqueduct, water, 90, 91, 92", size, limit=LEFT[1])
+        elif i % 2:
+            _line(page, LEFT[0], y, f"A{n:03d}x{i:02d} Arbor, garden, 23,", size + 1, limit=LEFT[1])
+        else:
+            _line(page, LEFT[0] + 10, y, _year(n, i), size, limit=LEFT[1])
+    for i in range(1, 31):
+        _line(page, RIGHT[0], top + (i - 1) * leading, f"B{n:03d}x{i:02d} {ENTRY[i % len(ENTRY)]}", size,
+              limit=RIGHT[1])
+
+
+def test_a_lone_number_joins_an_entry_above_set_in_another_size(tmp_path):
+    """The entry above a turned-over locator may begin in another size than the column's own type: it is still the
+    paragraph above the number in the same column (The Knock, pp.426-427; Wilson, p.520)."""
+    paras = _read(_catalogue_book(tmp_path, _locator_page, "locators.pdf"))
+    assert _lone_numbers(paras) == []
+    texts = [_plain(p["text"]) for p in paras if not p.get("is_page_marker")]
+    for n in range(9, 13):
+        for i in range(15, 31, 2):
+            entry = [t for t in texts if t.startswith(f"A{n:03d}x{i:02d} ")]
+            assert len(entry) == 1 and entry[0].endswith(", " + _year(n, i + 1)), (n, i, entry)
+
+
+def _top_number_page(page, n: int, size: float = 9, top: float = 80, leading: float = 12) -> None:
+    """A catalogue page whose right column begins with a lone number, level with the left column's first line: nothing
+    stands above it in its column. The head is in larger type, as Pegis prints it."""
+    folio_x = RIGHT[1] - 20 if n % 2 else LEFT[0]
+    _line(page, 180, 50, f"H{n:03d}x01 Index", HEAD_SIZE)
+    _line(page, folio_x, 50, str(400 + n), size - 1)
+    for i in range(1, 31):
+        y = top + (i - 1) * leading
+        if i % 2:
+            _line(page, LEFT[0], y, f"A{n:03d}x{i:02d} Title of a work", size, limit=LEFT[1], font="heit")
+        else:
+            _line(page, LEFT[0], y, _year(n, i), size, limit=LEFT[1])
+    _line(page, RIGHT[0], top, str(700 + n), size, limit=RIGHT[1])
+    for i in range(2, 31):
+        _line(page, RIGHT[0], top + (i - 1) * leading, f"B{n:03d}x{i:02d} {ENTRY[i % len(ENTRY)]}", size,
+              limit=RIGHT[1])
+
+
+def test_a_lone_number_first_in_its_column_stays_a_paragraph_of_its_own(tmp_path):
+    """With nothing above it in its column, a lone number has no entry to join there: the entry it ends may be the
+    last of the other column or of the page before, and nothing on the page says which. It stays a paragraph of its
+    own, in its place: kept, and never a heading."""
+    path = _catalogue_book(tmp_path, _top_number_page, "top-number.pdf")
+    assert _lone_numbers(_read(path)) == [str(700 + n) for n in range(9, 13)]
+    html = _formatted(path)
+    for n in range(9, 13):
+        assert re.search(rf"<p>\s*{700 + n}\s*</p>", html), n
+
+
 def test_a_number_inside_a_column_is_not_taken_for_a_running_head():
     """FIX 3 reads a number at the start of a paragraph as a chapter number, so "1829-" passed for a copy of a stray
     "-" that stands on five pages, and was dropped (Monumental Christianity). Inside a column it is a year."""

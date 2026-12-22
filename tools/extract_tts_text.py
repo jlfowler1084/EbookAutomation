@@ -6347,7 +6347,8 @@ def _column_reading_order(lines, graphics=()):
     The order is the head, the left column, the right column, then the lines across the gutter below them and the
     foot of the page, each top to bottom and, at one height, left to right (EB-429). The first line of the right
     column is marked ``_starts_column``: it starts a paragraph, as a block of the column extractor does. The lines of
-    the head are marked ``_column_head``, and the lines of each column in its own type ``_column_text``.
+    the head are marked ``_column_head``, the lines of each column ``_column_side`` ('left' or 'right'), and those in
+    the column's own type ``_column_text``.
     """
     if len(lines) < 2 * _COLUMN_MIN_LINES:
         return None
@@ -6424,8 +6425,10 @@ def _column_reading_order(lines, graphics=()):
     right[0]['_starts_column'] = True
     for ln in head:
         ln['_column_head'] = True
-    for side, size in ((left, _column_type_size(left)), (right, _column_type_size(right))):
+    for name, side in (('left', left), ('right', right)):
+        size = _column_type_size(side)
         for ln in side:
+            ln['_column_side'] = name
             if abs(ln['size'] - size) <= 0.5:
                 ln['_column_text'] = True
     return _from_the_top(head) + _from_the_top(left) + right + _from_the_top(foot + furniture)
@@ -6550,6 +6553,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
     _two_column_candidates = (_pages_in_two_columns(pdf_path, _pdfminer_page_numbers)
                               if _read_single_column else set())
     _column_pages = []
+    _column_numbers_joined = 0
 
     for page_num, page_layout in enumerate(
             extract_pages(pdf_path, laparams=laparams, page_numbers=_pdfminer_page_numbers)):
@@ -6866,6 +6870,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                     _prev_entry = (li, _starts[li])
 
         # Group consecutive lines into paragraphs by font properties
+        _page_first_para = len(all_paras)
         current_group = []
         for li, ln in enumerate(page_lines):
             _note_break = li in _note_breaks
@@ -6913,6 +6918,8 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
 
         if current_group:
             _flush_line_group(current_group, all_paras)
+        if _column_pages and _column_pages[-1] == pg:
+            _column_numbers_joined += _join_lone_column_numbers(all_paras, _page_first_para)
 
         if pg % 50 == 0:
             log(f"  Extracted {pg}/{total_pages}+ pages...")
@@ -6927,6 +6934,8 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
     if _column_pages:
         log(f"  Two-column pages read column by column (EB-387): {len(_column_pages)} "
             f"page{'s' if len(_column_pages) != 1 else ''}: {_page_ranges(_column_pages)}")
+        if _column_numbers_joined:
+            log(f"  Lone numbers inside a column joined to the entry above (EB-387): {_column_numbers_joined}")
 
     # EB-430: monospace text that is all hidden on its page is a scan's OCR layer, not code.
     _mono_pages = {p['page_number'] for p in all_paras if p.get('is_monospace')}
@@ -7357,6 +7366,9 @@ def _flush_line_group(lines, all_paras):
             extra['_is_running_header_candidate'] = True
     if all(ln.get('_column_text') for ln in lines):
         extra['_column_text'] = True
+    _sides = {ln.get('_column_side') for ln in lines}
+    if len(_sides) == 1 and None not in _sides:
+        extra['_column_side'] = _sides.pop()
     all_paras.append({
         'text': text,
         'font_size': first['size'],
@@ -7373,6 +7385,32 @@ def _flush_line_group(lines, all_paras):
         'y0_max': max(ln['y0'] for ln in lines),   # highest y0 in group
         **extra,
     })
+
+
+def _join_lone_column_numbers(paras, start):
+    """EB-387: join each paragraph that is only a number, in a column's own type, to the paragraph above it in the same
+    column, on the same page: the entry it belongs to (a year under the title of a work, a locator turned over). Its
+    own style breaks it off that entry; alone, it would pass for a page number. The entry above may be set in another
+    size (an index whose entries begin a point larger). A number with nothing above it in its column (the first line of
+    a column) stays a paragraph of its own. Works on ``paras[start:]``, the paragraphs of one page; returns how many
+    numbers were joined."""
+    joined = 0
+    i = max(start + 1, 1)
+    while i < len(paras):
+        p, prev = paras[i], paras[i - 1]
+        if (p.get('_column_text') and p.get('_column_side')
+                and re.fullmatch(r'\d{1,4}', re.sub(r'<[^>]+>', '', p['text']).strip())
+                and prev.get('_column_side') == p['_column_side']
+                and prev.get('page_number') == p.get('page_number')):
+            prev['text'] = _join_broken_line(prev['text'], p['text']) or f"{prev['text']} {p['text']}"
+            prev['line_count'] += p['line_count']
+            prev['char_count'] = len(prev['text'])
+            prev['y0_min'] = min(prev['y0_min'], p['y0_min'])
+            del paras[i]
+            joined += 1
+            continue
+        i += 1
+    return joined
 
 
 _NUMBER_WORDS = (r'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|'
