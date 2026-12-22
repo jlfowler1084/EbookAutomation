@@ -159,6 +159,30 @@
       "file": "module/EbookAutomation.psm1",
       "description": "Search for and download books from a file of titles",
       "key_parameters": ["FilePath", "Format", "OutputDir", "MaxRetries", "DryRun", "SkipFormatCheck"]
+    },
+    {
+      "name": "Invoke-EbookStagingSweep",
+      "file": "module/EbookAutomation.psm1",
+      "description": "Gate completed downloads and stage them into the library inbox",
+      "key_parameters": ["WatchDir", "Dest", "MinSize", "Sweeps", "Apply", "Move", "Json", "Status", "ResetSeen", "Settings"]
+    },
+    {
+      "name": "Invoke-KokoroTTS",
+      "file": "module/EbookAutomation.psm1",
+      "description": "Convert a _balabolka.txt file to audio using Kokoro neural TTS",
+      "key_parameters": ["InputFile", "OutputDir", "Voice", "Speed", "StitchM4B", "Device"]
+    },
+    {
+      "name": "Merge-ToKindle",
+      "file": "module/EbookAutomation.psm1",
+      "description": "Merge multiple files into a single Kindle KFX book",
+      "key_parameters": ["InputFiles", "Title", "Author", "OutputDir", "UseHtmlExtraction", "KeepMergedFile"]
+    },
+    {
+      "name": "Test-BalabolkaVoices",
+      "file": "module/EbookAutomation.psm1",
+      "description": "List the SAPI voices balcon can use and flag configured voices that are missing",
+      "key_parameters": []
     }
   ],
 
