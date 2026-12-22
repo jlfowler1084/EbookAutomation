@@ -1,7 +1,8 @@
 """EB-402: the Stage 1 command line for the library's unsorted files (thin; the logic lives in
 tools/book_filer/intake_*.py).
 
-Subcommands: status, assess, sheet, register-build.
+Subcommands: status, assess, sheet, register-build, decide, approve.
+`decide` and `approve` record Joe's decisions, at a console, and move nothing.
 
 Privacy rules the whole CLI follows:
 * Console output is counts and row ids only. File names, titles, quotes and error text never reach
@@ -24,7 +25,9 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from book_filer import intake_assess, intake_dest, intake_registry, intake_rows, intake_sheet, intake_sources  # noqa: E402
+from book_filer import (  # noqa: E402
+    intake_assess, intake_decide, intake_dest, intake_registry, intake_rows, intake_sheet, intake_sources,
+)
 from book_filer import pilot_key as pk  # noqa: E402
 from book_filer import pilot_run as pr  # noqa: E402
 from book_filer.cardstore import CardStore, RootRefused  # noqa: E402
@@ -80,6 +83,17 @@ class Context:
 
     def layout(self) -> intake_sources.Layout:
         return intake_sources.find_sources(self.library, self.taxonomy, self.intake.legacy_folders)
+
+    def roots(self) -> intake_dest.Roots:
+        return intake_dest.Roots(self.library.library_root,
+                                 self.library.documents_root / self.intake.documents_subfolder,
+                                 self.library.max_path_length)
+
+    def sheet_inputs(self) -> dict:
+        """What the sheet is built from, as keyword arguments of ``intake_sheet.build``."""
+        return dict(taxonomy=self.taxonomy, review_dir=self.intake.review_dir, roots=self.roots(),
+                    entries=intake_registry.load_registry(self.registry_path), ignore_check=self.ignore_check,
+                    forbidden_roots=self.forbidden_roots())
 
 
 def preflight(ctx: Context) -> int | None:
@@ -171,14 +185,7 @@ def cmd_assess(ctx: Context) -> int:
 # =========================================================================== sheet
 def cmd_sheet(ctx: Context) -> int:
     review_dir = ctx.intake.review_dir
-    built = intake_sheet.build(
-        ctx.rows(), taxonomy=ctx.taxonomy, review_dir=review_dir,
-        roots=intake_dest.Roots(ctx.library.library_root,
-                                ctx.library.documents_root / ctx.intake.documents_subfolder,
-                                ctx.library.max_path_length),
-        entries=intake_registry.load_registry(ctx.registry_path), ignore_check=ctx.ignore_check,
-        forbidden_roots=ctx.forbidden_roots(),
-    )
+    built = intake_sheet.build(ctx.rows(), **ctx.sheet_inputs())
     try:
         typed = intake_sheet.unimported_rows(review_dir, built)
         if typed and not ctx.args.discard_typed_cells:
@@ -207,6 +214,37 @@ def cmd_sheet(ctx: Context) -> int:
     if built.withheld or built.not_measured:
         out("sheet: next step: score the served build against the sealed key, then register-build")
     return ExitCode.OK
+
+
+# =========================================================================== decide, approve
+def rebuild_sheet(ctx: Context) -> str:
+    """Write the sheet again after decisions were recorded. A fixed reason, never an exception's text, when
+    it cannot be: a cell of yours is still unrecorded (a rejected line), or the sheet is open elsewhere."""
+    built = intake_sheet.build(ctx.rows(), **ctx.sheet_inputs())
+    try:
+        if intake_sheet.unimported_rows(ctx.intake.review_dir, built):
+            return intake_decide.OUT_OF_DATE
+        intake_sheet.write(ctx.intake.review_dir, built, ctx.taxonomy)
+    except (intake_sheet.SheetError, PermissionError):
+        return intake_decide.OUT_OF_DATE
+    return ""
+
+
+def snapshot_for(ctx: Context) -> intake_decide.Snapshot:
+    return intake_decide.take_snapshot(ctx.rows(), **ctx.sheet_inputs())
+
+
+def cmd_decide(ctx: Context) -> int:
+    return intake_decide.run_decide(
+        snapshot=lambda: snapshot_for(ctx), review_dir=ctx.intake.review_dir, console=ctx.console, ask=ctx.ask,
+        now=ctx.now, rebuild=lambda: rebuild_sheet(ctx), out=out)
+
+
+def cmd_approve(ctx: Context) -> int:
+    return intake_decide.run_approve(
+        snapshot=lambda: snapshot_for(ctx), review_dir=ctx.intake.review_dir, group=ctx.args.group,
+        leave_out=list(ctx.args.leave_out or []), console=ctx.console, ask=ctx.ask, now=ctx.now,
+        rebuild=lambda: rebuild_sheet(ctx), out=out)
 
 
 # =========================================================================== register-build
@@ -239,11 +277,14 @@ COMMANDS: dict[str, Callable[[Context], int]] = {
     "assess": cmd_assess,
     "sheet": cmd_sheet,
     "register-build": cmd_register_build,
+    "decide": cmd_decide,
+    "approve": cmd_approve,
 }
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = ExitCodeParser(prog=PROG, description="EB-402: review the library's unsorted files (read-only).")
+    parser = ExitCodeParser(prog=PROG, description="EB-402: review the library's unsorted files. Only decide "
+                                                   "and approve record anything, and neither moves a file.")
     parser.add_argument("--settings", help="path to a settings.json (default: config/settings.json)")
     parser.add_argument("--taxonomy", help="path to a books-taxonomy.json (default: config/books-taxonomy.json)")
     parser.add_argument("--registry", help="path to the measured sets (default: config/book-intake-measured.json)")
@@ -258,6 +299,11 @@ def build_parser() -> argparse.ArgumentParser:
     reg = sub.add_parser("register-build", help="propose a registry entry from a scored pilot run")
     reg.add_argument("--design", required=True, help="the frozen design file (design_freeze.json)")
     reg.add_argument("--run", required=True, help="the scored run folder")
+    dec = sub.add_parser("decide", help="at a console: record the cells you typed into the sheet's lines")
+    dec.set_defaults(group=None, leave_out=None)
+    app = sub.add_parser("approve", help="at a console: approve a group of rows by its code from the legend")
+    app.add_argument("group", nargs="?", help="the group's name (default: walk the groups, asking for each code)")
+    app.add_argument("--leave-out", nargs="+", metavar="ROW_ID", help="rows of the group to leave undecided")
     return parser
 
 
