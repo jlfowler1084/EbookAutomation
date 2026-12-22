@@ -377,6 +377,28 @@ def test_a_number_inside_a_column_is_not_taken_for_a_running_head():
     assert "1830-" not in html                                          # outside a column, as before
 
 
+def test_a_number_inside_a_column_is_not_a_heading():
+    """A short bold paragraph is an h3, and an h3 on a bookmarked page takes the bookmark's title when its own text,
+    a leading number taken off, begins that title; a bare number leaves nothing, which begins every title. So a
+    locator turned over in a bold index column became the word "Index" (The Knock, p.412: 2 locators). Inside a
+    column a lone number is the column's text."""
+    def para(text: str, page: int, **extra) -> dict:
+        return {"text": text, "page_number": page, "font_size": 10.0, "is_bold": False, "is_italic": False,
+                "is_all_caps": False, "is_centered": False, "char_count": len(text), **extra}
+
+    paras = []
+    for page in range(1, 9):
+        paras += [{"text": "", "page_number": page, "is_page_marker": True}, para(f"P{page:03d}x01 {PROSE}.", page)]
+    paras += [para("A008x01 Acorn, harvest, 12,", 8, is_bold=True, _column_text=True),
+              para("130", 8, is_bold=True, _column_text=True),
+              para("1916", 8, is_bold=True, _column_text=True)]
+    html, _ = ett.format_paragraphs_as_html(paras, 10.0, [{"title": "Zygote", "level": 1, "page": 8}], _quiet)
+    words = re.sub(r"<[^>]+>", " ", html).split()
+    assert "Zygote" not in words
+    assert words[-2:] == ["130", "1916"]
+    assert not re.search(r"<h\d[^>]*>\s*(130|1916)\s*</h\d>", html)
+
+
 # ── Negative anchors: pages that are not set in two columns keep the order by height ─────────────────────────────
 
 def _drawn_order(lines: list[tuple[float, float, str]]) -> list[str]:

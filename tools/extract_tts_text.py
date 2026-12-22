@@ -8767,6 +8767,7 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         # (EB-387)
         if re.match(r'^\d{1,3}$', text) and size <= body_size + 1 and not p.get('_column_text'):
             continue
+        column_number = bool(p.get('_column_text') and re.fullmatch(r'\d{1,4}', text))
 
         # Skip TOC page content (but keep the "Contents" heading itself as h1)
         if in_toc_region:
@@ -8981,6 +8982,10 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             # Medium text (>40 chars) with mid-sentence commas + verbs → prose
             elif len(text) > 40 and _has_mid_comma and _has_verb_pattern:
                 tag = 'p'
+            # EB-387: a lone number inside a column is the column's text (a locator turned over, a year). As a heading
+            # it would also take the page's bookmark title below, a bare number leaving nothing to compare.
+            elif column_number:
+                tag = 'p'
 
         # FIX 1+2: Detect epigraphs: italic paragraphs after a heading until
         # the first non-italic paragraph.  Attribution lines start with em-dash.
@@ -9067,7 +9072,7 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             display_text = f'<strong>{escaped_text}</strong>'
 
         # EB-387: a lone number inside a column is no page number, and FIX 8 below must not take it for one
-        if p.get('_column_text') and re.fullmatch(r'\d{1,4}', text.strip()):
+        if column_number:
             display_text = _COLUMN_NUMBER_KEPT + display_text
 
         if tag == 'blockquote':
