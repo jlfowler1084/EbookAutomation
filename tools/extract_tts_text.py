@@ -8006,6 +8006,7 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
     # larger than body, AND either bold or (centered + short text).
     # This handles both bold-heading publishers and italic/centered-heading publishers.
     heading_sizes = Counter()
+    heading_size_pages = {}  # size -> distinct pages it appears on
     for p in para_dicts:
         if p.get('is_page_marker'):
             continue
@@ -8016,20 +8017,28 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         if sz > body_size + 0.5:
             if bold or (centered and char_count < 120):
                 heading_sizes[sz] += 1
+                heading_size_pages.setdefault(sz, set()).add(p.get('page_number', 0))
 
     # Sort heading sizes largest → smallest
     distinct_sizes = sorted(heading_sizes.keys(), reverse=True)
 
-    # Assign: largest → h1 candidates, smaller sizes → h3 candidates
-    h1_size = distinct_sizes[0] if len(distinct_sizes) >= 1 else None
-    # If there are 3+ sizes, middle sizes also get h3
-    mid_sizes = set(distinct_sizes[1:]) if len(distinct_sizes) >= 2 else set()
+    # Assign: largest → h1 candidates, smaller sizes → h3 candidates.
+    # EB-383: the chapter level is something a book has several of. A size seen
+    # on only one or two pages (a half-title ornament, a title page and a display
+    # numeral) does not set it: the largest size on three or more pages does.
+    # With no such size, the largest still does.
+    recurring = [sz for sz in distinct_sizes if len(heading_size_pages[sz]) >= 3]
+    h1_size = (recurring[0] if recurring
+               else distinct_sizes[0] if distinct_sizes else None)
+    # Every other size gets h3
+    mid_sizes = {sz for sz in distinct_sizes if sz != h1_size}
 
     if distinct_sizes:
         log(f"  Heading font clusters (> body {body_size}pt, bold or centered+short):")
         for sz in distinct_sizes:
             role = "→ h1 candidates" if sz == h1_size else "→ h3 candidates"
-            log(f"    {sz}pt: {heading_sizes[sz]} paragraphs {role}")
+            pages = len(heading_size_pages[sz])
+            log(f"    {sz}pt: {heading_sizes[sz]} paragraphs on {pages} page(s) {role}")
 
     # ── FIX 3: Running header detection ────────────────────────
     # Count frequency of short text strings across pages to detect running headers.
@@ -13243,6 +13252,115 @@ def _link_footnote_divs(html, total_sups, log):
     return result
 
 
+# ── EB-427: notes in one block at the back, numbered again from 1 for each chapter ──────────
+# A note is looked for only up to the next h1/h2 (EB-179/EB-211), so a book that has its chapters and its
+# notes at the back links almost nothing.  The fallback pairs the k-th run of references with the k-th run of
+# notes.  A run is a stretch of numbering that goes up; a chapter's start makes it go down.  They are paired only
+# when both sides have the same number of runs and each pair ends on (almost) the same number; otherwise the
+# bounded result stays.  Pairing by run, and not by "the next unused note with this number", keeps one missed
+# reference from shifting every later chapter onto the wrong notes.
+_NOTE_RUN_MAX_GAP = 3        # a note may follow the one before it by up to this many numbers (some are lost)
+_NOTE_RUN_RESTART_MAX = 3    # a run of notes starts at a number this small or smaller
+_NOTE_RUN_END_SLACK = 1      # a run of notes may run on past its references' last number by this much
+_NOTE_RUN_MIN_RUNS = 2       # a block "numbered again for each chapter" has at least two runs
+_NOTE_FALLBACK_BELOW = 0.2   # the fallback runs when the bounded pass linked under this share of references
+
+_NOTE_PARA_START_PAT = re.compile(r'<p>(?:<em>)?(\d{1,4})\.(?=\s)')
+_NOTE_INLINE_PAT = re.compile(r'(?<!\d)\s(\d{1,4})\.(?=\s)')
+
+
+def _split_runs(items):
+    """Split (position, number) items into runs: a new run starts where the numbering goes down."""
+    runs, cur = [], []
+    for item in items:
+        if cur and item[1] < cur[-1][1]:
+            runs.append(cur)
+            cur = []
+        cur.append(item)
+    if cur:
+        runs.append(cur)
+    return runs
+
+
+def _note_entry_runs(tokens):
+    """Runs of note entries from the "N." tokens of a block, in order.
+
+    tokens: dicts with 'pos' and 'num', in document order, para-start entries and entries joined inside a
+    longer paragraph alike.  Everything else in a block of notes ("p. 12.", a year, a page number) is not an
+    entry: an entry follows the one before it by 1 to _NOTE_RUN_MAX_GAP; a number that goes down starts a new
+    run only when it is small and the entries after it carry on from it ("1." then "2.").
+    """
+    runs, cur = [], None
+    for i, tok in enumerate(tokens):
+        n = tok['num']
+        if cur is not None and cur[-1]['num'] < n <= cur[-1]['num'] + _NOTE_RUN_MAX_GAP:
+            cur.append(tok)
+        elif n <= _NOTE_RUN_RESTART_MAX and (cur is None or n < cur[-1]['num']):
+            ahead = [t['num'] for t in tokens[i + 1:i + 3]]
+            if any(n < m <= n + _NOTE_RUN_MAX_GAP for m in ahead):
+                if cur:
+                    runs.append(cur)
+                cur = [tok]
+    if cur:
+        runs.append(cur)
+    return runs
+
+
+def _pair_back_of_book_notes(html, sups, log):
+    """Pair references with the notes of one block at the back, run by run.
+
+    sups: the <sup>N</sup> matches of the book.  Returns [(sup match, note token)] or None when the book has no
+    such block, or when its runs of references and of notes do not match.  A token is a dict: 'num', 'kind'
+    ('para' for "<p>N. ", 'inline' for "N. " inside a paragraph), and the spans the link markup needs.
+    """
+    if not sups:
+        return None
+    block_start = sups[-1].end()
+    block = html[block_start:]
+    found = []
+    for m in _NOTE_PARA_START_PAT.finditer(block):
+        found.append({'pos': m.start(), 'num': int(m.group(1)), 'kind': 'para',
+                      'start': block_start + m.start(), 'end': block_start + m.end() + 1,
+                      'digit_end': block_start + m.end(1)})
+    para_ends = [(p.start(), p.end()) for p in re.finditer(r'<p>.*?</p>', block, re.DOTALL)]
+    for ps, pe in para_ends:
+        first = _NOTE_PARA_START_PAT.match(block, ps)
+        floor = first.end() if first else ps
+        for m in _NOTE_INLINE_PAT.finditer(block, floor, pe):
+            found.append({'pos': m.start(1), 'num': int(m.group(1)), 'kind': 'inline',
+                          'start': block_start + m.start(1), 'end': block_start + m.end(1) + 2,
+                          'digit_end': block_start + m.end(1)})
+    found.sort(key=lambda t: t['pos'])
+
+    ref_runs = _split_runs([(sm.start(), int(sm.group(1))) for sm in sups])
+    note_runs = _note_entry_runs(found)
+    if len(note_runs) < _NOTE_RUN_MIN_RUNS:
+        log(f"  Run pairing: {len(note_runs)} run(s) of notes after the last reference — no block of notes "
+            f"numbered again for each chapter")
+        return None
+    if len(ref_runs) != len(note_runs):
+        log(f"  Run pairing: runs differ ({len(ref_runs)} of references, {len(note_runs)} of notes) — "
+            f"keeping the chapter-bounded result")
+        return None
+    for k, (rr, nr) in enumerate(zip(ref_runs, note_runs), start=1):
+        ref_last, note_last = rr[-1][1], nr[-1]['num']
+        if not ref_last <= note_last <= ref_last + _NOTE_RUN_END_SLACK:
+            log(f"  Run pairing: run {k} of references ends on {ref_last}, its notes on {note_last} — "
+                f"keeping the chapter-bounded result")
+            return None
+
+    by_pos = {sm.start(): sm for sm in sups}
+    pairs = []
+    for rr, nr in zip(ref_runs, note_runs):
+        free = {}
+        for tok in nr:
+            free.setdefault(tok['num'], []).append(tok)
+        for pos, num in rr:
+            if free.get(num):
+                pairs.append((by_pos[pos], free[num].pop(0)))
+    return pairs
+
+
 def _link_inline_note_paragraphs(html, total_sups, log):
     """
     Strategy 5: Proximity-based linking for inline <p>N. text footnotes.
@@ -13440,6 +13558,33 @@ def _link_inline_note_paragraphs(html, total_sups, log):
             inline_abs_end = para_body_offset + im.end(1)
             replacements.append((inline_abs_end, inline_abs_end + 2,
                 f'.</a> '))
+
+    # ── EB-427: notes in one block at the back, numbered again for each chapter ──
+    # The bounded pass cannot reach such a block.  When it linked under 20% of the references, pair the
+    # references with the block run by run (see _pair_back_of_book_notes) and keep the larger result.
+    if total_sups and counter < _NOTE_FALLBACK_BELOW * total_sups:
+        paired = _pair_back_of_book_notes(html, all_sups, log)
+        if paired and len(paired) > counter:
+            log(f"  Run pairing: {len(paired)} references paired with their own chapter's notes "
+                f"(the chapter-bounded pass linked {counter})")
+            replacements = []
+            for counter_i, (sm, tok) in enumerate(paired, start=1):
+                uid = f"fn5_{counter_i}"
+                num = sm.group(1)
+                replacements.append((sm.start(), sm.end(),
+                    f'<sup><a id="noteref_{uid}" href="#footnote_{uid}">'
+                    f'{num}</a></sup>'))
+                if tok['kind'] == 'para':
+                    replacements.append((tok['start'], tok['end'],
+                        f'<p><a id="footnote_{uid}"></a>'
+                        f'<a href="#noteref_{uid}">{num}.</a> '))
+                else:
+                    replacements.append((tok['start'], tok['start'],
+                        f'<a id="footnote_{uid}"></a>'
+                        f'<a href="#noteref_{uid}">'))
+                    replacements.append((tok['digit_end'], tok['digit_end'] + 2,
+                        '.</a> '))
+            counter = len(paired)
 
     if counter == 0:
         log("  No inline footnote pairs matched")
