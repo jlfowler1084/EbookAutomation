@@ -946,7 +946,7 @@
         "fields": [
           "em_tags"
         ],
-        "reason": "A page set in two columns in a book read single-column is read column by column (its index: Mexico pp.198-209, Genesis (Barton) pp.252-269). Its lines are grouped into paragraphs column by column, so its italic runs are wrapped in a different number of <em> elements: Mexico 934 -> 931, Genesis (Barton) 1241 -> 1228, every change on a page the EB-387 log line names. Mexico's standalone_page_numbers also moves, 0 -> 1: an index locator turned over onto a line of its own on p.200, which master drops as a page number and EB-387 keeps as a number inside a column. It is not recorded here: whether such a number stands alone or joins its entry is for Joe to decide, and validation fails on it until then. No other field moved against master (4735eb0)."
+        "reason": "A page set in two columns in a book read single-column is read column by column (its index: Mexico pp.198-209, Genesis (Barton) pp.252-269). Its lines are grouped into paragraphs column by column, so its italic runs are wrapped in a different number of <em> elements: Mexico 934 -> 931, Genesis (Barton) 1241 -> 1228, every change on a page the EB-387 log line names. Mexico's standalone_page_numbers stays 0: an index locator turned over onto a line of its own on p.200, which master drops as a page number, joins the entry above it in its column (Joe's decision, 2026-12-22). No other field moved against master (4735eb0)."
       }
     ]
   }
