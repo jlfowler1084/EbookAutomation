@@ -51,7 +51,10 @@ DEFAULT_GLOB = "*_kindle.html"
 _APOSTROPHES = chr(0x27) + chr(0x2018) + chr(0x2019)   # U+0027 straight, U+2018/U+2019 curly
 _CAPS_TOKEN = f"[A-Z][A-Z{_APOSTROPHES}-]*"
 # A run of 2+ ALL-CAPS tokens, optionally followed by 1-4 digit page number.
-_CANDIDATE_PAT = rf"({_CAPS_TOKEN}(?: {_CAPS_TOKEN})+)(?: (\d{{1,4}}))?"
+# EB-389: a candidate must start at a word boundary. "AI GPT" inside "OpenAI GPT"
+# is body text, not a header: the lookbehind refuses a start right after a letter.
+# A header welded after a digit or space (a page number) still starts a candidate.
+_CANDIDATE_PAT = rf"(?<![^\W\d_])({_CAPS_TOKEN}(?: {_CAPS_TOKEN})+)(?: (\d{{1,4}}))?"
 CANDIDATE_RE = re.compile(_CANDIDATE_PAT)
 
 # Page anchors: only ids matching ^page_N$ count toward total_pages.
