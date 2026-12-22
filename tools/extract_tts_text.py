@@ -6262,7 +6262,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                         # Determine link state for this character
                         want_link = False
                         want_link_uri = None
-                        if cx0 is not None and page_links:
+                        if cx0 is not None and page_links and not _as_code:   # EB-435: code carries no link tags
                             # LTChar with coordinates — check against link rects
                             char_cx = (cx0 + cx1) / 2
                             char_cy = (cy0 + cy1) / 2

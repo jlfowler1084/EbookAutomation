@@ -366,3 +366,21 @@ def test_a_sentence_printed_after_a_listing_survives_the_bookmark_heading_fallba
     assert f"<p>{sentence}" in flat
     assert flat.index("<h2") < flat.index(sentence)            # the heading went in front of it
     assert sentence not in html[html.index("<pre>"):html.index("</pre>")]
+
+
+def test_a_link_over_a_code_line_leaves_no_markup_in_the_block(tmp_path):
+    """A hyperlink over code (a URL set in the code face) was written as <a href> text, which the block shows as
+    markup. Code keeps its characters and carries no link tags."""
+    url = "http://example.org/projects/mill/"
+
+    def build(page, put_code, put_prose):
+        for i, line in enumerate(PROSE):
+            put_prose(72, 80 + i * 14, line, 11)
+        put_code(72, 200, url)
+        page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(70, 190, 70 + len(url) * CELL, 202),
+                          "uri": url})
+    pdf = tmp_path / "link.pdf"
+    _make_pdf(pdf, build)
+    html = _convert(pdf, tmp_path / "out")
+    pre = html[html.index("<pre>") + 5:html.index("</pre>")]
+    assert pre.strip() == url
