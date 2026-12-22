@@ -5,6 +5,7 @@ Stand-in books are small PDFs made here with PyMuPDF, so no real book, model or 
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -449,9 +450,11 @@ def census_world(tmp_path: Path) -> CensusWorld:
     w.add("P1", "problem", 8)
     w.entries.append({"id": "A1", "role": "smoke"})
     w.write_books()
-    make_pdf(w.library / f"{SENTINEL} one.pdf", 9, hidden=True)
+    one = make_pdf(w.library / f"{SENTINEL} one.pdf", 9, hidden=True)
     make_pdf(w.library / "sub" / "two.pdf", 10, hidden=False)
-    make_pdf(w.library / "sub" / "copy of one.pdf", 9, hidden=True)  # same size and pages: one book
+    # A copy, as a duplicate in the library is: the same bytes. Two PDFs built alike can differ by a few bytes, since
+    # PyMuPDF writes the trailer's random /ID sometimes as hex and sometimes as an escaped string (EB-449).
+    shutil.copyfile(one, w.library / "sub" / "copy of one.pdf")  # same size and pages: one book
     (w.library / "broken.pdf").write_bytes(b"%PDF-1.4 not really")
     return w
 
