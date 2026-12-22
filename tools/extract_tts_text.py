@@ -6051,8 +6051,8 @@ def _is_word_glyph(ch):
                          or '\uf730' <= ch <= '\uf739' or '\uf761' <= ch <= '\uf77a')
 
 
-def _page_body_size(elements):
-    """The commonest glyph size on a page, rounded to 0.5 pt as the line builder rounds it, or None."""
+def _page_size_counts(elements):
+    """The glyph sizes on a page, rounded to 0.5 pt as the line builder rounds them, with their counts."""
     from collections import Counter
     from pdfminer.layout import LTChar, LTTextBox, LTTextLine
     sizes = Counter()
@@ -6065,7 +6065,63 @@ def _page_body_size(elements):
             for ch in line:
                 if isinstance(ch, LTChar) and ch.get_text().strip():
                     sizes[round(ch.size * 2) / 2] += 1
+    return sizes
+
+
+def _page_body_size(elements):
+    """The commonest glyph size on a page, rounded to 0.5 pt as the line builder rounds it, or None."""
+    sizes = _page_size_counts(elements)
     return sizes.most_common(1)[0][0] if sizes else None
+
+
+_NOTE_SAMPLE_PAGES = 30
+# A note's number is followed by its text, which begins with a letter, a quote or a bracket: table rows and the line
+# numbers of a listing ("3 1969 2606", "21 } ;") are not notes.
+_NOTE_START_RE = re.compile(r'^(\d{1,4})(?:\.\s*|\s+)(?=[^\W\d_]|["\u201c\u2018\'(\[\u00ab])')
+
+
+def _book_text_metrics(pdf_path, laparams, sample=_NOTE_SAMPLE_PAGES):
+    """EB-428: (body size, right edge of the text) of the whole book, from up to ``sample`` pages spread evenly.
+
+    Notes are told from body text by their type (smaller than the body) and a note "ends short" against the width
+    of the text. A chunk of a long book, or a run of notes pages, has neither of its own, so the book is sampled
+    once. The body size is the commonest glyph size; the right edge is the 95th percentile of the right ends of the
+    lines wider than half their page. Returns (None, None) when the pages cannot be read.
+    """
+    from collections import Counter
+    from pdfminer.high_level import extract_pages
+    from pdfminer.pdfpage import PDFPage
+    from pdfminer.layout import LTTextBox, LTTextLine
+    try:
+        with open(pdf_path, 'rb') as fh:
+            n_pages = sum(1 for _ in PDFPage.get_pages(fh))
+        if n_pages <= 0:
+            return None, None
+        if n_pages <= sample:
+            wanted = set(range(n_pages))
+        else:
+            wanted = {(i * n_pages) // sample for i in range(sample)}
+        sizes = Counter()
+        rights = []
+        for page_layout in extract_pages(pdf_path, laparams=laparams, page_numbers=wanted):
+            elements = list(page_layout)
+            sizes.update(_page_size_counts(elements))
+            for element in elements:
+                if isinstance(element, LTTextBox):
+                    for line in element:
+                        if isinstance(line, LTTextLine) and line.width > page_layout.width / 2:
+                            rights.append(line.x1)
+        rights.sort()
+        right = rights[int(len(rights) * 0.95)] if rights else None
+        return (sizes.most_common(1)[0][0] if sizes else None), right
+    except Exception:  # noqa: BLE001 - without them only the footnote zone counts as a note context
+        return None, None
+
+
+def _note_number_at_start(text):
+    """The note number a line begins with ("12. Text", "12 Text", "<em>12.</em> Text"), or None."""
+    m = _NOTE_START_RE.match(re.sub(r'<[^>]+>', '', text).lstrip())
+    return int(m.group(1)) if m else None
 
 
 def _drop_letter_spacing_spaces(char_data, body_size):
@@ -6262,6 +6318,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
     _offpage_lines = 0
     _offpage_chars = 0
     _offpage_pages = set()
+    _book_metrics = [False, None, None]  # EB-428: [measured, body size, right edge]; sampled once, when needed
 
     for page_num, page_layout in enumerate(
             extract_pages(pdf_path, laparams=laparams, page_numbers=_pdfminer_page_numbers)):
@@ -6534,9 +6591,39 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
         # so it changes from run to run: read such pieces from left to right.
         page_lines.sort(key=lambda l: (-l['y0'], l['x0']))
 
+        # EB-428: where a notes section sets one-line notes in a row, each note number starts a paragraph.
+        # Note contexts only: the footnote zone (bottom 15% of the page), or type smaller than the book's body.
+        # A line breaks off when it begins with the next note number at the notes' left edge (the number after
+        # the previous numbered line at that edge on the page) and the line before it ends short of the notes'
+        # width; numbered lines in body type are never split.
+        _note_breaks = set()
+        _starts = [_note_number_at_start(l['text']) for l in page_lines]
+        if sum(1 for n in _starts if n is not None) >= 2:
+            if not _book_metrics[0]:
+                _book_metrics[0] = True
+                _book_metrics[1], _book_metrics[2] = _book_text_metrics(pdf_path, laparams)
+            _note_threshold = page_height * 0.15
+            _note_lines = [l for l in page_lines
+                           if l['y0'] < _note_threshold
+                           or (_book_metrics[1] is not None and l['size'] < _book_metrics[1] - 0.75)]
+            if _note_lines:
+                _note_left = min(l['x0'] for l in _note_lines)
+                _note_right = max([l['x1'] for l in _note_lines] + ([_book_metrics[2]] if _book_metrics[2] else []))
+                _note_ids = {id(l) for l in _note_lines}
+                _prev_entry = None  # (line index, number) of the last numbered line at the left edge
+                for li, ln in enumerate(page_lines):
+                    if (_starts[li] is None or id(ln) not in _note_ids
+                            or ln['x0'] > _note_left + 0.6 * ln['size']):
+                        continue
+                    if (_prev_entry is not None and _starts[li] == _prev_entry[1] + 1 and li > 0
+                            and page_lines[li - 1]['x1'] < _note_right - 2 * ln['size']):
+                        _note_breaks.add(li)
+                    _prev_entry = (li, _starts[li])
+
         # Group consecutive lines into paragraphs by font properties
         current_group = []
         for li, ln in enumerate(page_lines):
+            _note_break = li in _note_breaks
             if not current_group:
                 current_group.append(ln)
                 continue
@@ -6569,7 +6656,8 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                 ln['y0'] < footnote_threshold
             )
 
-            if same_size and same_bold and same_italic and align_ok and not big_gap and not crossing_into_footnotes:
+            if (same_size and same_bold and same_italic and align_ok and not big_gap and not crossing_into_footnotes
+                    and not _note_break):
                 current_group.append(ln)
             else:
                 # Flush current group as a paragraph
@@ -7969,6 +8057,7 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
     # larger than body, AND either bold or (centered + short text).
     # This handles both bold-heading publishers and italic/centered-heading publishers.
     heading_sizes = Counter()
+    heading_size_pages = {}  # size -> distinct pages it appears on
     for p in para_dicts:
         if p.get('is_page_marker'):
             continue
@@ -7979,20 +8068,28 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         if sz > body_size + 0.5:
             if bold or (centered and char_count < 120):
                 heading_sizes[sz] += 1
+                heading_size_pages.setdefault(sz, set()).add(p.get('page_number', 0))
 
     # Sort heading sizes largest → smallest
     distinct_sizes = sorted(heading_sizes.keys(), reverse=True)
 
-    # Assign: largest → h1 candidates, smaller sizes → h3 candidates
-    h1_size = distinct_sizes[0] if len(distinct_sizes) >= 1 else None
-    # If there are 3+ sizes, middle sizes also get h3
-    mid_sizes = set(distinct_sizes[1:]) if len(distinct_sizes) >= 2 else set()
+    # Assign: largest → h1 candidates, smaller sizes → h3 candidates.
+    # EB-383: the chapter level is something a book has several of. A size seen
+    # on only one or two pages (a half-title ornament, a title page and a display
+    # numeral) does not set it: the largest size on three or more pages does.
+    # With no such size, the largest still does.
+    recurring = [sz for sz in distinct_sizes if len(heading_size_pages[sz]) >= 3]
+    h1_size = (recurring[0] if recurring
+               else distinct_sizes[0] if distinct_sizes else None)
+    # Every other size gets h3
+    mid_sizes = {sz for sz in distinct_sizes if sz != h1_size}
 
     if distinct_sizes:
         log(f"  Heading font clusters (> body {body_size}pt, bold or centered+short):")
         for sz in distinct_sizes:
             role = "→ h1 candidates" if sz == h1_size else "→ h3 candidates"
-            log(f"    {sz}pt: {heading_sizes[sz]} paragraphs {role}")
+            pages = len(heading_size_pages[sz])
+            log(f"    {sz}pt: {heading_sizes[sz]} paragraphs on {pages} page(s) {role}")
 
     # ── FIX 3: Running header detection ────────────────────────
     # Count frequency of short text strings across pages to detect running headers.
@@ -13206,6 +13303,115 @@ def _link_footnote_divs(html, total_sups, log):
     return result
 
 
+# ── EB-427: notes in one block at the back, numbered again from 1 for each chapter ──────────
+# A note is looked for only up to the next h1/h2 (EB-179/EB-211), so a book that has its chapters and its
+# notes at the back links almost nothing.  The fallback pairs the k-th run of references with the k-th run of
+# notes.  A run is a stretch of numbering that goes up; a chapter's start makes it go down.  They are paired only
+# when both sides have the same number of runs and each pair ends on (almost) the same number; otherwise the
+# bounded result stays.  Pairing by run, and not by "the next unused note with this number", keeps one missed
+# reference from shifting every later chapter onto the wrong notes.
+_NOTE_RUN_MAX_GAP = 3        # a note may follow the one before it by up to this many numbers (some are lost)
+_NOTE_RUN_RESTART_MAX = 3    # a run of notes starts at a number this small or smaller
+_NOTE_RUN_END_SLACK = 1      # a run of notes may run on past its references' last number by this much
+_NOTE_RUN_MIN_RUNS = 2       # a block "numbered again for each chapter" has at least two runs
+_NOTE_FALLBACK_BELOW = 0.2   # the fallback runs when the bounded pass linked under this share of references
+
+_NOTE_PARA_START_PAT = re.compile(r'<p>(?:<em>)?(\d{1,4})\.(?=\s)')
+_NOTE_INLINE_PAT = re.compile(r'(?<!\d)\s(\d{1,4})\.(?=\s)')
+
+
+def _split_runs(items):
+    """Split (position, number) items into runs: a new run starts where the numbering goes down."""
+    runs, cur = [], []
+    for item in items:
+        if cur and item[1] < cur[-1][1]:
+            runs.append(cur)
+            cur = []
+        cur.append(item)
+    if cur:
+        runs.append(cur)
+    return runs
+
+
+def _note_entry_runs(tokens):
+    """Runs of note entries from the "N." tokens of a block, in order.
+
+    tokens: dicts with 'pos' and 'num', in document order, para-start entries and entries joined inside a
+    longer paragraph alike.  Everything else in a block of notes ("p. 12.", a year, a page number) is not an
+    entry: an entry follows the one before it by 1 to _NOTE_RUN_MAX_GAP; a number that goes down starts a new
+    run only when it is small and the entries after it carry on from it ("1." then "2.").
+    """
+    runs, cur = [], None
+    for i, tok in enumerate(tokens):
+        n = tok['num']
+        if cur is not None and cur[-1]['num'] < n <= cur[-1]['num'] + _NOTE_RUN_MAX_GAP:
+            cur.append(tok)
+        elif n <= _NOTE_RUN_RESTART_MAX and (cur is None or n < cur[-1]['num']):
+            ahead = [t['num'] for t in tokens[i + 1:i + 3]]
+            if any(n < m <= n + _NOTE_RUN_MAX_GAP for m in ahead):
+                if cur:
+                    runs.append(cur)
+                cur = [tok]
+    if cur:
+        runs.append(cur)
+    return runs
+
+
+def _pair_back_of_book_notes(html, sups, log):
+    """Pair references with the notes of one block at the back, run by run.
+
+    sups: the <sup>N</sup> matches of the book.  Returns [(sup match, note token)] or None when the book has no
+    such block, or when its runs of references and of notes do not match.  A token is a dict: 'num', 'kind'
+    ('para' for "<p>N. ", 'inline' for "N. " inside a paragraph), and the spans the link markup needs.
+    """
+    if not sups:
+        return None
+    block_start = sups[-1].end()
+    block = html[block_start:]
+    found = []
+    for m in _NOTE_PARA_START_PAT.finditer(block):
+        found.append({'pos': m.start(), 'num': int(m.group(1)), 'kind': 'para',
+                      'start': block_start + m.start(), 'end': block_start + m.end() + 1,
+                      'digit_end': block_start + m.end(1)})
+    para_ends = [(p.start(), p.end()) for p in re.finditer(r'<p>.*?</p>', block, re.DOTALL)]
+    for ps, pe in para_ends:
+        first = _NOTE_PARA_START_PAT.match(block, ps)
+        floor = first.end() if first else ps
+        for m in _NOTE_INLINE_PAT.finditer(block, floor, pe):
+            found.append({'pos': m.start(1), 'num': int(m.group(1)), 'kind': 'inline',
+                          'start': block_start + m.start(1), 'end': block_start + m.end(1) + 2,
+                          'digit_end': block_start + m.end(1)})
+    found.sort(key=lambda t: t['pos'])
+
+    ref_runs = _split_runs([(sm.start(), int(sm.group(1))) for sm in sups])
+    note_runs = _note_entry_runs(found)
+    if len(note_runs) < _NOTE_RUN_MIN_RUNS:
+        log(f"  Run pairing: {len(note_runs)} run(s) of notes after the last reference — no block of notes "
+            f"numbered again for each chapter")
+        return None
+    if len(ref_runs) != len(note_runs):
+        log(f"  Run pairing: runs differ ({len(ref_runs)} of references, {len(note_runs)} of notes) — "
+            f"keeping the chapter-bounded result")
+        return None
+    for k, (rr, nr) in enumerate(zip(ref_runs, note_runs), start=1):
+        ref_last, note_last = rr[-1][1], nr[-1]['num']
+        if not ref_last <= note_last <= ref_last + _NOTE_RUN_END_SLACK:
+            log(f"  Run pairing: run {k} of references ends on {ref_last}, its notes on {note_last} — "
+                f"keeping the chapter-bounded result")
+            return None
+
+    by_pos = {sm.start(): sm for sm in sups}
+    pairs = []
+    for rr, nr in zip(ref_runs, note_runs):
+        free = {}
+        for tok in nr:
+            free.setdefault(tok['num'], []).append(tok)
+        for pos, num in rr:
+            if free.get(num):
+                pairs.append((by_pos[pos], free[num].pop(0)))
+    return pairs
+
+
 def _link_inline_note_paragraphs(html, total_sups, log):
     """
     Strategy 5: Proximity-based linking for inline <p>N. text footnotes.
@@ -13403,6 +13609,33 @@ def _link_inline_note_paragraphs(html, total_sups, log):
             inline_abs_end = para_body_offset + im.end(1)
             replacements.append((inline_abs_end, inline_abs_end + 2,
                 f'.</a> '))
+
+    # ── EB-427: notes in one block at the back, numbered again for each chapter ──
+    # The bounded pass cannot reach such a block.  When it linked under 20% of the references, pair the
+    # references with the block run by run (see _pair_back_of_book_notes) and keep the larger result.
+    if total_sups and counter < _NOTE_FALLBACK_BELOW * total_sups:
+        paired = _pair_back_of_book_notes(html, all_sups, log)
+        if paired and len(paired) > counter:
+            log(f"  Run pairing: {len(paired)} references paired with their own chapter's notes "
+                f"(the chapter-bounded pass linked {counter})")
+            replacements = []
+            for counter_i, (sm, tok) in enumerate(paired, start=1):
+                uid = f"fn5_{counter_i}"
+                num = sm.group(1)
+                replacements.append((sm.start(), sm.end(),
+                    f'<sup><a id="noteref_{uid}" href="#footnote_{uid}">'
+                    f'{num}</a></sup>'))
+                if tok['kind'] == 'para':
+                    replacements.append((tok['start'], tok['end'],
+                        f'<p><a id="footnote_{uid}"></a>'
+                        f'<a href="#noteref_{uid}">{num}.</a> '))
+                else:
+                    replacements.append((tok['start'], tok['start'],
+                        f'<a id="footnote_{uid}"></a>'
+                        f'<a href="#noteref_{uid}">'))
+                    replacements.append((tok['digit_end'], tok['digit_end'] + 2,
+                        '.</a> '))
+            counter = len(paired)
 
     if counter == 0:
         log("  No inline footnote pairs matched")
@@ -13827,6 +14060,40 @@ def _fix_ligature_splits(para_dicts, log):
 
     if total_fixes:
         log(f"  Ligature fixes applied to {total_fixes} paragraphs")
+
+
+# EB-386: the joint between two italic runs, and the two pieces of a word split at a ligature around it.
+_ITALIC_RUN_JOINT = re.compile(r'\s*</em>\s*<em>\s*')
+# Before the joint, a ligature as STEP 1c reads one: a "Th" standing alone (its Phase 3c), or a word
+# that ends in fi or fl, ffi and ffl included (its Phase 3d).
+_LIGATURE_PIECE_BEFORE = re.compile(r'(?<![^\W\d_])(?:[Tt]h|[^\W\d_]*f[il])$')
+# After the joint, the rest of the word, starting in lower case.
+_LIGATURE_PIECE_AFTER = re.compile(r'[a-z][^\W\d_]*')
+
+
+def _merge_italic_runs(html):
+    """Merge adjacent italic runs into one, each joint a single space (STEP 2, and STEP 3 again).
+
+    EB-386: pdfminer gives a ligature ("Th", "fi") and the rest of its word as two pieces. When the
+    space between them is not set in the italic font, each piece is its own run:
+    ``<em>Th </em> <em>e Foo</em>``. STEP 1c mends "Th e" in plain text but skips a word that holds a
+    tag, so the merge used to print "Th e". Such a joint is now closed up when the piece before it is
+    a ligature as STEP 1c reads one and the two pieces make a dictionary word ("The", "Theory",
+    "figures"). A word that only ends in "th" ("Macbeth"), an abbreviation with its point ("S. Th."),
+    pieces that make no word ("Th and U") and every other joint keep the space, as before; so does
+    every joint when the dictionary is not installed.
+    """
+    def _joint(m):
+        after = _LIGATURE_PIECE_AFTER.match(html, m.end())
+        if after:
+            before = _LIGATURE_PIECE_BEFORE.search(html, max(0, m.start() - 40), m.start())
+            if before:
+                words = _broken_word_dictionary()
+                if words is not None and (before.group(0) + after.group(0)).lower() in words:
+                    return ''
+        return ' '
+
+    return _ITALIC_RUN_JOINT.sub(_joint, html)
 
 
 def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=False,
@@ -14403,7 +14670,8 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
     # tags: <em>The </em> <em>New </em> <em>York</em>.  When tags are stripped,
     # trailing space + inter-tag space = double space.  Merge consecutive
     # same-type tags and collapse any remaining text-content double spaces.
-    html = re.sub(r'\s*</em>\s*<em>\s*', ' ', html)
+    # EB-386: an italic word split at a ligature across two runs is closed up here.
+    html = _merge_italic_runs(html)
     html = re.sub(r'\s*</strong>\s*<strong>\s*', ' ', html)
     # Normalize trailing whitespace inside closing inline tags to prevent
     # double spaces at tag boundaries: "word </em> next" → "word</em> next"
@@ -14566,7 +14834,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                         html, heading_registry = format_paragraphs_as_html(
                             para_dicts, body_size, bookmarks, log, title=title,
                             skip_footnotes=skip_footnotes, page_images=page_images)
-                        html = re.sub(r'\s*</em>\s*<em>\s*', ' ', html)
+                        html = _merge_italic_runs(html)  # EB-386, as in STEP 2
                         html = re.sub(r'\s*</strong>\s*<strong>\s*', ' ', html)
                         html = re.sub(r'\s+(</em>)\s*', r'\1 ', html)
                         html = re.sub(r'\s+(</strong>)\s*', r'\1 ', html)
