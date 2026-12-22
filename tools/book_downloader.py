@@ -826,6 +826,20 @@ def dry_run_ids_selection(output_root: str, book_ids: list[int]) -> list[dict]:
         mem.close()
 
 
+def dry_run_resume_selection(output_root: str) -> list[dict]:
+    """What a real ``--resume`` would retry now (read-only, in memory).
+
+    EB-442: the selection ``resume_failed()`` makes with no session
+    (``get_failed(None)``): every failed row of every session.
+    """
+    mem = _open_queue_copy(output_root)
+    try:
+        rows = mem.execute("SELECT * FROM books WHERE status = 'failed'").fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        mem.close()
+
+
 def print_dry_run(books: list[dict]) -> None:
     print(f"\nDry run \u2014 {len(books)} book(s) to download:\n")
     for b in books:
@@ -849,6 +863,25 @@ def main() -> int:
     )
 
     if args.command == "download":
+        # EB-442: --list, --stats and --history only read, so a dry run of them
+        # means nothing. Refuse before anything is built or created.
+        if args.dry_run:
+            for flag in ("list", "stats", "history"):
+                if getattr(args, flag):
+                    print(f"Error: --dry-run cannot be combined with --{flag} "
+                          f"(--{flag} only reads)", file=sys.stderr)
+                    return 2
+
+        # EB-442: a resume dry run lists the failed rows a real resume would
+        # retry, from an in-memory copy of the queue. Nothing is built or written.
+        if args.dry_run and args.resume:
+            found = dry_run_resume_selection(args.output_dir)
+            if not found:
+                print("No failed downloads to resume \u2014 nothing would be retried.")
+                return 0
+            print_dry_run(found)
+            return 0
+
         # EB-357: a dry run never builds BookDownloader (its constructor creates
         # the output root and state.db). It prints what a real run would pick,
         # computed on a copy of the queue held in memory.
