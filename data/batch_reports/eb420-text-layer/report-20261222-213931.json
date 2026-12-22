@@ -1,0 +1,613 @@
+{
+  "books": {
+    "A4": {
+      "body_words_ratio": null,
+      "codes": {
+        "ocr": "not_measured",
+        "text": "not_measured"
+      },
+      "flags": [],
+      "later_attempts": null,
+      "layout": null,
+      "parts": null,
+      "passages": [],
+      "role": "problem",
+      "routes": null,
+      "signals": {
+        "cid": 0,
+        "cid_per_1kw": 0.0,
+        "common_share": 0.539,
+        "pages": 1102,
+        "runs_per_1kw": 0.0,
+        "s0": 1.0,
+        "words": 400365
+      },
+      "tags": [],
+      "verdict": "could_not_assess"
+    },
+    "A6": {
+      "body_words_ratio": 1.0026,
+      "codes": {},
+      "flags": [],
+      "later_attempts": {
+        "ocr": 0,
+        "text": 0
+      },
+      "layout": {
+        "broken_off_paragraphs": 19,
+        "contents_entries": 17,
+        "contents_matched": 1,
+        "contents_without_heading": 16,
+        "headings": 96,
+        "notes": 43,
+        "notes_linked": 42,
+        "picture_pages_missing": 0,
+        "unaccounted_lines": 0,
+        "whole_page_pictures": 0
+      },
+      "parts": {
+        "E": "ocr",
+        "F": "ocr",
+        "N": null,
+        "P": null
+      },
+      "passages": [
+        {
+          "excluded": false,
+          "ocr": 0,
+          "page": 26,
+          "text": 2,
+          "words": 81
+        },
+        {
+          "excluded": false,
+          "ocr": 0,
+          "page": 40,
+          "text": 0,
+          "words": 86
+        },
+        {
+          "excluded": false,
+          "ocr": 0,
+          "page": 102,
+          "text": 2,
+          "words": 81
+        },
+        {
+          "excluded": false,
+          "ocr": 0,
+          "page": 216,
+          "text": 0,
+          "words": 80
+        },
+        {
+          "excluded": false,
+          "ocr": 0,
+          "page": 223,
+          "text": 0,
+          "words": 82
+        },
+        {
+          "excluded": false,
+          "ocr": 0,
+          "page": 248,
+          "text": 0,
+          "words": 80
+        },
+        {
+          "excluded": false,
+          "ocr": 0,
+          "page": 281,
+          "text": 14,
+          "words": 87
+        },
+        {
+          "excluded": false,
+          "ocr": 0,
+          "page": 338,
+          "text": 27,
+          "words": 83
+        }
+      ],
+      "role": "problem",
+      "routes": {
+        "ocr": {
+          "E": 0.0,
+          "F": 0.8888888888888888,
+          "F_found": 8,
+          "N": 10,
+          "P": 88,
+          "body_words": 122431,
+          "claims_per_10k": 4.002254331010937,
+          "debris_per_10k": 2.9404317533957904,
+          "entries": 9,
+          "text_check_code": null,
+          "unjudged": 0
+        },
+        "text": {
+          "E": 68.18181818181819,
+          "F": 0.2222222222222222,
+          "F_found": 2,
+          "N": 0,
+          "P": 85,
+          "body_words": 122113,
+          "claims_per_10k": 98.26963550154365,
+          "debris_per_10k": 10.072637638908224,
+          "entries": 9,
+          "text_check_code": null,
+          "unjudged": 0
+        }
+      },
+      "signals": {
+        "cid": 0,
+        "cid_per_1kw": 0.0,
+        "common_share": 0.467,
+        "pages": 380,
+        "runs_per_1kw": 0.02,
+        "s0": 1.0,
+        "words": 121765
+      },
+      "tags": [
+        "F"
+      ],
+      "verdict": "ocr_better"
+    },
+    "ARC14": {
+      "body_words_ratio": null,
+      "codes": {
+        "ocr": "not_measured",
+        "text": "not_measured"
+      },
+      "flags": [],
+      "later_attempts": null,
+      "layout": null,
+      "parts": null,
+      "passages": [],
+      "role": "control",
+      "routes": null,
+      "signals": {
+        "cid": 0,
+        "cid_per_1kw": 0.0,
+        "common_share": 0.472,
+        "pages": 424,
+        "runs_per_1kw": 0.0,
+        "s0": 1.0,
+        "words": 139034
+      },
+      "tags": [],
+      "verdict": "could_not_assess"
+    },
+    "ARC31": {
+      "body_words_ratio": null,
+      "codes": {
+        "ocr": "not_measured",
+        "text": "not_measured"
+      },
+      "flags": [],
+      "later_attempts": null,
+      "layout": null,
+      "parts": null,
+      "passages": [],
+      "role": "control",
+      "routes": null,
+      "signals": {
+        "cid": 0,
+        "cid_per_1kw": 0.0,
+        "common_share": 0.465,
+        "pages": 448,
+        "runs_per_1kw": 0.0,
+        "s0": 1.0,
+        "words": 150070
+      },
+      "tags": [],
+      "verdict": "could_not_assess"
+    },
+    "B5": {
+      "body_words_ratio": null,
+      "codes": {
+        "ocr": "not_measured",
+        "text": "not_measured"
+      },
+      "flags": [],
+      "later_attempts": null,
+      "layout": null,
+      "parts": null,
+      "passages": [],
+      "role": "problem",
+      "routes": null,
+      "signals": {
+        "cid": 0,
+        "cid_per_1kw": 0.0,
+        "common_share": 0.457,
+        "pages": 468,
+        "runs_per_1kw": 0.01,
+        "s0": 1.0,
+        "words": 201259
+      },
+      "tags": [],
+      "verdict": "could_not_assess"
+    },
+    "Genesis": {
+      "body_words_ratio": 0.9996,
+      "codes": {},
+      "flags": [],
+      "later_attempts": {
+        "ocr": 0,
+        "text": 0
+      },
+      "layout": {
+        "broken_off_paragraphs": 1,
+        "contents_entries": 20,
+        "contents_matched": 13,
+        "contents_without_heading": 7,
+        "headings": 128,
+        "notes": 2,
+        "notes_linked": 2,
+        "picture_pages_missing": 0,
+        "unaccounted_lines": 0,
+        "whole_page_pictures": 0
+      },
+      "parts": {
+        "E": "ocr",
+        "F": null,
+        "N": null,
+        "P": "text"
+      },
+      "passages": [
+        {
+          "excluded": false,
+          "ocr": 0,
+          "page": 41,
+          "text": 2,
+          "words": 80
+        },
+        {
+          "excluded": false,
+          "ocr": 0,
+          "page": 68,
+          "text": 0,
+          "words": 81
+        },
+        {
+          "excluded": false,
+          "ocr": 0,
+          "page": 133,
+          "text": 1,
+          "words": 80
+        },
+        {
+          "excluded": false,
+          "ocr": 0,
+          "page": 147,
+          "text": 5,
+          "words": 82
+        },
+        {
+          "excluded": false,
+          "ocr": 0,
+          "page": 153,
+          "text": 1,
+          "words": 80
+        },
+        {
+          "excluded": false,
+          "ocr": 0,
+          "page": 180,
+          "text": 0,
+          "words": 80
+        },
+        {
+          "excluded": false,
+          "ocr": 0,
+          "page": 203,
+          "text": 0,
+          "words": 83
+        },
+        {
+          "excluded": false,
+          "ocr": 0,
+          "page": 220,
+          "text": 1,
+          "words": 80
+        }
+      ],
+      "role": "control",
+      "routes": {
+        "ocr": {
+          "E": 0.0,
+          "F": 0.75,
+          "F_found": 15,
+          "N": 2,
+          "P": 113,
+          "body_words": 104468,
+          "claims_per_10k": 1.0529540146264884,
+          "debris_per_10k": 0.7657847379101734,
+          "entries": 20,
+          "text_check_code": null,
+          "unjudged": 0
+        },
+        "text": {
+          "E": 15.479876160990711,
+          "F": 0.75,
+          "F_found": 15,
+          "N": 0,
+          "P": 28,
+          "body_words": 104515,
+          "claims_per_10k": 32.43553556905707,
+          "debris_per_10k": 4.784002296321102,
+          "entries": 20,
+          "text_check_code": null,
+          "unjudged": 0
+        }
+      },
+      "signals": {
+        "cid": 0,
+        "cid_per_1kw": 0.0,
+        "common_share": 0.471,
+        "pages": 270,
+        "runs_per_1kw": 0.0,
+        "s0": 1.0,
+        "words": 101737
+      },
+      "tags": [
+        "P"
+      ],
+      "verdict": "mixed"
+    },
+    "Origen": {
+      "body_words_ratio": null,
+      "codes": {
+        "ocr": "timeout"
+      },
+      "flags": [],
+      "later_attempts": {
+        "ocr": 0,
+        "text": 0
+      },
+      "layout": {
+        "broken_off_paragraphs": 102,
+        "contents_entries": 0,
+        "contents_matched": 0,
+        "contents_without_heading": 0,
+        "headings": 259,
+        "notes": 7,
+        "notes_linked": 7,
+        "picture_pages_missing": 0,
+        "unaccounted_lines": 0,
+        "whole_page_pictures": 184
+      },
+      "parts": null,
+      "passages": [
+        {
+          "excluded": false,
+          "ocr": null,
+          "page": 69,
+          "text": 1,
+          "words": 80
+        },
+        {
+          "excluded": false,
+          "ocr": null,
+          "page": 76,
+          "text": 1,
+          "words": 82
+        },
+        {
+          "excluded": false,
+          "ocr": null,
+          "page": 112,
+          "text": 28,
+          "words": 81
+        },
+        {
+          "excluded": false,
+          "ocr": null,
+          "page": 180,
+          "text": 13,
+          "words": 80
+        },
+        {
+          "excluded": false,
+          "ocr": null,
+          "page": 194,
+          "text": 2,
+          "words": 81
+        },
+        {
+          "excluded": false,
+          "ocr": null,
+          "page": 204,
+          "text": 5,
+          "words": 83
+        },
+        {
+          "excluded": false,
+          "ocr": null,
+          "page": 212,
+          "text": 78,
+          "words": 83
+        },
+        {
+          "excluded": false,
+          "ocr": null,
+          "page": 254,
+          "text": 4,
+          "words": 81
+        }
+      ],
+      "role": "problem",
+      "routes": {
+        "ocr": {
+          "E": null,
+          "F": null,
+          "F_found": null,
+          "N": null,
+          "P": null,
+          "body_words": null,
+          "claims_per_10k": null,
+          "debris_per_10k": null,
+          "entries": null,
+          "text_check_code": null,
+          "unjudged": 0
+        },
+        "text": {
+          "E": 202.76497695852535,
+          "F": 0.7555555555555555,
+          "F_found": 34,
+          "N": 3,
+          "P": 191,
+          "body_words": 182672,
+          "claims_per_10k": 193.78996233686607,
+          "debris_per_10k": 43.41114128054655,
+          "entries": 45,
+          "text_check_code": null,
+          "unjudged": 0
+        }
+      },
+      "signals": {
+        "cid": 0,
+        "cid_per_1kw": 0.0,
+        "common_share": 0.548,
+        "pages": 290,
+        "runs_per_1kw": 0.0,
+        "s0": 1.0,
+        "words": 177395
+      },
+      "tags": [],
+      "verdict": "could_not_assess"
+    },
+    "Wilson": {
+      "body_words_ratio": null,
+      "codes": {
+        "ocr": "not_measured",
+        "text": "not_measured"
+      },
+      "flags": [],
+      "later_attempts": null,
+      "layout": null,
+      "parts": null,
+      "passages": [],
+      "role": "problem",
+      "routes": null,
+      "signals": {
+        "cid": 0,
+        "cid_per_1kw": 0.0,
+        "common_share": 0.46,
+        "pages": 532,
+        "runs_per_1kw": 0.0,
+        "s0": 1.0,
+        "words": 213695
+      },
+      "tags": [],
+      "verdict": "could_not_assess"
+    }
+  },
+  "census_sha256": "67c63a71e0b4c1e7b72ac033a8aaffef686c66720420f849a05a79d318a65596",
+  "class": null,
+  "classes": [
+    "could_not_assess",
+    "keep_routing",
+    "candidate",
+    "bad_layers_only",
+    "fix_structure_first",
+    "split"
+  ],
+  "code_sha256": "05ac2b1088a138288d65d01fcc9bd695b5606e5b12d3c5bc722583370972945c",
+  "created": "2026-12-22T21:39:31Z",
+  "exit_code": 2,
+  "hours": {
+    "bench_archive": {
+      "books": 26,
+      "pages_median": 574.5,
+      "pages_p90": 968,
+      "pages_total": 15464,
+      "spark_hours_median": 1.92,
+      "spark_hours_p90": 3.23,
+      "spark_hours_total": 51.55,
+      "text_check_hours_total": 8.59
+    },
+    "library": {
+      "books": 105,
+      "pages_median": 318,
+      "pages_p90": 847,
+      "pages_total": 40912,
+      "spark_hours_median": 1.06,
+      "spark_hours_p90": 2.82,
+      "spark_hours_total": 136.37,
+      "text_check_hours_total": 22.73
+    },
+    "library_outside_intake": {
+      "books": 45,
+      "pages_median": 380,
+      "pages_p90": 968,
+      "pages_total": 24119,
+      "spark_hours_median": 1.27,
+      "spark_hours_p90": 3.23,
+      "spark_hours_total": 80.4,
+      "text_check_hours_total": 13.4
+    }
+  },
+  "interim": {
+    "class": null,
+    "decided": false,
+    "not_run": [
+      "A4",
+      "B5",
+      "Wilson",
+      "ARC14",
+      "ARC31"
+    ],
+    "possible": [
+      "keep_routing",
+      "bad_layers_only",
+      "fix_structure_first",
+      "split"
+    ]
+  },
+  "marks": {
+    "E": {
+      "min_diff": 10,
+      "ratio": 0.5
+    },
+    "F": {
+      "min_diff": 0.25
+    },
+    "N": {
+      "min_diff": 50,
+      "ratio": 1.5
+    },
+    "P": {
+      "min_diff": 10,
+      "ratio": 0.5
+    },
+    "absent_window": 0.3,
+    "body_words_ratio": [
+      0.85,
+      1.15
+    ],
+    "heading_similarity": 0.85,
+    "text_run_differ_max": 0.01,
+    "unanswered_pages_max": 0.02
+  },
+  "note": "The OCR route builds its headings from the printed contents, so F favours it by construction.",
+  "recommendation": {
+    "class": "could_not_assess",
+    "controls_assessable": 1,
+    "counts": {
+      "could_not_assess": 1,
+      "mixed": 1,
+      "no_clear_difference": 0,
+      "ocr_better": 1,
+      "ocr_structure_only": 0,
+      "text_better": 0,
+      "text_structure_only": 0
+    },
+    "problems_assessable": 1,
+    "remedies": [],
+    "tags": {}
+  },
+  "schema": "eb420-report-v1",
+  "set_sha256": "f060153160303fe5e23bc2835ac21d97155c82d1820429e22963ef25d442c7fc",
+  "stamp": "20261222-213931",
+  "ticket": "EB-420"
+}

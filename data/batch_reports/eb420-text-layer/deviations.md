@@ -103,3 +103,41 @@ set file's digest was `47022069eac44c3a6393acc2e7075e71335ab034d71ea45d4e7a4a08b
     notes will list them for every scored record. #306 changed that digest and no output. #305
     (EB-387, two-column pages) is held for Joe's decision; it would change only back pages of the text route on A1,
     Wilson, Genesis, B5 and ARC31. The OCR route never calls the functions it changes.
+
+## 2026-12-22: Phase B, two arms at once
+
+15. **Blackwell calls are counted across arms.** The preregistration says a text arm's conversion starts only when no
+    OCR conversion is calling the Spark, "so neither arm's call count takes in the other's calls". That holds for the
+    Spark calls, which the bench judges: an OCR arm needs a Spark answer for every page it reads anew, and a text arm
+    is flagged when a Spark call falls in its window. It does not hold for the Blackwell calls. Every arm counts the
+    bench's Blackwell calls in its conversion window, and the text check of another arm running beside it makes such
+    calls. The Blackwell counts are recorded and decide nothing (a failed one only adds a warning), so no outcome
+    changes. In Phase B (2026-12-22), A6's OCR conversion ran beside A6's text check (from 16:16Z); Origen's and
+    Genesis's text conversions ran beside A6's OCR check (from 18:02Z); and Origen's OCR conversion (from 18:08Z) ran
+    beside the text checks of Origen and Genesis. Each of those arms' Blackwell counts includes the other checks'
+    calls. Genesis's OCR arm (from 20:19Z) ran alone, and its Blackwell count is 0. No Spark call fell in a text arm's
+    window: each text conversion ended before the next OCR arm's first page call.
+
+16. **One pull during a run, and a launcher changed outside the bench.** At 18:45:02Z the main tree was moved
+    from `4735eb0` to `30e1c5f` (#308, EB-459: the scheduled task, so Joe could register it) while Origen's OCR arm
+    (started 18:08Z on `4735eb0`) was converting. #308 changes no Python, only the module's scheduled-task functions
+    and the settings' `scheduler` block; the running conversion had the module in memory and `Convert-ToKindle`
+    never imports it again, so its record's commit stays true. No arm started on `30e1c5f`: the next one, Genesis's
+    OCR arm, started after a second pull, between runs, to `54b7f4f` (docs only).
+    Separately, `module/Run-Pipeline.ps1`, the launcher `Install-EbookScheduledTask` writes, changed in the main
+    tree at 18:10:43Z, outside the bench: its byte-order mark was removed, nothing else. Conversions never run it.
+    No record shows it: an arm takes `code_dirty` when it starts, every arm running then had started before 18:10:43Z,
+    and the file was back to its committed bytes before Genesis's OCR arm started at 20:19Z. Every Phase B record has
+    `code_dirty: false`; the flag decides nothing either way.
+
+## 2026-12-22: Origen's OCR route ran out of time (a note, not a departure)
+
+17. **Origen's OCR route timed out, 18 s into Calibre.** Its limit was 600 s plus 20 s for each of its 290 scan pages,
+    6,400 s. The OCR read every page: 291 Spark answers, none failed, none reused, and the Spark's identity was the same
+    before and after. The last page call was at 19:53:11Z, and the layout finished (its counts are in the record).
+    Calibre had run 18 s when the limit stopped the conversion at 19:55:22Z. Under the frozen rules a route that runs
+    out of time is `could_not_assess` (`timeout`), so Origen gives no verdict, and its text route stands alone in the
+    report. The cause is the spreads (entry 5): each scan page holds two printed pages. The Spark took a median of
+    18.7 s a page against A6's 11.8 s and wrote a median of 900 tokens a page against A6's 466. The time between page
+    calls was shorter than A6's (about 2.3 s against 3.2 s), so the text arms running beside it did not slow it.
+    The limit stays as frozen. Raising it after seeing this result would choose the rule by its outcome.
