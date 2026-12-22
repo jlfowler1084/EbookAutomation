@@ -6200,6 +6200,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                         char_data.append((char.get_text(), sz, char.fontname, char.x0, char.y0, char.x1, char.y1))
                     elif isinstance(char, LTAnno):
                         char_data.append((char.get_text(), 0, None, None, None, None, None))
+                _raw_char_data = char_data
                 char_data = _drop_letter_spacing_spaces(char_data, page_body_size)
 
                 if char_total == 0:
@@ -6207,6 +6208,13 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
 
                 dominant_font = font_counts.most_common(1)[0][0]
                 dominant_size = size_counts.most_common(1)[0][0]
+                # EB-435/EB-363: a line set in a monospaced face keeps its inner spacing, read from where its
+                # glyphs stand; its indentation is read from the line's left edge (see _flush_line_group).
+                code_x0 = code_cell = None
+                if _is_monospace_font(dominant_font):
+                    _code = _code_line_chars(_raw_char_data)
+                    if _code is not None:
+                        char_data, code_x0, code_cell = _code
 
                 # Detect dominant style from font name
                 dom_bold = 'Bold' in dominant_font or 'bold' in dominant_font
@@ -6320,8 +6328,11 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                     text_parts.append('</a>')
                 text = ''.join(text_parts)
                 # Normalize Unicode whitespace to regular spaces
-                text = re.sub(r'[\u00a0\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\t]+', ' ', text)
-                text = re.sub(r' +', ' ', text).strip()
+                if code_x0 is not None:
+                    text = re.sub(r'[\u00a0\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\t]', ' ', text).strip()
+                else:
+                    text = re.sub(r'[\u00a0\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\t]+', ' ', text)
+                    text = re.sub(r' +', ' ', text).strip()
                 is_bold = 'Bold' in dominant_font or 'bold' in dominant_font
                 is_italic = ('Italic' in dominant_font or 'italic' in dominant_font
                              or 'Oblique' in dominant_font or 'oblique' in dominant_font)
@@ -6339,6 +6350,8 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                     'y0': line.y0,
                     'x0': line.x0,
                     'x1': line.x1,
+                    'code_x0': code_x0,      # EB-435: left edge of the first glyph, for code lines only
+                    'code_cell': code_cell,  # EB-435: width of one code character
                     'page': pg,
                 })
 
@@ -6588,6 +6601,8 @@ def _fix_word_merges_html(para_dicts, log):
     for p in para_dicts:
         if p.get('is_page_marker') or not p.get('text'):
             continue
+        if p.get('is_monospace'):       # EB-435: code is not prose, and keeps its text as printed
+            continue
         text = p['text']
 
         # Apply known merge patterns
@@ -6692,10 +6707,19 @@ _MONO_FONTS = (
 )
 
 
+# EB-435: "mono" in a face name (TheSansMono, FreeMono, SansMono...) names a monospaced face. These names have
+# "mono" in them and are not monospaced: Monotype is a foundry, and Monoton and Monofett are display faces. The fixed-
+# pitch flag of the font is not used: a scan's hidden OCR layer (GlyphLessFont) declares it, and the names decide
+# for _hidden_monospace_pages as well. A census of the 164 PDFs in the library found no other "mono" name.
+_NOT_MONO_NAMES = ('monotype', 'monoton', 'monofett')
+
+
 def _is_monospace_font(font_name):
-    """EB-348: whether a font name is one of a monospace family."""
+    """EB-348, EB-435: whether a font name is one of a monospace family."""
     lower = font_name.lower() if font_name else ''
-    return any(kw in lower for kw in _MONO_FONTS) and 'monotype' not in lower
+    if any(bad in lower for bad in _NOT_MONO_NAMES):
+        return False
+    return 'mono' in lower or any(kw in lower for kw in _MONO_FONTS)
 
 
 def _hidden_monospace_pages(pdf_path, pages, log):
@@ -6729,9 +6753,66 @@ def _hidden_monospace_pages(pdf_path, pages, log):
     return found
 
 
+def _code_line_chars(char_data):
+    """EB-435/EB-363: the characters of one line set in a monospaced face, with the spaces its glyphs stand for.
+
+    ``char_data`` is the line builder's list of (text, size, font, x0, y0, x1, y1). The spaces pdfminer inferred (no
+    coordinates) are dropped, and each gap between two glyphs becomes as many spaces as whole code characters fit in
+    it, so a run of spaces the book leaves as a gap keeps its width, and so does a run it prints as space glyphs.
+    Blanks before the first glyph are dropped: the indentation comes from the line's left edge. Returns
+    ``(char_data, x0 of the first glyph, width of one code character)``, or None when the line has no glyph that
+    gives a width."""
+    from collections import Counter
+    placed = [e for e in char_data if e[3] is not None]
+    widths = Counter(round(e[5] - e[3], 1) for e in placed if e[5] - e[3] > 0 and e[0].strip())
+    if not widths:
+        return None
+    cell = widths.most_common(1)[0][0]
+    out = []
+    first_x0 = None
+    prev_x1 = None
+    for e in placed:
+        if first_x0 is None:
+            if not e[0].strip():
+                continue
+            first_x0 = e[3]
+        if prev_x1 is not None:
+            out.extend([(' ', 0, None, None, None, None, None)] * max(0, round((e[3] - prev_x1) / cell)))
+        out.append(e)
+        prev_x1 = e[5]
+    return out, first_x0, cell
+
+
 def _flush_line_group(lines, all_paras):
     """Helper: convert a group of lines with same font properties into a paragraph dict."""
     if not lines:
+        return
+    # EB-435: a paragraph is code only when every one of its lines is set in a monospaced face. Its lines stay
+    # lines, each with its indentation (the left edge against the block's, in code characters) and inner spacing.
+    _faces = [ln.get('font_name', ln.get('font', '')) for ln in lines]
+    is_code = all(_is_monospace_font(f) for f in _faces)
+    if is_code and all(ln.get('code_x0') is not None for ln in lines):
+        _left = min(ln['code_x0'] for ln in lines)
+        text = '\n'.join(' ' * max(0, round((ln['code_x0'] - _left) / ln['code_cell'])) + ln['text'].rstrip()
+                         for ln in lines)
+        first = lines[0]
+        all_paras.append({
+            'text': text,
+            'font_size': first['size'],
+            'font_name': _faces[0],
+            'is_bold': first['bold'],
+            'is_italic': first['italic'],
+            'is_centered': first['centered'],
+            'is_monospace': True,
+            'is_all_caps': False,
+            'page_number': first['page'],
+            'line_count': len(lines),
+            'char_count': len(text),
+            'y0_min': min(ln['y0'] for ln in lines),
+            'y0_max': max(ln['y0'] for ln in lines),
+            'code_left': _left,                      # EB-363: where the block's left edge stands on the page,
+            'code_cell': first['code_cell'],         # and the width of one code character, so that blocks
+        })                                           # printed apart (a blank line) share one left margin
         return
     # Join lines; a word broken by a hyphen is joined as printed (EB-382 D5): "chal-" + "lenge" ->
     # "challenge", "self-" + "made" -> "self-made".
@@ -6748,7 +6829,7 @@ def _flush_line_group(lines, all_paras):
     text = re.sub(r' +', ' ', text).strip()
     first = lines[0]
     _fnt = first.get('font_name', first.get('font', ''))
-    is_monospace = _is_monospace_font(_fnt)
+    is_monospace = is_code
     all_paras.append({
         'text': text,
         'font_size': first['size'],
@@ -6860,6 +6941,11 @@ def rejoin_html_fragments(para_dicts, body_size, log):
         # at a numeral, and "Chapter II" before a short verse looks like a page
         # fragment; either weld hides the label from the "Chapter X" heading rule.
         if _is_structural_label(a_text) or _is_structural_label(b_text):
+            i = j
+            continue
+
+        # ── Code is never joined to what is around it (EB-435): its lines are its own ──
+        if a.get('is_monospace') or b.get('is_monospace'):
             i = j
             continue
 
@@ -7932,6 +8018,27 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         else:
             _in_mono_run = False
             _pp.pop('_pre_group_id', None)
+    # EB-363: a code listing broken in paragraphs by a blank line is one <pre>. Each piece was indented against its
+    # own left edge, so give every piece of a block the margin of the block's leftmost one, and mark where a
+    # blank line stood between two pieces (the gap that broke the paragraph is more than 1.8 lines).
+    _pre_runs = {}
+    for _pp in para_dicts:
+        if _pp.get('_pre_group_id') is not None:
+            _pre_runs.setdefault(_pp['_pre_group_id'], []).append(_pp)
+    for _run in _pre_runs.values():
+        _lefts = [q['code_left'] for q in _run if q.get('code_left') is not None]
+        _block_left = min(_lefts) if _lefts else None
+        for _qi, _q in enumerate(_run):
+            _q.pop('_blank_before', None)
+            if _block_left is not None and _q.get('code_left') is not None and _q.get('code_cell'):
+                _extra = round((_q['code_left'] - _block_left) / _q['code_cell'])
+                if _extra > 0:
+                    _q['text'] = '\n'.join((' ' * _extra + ln) if ln else ln for ln in _q['text'].split('\n'))
+                    _q['code_left'] = _block_left
+            if _qi and _run[_qi - 1].get('page_number') == _q.get('page_number'):
+                _pitch = _run[_qi - 1].get('y0_min', 0) - _q.get('y0_max', 0)
+                if _pitch > 1.8 * max(_run[_qi - 1].get('font_size', 0), _q.get('font_size', 0)):
+                    _q['_blank_before'] = True
 
     html_parts = [_kindle_html_head(title)]
 
@@ -8225,10 +8332,11 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
                 _cur_pre_group = _this_pre_group
                 pre_count += 1
             else:
-                # Continuation of same pre block — add a newline separator
-                html_parts.append('\n')
-            # Emit the raw text (HTML-escaped, indentation preserved)
-            html_parts.append(_html_escape(text))
+                # Continuation of same pre block — add a newline separator (two where a blank line stood: EB-363)
+                html_parts.append('\n\n' if p.get('_blank_before') else '\n')
+            # Emit the raw text (HTML-escaped, indentation preserved: EB-363 keeps the leading spaces that
+            # the strip at the top of the loop took off the first line)
+            html_parts.append(_html_escape(p.get('text', '').strip('\n').rstrip()))
             after_heading = False
             prev_was_heading = False
             continue
@@ -10734,6 +10842,25 @@ def format_kindle_html(paragraphs, headings, log, theme='classic', book_title=''
 
     log(f"  Generated HTML output ({len(result):,} chars, theme: {theme})")
     return result
+
+
+_PRE_BLOCK_RE = re.compile(r'<pre\b[^>]*>.*?</pre>', re.DOTALL)
+
+
+def _collapse_double_spaces_outside_code(html):
+    """Collapse runs of spaces in the text between tags, except inside <pre>: code keeps its indentation and
+    inner spacing (EB-363)."""
+    def collapse(chunk):
+        return re.sub(r'(?<=>)([^<]*)', lambda m: re.sub(r'  +', ' ', m.group(0)), chunk)
+
+    out = []
+    last = 0
+    for m in _PRE_BLOCK_RE.finditer(html):
+        out.append(collapse(html[last:m.start()]))
+        out.append(m.group(0))
+        last = m.end()
+    out.append(collapse(html[last:]))
+    return ''.join(out)
 
 
 def _html_escape(text):
@@ -13314,6 +13441,8 @@ def _fix_ligature_splits(para_dicts, log):
     for p in para_dicts:
         if p.get('is_page_marker') or not p.get('text', '').strip():
             continue
+        if p.get('is_monospace'):       # EB-435: code keeps its spacing and its spelling
+            continue
         text = p['text']
         original = text
 
@@ -14094,7 +14223,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
     html = re.sub(r'\s+(</em>)\s*', r'\1 ', html)
     html = re.sub(r'\s+(</strong>)\s*', r'\1 ', html)
     # Belt-and-suspenders: collapse double spaces in text content between tags
-    html = re.sub(r'(?<=>)([^<]*)', lambda m: re.sub(r'  +', ' ', m.group(0)), html)
+    html = _collapse_double_spaces_outside_code(html)
 
     if _ocr_layout is not None and _ocr_layout.report['notes_linked']:
         log("\n-- STEP 2b: Notes already linked by the OCR page layout -")
@@ -14254,8 +14383,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                         html = re.sub(r'\s*</strong>\s*<strong>\s*', ' ', html)
                         html = re.sub(r'\s+(</em>)\s*', r'\1 ', html)
                         html = re.sub(r'\s+(</strong>)\s*', r'\1 ', html)
-                        html = re.sub(r'(?<=>)([^<]*)',
-                                      lambda m: re.sub(r'  +', ' ', m.group(0)), html)
+                        html = _collapse_double_spaces_outside_code(html)
                         if not skip_footnotes:
                             html = _link_endnotes(html, log)
                         html = _resolve_internal_links(html, heading_registry, log)
