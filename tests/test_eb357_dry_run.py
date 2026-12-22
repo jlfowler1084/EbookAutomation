@@ -79,7 +79,7 @@ def test_json_dry_run_does_not_create_output_root(tmp_path, capsys):
     assert not root.parent.exists()
 
 
-def test_json_dry_run_lists_stale_rows_and_changes_nothing(tmp_path, capsys):
+def test_json_dry_run_lists_only_the_files_entries_and_changes_nothing(tmp_path, capsys):
     root = tmp_path / "out"
     root.mkdir()
     _seed_db(root, ["Old Pending"])
@@ -93,8 +93,9 @@ def test_json_dry_run_lists_stale_rows_and_changes_nothing(tmp_path, capsys):
     assert rc == 0
     assert after == before, "dry run changed the output root"
     assert sorted(after) == ["state.db"], "no journal/-wal/-shm may appear"
-    assert "3 book(s) to download" in out
-    assert "Old Pending" in out and "New Book 0" in out and "New Book 1" in out
+    assert "2 book(s) to download" in out
+    assert "Old Pending" not in out
+    assert "New Book 0" in out and "New Book 1" in out
 
 
 def test_json_dry_run_list_equals_what_a_real_run_selects(tmp_path, capsys):
@@ -129,7 +130,8 @@ def test_json_dry_run_list_equals_what_a_real_run_selects(tmp_path, capsys):
     expected = [f"#{b['id']} {b['title']} by {b['author']} [{b['format']}]"
                 for b in captured["books"]]
     assert printed == expected
-    assert len(expected) == 4
+    assert len(expected) == 2
+    assert not any("Old Pending" in e for e in expected)
 
 
 def test_ids_dry_run_lists_rows_and_writes_nothing(tmp_path, capsys):

@@ -852,6 +852,23 @@ function Get-CalibreTimeLimit {
     return [int][math]::Min(86400, [math]::Ceiling($base + $perMb * $bytes / 1MB))
 }
 
+# EB-444: the pictures an HTML book uses (the distinct sources of its <img> tags) and the files in the images folder
+# beside it. The log used to give only the folder's count, which says nothing of what the book shows.
+function Get-KindleImageCount {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$HtmlPath)
+    $html = if (Test-Path -LiteralPath $HtmlPath -PathType Leaf) { Get-Content -LiteralPath $HtmlPath -Raw -Encoding UTF8 } else { '' }
+    $sources = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($m in [regex]::Matches("$html", '<img\b[^>]*?\bsrc\s*=\s*(["''])(.*?)\1', 'IgnoreCase')) {
+        [void]$sources.Add($m.Groups[2].Value)
+    }
+    $images = Join-Path (Split-Path -Path $HtmlPath -Parent) 'images'
+    $files = if (Test-Path -LiteralPath $images -PathType Container) {
+        @(Get-ChildItem -LiteralPath $images -File -ErrorAction SilentlyContinue).Count
+    } else { 0 }
+    return [pscustomobject]@{ Referenced = $sources.Count; Files = $files }
+}
+
 # EB-423: stop a process and every process started under it, deepest first, and return the names of those stopped.
 # Calibre's KFX Output runs Kindle Previewer under ebook-convert; stopping ebook-convert alone leaves Kindle Previewer
 # running for days (two from 2026-12-15 were still running on 2026-12-19). A child must be younger than its parent,
@@ -2613,15 +2630,11 @@ else:
 
     Write-EbookLog "Kindle: calibre args: $argString"
 
-    # Report images alongside HTML (if present)
+    # Report the pictures the HTML uses and the files in the images folder beside it (EB-444)
     if ($convertInput -like '*.html') {
-        $convertInputDir = Split-Path $convertInput -Parent
-        $imagesDir = Join-Path $convertInputDir 'images'
-        if (Test-Path $imagesDir) {
-            $imgFileCount = (Get-ChildItem $imagesDir -File -ErrorAction SilentlyContinue).Count
-            if ($imgFileCount -gt 0) {
-                Write-EbookLog "Kindle: $imgFileCount images available for Calibre"
-            }
+        $imageCount = Get-KindleImageCount -HtmlPath $convertInput
+        if ($imageCount.Referenced -gt 0 -or $imageCount.Files -gt 0) {
+            Write-EbookLog "Kindle: pictures used by the HTML: $($imageCount.Referenced); files in the images folder beside it: $($imageCount.Files)"
         }
     }
 

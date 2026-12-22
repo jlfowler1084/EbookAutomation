@@ -30,6 +30,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import junk_metadata  # tools/: the junk-metadata rule shared with the book filer (EB-438)
+
 if sys.platform == 'win32':
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     sys.stderr.reconfigure(encoding='utf-8', errors='replace')
@@ -2793,54 +2795,38 @@ def _cmd_override_list(args):
 # Helpers
 # ---------------------------------------------------------------------------
 
-# Known software/tool names that appear as author/publisher in PDF metadata
-_GARBAGE_CREATOR_NAMES = {
-    'microsoft word', 'adobe indesign', 'adobe acrobat', 'latex',
-    'pdflatex', 'xelatex', 'lualatex', 'tex', 'pdftex', 'xetex',
-    'quarkxpress', 'libreoffice', 'openoffice', 'google docs',
-    'calibre', 'prince', 'wkhtmltopdf', 'phantomjs', 'chrome',
-    'firefox', 'acrobat distiller', 'acrobat pdfmaker',
-    'microsoft office word', 'pages',
-}
-
-_GARBAGE_TITLES = {'untitled', 'document', 'microsoft word', 'unnamed'}
-
-# Literal placeholder strings that appear in PDF metadata when a field is
-# unset but written as a stringified None/null value (SCRUM-322). Some PDF
-# authoring tools (e.g. Pdf995) write the literal text "None" instead of
-# leaving the field empty, which previously slipped through and ended up
-# in output filenames as "<Author> - None.kfx".
-# EB-376: a PDF template's own field names, written as one word: the whole
-# field, in any case, counts as missing. "Some Title" (two words) is kept.
-_GARBAGE_PLACEHOLDERS = {'none', 'null', 'n/a', 'na', 'undefined', 'nil',
-                         'someauthor', 'sometitle'}
-
-
 def _clean_meta_field(value, field_type='generic'):
     """Filter garbage values from PDF/EPUB metadata fields.
 
     Returns cleaned string or None if the value is empty or garbage.
+
+    What counts as garbage is the one rule in tools/junk_metadata.py, which the
+    book filer (tools/book_filer/metadata.py) uses too (EB-438): placeholders
+    such as "None" in every field; untitled-document names and Office's
+    "Microsoft Word - <file>" titles; account names, software names and
+    one-word user handles as authors. pattern_db alone also drops "Unknown"
+    as an author and software names as the publisher.
     """
     if not value or not value.strip():
         return None
 
     cleaned = value.strip()
 
-    if cleaned.lower() in _GARBAGE_PLACEHOLDERS:
+    if junk_metadata.is_placeholder(cleaned):
         return None
 
     if field_type == 'author':
         if cleaned.lower() in ('unknown', 'unknown author', ''):
             return None
-        if cleaned.lower() in _GARBAGE_CREATOR_NAMES:
+        if junk_metadata.is_junk_author(cleaned):
             return None
 
     elif field_type == 'title':
-        if cleaned.lower() in _GARBAGE_TITLES:
+        if junk_metadata.is_junk_title(cleaned):
             return None
 
     elif field_type == 'publisher':
-        if cleaned.lower() in _GARBAGE_CREATOR_NAMES:
+        if junk_metadata.is_software_name(cleaned):
             return None
 
     return cleaned
