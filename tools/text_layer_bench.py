@@ -6,6 +6,7 @@
     python tools/text_layer_bench.py draw --freeze [--census FILE] [--force]   seal the judging code's digest
     python tools/text_layer_bench.py run --arm text|ocr --book ID [--book ID ...] [--quiet-attested-by NAME] [--again]
     python tools/text_layer_bench.py measure [--book ID ...] [--reseal ID]   each route's numbers from its first record
+    python tools/text_layer_bench.py report [--interim]        the verdicts, the class, report-<stamp>.json/.md
     python tools/text_layer_bench.py clean --run STAMP         delete one run's local outputs
 
 A scan whose OCR layer is hidden routes ``text`` (EB-394), so it converts from that layer. This bench converts the
@@ -32,6 +33,11 @@ Files:
   not place, with three of their rarer words to search the route for: book text, local). The judge answers each in
   ``judgments/<id>.json``, ``{"<arm>:<page>": "absent" | "aligner_miss"}``; its digest is sealed at first use in the
   tracked ``judgments-seal.json`` beside the set file, and a later edit is refused unless ``--reseal ID`` records it.
+- ``report`` gives each scored book its verdict and the run its class (both decided in ``text_layer_judge.py``), and
+  writes ``report-<stamp>.json`` and ``.md`` beside the set file: counts, page numbers, digests and codes only. It
+  gives could_not_assess naming the field (``changed:<field>``) when the judging code, the census, or a book's set,
+  reference, transcription, judgments or source digest differs from the freeze. ``--interim`` asks whether the class
+  is already decided whatever the books not yet run (or not yet judged) give.
 
 Exit codes: 0 done, 1 a verdict that is not a routing candidate (``report``), 2 could not assess, 3 configuration,
 argument or refusal. stdout is one JSON line per command, ``{"event": "<command>_finished", ...}``; ``run`` prints a
@@ -115,6 +121,8 @@ TEXT_OF_MARKS = [
     "gives could_not_assess, never a value.",
     "Recommendation classes, the first that matches: could not assess; keep routing; candidate: route "
     "invisible-layer scans (S0); OCR helps bad layers only; fix structure first; split.",
+    "An interim report takes each book not yet run, or not yet judged, to give any verdict but could_not_assess, "
+    "and calls the class decided when every such outcome gives the same class.",
 ]
 TIME_LIMITS = {"ocr": {"base_s": 600, "per_page_s": 20}, "text": {"base_s": 600, "per_page_s": 2},
                "text_check": {"base_s": 600, "per_page_s": 5}}
@@ -124,6 +132,7 @@ NORMALISATION_RULES = [
     "ligatures are read as their letters",
     "a word broken at a line end by a hyphen is joined",
     "an old spelling is right only if it matches the print",
+    "a route's text is read as a reader sees it: tags and line breaks are spaces, and a note mark is not a word",
 ]
 
 CENSUS_SCHEMA = "eb420-census-v1"
@@ -1141,8 +1150,8 @@ def _route_html(arm_dir: Path | None, record: dict | None) -> tuple[str | None, 
 
 def _record_view(record: dict) -> dict:
     return {"stamp": record.get("stamp"), "attempt": record.get("attempt"), "outcome": record.get("outcome"),
-            "code": record.get("code"), "set_sha256": record.get("set_sha256"),
-            "html_sha256": (record.get("html") or {}).get("sha256")}
+            "code": record.get("code"), "set_sha256": record.get("set_sha256"), "frozen": record.get("frozen"),
+            "source_sha256": record.get("source_sha256"), "html_sha256": (record.get("html") or {}).get("sha256")}
 
 
 def measure_book(*, book_id: str, row: dict, set_data: dict, set_sha: str, work_dir: Path, seal: dict,
@@ -1204,6 +1213,121 @@ def measure_book(*, book_id: str, row: dict, set_data: dict, set_sha: str, work_
     return {"measures": measures, "absent": {"book": book_id, "passages": absent}, "judgments_sha256": judgments_sha}
 
 
+# =========================================================================== the report (unit 5)
+REPORT_SCHEMA = "eb420-report-v1"
+F_NOTE = "The OCR route builds its headings from the printed contents, so F favours it by construction."
+_ROUTE_FIGURES = ("E", "F", "F_found", "entries", "P", "N", "body_words", "debris_per_10k")
+
+
+def _measure_changes(row: dict, measures: dict, set_data: dict, set_sha: str, seal: dict) -> list[dict]:
+    """The fields of a book's measures that differ from the freeze."""
+    book_id = row["id"]
+    records = [r for r in (measures.get("records") or {}).values() if r]
+    checks = [
+        ("set_sha256", measures.get("set_sha256") == set_sha),
+        ("code_sha256", measures.get("code_sha256") == set_data["code_sha256"]),
+        ("reference_sha256", measures.get("reference_sha256") == row.get("reference_sha256")),
+        ("transcription_sha256", measures.get("transcription_sha256") == row.get("transcription_sha256")),
+        ("judgments_sha256", measures.get("judgments_sha256") == (seal["books"].get(book_id) or {}).get("sha256")),
+        ("source_sha256", all(r.get("source_sha256") == row.get("sha256") for r in records)),
+        ("frozen", all(r.get("frozen") is True for r in records)),
+    ]
+    return [{"book": book_id, "field": field} for field, same in checks if not same]
+
+
+def _route_codes(routes: dict) -> dict:
+    """Why a route has no E: its own code, passages the judge has not answered, or nothing left to score."""
+    codes = {}
+    for arm in ("ocr", "text"):
+        route = routes.get(arm) or {}
+        if route.get("code"):
+            codes[arm] = str(route["code"])
+        elif route.get("E") is None:
+            codes[arm] = f"unjudged:{len(route['unjudged'])}" if route.get("unjudged") else "no_passage_scored"
+    return codes
+
+
+def _passage_rows(measures: dict) -> list[dict]:
+    """E's parts page by page: each route's wrong words where its passage was placed."""
+    excluded = set((measures.get("accuracy") or {}).get("excluded") or [])
+    pages: dict[int, dict] = {}
+    for arm in ("ocr", "text"):
+        for p in (measures["routes"].get(arm) or {}).get("passages") or []:
+            row = pages.setdefault(p["page"], {"page": p["page"], "words": p["words"], "ocr": None, "text": None,
+                                               "excluded": p["page"] in excluded})
+            row[arm] = p["errors"] if p.get("status") == "aligned" else None
+    return [pages[page] for page in sorted(pages)]
+
+
+def report_entry(row: dict, measures: dict | None, marks: dict, signal: dict | None) -> tuple[dict, bool]:
+    """A book's line in the report, and whether it is still pending (not measured, a route not run, or passages not
+    yet judged): under ``--interim`` a pending book may still give any verdict."""
+    entry: dict[str, Any] = {
+        "role": row["role"], "signals": {k: v for k, v in (signal or {}).items() if k not in ("id", "role")} or None,
+        "verdict": "could_not_assess", "tags": [], "flags": [], "parts": None, "body_words_ratio": None,
+        "routes": None, "passages": [], "layout": None, "later_attempts": None,
+    }
+    if measures is None:
+        return {**entry, "codes": {"ocr": "not_measured", "text": "not_measured"}}, True
+    routes = measures["routes"]
+    codes = _route_codes(routes)
+    entry.update({
+        "codes": codes,
+        "routes": {arm: {**{k: (routes[arm] or {}).get(k) for k in _ROUTE_FIGURES},
+                         "claims_per_10k": ((routes[arm] or {}).get("text_check") or {}).get("claims_per_10k"),
+                         "text_check_code": ((routes[arm] or {}).get("text_check") or {}).get("code"),
+                         "unjudged": len((routes[arm] or {}).get("unjudged") or [])} for arm in ("ocr", "text")},
+        "passages": _passage_rows(measures), "layout": (routes.get("ocr") or {}).get("layout"),
+        "later_attempts": {arm: len(v) for arm, v in (measures.get("listed") or {}).items()},
+    })
+    pending = any(c == "not_run" or c.startswith("unjudged:") for c in codes.values())
+    if not codes:
+        entry.update({k: v for k, v in judge.book_verdict(routes["ocr"], routes["text"], marks).items()})
+    return entry, pending
+
+
+def _num(value: Any) -> str:
+    if value is None:
+        return "-"
+    if isinstance(value, float):
+        return f"{value:.2f}"
+    return str(value)
+
+
+def render_report_markdown(report: dict) -> str:
+    lines = [f"# EB-420 report {report['stamp']}{' (interim)' if report['interim'] else ''}", "",
+             f"Class: **{report['class'] or 'not decided'}** (exit {report['exit_code']}). The classes, tested in this "
+             f"order: {', '.join(report['classes'])}.", "",
+             f"Set `{report['set_sha256'][:12]}`, judging code `{report['code_sha256'][:12]}`, census "
+             f"`{report['census_sha256'][:12]}`.", "",
+             "| Book | Role | Verdict | Tags | Flags | E ocr | E text | F ocr | F text | P ocr | P text | N ocr | "
+             "N text | Words ocr/text | S0 | Codes |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for book_id, b in report["books"].items():
+        r = b["routes"] or {"ocr": {}, "text": {}}
+        lines.append("| " + " | ".join([
+            book_id, b["role"], b["verdict"], ", ".join(b["tags"]) or "-", ", ".join(b["flags"]) or "-",
+            _num(r["ocr"].get("E")), _num(r["text"].get("E")), _num(r["ocr"].get("F")), _num(r["text"].get("F")),
+            _num(r["ocr"].get("P")), _num(r["text"].get("P")), _num(r["ocr"].get("N")), _num(r["text"].get("N")),
+            _num(b["body_words_ratio"]), _num((b["signals"] or {}).get("s0")),
+            ", ".join(f"{arm}: {code}" for arm, code in b["codes"].items()) or "-"]) + " |")
+    rec = report["recommendation"]
+    lines += ["", f"Problem books assessable: {rec['problems_assessable']}; controls assessable: "
+              f"{rec['controls_assessable']}. Verdicts: "
+              + ", ".join(f"{v} {n}" for v, n in rec["counts"].items() if n) + "."]
+    if rec["remedies"]:
+        lines.append(f"Structure tags: {rec['tags']}; remedies: {', '.join(rec['remedies'])}.")
+    if report["interim"]:
+        it = report["interim"]
+        lines.append(f"Interim: {'decided' if it['decided'] else 'not decided'}; possible classes: "
+                     f"{', '.join(it['possible'])}; not run or not judged: {', '.join(it['not_run']) or '-'}.")
+    for scope, hours in (report["hours"] or {}).items():
+        lines.append(f"Routing all invisible-layer scans, {scope}: {hours.get('books', 0)} books, "
+                     f"{_num(hours.get('spark_hours_total'))} Spark hours.")
+    lines += ["", F_NOTE, ""]
+    return "\n".join(lines)
+
+
 # =========================================================================== command line
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str):  # exit 3, not argparse's 2 (2 means "could not assess" here)
@@ -1253,6 +1377,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="a set-file id; repeat for more (default every book with a record)")
     m.add_argument("--reseal", action="append", default=[], metavar="ID",
                    help="seal a book's changed judgments again (the digest it replaces is kept)")
+
+    rp = sub.add_parser("report", help="the verdicts, the class and the tracked report")
+    rp.add_argument("--interim", action="store_true",
+                    help="is the class already decided whatever the books not yet run or judged give?")
 
     c = sub.add_parser("clean", help="delete one run's local outputs")
     c.add_argument("--run", required=True, metavar="STAMP")
@@ -1444,6 +1572,70 @@ def _cmd_measure(args, deps: Deps, work_dir: Path) -> int:
                    **({} if books else {"reason": "no_records"}))
 
 
+def _cmd_report(args, deps: Deps, work_dir: Path) -> int:
+    _main_tree_only(deps)
+    set_path = _set_path(args, deps)
+    set_data, set_sha = load_set(set_path)
+    if not set_data.get("code_sha256"):
+        raise BenchError("not_frozen")
+    if not set_data.get("census_sha256") or not set_data.get("census_file"):
+        raise BenchError("census_not_sealed")
+    out_dir = set_path.parent
+    changes: list[dict] = []
+    if set_data["code_sha256"] != judging_code_sha256():
+        changes.append({"book": None, "field": "code_sha256"})
+    census_path = out_dir / set_data["census_file"]
+    census: dict = {}
+    if not census_path.is_file() or file_sha256(census_path) != set_data["census_sha256"]:
+        changes.append({"book": None, "field": "census_sha256"})
+    else:
+        census = json.loads(census_path.read_text(encoding="utf-8"))
+    seal = _load_seal(out_dir / SEAL_FILE)
+    scored = [r for r in set_data["books"] if r.get("role") in SCORED_ROLES]
+    measures: dict[str, dict] = {}
+    for row in scored:
+        path = work_dir / "measures" / f"{row['id']}.json"
+        if path.is_file():
+            measures[row["id"]], _ = _read_json(path, f"measures_unreadable:{row['id']}",
+                                                f"measures_invalid:{row['id']}")
+            changes += _measure_changes(row, measures[row["id"]], set_data, set_sha, seal)
+    if changes:
+        return _finish("report", EXIT_NOT_ASSESSED, reason=f"changed:{changes[0]['field']}",
+                       outcome="could_not_assess", changes=changes, **{"class": None})
+    signals = {r.get("id"): r for r in census.get("scored_signals") or []}
+    books: dict[str, dict] = {}
+    judged: list[dict] = []
+    not_run: list[dict] = []
+    for row in scored:
+        entry, pending = report_entry(row, measures.get(row["id"]), set_data["marks"], signals.get(row["id"]))
+        books[row["id"]] = entry
+        if args.interim and pending:
+            not_run.append(row)
+        else:
+            judged.append({"role": row["role"], "verdict": entry["verdict"], "tags": entry["tags"]})
+    rec = judge.recommendation(judged)
+    interim = None
+    cls = rec["class"]
+    if args.interim:
+        interim = {**judge.interim(judged, [r["role"] for r in not_run]), "not_run": [r["id"] for r in not_run]}
+        cls = interim["class"]
+    code = EXIT_NOT_ASSESSED if cls in (None, "could_not_assess") else EXIT_OK if cls == "candidate" else EXIT_VERDICT
+    stamp = deps.now().astimezone(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    report = {
+        "schema": REPORT_SCHEMA, "ticket": "EB-420", "stamp": stamp, "created": _iso(deps.now()),
+        "class": cls, "exit_code": code, "classes": list(judge.CLASSES), "recommendation": rec, "interim": interim,
+        "set_sha256": set_sha, "code_sha256": set_data["code_sha256"], "census_sha256": set_data["census_sha256"],
+        "marks": set_data["marks"], "books": books, "hours": census.get("hours"), "note": F_NOTE,
+    }
+    record, markdown = out_dir / f"report-{stamp}.json", out_dir / f"report-{stamp}.md"
+    write_json(record, report)
+    markdown.write_text(render_report_markdown(report), encoding="utf-8")
+    extra = {"reason": "interim_undecided"} if args.interim and cls is None else {}
+    return _finish("report", code, record=str(record), markdown=str(markdown),
+                   books={book_id: b["verdict"] for book_id, b in books.items()},
+                   interim=None if interim is None else interim["decided"], **{"class": cls}, **extra)
+
+
 def _cmd_clean(args, work_dir: Path) -> int:
     if not RUN_NAME_RE.match(args.run):
         raise BenchError("bad_run_name")
@@ -1470,6 +1662,8 @@ def main(argv: list[str] | None = None, *, deps: Deps | None = None) -> int:
             return _cmd_run(args, deps, work_dir)
         if args.command == "measure":
             return _cmd_measure(args, deps, work_dir)
+        if args.command == "report":
+            return _cmd_report(args, deps, work_dir)
         if args.command == "clean":
             return _cmd_clean(args, work_dir)
     except BenchError as exc:

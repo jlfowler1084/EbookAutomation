@@ -17,6 +17,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from difflib import SequenceMatcher
 from functools import lru_cache
+from itertools import combinations_with_replacement
 from typing import Any, NamedTuple
 
 # =========================================================================== normalisation
@@ -376,3 +377,133 @@ def text_check_figure(check: Mapping | None, body_words: int, max_share: float) 
     if out["unanswered_share"] > max_share:
         return {**out, "code": "unanswered_pages", "claims_per_10k": None}
     return {**out, "code": None, "claims_per_10k": per_10k(claims, body_words)}
+
+
+# =========================================================================== margins, verdicts and the classes
+STRUCTURE = ("F", "P", "N")
+_LOWER_IS_BETTER = frozenset(("E", "P"))
+_EPS = 1e-9  # a value exactly at a mark clears it, whatever floating point makes of the arithmetic (0.7 - 0.45)
+VERDICTS = ("ocr_better", "text_better", "mixed", "ocr_structure_only", "text_structure_only", "no_clear_difference",
+            "could_not_assess")
+CLASSES = ("could_not_assess", "keep_routing", "candidate", "bad_layers_only", "fix_structure_first", "split")
+_TEXT_SIDE = ("text_better", "text_structure_only", "mixed")
+REMEDIES = {"P": "EB-434", "F": "contents_headings_on_text_route", "N": "note_linking_on_text_route"}
+_REMEDY_ORDER = ("P", "F", "N")
+
+
+def clearly_better(measure: str, a: float, b: float, marks: Mapping) -> bool:
+    """Whether ``a`` is clearly better than ``b`` on one measure: it clears the mark's difference and, where the
+    mark has one, its ratio. E and P are better lower; F and N higher."""
+    mark = marks[measure]
+    lower = measure in _LOWER_IS_BETTER
+    gain = b - a if lower else a - b
+    if gain < mark["min_diff"] - _EPS:
+        return False
+    ratio = mark.get("ratio")
+    if ratio is None:
+        return True
+    return a <= ratio * b + _EPS if lower else a >= ratio * b - _EPS
+
+
+def compare(measure: str, ocr: float | None, text: float | None, marks: Mapping) -> str | None:
+    """``"ocr"`` or ``"text"`` for the route clearly better, None for no clear difference, ``"not_assessed"`` when
+    either route has no value."""
+    if ocr is None or text is None:
+        return "not_assessed"
+    if clearly_better(measure, ocr, text, marks):
+        return "ocr"
+    if clearly_better(measure, text, ocr, marks):
+        return "text"
+    return None
+
+
+def book_verdict(ocr: Mapping, text: Mapping, marks: Mapping) -> dict:
+    """The verdict table for one book. Accuracy is E. Structure is clearly better for a route that is clearly better
+    on at least one of F, P and N and clearly worse on none; its tags name those sub-measures."""
+    parts = {m: compare(m, ocr.get(m), text.get(m), marks) for m in ("E", *STRUCTURE)}
+    ocr_wins = [m for m in STRUCTURE if parts[m] == "ocr"]
+    text_wins = [m for m in STRUCTURE if parts[m] == "text"]
+    flags: list[str] = []
+    structure, tags = None, []
+    if all(parts[m] == "not_assessed" for m in STRUCTURE):
+        flags.append("structure_not_assessed")
+    elif ocr_wins and text_wins:
+        flags.append("structure_conflict")
+    elif ocr_wins:
+        structure, tags = "ocr", ocr_wins
+    elif text_wins:
+        structure, tags = "text", text_wins
+    accuracy = parts["E"]
+    if accuracy == "not_assessed":
+        verdict = "could_not_assess"
+    elif accuracy == "ocr":
+        verdict = "mixed" if structure == "text" else "ocr_better"
+    elif accuracy == "text":
+        verdict = "mixed" if structure == "ocr" else "text_better"
+    elif structure:
+        verdict = f"{structure}_structure_only"
+    else:
+        verdict = "no_clear_difference"
+    ratio = None
+    if ocr.get("body_words") is not None and text.get("body_words"):
+        ratio = ocr["body_words"] / text["body_words"]
+        low, high = marks["body_words_ratio"]
+        if verdict != "could_not_assess" and not low - _EPS <= ratio <= high + _EPS:
+            flags.append("provisional")
+    return {"verdict": verdict, "tags": tags, "flags": flags, "parts": parts,
+            "body_words_ratio": None if ratio is None else round(ratio, 4)}
+
+
+def recommendation(books: Iterable[Mapping]) -> dict:
+    """The class of the run: the first in ``CLASSES`` whose test the scored books pass. Only problem books and
+    controls count; each book is ``{"role", "verdict", "tags"}``."""
+    books = list(books)
+    problems = [b for b in books if b.get("role") == "problem"]
+    controls = [b for b in books if b.get("role") == "control"]
+    scored = problems + controls
+
+    def count(group: list[Mapping], *verdicts: str) -> int:
+        return sum(1 for b in group if b["verdict"] in verdicts)
+
+    assessable = [b for b in scored if b["verdict"] != "could_not_assess"]
+    problems_ok = len(problems) - count(problems, "could_not_assess")
+    controls_ok = len(controls) - count(controls, "could_not_assess")
+    text_side = count(scored, *_TEXT_SIDE)
+    structure_only = count(assessable, "ocr_structure_only")
+    if problems_ok < 3 or controls_ok < 2:
+        cls = "could_not_assess"
+    elif text_side >= 2 or not count(scored, "ocr_better", "ocr_structure_only"):
+        cls = "keep_routing"
+    elif not text_side and count(problems, "ocr_better") >= 3 and count(controls, "ocr_better") >= 2:
+        cls = "candidate"
+    elif (count(problems, "ocr_better") >= 3 and count(controls, "ocr_better") <= 1
+          and not count(controls, "text_better")):
+        cls = "bad_layers_only"
+    elif 2 * structure_only >= len(assessable) and count(assessable, "ocr_better") < structure_only:
+        cls = "fix_structure_first"
+    else:
+        cls = "split"
+    tags = Counter(t for b in scored if b["verdict"] == "ocr_structure_only" for t in b.get("tags") or ())
+    remedies = [REMEDIES[t] for t in _REMEDY_ORDER if tags.get(t)] if cls == "fix_structure_first" else []
+    return {"class": cls, "counts": {v: count(scored, v) for v in VERDICTS}, "problems_assessable": problems_ok,
+            "controls_assessable": controls_ok, "tags": dict(tags), "remedies": remedies}
+
+
+# Every verdict a book not yet run could give, for the class tests: mixed tests as text_structure_only does, and
+# could_not_assess is left out, because a run's failure is a fault to put right, not an answer.
+_OUTCOMES = ("ocr_better", "ocr_structure_only", "text_better", "text_structure_only", "no_clear_difference")
+
+
+def interim(books: Iterable[Mapping], not_run: Iterable[str]) -> dict:
+    """Whether the class is already decided whatever the books not yet run give (``not_run``: their roles). A first
+    record that failed is never replaced, so a book already could_not_assess stays so."""
+    books = list(books)
+    roles = Counter(not_run)
+    possible: set[str] = set()
+    for problems in combinations_with_replacement(_OUTCOMES, roles["problem"]):
+        for controls in combinations_with_replacement(_OUTCOMES, roles["control"]):
+            filled = books + [{"role": "problem", "verdict": v} for v in problems] + \
+                [{"role": "control", "verdict": v} for v in controls]
+            possible.add(recommendation(filled)["class"])
+    ordered = [c for c in CLASSES if c in possible]
+    return {"decided": len(ordered) == 1, "class": ordered[0] if len(ordered) == 1 else None, "possible": ordered}

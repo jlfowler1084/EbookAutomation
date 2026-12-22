@@ -296,3 +296,181 @@ def test_an_unjudged_passage_leaves_e_open():
 def test_a_judgment_that_is_not_one_of_the_two_answers_is_refused(judgments):
     with pytest.raises(ValueError):
         judge.book_accuracy({"text": [maybe(12)], "ocr": [aligned(12, 0)]}, judgments)
+
+
+# =========================================================================== unit 5: margins, verdicts, classes
+MARKS = {"E": {"ratio": 0.5, "min_diff": 10}, "F": {"min_diff": 0.25}, "P": {"ratio": 0.5, "min_diff": 10},
+         "N": {"ratio": 1.5, "min_diff": 50}, "body_words_ratio": [0.85, 1.15]}
+
+
+@pytest.mark.parametrize("measure, a, b, expected", [
+    ("E", 8, 30, "ocr"),        # a quarter, and 22 lower
+    ("E", 7, 14, None),         # exactly half, but only 7 lower
+    ("E", 30, 8, "text"),
+    ("F", 0.9, 0.2, "ocr"),
+    ("F", 0.2, 0.9, "text"),
+    ("F", 0.6, 0.4, None),
+    ("P", 3, 40, "ocr"),
+    ("P", 10, 19, None),        # under half, but 9 fewer
+    ("N", 300, 100, "ocr"),
+    ("N", 140, 80, "ocr"),      # 1.75 times and 60 more
+    ("N", 149, 100, None),      # 49 more
+    ("N", 1, 0, None),          # 50 more is needed even over nothing
+    ("N", 50, 0, "ocr"),
+    ("E", 15, 26, None),        # 11 lower, but more than half
+    ("N", 200, 140, None),      # 60 more, but under 1.5 times
+    ("P", 12, 23, None),        # 11 fewer, but more than half
+])
+def test_the_margins(measure, a, b, expected):
+    assert judge.compare(measure, a, b, MARKS) == expected
+
+
+@pytest.mark.parametrize("measure, a, b", [
+    ("E", 10, 20),               # exactly half and exactly 10 lower
+    ("F", 0.75, 0.5),            # exactly 0.25 higher
+    ("F", 0.7, 0.45),            # 0.25 higher in arithmetic, 0.24999999999999994 in floating point
+    ("N", 150, 100),             # exactly 1.5 times and exactly 50 more
+    ("P", 10, 20),
+])
+def test_a_value_exactly_at_its_margin_is_clearly_better(measure, a, b):
+    assert judge.compare(measure, a, b, MARKS) == "ocr"
+
+
+@pytest.mark.parametrize("measure, a, b", [("E", 10.01, 20), ("N", 149.99, 100), ("F", 0.7499, 0.5)])
+def test_a_value_just_short_of_its_margin_is_not(measure, a, b):
+    assert judge.compare(measure, a, b, MARKS) is None
+
+
+def test_a_missing_value_is_not_assessed():
+    assert judge.compare("E", None, 5, MARKS) == "not_assessed"
+    assert judge.compare("N", 5, None, MARKS) == "not_assessed"
+
+
+def route(E=20.0, F=0.5, P=20, N=100, body_words=10000):
+    return {"E": E, "F": F, "P": P, "N": N, "body_words": body_words}
+
+
+@pytest.mark.parametrize("ocr, text, verdict, tags", [
+    (route(E=5), route(E=40), "ocr_better", []),
+    (route(E=5, P=2), route(E=40, P=30), "ocr_better", ["P"]),
+    (route(E=5), route(E=40, N=400), "mixed", ["N"]),
+    (route(E=40), route(E=5), "text_better", []),
+    (route(E=40, F=0.9), route(E=5, F=0.2), "mixed", ["F"]),
+    (route(P=2), route(P=30), "ocr_structure_only", ["P"]),
+    (route(F=0.9, N=400), route(F=0.2), "ocr_structure_only", ["F", "N"]),
+    (route(N=40), route(N=400), "text_structure_only", ["N"]),
+    (route(), route(), "no_clear_difference", []),
+    (route(E=None), route(E=5), "could_not_assess", []),
+])
+def test_each_row_of_the_verdict_table(ocr, text, verdict, tags):
+    v = judge.book_verdict(ocr, text, MARKS)
+    assert (v["verdict"], v["tags"]) == (verdict, tags)
+
+
+def test_structure_clearly_better_on_one_and_worse_on_another_is_no_clear_difference_and_flagged():
+    v = judge.book_verdict(route(F=0.9, N=40), route(F=0.2, N=400), MARKS)
+    assert v["verdict"] == "no_clear_difference" and "structure_conflict" in v["flags"]
+    assert v["parts"] == {"E": None, "F": "ocr", "P": None, "N": "text"}
+
+
+def test_structure_not_assessed_keeps_the_accuracy_verdict_with_its_flag():
+    no_structure = {"F": None, "P": None, "N": None}
+    v = judge.book_verdict(route(E=5) | no_structure, route(E=40) | no_structure, MARKS)
+    assert v["verdict"] == "ocr_better" and v["flags"] == ["structure_not_assessed"]
+
+
+def test_structure_partly_assessed_is_judged_on_what_was_assessed():
+    no_contents = {"F": None, "P": None}
+    v = judge.book_verdict(route(N=400) | no_contents, route(N=100) | no_contents, MARKS)
+    assert (v["verdict"], v["tags"], v["flags"]) == ("ocr_structure_only", ["N"], [])
+
+
+def test_a_book_that_could_not_be_assessed_is_never_also_provisional():
+    v = judge.book_verdict(route(E=None, body_words=7000), route(), MARKS)
+    assert v["verdict"] == "could_not_assess" and v["flags"] == []
+
+
+@pytest.mark.parametrize("ocr_words, flagged", [(7000, True), (8500, False), (11500, False), (11600, True)])
+def test_body_words_far_apart_make_the_verdict_provisional(ocr_words, flagged):
+    v = judge.book_verdict(route(E=5, body_words=ocr_words), route(E=40), MARKS)
+    assert ("provisional" in v["flags"]) is flagged and v["verdict"] == "ocr_better"
+
+
+def books(problems=(), controls=(), smoke=()):
+    out = [{"role": "problem", "verdict": v, "tags": t} for v, t in problems]
+    out += [{"role": "control", "verdict": v, "tags": t} for v, t in controls]
+    return out + [{"role": "smoke", "verdict": v, "tags": t} for v, t in smoke]
+
+
+OB, OS, TB, TS, MX, NC, CNA = ("ocr_better", []), ("ocr_structure_only", ["P"]), ("text_better", []), \
+    ("text_structure_only", ["N"]), ("mixed", ["F"]), ("no_clear_difference", []), ("could_not_assess", [])
+
+
+@pytest.mark.parametrize("problems, controls, expected", [
+    ([OB, OB, CNA, CNA, CNA], [OB, OB, OB], "could_not_assess"),        # 2 problem books assessable
+    ([OB, OB, OB, OB, OB], [OB, CNA, CNA], "could_not_assess"),         # 1 control assessable
+    ([OB, OB, OB, TB, TB], [NC, NC, NC], "keep_routing"),               # 2 text-side books come first
+    ([OB, OB, OB, TS, MX], [OB, OB, NC], "keep_routing"),
+    ([NC, NC, NC, NC, NC], [NC, NC, NC], "keep_routing"),               # no OCR gain anywhere
+    ([OB, OB, OB, NC, NC], [OB, OB, NC], "candidate"),
+    ([OB, OB, OB, NC, CNA], [OB, OB, CNA], "candidate"),
+    ([OB, OB, OB, OB, NC], [NC, NC, NC], "bad_layers_only"),
+    ([OB, OB, OB, OB, NC], [OB, NC, NC], "bad_layers_only"),
+    ([OB, OB, OB, OB, NC], [OB, TB, NC], "split"),                      # a control the text route wins
+    ([OS, OS, OS, OS, OB], [NC, NC, NC], "fix_structure_first"),
+    ([OS, OS, OS, OB, OB], [NC, NC, NC], "split"),                      # 3 of 8 is under half
+    ([OS, OS, OS, OS, OB], [OB, OB, OB], "split"),                      # as many ocr_better as structure only
+    ([OB, OB, NC, NC, TB], [NC, NC, NC], "split"),
+    ([OB, OB, OB, NC, NC], [OB, OB, TB], "split"),                      # one text-side book stops the candidate
+    ([OB, OB, NC, NC, NC], [OB, OB, NC], "split"),                      # 2 problem books are not 3
+    ([OB, OB, OB, TB, NC], [OB, OB, NC], "split"),                      # 2 controls gain: not bad layers only
+])
+def test_the_classes_in_their_order(problems, controls, expected):
+    rec = judge.recommendation(books(problems, controls))
+    assert rec["class"] == expected
+    assert rec["remedies"] == [] or expected == "fix_structure_first"
+
+
+def test_fix_structure_first_names_the_remedy_of_its_tags():
+    rec = judge.recommendation(books([OS, OS, OS, ("ocr_structure_only", ["F", "P"]), OB], [NC, NC, NC]))
+    assert rec["class"] == "fix_structure_first"
+    assert rec["tags"] == {"F": 1, "P": 4} and rec["remedies"] == ["EB-434", "contents_headings_on_text_route"]
+
+
+def test_a_smoke_book_never_counts():
+    rec = judge.recommendation(books([OB, OB, OB, NC, NC], [OB, OB, NC], smoke=[TB, TB]))
+    assert rec["class"] == "candidate" and rec["counts"]["text_better"] == 0
+
+
+def test_the_classes_are_listed_in_their_order():
+    assert judge.CLASSES == ("could_not_assess", "keep_routing", "candidate", "bad_layers_only",
+                             "fix_structure_first", "split")
+
+
+def test_interim_with_two_text_wins_already_is_decided_whatever_is_left():
+    done = books([TB, TB], [NC])
+    out = judge.interim(done, ["problem", "problem", "problem", "control", "control"])
+    assert out == {"decided": True, "class": "keep_routing", "possible": ["keep_routing"]}
+
+
+def test_interim_with_books_left_that_could_turn_it_is_not_decided():
+    out = judge.interim(books([OB, OB, OB], [OB]), ["problem", "problem", "control", "control"])
+    assert out["decided"] is False and out["class"] is None
+    assert {"candidate", "keep_routing", "bad_layers_only"} <= set(out["possible"])
+    assert out["possible"] == [c for c in judge.CLASSES if c in out["possible"]]
+
+
+def test_interim_with_nothing_left_is_the_recommendation():
+    done = books([OB, OB, OB, NC, NC], [OB, OB, NC])
+    assert judge.interim(done, []) == {"decided": True, "class": "candidate", "possible": ["candidate"]}
+
+
+def test_interim_takes_a_book_left_to_be_assessable():
+    # its failure would be the run's fault, not an answer: only books already failed count against class 1
+    out = judge.interim(books([OB, OB], [OB, OB]), ["problem"])
+    assert "could_not_assess" not in out["possible"] and out["decided"] is False
+
+
+def test_interim_with_too_many_books_failed_already_is_decided_could_not_assess():
+    out = judge.interim(books([CNA, CNA, CNA, OB], [OB, OB]), ["problem"])
+    assert out == {"decided": True, "class": "could_not_assess", "possible": ["could_not_assess"]}

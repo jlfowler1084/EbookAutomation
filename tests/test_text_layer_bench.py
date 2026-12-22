@@ -93,8 +93,12 @@ class World:
         return code, line
 
     @property
+    def out_dir(self) -> Path:
+        return self.root / "data" / "batch_reports" / "eb420-text-layer"
+
+    @property
     def set_path(self) -> Path:
-        return self.root / "data" / "batch_reports" / "eb420-text-layer" / "set.json"
+        return self.out_dir / "set.json"
 
 
 def ready_world(tmp_path: Path) -> World:
@@ -1401,3 +1405,243 @@ def test_a_refusal_on_one_book_seals_nothing_for_another(tmp_path, capsys):
     code, line = w.run("measure", "--book", "P1", "--book", "C1", capsys=capsys)
     assert code == 3 and line["reason"] == "reference_changed:C1"
     assert not (w.root / "data" / "batch_reports" / "eb420-text-layer" / "judgments-seal.json").exists()
+
+
+
+# =========================================================================== unit 5: the report (report)
+def report_world(tmp_path: Path, problems=("P1", "P2", "P3"), controls=("C1", "C2"), census: bool = True) -> RunWorld:
+    """A frozen set of scored books, with the census sealed; measures are written with ``put_measures``."""
+    w = RunWorld(tmp_path)
+    for book_id in problems:
+        w.add(book_id, "problem", 24)
+    for book_id in controls:
+        w.add(book_id, "control", 22)
+    w.write_books()
+    for book_id in (*problems, *controls):
+        w.write_reference(book_id)
+        w.transcribe(book_id)
+    assert w.run("draw")[0] == 0
+    freeze = ["draw", "--freeze"]
+    if census:
+        path = w.out_dir / "census-20261221-170000.json"
+        tlb.write_json(path, {"schema": tlb.CENSUS_SCHEMA, "hours": {"library": {"books": 3, "spark_hours_total": 12.5}},
+                              "scored_signals": [{"id": b, "role": "problem", "pages": 24, "s0": 1.0, "s1": 0.5,
+                                                  "s2": 0.0, "s3": 0.41} for b in (*problems, *controls)]})
+        freeze += ["--census", str(path)]
+    assert w.run(*freeze)[0] == 0
+    return w
+
+
+def put_measures(w: RunWorld, book_id: str, ocr: dict | None = None, text: dict | None = None, **extra) -> None:
+    """A measures file as ``measure`` writes it, with the given route numbers."""
+    set_data, set_sha = tlb.load_set(w.set_path)
+    row = next(r for r in set_data["books"] if r["id"] == book_id)
+
+    def route(values: dict | None) -> dict:
+        base = {"code": None, "E": 20.0, "F": 0.5, "F_found": 1, "entries": 2, "P": 20, "N": 100, "body_words": 10000,
+                "debris_per_10k": 0.5, "text_check": {"code": None, "claims_per_10k": 1.0}, "unjudged": [],
+                "passages": [{"page": 3, "words": 80, "status": "aligned", "errors": 1}], "layout": None}
+        return {**base, **(values or {})}
+
+    measures = {
+        "schema": tlb.MEASURE_SCHEMA, "ticket": "EB-420", "book": book_id, "role": row["role"],
+        "set_sha256": set_sha, "code_sha256": tlb.judging_code_sha256(),
+        "reference_sha256": row["reference_sha256"], "transcription_sha256": row["transcription_sha256"],
+        "judgments_sha256": None,
+        "records": {arm: {"attempt": 1, "outcome": "ok", "frozen": True, "source_sha256": row["sha256"]}
+                    for arm in ("text", "ocr")},
+        "listed": {"text": [], "ocr": []}, "accuracy": {"excluded": []},
+        "routes": {"ocr": route(ocr), "text": route(text)},
+    }
+    measures.update(extra)
+    tlb.write_json(w.work / "measures" / f"{book_id}.json", measures)
+
+
+OCR_WINS = ({"E": 5.0}, {"E": 40.0})
+TEXT_WINS = ({"E": 40.0}, {"E": 5.0})
+
+
+def report_of(line: dict) -> dict:
+    return json.loads(Path(line["record"]).read_text(encoding="utf-8"))
+
+
+def test_the_report_gives_the_candidate_and_exits_0(tmp_path, capsys):
+    w = report_world(tmp_path)
+    for book_id in ("P1", "P2", "P3", "C1", "C2"):
+        put_measures(w, book_id, *OCR_WINS)
+    capsys.readouterr()
+    code, line = w.run("report", capsys=capsys)
+    rep = report_of(line)
+    assert code == 0 and line["event"] == "report_finished" and line["class"] == "candidate"
+    assert Path(line["record"]).parent == w.out_dir and Path(line["markdown"]).is_file()
+    assert rep["class"] == "candidate" and rep["classes"] == list(tlb.judge.CLASSES)
+    p1 = rep["books"]["P1"]
+    assert p1["verdict"] == "ocr_better" and p1["routes"]["ocr"]["E"] == 5.0 and p1["signals"]["s0"] == 1.0
+    assert p1["passages"] == [{"page": 3, "words": 80, "ocr": 1, "text": 1, "excluded": False}]
+    assert rep["hours"]["library"]["spark_hours_total"] == 12.5 and rep["interim"] is None
+    assert rep["code_sha256"] == tlb.judging_code_sha256()
+
+
+def test_a_report_of_another_class_exits_1(tmp_path, capsys):
+    w = report_world(tmp_path)
+    for book_id in ("P1", "P2", "P3", "C1", "C2"):
+        put_measures(w, book_id)
+    capsys.readouterr()
+    code, line = w.run("report", capsys=capsys)
+    assert code == 1 and line["class"] == "keep_routing"
+
+
+def test_a_book_not_measured_or_with_a_failed_route_is_could_not_assess_and_named(tmp_path, capsys):
+    w = report_world(tmp_path)
+    for book_id in ("P1", "C1", "C2"):
+        put_measures(w, book_id, *OCR_WINS)
+    put_measures(w, "P2", {"code": "timeout", "E": None}, {"E": 5.0})
+    capsys.readouterr()
+    code, line = w.run("report", capsys=capsys)
+    rep = report_of(line)
+    assert code == 2 and rep["class"] == "could_not_assess"
+    assert rep["books"]["P2"]["verdict"] == "could_not_assess" and rep["books"]["P2"]["codes"] == {"ocr": "timeout"}
+    assert rep["books"]["P2"]["flags"] == [] and rep["books"]["P2"]["parts"] is None
+    assert rep["books"]["P3"]["codes"] == {"ocr": "not_measured", "text": "not_measured"}
+    assert line["books"]["P2"] == "could_not_assess"
+
+
+def test_unjudged_passages_leave_a_book_could_not_assess(tmp_path, capsys):
+    w = report_world(tmp_path)
+    put_measures(w, "P1", {"E": None, "unjudged": [4, 9]}, {"E": 5.0})
+    capsys.readouterr()
+    _, line = w.run("report", capsys=capsys)
+    assert report_of(line)["books"]["P1"]["codes"] == {"ocr": "unjudged:2"}
+
+
+def test_a_provisional_verdict_is_flagged(tmp_path, capsys):
+    w = report_world(tmp_path)
+    put_measures(w, "P1", {"E": 5.0, "body_words": 7000}, {"E": 40.0})
+    capsys.readouterr()
+    _, line = w.run("report", capsys=capsys)
+    p1 = report_of(line)["books"]["P1"]
+    assert p1["verdict"] == "ocr_better" and "provisional" in p1["flags"] and p1["body_words_ratio"] == 0.7
+
+
+def test_a_changed_judging_code_gives_exit_2_naming_code_sha256_and_writes_nothing(tmp_path, capsys, monkeypatch):
+    w = report_world(tmp_path)
+    put_measures(w, "P1", *OCR_WINS)
+    monkeypatch.setattr(tlb, "judging_code_sha256", lambda: "f" * 64)
+    capsys.readouterr()
+    code, line = w.run("report", capsys=capsys)
+    assert code == 2 and line["reason"] == "changed:code_sha256"
+    assert not list(w.out_dir.glob("report-*"))
+
+
+def test_a_changed_census_gives_exit_2_naming_census_sha256(tmp_path, capsys):
+    w = report_world(tmp_path)
+    path = w.out_dir / "census-20261221-170000.json"
+    path.write_text(path.read_text(encoding="utf-8") + " ", encoding="utf-8")
+    capsys.readouterr()
+    code, line = w.run("report", capsys=capsys)
+    assert code == 2 and line["reason"] == "changed:census_sha256"
+
+
+@pytest.mark.parametrize("field, change", [
+    ("set_sha256", {"set_sha256": "0" * 64}),
+    ("code_sha256", {"code_sha256": "0" * 64}),
+    ("reference_sha256", {"reference_sha256": "0" * 64}),
+    ("transcription_sha256", {"transcription_sha256": "0" * 64}),
+    ("judgments_sha256", {"judgments_sha256": "0" * 64}),
+    ("source_sha256", {"records": {"text": {"frozen": True, "source_sha256": "0" * 64},
+                                   "ocr": {"frozen": True, "source_sha256": "0" * 64}}}),
+    ("frozen", {"records": {"text": {"frozen": False, "source_sha256": None},
+                            "ocr": {"frozen": True, "source_sha256": None}}}),
+])
+def test_measures_that_differ_from_the_freeze_give_exit_2_naming_the_field_and_book(tmp_path, capsys, field, change):
+    w = report_world(tmp_path)
+    put_measures(w, "P1", *OCR_WINS)
+    if field in ("source_sha256", "frozen"):
+        row = next(r for r in tlb.load_set(w.set_path)[0]["books"] if r["id"] == "P2")
+        for record in change["records"].values():
+            record["source_sha256"] = record["source_sha256"] or row["sha256"]
+    put_measures(w, "P2", *OCR_WINS, **change)
+    capsys.readouterr()
+    code, line = w.run("report", capsys=capsys)
+    assert code == 2 and line["reason"] == f"changed:{field}" and line["changes"] == [{"book": "P2", "field": field}]
+
+
+def test_judgments_resealed_after_their_measures_give_exit_2(tmp_path, capsys):
+    w = report_world(tmp_path)
+    put_measures(w, "P1", *OCR_WINS, judgments_sha256="1" * 64)
+    tlb.write_json(w.out_dir / tlb.SEAL_FILE, {"schema": tlb.SEAL_SCHEMA, "ticket": "EB-420",
+                                                "books": {"P1": {"sha256": "2" * 64, "history": []}}})
+    capsys.readouterr()
+    code, line = w.run("report", capsys=capsys)
+    assert code == 2 and line["changes"] == [{"book": "P1", "field": "judgments_sha256"}]
+
+
+def test_a_set_without_a_sealed_census_or_unfrozen_is_refused(tmp_path, capsys):
+    w = report_world(tmp_path, census=False)
+    capsys.readouterr()
+    assert w.run("report", capsys=capsys)[1]["reason"] == "census_not_sealed"
+    w2 = run_world(tmp_path / "second", freeze=False)
+    capsys.readouterr()
+    code, line = w2.run("report", capsys=capsys)
+    assert code == 3 and line["reason"] == "not_frozen"
+
+
+def test_interim_names_the_books_not_run_and_the_decided_class(tmp_path, capsys):
+    w = report_world(tmp_path)
+    put_measures(w, "P1", *TEXT_WINS)
+    put_measures(w, "P2", *TEXT_WINS)
+    put_measures(w, "P3", {"code": "not_run", "E": None}, {"E": 5.0})
+    capsys.readouterr()
+    code, line = w.run("report", "--interim", capsys=capsys)
+    rep = report_of(line)
+    assert code == 1 and line["class"] == "keep_routing"
+    assert rep["interim"] == {"decided": True, "class": "keep_routing", "possible": ["keep_routing"],
+                              "not_run": ["P3", "C1", "C2"]}
+    capsys.readouterr()
+    code, line = w.run("report", capsys=capsys)   # without --interim the books not run cannot be assessed
+    assert code == 2 and line["class"] == "could_not_assess"
+
+
+def test_an_undecided_interim_exits_2_and_counts_unjudged_books_as_not_run(tmp_path, capsys):
+    w = report_world(tmp_path)
+    put_measures(w, "P1", *OCR_WINS)
+    put_measures(w, "P2", {"E": None, "unjudged": [4]}, {"E": 5.0})
+    capsys.readouterr()
+    code, line = w.run("report", "--interim", capsys=capsys)
+    assert code == 2 and line["class"] is None and line["reason"] == "interim_undecided"
+    assert report_of(line)["interim"]["decided"] is False
+    assert report_of(line)["interim"]["not_run"] == ["P2", "P3", "C1", "C2"]
+
+
+def test_a_passage_the_aligner_missed_is_marked_excluded(tmp_path, capsys):
+    w = report_world(tmp_path)
+    put_measures(w, "P1", *OCR_WINS, accuracy={"excluded": [3]})
+    capsys.readouterr()
+    _, line = w.run("report", capsys=capsys)
+    assert report_of(line)["books"]["P1"]["passages"][0]["excluded"] is True
+
+
+def test_the_report_holds_no_book_text(tmp_path, capsys):
+    w = report_world(tmp_path)
+    w.child.html = {"text": book_html(), "ocr": book_html()}
+    w.run("run", "--arm", "text", "--book", "P1")
+    w.child.stdout = ocr_log(reused=24)
+    w.run("run", "--arm", "ocr", "--book", "P1", "--quiet-attested-by", "Joe")
+    assert w.run("measure", "--book", "P1")[0] == 0
+    for book_id in ("P2", "P3", "C1", "C2"):
+        put_measures(w, book_id, *OCR_WINS)
+    capsys.readouterr()
+    code, line = w.run("report", capsys=capsys)
+    assert code in (0, 1) and report_of(line)["books"]["P1"]["verdict"] == "no_clear_difference"
+    tracked = "".join(p.read_text(encoding="utf-8") for p in w.out_dir.rglob("*") if p.is_file())
+    assert SENTINEL not in tracked and "quick" not in tracked
+    assert "| P1 |" in Path(line["markdown"]).read_text(encoding="utf-8")
+
+
+def test_report_refuses_a_worktree(tmp_path, capsys):
+    w = report_world(tmp_path)
+    deps = w.deps()
+    deps.repo_root = tmp_path / ".worktrees" / "x"
+    capsys.readouterr()
+    assert tlb.main(["--work-dir", str(w.work), "report"], deps=deps) == 3
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["reason"] == "worktree"
