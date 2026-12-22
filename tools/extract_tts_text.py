@@ -6211,11 +6211,15 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                 dominant_size = size_counts.most_common(1)[0][0]
                 # EB-435/EB-363: a line set in a monospaced face keeps its inner spacing, read from where its
                 # glyphs stand; its indentation is read from the line's left edge (see _flush_line_group).
+                # The line's text is built from the code characters, and from the prose characters as well: a
+                # scan's hidden OCR layer (EB-430) is found only after the page is read, and its paragraphs go back
+                # to the prose text, built exactly as it always was.
                 code_x0 = code_cell = None
+                _code_chars = None
                 if _is_monospace_font(dominant_font):
                     _code = _code_line_chars(_raw_char_data)
                     if _code is not None:
-                        char_data, code_x0, code_cell = _code
+                        _code_chars, code_x0, code_cell = _code
 
                 # Detect dominant style from font name
                 dom_bold = 'Bold' in dominant_font or 'bold' in dominant_font
@@ -6226,114 +6230,120 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                 # A digit is superscript when its font size < 80% of line's dominant size
                 # Bold/italic tags wrap spans that DIFFER from the line's dominant style
                 # <a> tags wrap hyperlinks detected from PDF link annotations (outermost)
-                sup_threshold = dominant_size * 0.8
-                page_links = pdf_links.get(pg, [])
-                text_parts = []
-                in_sup = False
-                in_em = False
-                in_strong = False
-                in_link = False
-                current_link_uri = None
-                for ch, sz, fname, cx0, cy0, cx1, cy1 in char_data:
-                    is_sup = (sz > 0 and sz < sup_threshold and ch.isdigit()
-                              and dominant_size >= 9)  # only on body-sized lines
+                _variants = {}
+                for _as_code in ((True, False) if _code_chars is not None else (False,)):
+                    char_data_v = _code_chars if _as_code else char_data
+                    sup_threshold = dominant_size * 0.8
+                    page_links = pdf_links.get(pg, [])
+                    text_parts = []
+                    in_sup = False
+                    in_em = False
+                    in_strong = False
+                    in_link = False
+                    current_link_uri = None
+                    for ch, sz, fname, cx0, cy0, cx1, cy1 in char_data_v:
+                        is_sup = (sz > 0 and sz < sup_threshold and ch.isdigit()
+                                  and dominant_size >= 9)  # only on body-sized lines
 
-                    # Detect per-char bold/italic from font name
-                    if fname:
-                        ch_bold = 'Bold' in fname or 'bold' in fname
-                        ch_italic = ('Italic' in fname or 'italic' in fname
-                                     or 'Oblique' in fname or 'oblique' in fname)
-                    else:
-                        # LTAnno (space chars) — inherit dominant style
-                        ch_bold = dom_bold
-                        ch_italic = dom_italic
+                        # Detect per-char bold/italic from font name
+                        if fname:
+                            ch_bold = 'Bold' in fname or 'bold' in fname
+                            ch_italic = ('Italic' in fname or 'italic' in fname
+                                         or 'Oblique' in fname or 'oblique' in fname)
+                        else:
+                            # LTAnno (space chars) — inherit dominant style
+                            ch_bold = dom_bold
+                            ch_italic = dom_italic
 
-                    # Only tag spans that differ from the dominant style
-                    want_em = ch_italic and not dom_italic
-                    want_strong = ch_bold and not dom_bold
+                        # Only tag spans that differ from the dominant style
+                        want_em = ch_italic and not dom_italic
+                        want_strong = ch_bold and not dom_bold
 
-                    # Determine link state for this character
-                    want_link = False
-                    want_link_uri = None
-                    if cx0 is not None and page_links:
-                        # LTChar with coordinates — check against link rects
-                        char_cx = (cx0 + cx1) / 2
-                        char_cy = (cy0 + cy1) / 2
-                        for li, lnk in enumerate(page_links):
-                            lx0, ly0, lx1, ly1 = lnk['rect']
-                            if (char_cx >= lx0 - _link_tolerance and
-                                    char_cx <= lx1 + _link_tolerance and
-                                    char_cy >= ly0 - _link_tolerance and
-                                    char_cy <= ly1 + _link_tolerance):
-                                want_link = True
-                                want_link_uri = lnk['uri']
-                                _matched_link_keys.add((pg, li))
-                                break
-                    elif cx0 is None and in_link:
-                        # LTAnno (space/inferred char) — inherit current link state
-                        want_link = True
-                        want_link_uri = current_link_uri
+                        # Determine link state for this character
+                        want_link = False
+                        want_link_uri = None
+                        if cx0 is not None and page_links:
+                            # LTChar with coordinates — check against link rects
+                            char_cx = (cx0 + cx1) / 2
+                            char_cy = (cy0 + cy1) / 2
+                            for li, lnk in enumerate(page_links):
+                                lx0, ly0, lx1, ly1 = lnk['rect']
+                                if (char_cx >= lx0 - _link_tolerance and
+                                        char_cx <= lx1 + _link_tolerance and
+                                        char_cy >= ly0 - _link_tolerance and
+                                        char_cy <= ly1 + _link_tolerance):
+                                    want_link = True
+                                    want_link_uri = lnk['uri']
+                                    _matched_link_keys.add((pg, li))
+                                    break
+                        elif cx0 is None and in_link:
+                            # LTAnno (space/inferred char) — inherit current link state
+                            want_link = True
+                            want_link_uri = current_link_uri
 
-                    # If link state is changing, close all inner tags for proper nesting
-                    if in_link and (not want_link or current_link_uri != want_link_uri):
-                        if in_sup:
+                        # If link state is changing, close all inner tags for proper nesting
+                        if in_link and (not want_link or current_link_uri != want_link_uri):
+                            if in_sup:
+                                text_parts.append('</sup>')
+                                in_sup = False
+                            if in_em:
+                                text_parts.append('</em>')
+                                in_em = False
+                            if in_strong:
+                                text_parts.append('</strong>')
+                                in_strong = False
+                            text_parts.append('</a>')
+                            in_link = False
+                            current_link_uri = None
+
+                        # Open new link if needed (outermost tag)
+                        if want_link and not in_link:
+                            text_parts.append(f'<a href="{_html_escape(want_link_uri, quote=True)}">')
+                            in_link = True
+                            current_link_uri = want_link_uri
+
+                        # Close tags that are no longer needed (reverse order of opening)
+                        if in_sup and not is_sup:
                             text_parts.append('</sup>')
                             in_sup = False
-                        if in_em:
+                        if in_em and not want_em:
                             text_parts.append('</em>')
                             in_em = False
-                        if in_strong:
+                        if in_strong and not want_strong:
                             text_parts.append('</strong>')
                             in_strong = False
-                        text_parts.append('</a>')
-                        in_link = False
-                        current_link_uri = None
 
-                    # Open new link if needed (outermost tag)
-                    if want_link and not in_link:
-                        text_parts.append(f'<a href="{_html_escape(want_link_uri, quote=True)}">')
-                        in_link = True
-                        current_link_uri = want_link_uri
+                        # Open tags that are now needed
+                        if want_strong and not in_strong:
+                            text_parts.append('<strong>')
+                            in_strong = True
+                        if want_em and not in_em:
+                            text_parts.append('<em>')
+                            in_em = True
+                        if is_sup and not in_sup:
+                            text_parts.append('<sup>')
+                            in_sup = True
 
-                    # Close tags that are no longer needed (reverse order of opening)
-                    if in_sup and not is_sup:
+                        text_parts.append(ch)
+                    # Close any remaining open tags (innermost to outermost)
+                    if in_sup:
                         text_parts.append('</sup>')
-                        in_sup = False
-                    if in_em and not want_em:
+                    if in_em:
                         text_parts.append('</em>')
-                        in_em = False
-                    if in_strong and not want_strong:
+                    if in_strong:
                         text_parts.append('</strong>')
-                        in_strong = False
-
-                    # Open tags that are now needed
-                    if want_strong and not in_strong:
-                        text_parts.append('<strong>')
-                        in_strong = True
-                    if want_em and not in_em:
-                        text_parts.append('<em>')
-                        in_em = True
-                    if is_sup and not in_sup:
-                        text_parts.append('<sup>')
-                        in_sup = True
-
-                    text_parts.append(ch)
-                # Close any remaining open tags (innermost to outermost)
-                if in_sup:
-                    text_parts.append('</sup>')
-                if in_em:
-                    text_parts.append('</em>')
-                if in_strong:
-                    text_parts.append('</strong>')
-                if in_link:
-                    text_parts.append('</a>')
-                text = ''.join(text_parts)
-                # Normalize Unicode whitespace to regular spaces
-                if code_x0 is not None:
-                    text = re.sub(r'[\u00a0\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\t]', ' ', text).strip()
-                else:
-                    text = re.sub(r'[\u00a0\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\t]+', ' ', text)
-                    text = re.sub(r' +', ' ', text).strip()
+                    if in_link:
+                        text_parts.append('</a>')
+                    text = ''.join(text_parts)
+                    # Normalize Unicode whitespace to regular spaces
+                    if _as_code:
+                        text = re.sub(r'[\u00a0\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\t]', ' ', text).strip()
+                    else:
+                        text = re.sub(r'[\u00a0\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\t]+', ' ', text)
+                        text = re.sub(r' +', ' ', text).strip()
+                    _variants[_as_code] = text
+                text = _variants[code_x0 is not None]
+                prose_text = _variants[False]
                 is_bold = 'Bold' in dominant_font or 'bold' in dominant_font
                 is_italic = ('Italic' in dominant_font or 'italic' in dominant_font
                              or 'Oblique' in dominant_font or 'oblique' in dominant_font)
@@ -6342,6 +6352,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
 
                 page_lines.append({
                     'text': text,
+                    'prose_text': prose_text if code_x0 is not None else None,  # EB-435, see above
                     'font': dominant_font,
                     'font_name': dominant_font,  # EB-348: preserved for monospace detection
                     'size': dominant_size,
@@ -6426,9 +6437,16 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
             if p.get('is_monospace') and p['page_number'] in _hidden_pages:
                 p['is_monospace'] = False
                 _unmarked += 1
+                if p.get('prose_text') is not None:     # EB-435: back to the prose text, as it was before code lines
+                    p['text'] = p['prose_text']
+                    p['char_count'] = len(p['text'])
+                    t = p['text']
+                    p['is_all_caps'] = t == t.upper() and len(t) > 3 and any(c.isalpha() for c in t)
         if _unmarked:
             log(f"  Hidden text in a monospace font on {len(_hidden_pages)} pages: {_unmarked} paragraphs are not "
                 f"taken for code (EB-430)")
+    for p in all_paras:
+        p.pop('prose_text', None)
 
     # ── PyMuPDF fallback on budget exhaustion ─────────────────────────
     content_paras = [p for p in all_paras if not p.get('is_page_marker') and p.get('text', '').strip()]
@@ -6788,38 +6806,12 @@ def _flush_line_group(lines, all_paras):
     """Helper: convert a group of lines with same font properties into a paragraph dict."""
     if not lines:
         return
-    # EB-435: a paragraph is code only when every one of its lines is set in a monospaced face. Its lines stay
-    # lines, each with its indentation (the left edge against the block's, in code characters) and inner spacing.
-    _faces = [ln.get('font_name', ln.get('font', '')) for ln in lines]
-    is_code = all(_is_monospace_font(f) for f in _faces)
-    if is_code and all(ln.get('code_x0') is not None for ln in lines):
-        _left = min(ln['code_x0'] for ln in lines)
-        text = '\n'.join(' ' * max(0, round((ln['code_x0'] - _left) / ln['code_cell'])) + ln['text'].rstrip()
-                         for ln in lines)
-        first = lines[0]
-        all_paras.append({
-            'text': text,
-            'font_size': first['size'],
-            'font_name': _faces[0],
-            'is_bold': first['bold'],
-            'is_italic': first['italic'],
-            'is_centered': first['centered'],
-            'is_monospace': True,
-            'is_all_caps': False,
-            'page_number': first['page'],
-            'line_count': len(lines),
-            'char_count': len(text),
-            'y0_min': min(ln['y0'] for ln in lines),
-            'y0_max': max(ln['y0'] for ln in lines),
-            'code_left': _left,                      # EB-363: where the block's left edge stands on the page,
-            'code_cell': first['code_cell'],         # and the width of one code character, so that blocks
-        })                                           # printed apart (a blank line) share one left margin
-        return
     # Join lines; a word broken by a hyphen is joined as printed (EB-382 D5): "chal-" + "lenge" ->
-    # "challenge", "self-" + "made" -> "self-made".
+    # "challenge", "self-" + "made" -> "self-made". A code line carries its prose text too (EB-435), and this is
+    # the text a paragraph has unless it is code.
     parts = []
     for ln in lines:
-        t = ln['text']
+        t = ln['text'] if ln.get('prose_text') is None else ln['prose_text']
         joined = _join_broken_line(parts[-1], t) if parts and t else None
         if joined is not None:
             parts[-1] = joined
@@ -6830,7 +6822,19 @@ def _flush_line_group(lines, all_paras):
     text = re.sub(r' +', ' ', text).strip()
     first = lines[0]
     _fnt = first.get('font_name', first.get('font', ''))
-    is_monospace = is_code
+    # EB-435: a paragraph is code only when every one of its lines is set in a monospaced face. Its lines stay
+    # lines, each with its indentation (the left edge against the block's, in code characters) and inner spacing.
+    is_code = all(_is_monospace_font(ln.get('font_name', ln.get('font', ''))) for ln in lines)
+    extra = {}
+    if is_code and all(ln.get('code_x0') is not None for ln in lines):
+        _left = min(ln['code_x0'] for ln in lines)
+        extra = {
+            'prose_text': text,       # what the paragraph reads as if its page turns out to be a hidden OCR layer
+            'code_left': _left,       # EB-363: where the block's left edge stands on the page, and the width of one
+            'code_cell': first['code_cell'],   # code character, so blocks printed apart share one left margin
+        }
+        text = '\n'.join(' ' * max(0, round((ln['code_x0'] - _left) / ln['code_cell'])) + ln['text'].rstrip()
+                         for ln in lines)
     all_paras.append({
         'text': text,
         'font_size': first['size'],
@@ -6838,13 +6842,14 @@ def _flush_line_group(lines, all_paras):
         'is_bold': first['bold'],
         'is_italic': first['italic'],
         'is_centered': first['centered'],
-        'is_monospace': is_monospace,  # EB-348: True for courier/mono/consolas/etc.
+        'is_monospace': is_code,  # EB-348: True for courier/mono/consolas/etc.
         'is_all_caps': text == text.upper() and len(text) > 3 and any(c.isalpha() for c in text),
         'page_number': first['page'],
         'line_count': len(lines),
         'char_count': len(text),
         'y0_min': min(ln['y0'] for ln in lines),   # lowest y0 in group (closest to page bottom)
         'y0_max': max(ln['y0'] for ln in lines),   # highest y0 in group
+        **extra,
     })
 
 

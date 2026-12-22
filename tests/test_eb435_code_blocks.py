@@ -305,3 +305,19 @@ def test_stripping_escaped_link_markup_leaves_code_as_printed():
     out = ett._resolve_internal_links(html, {}, lambda *a, **k: None)
     assert code in out
     assert out.startswith("<p>See the table here.</p>")
+
+
+def test_a_hidden_ocr_layer_reads_as_prose_text_not_as_code_text(tmp_path):
+    """The text of a paragraph is built as code before the page is known to be a hidden layer: it must go back to
+    the prose text (hyphen joined, spaces collapsed, lines run together), exactly as a book of prose reads."""
+    lines = ["The mill stood by the river for years, and it was a real chal-",
+             "lenge for the  parish; the miller kept no books at all, ok."]
+
+    def build(page, put_code, put_prose):
+        for i, line in enumerate(lines):
+            put_code(72, 100 + i * 14, line, 11, 3)
+    pdf = tmp_path / "hidden_prose.pdf"
+    _make_pdf(pdf, build)
+    paras = _paras(pdf)
+    assert len(paras) == 1 and not paras[0]["is_monospace"]
+    assert "\n" not in paras[0]["text"] and "challenge for the parish" in paras[0]["text"]
