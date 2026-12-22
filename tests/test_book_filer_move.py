@@ -302,3 +302,63 @@ def test_strict_mode_is_a_plain_rename_with_no_fallback():
     assert "os.rename(" in strict_body
     for forbidden in ("os.replace", "shutil", "unique_path", "copy"):
         assert forbidden not in strict_body
+
+
+class _Denied(PermissionError):
+    def __init__(self, winerror):
+        super().__init__(13, "denied")
+        self.winerror = winerror
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the strict rename is a Windows rename")
+def test_strict_failures_that_will_not_pass_by_waiting_are_not_file_in_use(tmp_path, monkeypatch):
+    src = _file(tmp_path / "src" / "a.epub", b"NEW")
+    decision = plan_move(src, tmp_path / "dst" / "a.epub", strict=True)
+    monkeypatch.setattr(move_mod.os, "rename", lambda a, b: (_ for _ in ()).throw(_Denied(5)))
+    assert execute_move(decision, strict=True).code == CODE_OTHER            # access denied is not a lock
+    monkeypatch.setattr(move_mod.os, "rename", lambda a, b: (_ for _ in ()).throw(_Denied(32)))
+    assert execute_move(decision, strict=True).code == CODE_IN_USE
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the strict rename is a Windows rename")
+def test_strict_destination_that_is_held_open_is_destination_exists_not_a_retry(tmp_path, monkeypatch):
+    src = _file(tmp_path / "src" / "a.epub", b"NEW")
+    dst = tmp_path / "dst" / "a.epub"
+    decision = plan_move(src, dst, strict=True)
+
+    def planted_and_denied(a, b):
+        _file(Path(b), b"HELD")
+        raise _Denied(32)
+
+    monkeypatch.setattr(move_mod.os, "rename", planted_and_denied)
+    outcome = execute_move(decision, strict=True)
+    assert outcome.code == CODE_DEST_EXISTS and dst.read_bytes() == b"HELD" and src.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the strict rename is a Windows rename")
+def test_strict_source_that_vanishes_before_the_rename_is_source_missing(tmp_path, monkeypatch):
+    src = _file(tmp_path / "src" / "a.epub", b"NEW")
+    decision = plan_move(src, tmp_path / "dst" / "a.epub", strict=True)
+
+    def gone(a, b):
+        Path(a).unlink()
+        raise FileNotFoundError(2, "gone")
+
+    monkeypatch.setattr(move_mod.os, "rename", gone)
+    assert execute_move(decision, strict=True).code == CODE_SOURCE_MISSING
+
+
+def test_strict_refuses_where_the_rename_would_overwrite(tmp_path, monkeypatch):
+    src = _file(tmp_path / "src" / "a.epub", b"NEW")
+    decision = plan_move(src, tmp_path / "dst" / "a.epub", strict=True)
+    import types
+    monkeypatch.setattr(move_mod, "os", types.SimpleNamespace(name="posix", rename=os.rename))
+    assert execute_move(decision, strict=True).code == CODE_REFUSED and src.exists()
+
+
+def test_strict_skip_decision_keeps_its_code_and_default_outcomes_have_no_code(tmp_path):
+    src = _file(tmp_path / "src" / "a.epub", b"NEW")
+    dst = _file(tmp_path / "dst" / "a.epub", b"OLD")
+    skipped = execute_move(plan_move(src, dst, strict=True), strict=True)
+    assert skipped.code == CODE_DEST_EXISTS and not skipped.moved
+    assert execute_move(plan_move(src, tmp_path / "other" / "a.epub")).code == ""      # the default has no code

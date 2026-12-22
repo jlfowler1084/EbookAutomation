@@ -73,7 +73,7 @@ def test_a_section_code_records_the_rows_that_need_no_decision_of_their_own(lib,
         entry = record[line["row_id"]]
         assert (entry["action"], entry["route"], entry["how"], entry["corrected"]) == ("approve", "book", "group", [])
         assert entry["name"] == line["name_on_disk"] and entry["shelf"] == SHELF
-        assert Path(entry["folder"]) == lib.w.lib / SECTION / SUB / "Writer, Ann" or entry["folder"].endswith("Writer, Ann")
+        assert Path(entry["folder"]) == lib.w.lib / SECTION / SUB_DIR / "Writer, Ann"
         assert entry["token"] == line["token"] and entry["content_hash"]
     assert [e["n"] for e in st.read_jsonl(lib.review / st.DECISIONS_FILE)] == [1, 2, 3]
     assert snapshot(lib.w.lib) == before                           # nothing in the library changed
@@ -148,7 +148,6 @@ def test_approve_is_refused_for_a_group_with_unimported_cells(lib, capsys):
     code, _ = lib.run("approve", lib.codes()[SECTION], extra=(SECTION,))
     assert code == 2 and lib.record() == []
     assert "run decide first" in capsys.readouterr().out
-    assert got["Winter Tale Here.pdf"]["row_id"]                                   # (the row exists)
 
 
 def test_approve_with_unimported_cells_in_another_group_still_records_this_one(lib):
@@ -311,7 +310,7 @@ def test_a_typed_name_on_a_copy_of_a_shelved_file_is_refused(lib, capsys):
 
 
 def test_a_name_that_differs_from_the_one_the_sheet_showed_is_never_recorded_as_shown(lib, capsys, monkeypatch):
-    got = three_books(lib)
+    three_books(lib)
     real = intake_decide._destination                                               # noqa: SLF001
 
     def drifted(snap, row, route, **kw):
@@ -322,8 +321,8 @@ def test_a_name_that_differs_from_the_one_the_sheet_showed_is_never_recorded_as_
     lib.edit("Winter Tale Here.pdf", decision="approve")
     assert lib.run("decide", "yes")[0] == 1 and reasons(capsys) == {"stale": 1} and lib.record() == []
     lib.edit("Winter Tale Here.pdf", decision="")                                   # take the rejected cell back
-    assert lib.run("approve", lib.codes()[SECTION], extra=(SECTION,))[0] == 3     # a group cannot record it either
-    assert lib.record() == [] and got                                               # nothing was recorded
+    assert lib.run("approve", lib.codes()[SECTION], extra=(SECTION,))[0] == 2     # a group is refused whole
+    assert lib.record() == []                                                       # nothing was recorded
 
 
 def test_a_copy_takes_approve_and_goes_to_the_duplicates_folder(lib):
@@ -533,3 +532,89 @@ def test_the_module_has_no_call_that_moves_or_deletes():
     for forbidden in ("os.replace", "os.rename", "shutil", "os.remove", "os.unlink", ".unlink(", ".rmdir(", "rmtree",
                       "execute_move", "plan_move", "LocalModelClient", "complete("):
         assert forbidden not in text, forbidden
+
+
+# --------------------------------------------------------------------------- found by the review of this PR
+def test_an_id_a_spreadsheet_rewrote_is_counted_and_never_printed(lib, capsys):
+    three_books(lib)
+    capsys.readouterr()
+    lib.edit("Winter Tale Here.pdf", decision="approve", row_id=f"{SENTINEL} C:\\secret\\name")
+    assert lib.run("decide")[0] == 1
+    seen = capsys.readouterr()
+    assert SENTINEL not in seen.out + seen.err and "unknown_row=1" in seen.out
+
+
+@pytest.mark.parametrize("extra_group", [True, False])
+def test_approve_is_refused_while_the_sheet_holds_a_cell_under_a_rewritten_id(lib, capsys, extra_group):
+    three_books(lib)
+    lib.edit("Winter Tale Here.pdf", decision="approve", row_id="U-1.23E+11")
+    code, _ = lib.run("approve", *([lib.codes()[SECTION]] if True else []), extra=(SECTION,) if extra_group else ())
+    assert code == 2 and lib.record() == []
+    assert "run decide first" in capsys.readouterr().out
+
+
+def test_a_leave_out_that_is_not_a_row_stops_before_anything_is_asked(lib, capsys):
+    three_books(lib)
+    code, asked = lib.run("approve", extra=(SECTION, "--leave-out", "U-000000000000"))
+    assert code == 2 and asked == [] and lib.record() == []
+    assert "U-000000000000" not in capsys.readouterr().out
+
+
+def test_a_typed_name_and_a_row_approved_as_shown_never_take_one_file_name(lib):
+    lib.file("_Needs_Review/Aaa Tale Here.pdf", answer("Aaa Tale"), content=b"a")
+    lib.file("_Needs_Review/Zzz Tale Here.pdf", answer("Zzz Tale"), content=b"z")
+    got = lib.build()
+    # each row is typed to take the name the other one is shown with
+    lib.edit("Aaa Tale Here.pdf", decision="approve", name="Writer, Ann - Zzz Tale")
+    lib.edit("Zzz Tale Here.pdf", decision="approve")
+    lib.run("decide", "yes")
+    names = [e["name"].casefold() for e in lib.record()]
+    assert len(names) == len(set(names))
+    got2 = lib.by_row()
+    assert got2[got["Aaa Tale Here.pdf"]["row_id"]]["name"].startswith("Writer, Ann - Zzz Tale")
+
+
+def test_a_row_whose_source_is_not_available_cannot_be_approved(lib, capsys, monkeypatch):
+    import dataclasses
+    from book_filer import intake_rows as ir
+    three_books(lib)
+    real = intake_decide.take_snapshot
+
+    def vanished(*a, **k):
+        snap = real(*a, **k)
+        snap.rows = {i: dataclasses.replace(r, state=ir.STATE_MISSING) for i, r in snap.rows.items()}
+        return snap
+
+    monkeypatch.setattr(intake_decide, "take_snapshot", vanished)
+    lib.edit("Winter Tale Here.pdf", decision="approve")
+    lib.edit("Summer Story Here.pdf", decision="skip")
+    assert lib.run("decide", "yes")[0] == 1
+    assert reasons(capsys) == {"source_not_available": 1} and [e["action"] for e in lib.record()] == ["skip"]
+
+
+def test_two_lines_for_one_row_are_both_rejected(lib, capsys):
+    import csv as csvmod
+    three_books(lib)
+    path = lib.review / sheet.SHEET_FILE
+    with open(path, encoding="utf-8-sig", newline="") as fh:
+        rows = list(csvmod.DictReader(fh))
+    first = next(r for r in rows if r["file"] == "Winter Tale Here.pdf")
+    first["decision"] = "approve"
+    rows.append({**first, "decision": "skip"})
+    with open(path, "w", encoding="utf-8-sig", newline="") as fh:
+        writer = csvmod.DictWriter(fh, fieldnames=sheet.COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)
+    assert lib.run("decide")[0] == 1 and lib.record() == []
+    assert reasons(capsys) == {"duplicate_line": 2}
+
+
+def test_a_void_decision_whose_old_cell_is_still_in_the_sheet_is_not_a_typed_line(lib, capsys):
+    lib.file("_Needs_Review/Winter Tale Here.pdf", answer("Winter Tale"))
+    row_id = lib.build()["Winter Tale Here.pdf"]["row_id"]
+    lib.decide(row_id, folder=str(lib.w.lib), name="x.pdf", route="book")
+    assert lib.go("sheet") == 0                                     # the sheet now shows "approve", as written by the build
+    lib.journal({"state": "skip", "seq": 0, "row_id": row_id, "decision": 1, "outcome": "void", "reason": "destination taken"})
+    capsys.readouterr()
+    assert lib.run("decide")[0] == 0
+    assert "nothing typed" in capsys.readouterr().out

@@ -27,6 +27,7 @@ from . import intake_dest as dest
 from . import intake_rows as ir
 from . import intake_sheet as sheet
 from . import intake_state as st
+from . import pilot_key as pk
 from . import pilot_run as pr
 from .card import SHELF_SEP, _author_sort
 from .cardstore import CardStore
@@ -54,6 +55,8 @@ R_NAME = "name_not_usable"
 R_TOO_LONG = "path_too_long"
 R_OUTSIDE = "outside_its_folder"
 R_REFUSED = "destination_refused"
+R_NAME_TAKEN = "name_taken"
+R_DUPLICATE_LINE = "duplicate_line"
 
 _REFUSALS = {dest.REFUSED_BAD_NAME: R_NAME, dest.REFUSED_TOO_LONG: R_TOO_LONG, dest.REFUSED_OUTSIDE: R_OUTSIDE}
 _LOST = "\ufffd"  # what decoding a spreadsheet's legacy code page leaves where it lost a character
@@ -155,14 +158,13 @@ def _destination(snap: Snapshot, row: ir.Row, route: str, *, shelf: tuple[str, s
     and only when, the line carries the flag. Otherwise the folders and the other decisions are consulted."""
     line = snap.lines[row.row_id]
     card = snap.cards[row.row_id].card
+    others = {claim for row_id, claim in snap.claims.items() if row_id != row.row_id}
     if as_shown:
         marked = dest.FLAG_IN_USE in line["flags"].split("; ")
 
         def taken(folder: Path, name: str) -> bool:
             return marked
     else:
-        others = {claim for row_id, claim in snap.claims.items() if row_id != row.row_id}
-
         def taken(folder: Path, name: str) -> bool:
             return _claim(folder, name) in others or snap.listing.holds(folder, name)
 
@@ -208,12 +210,13 @@ def typed_lines(snap: Snapshot, review_dir: Path) -> list[dict]:
     if not path.exists():
         return []
     on_disk = sheet.read_sheet(path)
+    written = pk.read_json(Path(review_dir) / sheet.WRITTEN_FILE, {})  # what the last build put there
     out = []
     for line in on_disk:
         cells = [line[c] for c in sheet.JOE_COLUMNS]
         current = snap.lines.get(line["row_id"])
         recorded = [current[c] for c in sheet.JOE_COLUMNS] if current else ["", "", ""]
-        if any(cells) and cells != recorded:
+        if any(cells) and cells != recorded and cells != written.get(line["row_id"], ["", "", ""]):
             out.append(line)
     return out
 
@@ -284,19 +287,23 @@ def judge_line(snap: Snapshot, typed: dict, now: float) -> dict | Rejected:
         return Rejected(row_id, _REFUSALS.get(target.refusal, R_REFUSED))
     if as_shown and sheet.safe_cell(target.name) != line["name_on_disk"]:
         return Rejected(row_id, R_STALE)  # the files differ from the sheet's own line
+    if as_shown and _claim(target.folder, target.name) in {c for r, c in snap.claims.items() if r != row_id}:
+        return Rejected(row_id, R_NAME_TAKEN)  # another decision of this record or run holds the shown name
     final_action = st.ACTION_DOCUMENT if route == dest.ROUTE_DOCUMENT else st.ACTION_APPROVE
     return _entry(snap, row, action=final_action, route=route, shelf=shelf, target=target, how=HOW_TYPED,
                   corrected=corrected, typed_shelf=shelf_cell, typed_name=name_cell, now=now)
 
 
-def judge_group_row(snap: Snapshot, row_id: str, now: float) -> dict:
+def judge_group_row(snap: Snapshot, row_id: str, now: float) -> dict | Rejected:
     """The entry for a row a group code takes: the name and shelf the sheet showed."""
     row, line = snap.rows[row_id], snap.lines[row_id]
     route = snap.routes[row_id]
     shelf = _shown_shelf(snap, row_id) if route == dest.ROUTE_BOOK else None
     target = _destination(snap, row, route, shelf=shelf, typed_name="", as_shown=True)
     if target.refusal or sheet.safe_cell(target.name) != line["name_on_disk"]:
-        raise RuntimeError("the recorded destination differs from the sheet")  # printed as its class only
+        return Rejected(row_id, R_STALE)  # the files differ from the sheet's own line
+    if _claim(target.folder, target.name) in {c for r, c in snap.claims.items() if r != row_id}:
+        return Rejected(row_id, R_NAME_TAKEN)
     action = st.ACTION_DOCUMENT if route == dest.ROUTE_DOCUMENT else st.ACTION_APPROVE
     return _entry(snap, row, action=action, route=route, shelf=shelf, target=target, how=HOW_GROUP,
                   typed_name="", now=now)
@@ -351,11 +358,15 @@ def run_decide(*, snapshot: Callable[[], Snapshot], review_dir: Path, console: C
     good: list[dict] = []
     bad: list[Rejected] = []
     stamp = now()
+    seen = Counter(line["row_id"] for line in typed)
     for line in typed:
+        if seen[line["row_id"]] > 1:  # two lines for one row: which one was meant cannot be said
+            bad.append(Rejected(line["row_id"], R_DUPLICATE_LINE))
+            continue
         try:
             judged = judge_line(snap, line, stamp)
         except Exception as exc:  # noqa: BLE001 - only the class and the row id may be printed
-            raise RowFault(line["row_id"] or "unknown", exc) from None
+            raise RowFault(line["row_id"] if line["row_id"] in snap.lines else "unknown", exc) from None
         if isinstance(judged, Rejected):
             bad.append(judged)
         else:
@@ -365,7 +376,9 @@ def run_decide(*, snapshot: Callable[[], Snapshot], review_dir: Path, console: C
     out(f"decide: typed={len(typed)} good={len(good)} rejected={len(bad)}")
     reasons = Counter(b.reason for b in bad)
     for reason, count in sorted(reasons.items()):
-        out(f"decide: rejected {reason}={count}: " + " ".join(sorted(b.row_id for b in bad if b.reason == reason)))
+        # an id the sheet carries that this tool never issued (a spreadsheet rewrote it) is text from outside
+        ids = sorted({b.row_id for b in bad if b.reason == reason and b.row_id in snap.lines})
+        out(f"decide: rejected {reason}={count}: " + " ".join(ids))
     if not typed:
         out("decide: nothing typed in the sheet that the record does not hold")
         return ExitCode.OK
@@ -406,6 +419,11 @@ def run_approve(*, snapshot: Callable[[], Snapshot], review_dir: Path, group: st
         out("approve: FAIL " + (exc.reason if isinstance(exc, sheet.SheetError) else "the sheet cannot be read"))
         return ExitCode.FAIL
 
+    left_out = set(leave_out)
+    if left_out - set(snap.lines):
+        out(f"approve: FAIL {len(left_out - set(snap.lines))} of the rows to leave out are not rows of the sheet; "
+            "nothing was asked or recorded")
+        return ExitCode.FAIL
     stamp, failed = now(), False
     chosen: list[dict] = []
     for name in groups:
@@ -415,7 +433,7 @@ def run_approve(*, snapshot: Callable[[], Snapshot], review_dir: Path, group: st
             out(f"approve: refused {name}: cells you typed are not recorded; run decide first")
             failed = True
             continue
-        rows = [r for r in built.takes[name] if r not in set(leave_out)]
+        rows = [r for r in built.takes[name] if r not in left_out]
         if not rows:
             continue
         answer = ask(f"approve: code for {name} ({len(rows)} rows, {len(built.takes[name]) - len(rows)} left out): ")
@@ -426,11 +444,21 @@ def run_approve(*, snapshot: Callable[[], Snapshot], review_dir: Path, group: st
             out(f"approve: wrong code for {name}; nothing recorded for it")
             failed = True
             continue
+        judged = []
         for row_id in rows:
             try:
-                chosen.append(judge_group_row(snap, row_id, stamp))
+                judged.append(judge_group_row(snap, row_id, stamp))
             except Exception as exc:  # noqa: BLE001
                 raise RowFault(row_id, exc) from None
+        refused = [j for j in judged if isinstance(j, Rejected)]
+        if refused:  # a group is taken whole or not at all
+            for reason, count in sorted(Counter(j.reason for j in refused).items()):
+                out(f"approve: refused {name}: {reason}={count}: " + " ".join(sorted(j.row_id for j in refused if j.reason == reason)))
+            failed = True
+            continue
+        chosen.extend(judged)
+        for entry in judged:
+            snap.claims[entry["row_id"]] = _claim(entry["folder"], entry["name"])
         out(f"approve: accepted {name}: rows={len(rows)}")
     if chosen:
         _report_gap(review_dir, "approve", out)

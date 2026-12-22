@@ -107,15 +107,19 @@ def _plan_strict(src: Path, dst: Path) -> MoveDecision:
 def _strict_rename(src: Path, dst: Path) -> str:
     """The plain rename and nothing else. On Windows it fails when the destination exists, so the
     check and the act are one operation. There is no second route and no other name. Returns a code."""
+    if os.name != "nt":  # elsewhere os.rename replaces an existing file: refuse rather than overwrite
+        return CODE_REFUSED
     try:
         os.rename(src, dst)
     except FileExistsError:
         return CODE_DEST_EXISTS
+    except FileNotFoundError:
+        return CODE_SOURCE_MISSING if not src.exists() else CODE_OTHER
     except PermissionError as e:
-        if getattr(e, "winerror", None) == _SHARING_VIOLATION:
-            return CODE_IN_USE
-        # access denied is what Windows says for a destination that is a folder
-        return CODE_DEST_EXISTS if dst.exists() else CODE_IN_USE
+        if dst.exists():  # a held or protected destination is a taken destination, never a retry
+            return CODE_DEST_EXISTS
+        # only a sharing violation is a file in use; any other access denied will not pass by waiting
+        return CODE_IN_USE if getattr(e, "winerror", None) == _SHARING_VIOLATION else CODE_OTHER
     except OSError:
         return CODE_DEST_EXISTS if dst.exists() else CODE_OTHER
     return CODE_MOVED
@@ -137,8 +141,9 @@ def _execute_strict(decision: MoveDecision) -> MoveOutcome:
         return MoveOutcome(False, src, dst, "destination folder could not be made", CODE_OTHER)
     code = _strict_rename(src, dst)
     reasons = {CODE_MOVED: decision.reason, CODE_DEST_EXISTS: "destination exists; nothing overwritten",
-               CODE_IN_USE: "file in use", CODE_OTHER: "move failed"}
-    return MoveOutcome(code == CODE_MOVED, src, dst, reasons[code], code)
+               CODE_IN_USE: "file in use", CODE_SOURCE_MISSING: "source missing at execute time",
+               CODE_REFUSED: "strict rename needs Windows"}
+    return MoveOutcome(code == CODE_MOVED, src, dst, reasons.get(code, "move failed"), code)
 
 
 def execute_move(decision: MoveDecision, *, strict: bool = False) -> MoveOutcome:
