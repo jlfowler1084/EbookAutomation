@@ -27,7 +27,7 @@
       "Acknowledgments"
     ],
     "blockquotes": 3,
-    "em_tags": 4224,
+    "em_tags": 4227,
     "attributions": 3,
     "ligature_splits": 0,
     "double_spaces": 0,
@@ -52,15 +52,15 @@
     },
     "kfx_size_kb": 2418,
     "pdf_pattern": "*Oil*Kings*",
-    "captured_at": "2026-05-10T00:07:07.733500+00:00"
+    "captured_at": "2026-12-22T03:32:12.468808+00:00"
   },
   "Mexico": {
     "headings": {
       "h1": 4,
       "h2": 8,
-      "h3": 33
+      "h3": 34
     },
-    "toc_entries": 45,
+    "toc_entries": 46,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 593,
     "footnote_unlinked": 121,
@@ -93,15 +93,15 @@
     },
     "kfx_size_kb": 1636,
     "pdf_pattern": "*Mexico*Illicit*",
-    "captured_at": "2026-05-10T00:07:08.688152+00:00"
+    "captured_at": "2026-12-22T03:32:27.272979+00:00"
   },
   "Return of the Gods": {
     "headings": {
-      "h1": 54,
+      "h1": 52,
       "h2": 61,
-      "h3": 335
+      "h3": 336
     },
-    "toc_entries": 450,
+    "toc_entries": 449,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 0,
     "footnote_unlinked": 179,
@@ -455,9 +455,9 @@
     "headings": {
       "h1": 6,
       "h2": 36,
-      "h3": 113
+      "h3": 112
     },
-    "toc_entries": 155,
+    "toc_entries": 154,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 0,
     "footnote_unlinked": 12,
@@ -544,7 +544,7 @@
       "20: The Downside of Creating Good Habits": "ABITS CREATE THE FOUNDATION FOR MASTERY. In chess, it is onl"
     },
     "pdf_pattern": "*Atomic*Habits*",
-    "captured_at": "2026-05-10T00:07:21.048570+00:00"
+    "captured_at": "2026-12-22T03:32:49.640149+00:00"
   },
   "Decline of the West": {
     "headings": {
@@ -693,10 +693,10 @@
   "Genesis (Barton)": {
     "headings": {
       "h1": 1,
-      "h2": 15,
-      "h3": 27
+      "h2": 13,
+      "h3": 26
     },
-    "toc_entries": 43,
+    "toc_entries": 40,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 0,
     "footnote_unlinked": 0,
@@ -713,9 +713,7 @@
       "Acknowledgments",
       "7. Science and Religion in 19th- and 20th Century Landscape Art",
       "8. Reading Genesis 1-3 in the Light of Modern Science",
-      "Reading Modern Science in the Light of Genesis 1-3",
-      "11. “Male and Female He Created Them” (Genesis 1:27). Interpreting Gender after Darwin",
-      "13. The Plausibility of Creationism. A Sociological Comment"
+      "Reading Modern Science in the Light of Genesis 1-3"
     ],
     "blockquotes": 6,
     "em_tags": 1241,
@@ -736,13 +734,11 @@
       "6. Genesis and the Scientists. Dissonance among the Harmonizers": "John Hedley Brooke",
       "7. Science and Religion in 19th- and 20th Century Landscape Art": "David Brown",
       "8. Reading Genesis 1-3 in the Light of Modern Science": "David Wilkinson",
-      "Reading Modern Science in the Light of Genesis 1-3": "The first option is that of six-day creationism, which uses ",
-      "11. “Male and Female He Created Them” (Genesis 1:27). Interpreting Gender after Darwin": "Them” (Genesis 1:27)",
-      "13. The Plausibility of Creationism. A Sociological Comment": "A Sociological Comment"
+      "Reading Modern Science in the Light of Genesis 1-3": "The first option is that of six-day creationism, which uses "
     },
     "pdf_pattern": "*Genesis*",
     "pdf_exclude": "Kass",
-    "captured_at": "2026-05-10T00:07:48.268339+00:00"
+    "captured_at": "2026-12-22T03:33:41.570358+00:00"
   },
   "Fate of Empires (Glubb)": {
     "headings": {
@@ -768,76 +764,34 @@
   },
   "__known_issues__": [],
   "__metadata__": {
-    "captured_at": "2026-05-10T00:26:46.369857+00:00",
-    "git_head_sha": "4c0a0fb",
-    "corpus_policy": "Full CLAUDE.md 6-book regression corpus (Oil Kings, Mexico, Return of the Gods, Python in Easy Steps, Atomic Habits, Decline of the West) plus Dionysius (SCRUM-299 running-header regression anchor), Genesis/Barton (EB-208 diverse-author edited collection anchor), and Fate of Empires/Glubb (EB-160 two-column layout regression anchor). Atomic Habits + Decline of the West source PDFs were re-acquired under SCRUM-304.",
+    "captured_at": "2026-12-22T03:33:41.570358+00:00",
+    "git_head_sha": "1dbd163",
+    "text_identity": {
+      "resolved": true,
+      "provider": "local",
+      "base_url": "http://localhost:8000/v1",
+      "model": "sb-chat",
+      "timeout_s": 120.0,
+      "target": "blackwell",
+      "identity_known": true,
+      "identity_sha": "774b2bad9d1d288270f458f3211906bff7afb1c3c6704b649e38a9f76dc7dd06",
+      "backend": {
+        "weights_file": "Qwen3.8-Flash-Next-heretic-2-IQ4_XS-00001-of-00005.gguf",
+        "quantisation": "IQ4_XS - 4.25 bpw",
+        "build": "b10679-50f068fff",
+        "n_ctx": 131072,
+        "backend_model": "sb-flash",
+        "tier": "flash"
+      },
+      "reason": null
+    },
+    "corpus_policy": "Full CLAUDE.md 6-book regression corpus (Oil Kings, Mexico, Return of the Gods, Python in Easy Steps, Atomic Habits, Decline of the West) plus Dionysius (SCRUM-299 running-header regression anchor), Genesis/Barton (EB-208 diverse-author edited collection anchor), Fate of Empires/Glubb (EB-160 two-column layout regression anchor), and Sherlock Holmes/Doyle (EB-217 EPUB regression anchor — exercises extract_html_from_epub and EPUB HTML merging). Atomic Habits + Decline of the West source PDFs were re-acquired under SCRUM-304.",
     "scrum_tickets": [
       "SCRUM-303",
       "SCRUM-304",
       "EB-208",
-      "EB-160"
-    ],
-    "updates": [
-      {
-        "ticket": "EB-383",
-        "date": "2026-12-19",
-        "books": [
-          "Return of the Gods",
-          "Python in Easy Steps",
-          "Decline of the West",
-          "Dionysius",
-          "Sherlock Holmes (Doyle)"
-        ],
-        "fields": [
-          "headings",
-          "toc_entries",
-          "toc_max_depth",
-          "h2_headings",
-          "chapter_openings"
-        ],
-        "reason": "The heading counter now counts a heading written over two lines. Shifted by exactly what it adds on master's own output (a73dfdf); no extractor change and no other field moved."
-      },
-      {
-        "ticket": "EB-383",
-        "date": "2026-12-19",
-        "books": [
-          "Decline of the West"
-        ],
-        "fields": [
-          "headings",
-          "toc_entries",
-          "em_tags"
-        ],
-        "reason": "F1: a chapter label on a line of its own is no longer rejoined. Volume 2's \"CHAPTER IX\" label had been welded into an italic paragraph on page 323; it is now its own h3. h3 +1, toc_entries +1, em_tags -1; word count unchanged."
-      },
-      {
-        "ticket": "EB-382",
-        "date": "2026-12-20",
-        "books": [
-          "Mexico",
-          "Genesis (Barton)"
-        ],
-        "fields": [
-          "headings",
-          "toc_entries"
-        ],
-        "reason": "D1: running headers numbered with their page, or in small type on a few pages, are marked. Each heading removed was a running-header copy set as an h3 in mid-chapter: Mexico's \"Chapter 1\" and \"Chapter 3\" (8.5 pt, its real chapter titles are h2), Genesis (Barton)'s three headers with their page numbers. Once marked, a numbered copy still stands in for the header's later copies in FIX 3, so Genesis (Barton) also loses four more 7 pt header copies (\"ENGAGING AGAIN WITH THE SCRIPTURES\", \"UNDERSTANDING THE HISTORY\", two with their page numbers) that FIX 3 had kept as the first copy left. Its part titles stay. h3 and toc_entries move by exactly those; no other field moved on the 35-book snapshot."
-      },
-      {
-        "ticket": "EB-427",
-        "date": "2026-12-22",
-        "books": [
-          "Return of the Gods",
-          "Genesis (Barton)"
-        ],
-        "fields": [
-          "chapter_openings",
-          "h2_headings",
-          "headings",
-          "toc_entries"
-        ],
-        "reason": "F2: the chapter level is the largest heading size that appears on 3 pages or more (EB-383), not the largest size used once. Return of the Gods: the 25 pt chapter titles (55 on 55 pages) become the h1 candidates and the one 30 pt line on page 1 an h3; its Notes and About Jonathan Cahn sections are h1 (+2), its one promotional line is no longer a heading (h3 -1). Genesis (Barton): the 21 pt chapter titles (10 on 10 pages) are the h1 candidates, and chapters 11 and 13 are now found as h2 (+2) and one more h3 (Reading Genesis). No other field moved on the 45-book snapshot."
-      }
+      "EB-160",
+      "EB-217"
     ]
   },
   "Sherlock Holmes (Doyle)": {

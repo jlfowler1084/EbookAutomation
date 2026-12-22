@@ -8113,12 +8113,25 @@ function Invoke-EbookBookDownload {
         $outputDir = if ($OutputDir) { $OutputDir } else { $defaultOutputDir }
         $argsList = @()
 
+        # EB-442: -List, -Stats and -History only read, so a dry run of them means
+        # nothing. Refuse before Python is called.
+        if ($DryRun) {
+            foreach ($readOnly in 'List', 'Stats', 'History') {
+                if ($PSBoundParameters.ContainsKey($readOnly) -and $PSBoundParameters[$readOnly]) {
+                    Write-EbookLog "BookDownloader: -DryRun cannot be combined with -$readOnly (-$readOnly only reads)" -Level ERROR
+                    return
+                }
+            }
+        }
+
         # Handle sub-commands first
         if ($List) {
             $argsList = @('download', '--list')
         }
         elseif ($Resume) {
             $argsList = @('download', '--resume')
+            # EB-442: a dry run lists the failed rows a real resume would retry.
+            if ($DryRun) { $argsList += '--dry-run' }
         }
         elseif ($Stats) {
             $argsList = @('download', '--stats')
@@ -8128,6 +8141,8 @@ function Invoke-EbookBookDownload {
         }
         elseif ($PSCmdlet.ParameterSetName -eq 'ById') {
             $argsList = @('download', '--ids', $Ids, '-f', $Format)
+            # EB-357: a dry run lists what a real run would download and writes nothing.
+            if ($DryRun) { $argsList += '--dry-run' }
         }
         elseif ($PSCmdlet.ParameterSetName -eq 'FromFile' -and $File) {
             # EB-356: no manual quotes — splatted native args are passed verbatim.

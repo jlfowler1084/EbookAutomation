@@ -116,7 +116,9 @@ edit code until you've reported the diagnosis and proposed a fix strategy.
 ## Directory Structure
 ```
 EbookAutomation/
-├── EbookAutomation.psm1    # Main PowerShell module
+├── module/
+│   ├── EbookAutomation.psm1 # Main PowerShell module
+│   └── EbookAutomation.psd1 # Its manifest (FunctionsToExport, EB-399)
 ├── settings.json            # Pipeline configuration (paths, voices, options)
 ├── tools/
 │   ├── extract_tts_text.py  # Core Python extraction engine
@@ -147,7 +149,8 @@ EbookAutomation/
 ### PowerShell
 - Use Verb-Noun naming: `Convert-PdfToHtml`, `Export-AudioBook`, `Test-Pipeline`
 - Use `Write-EbookLog` for structured logging (not `Write-Host`)
-- Use `Export-ModuleMember` for public functions in `.psm1`
+- Export a public function in both lists, `Export-ModuleMember` in the `.psm1` and `FunctionsToExport` in the
+  `.psd1` (EB-399), and add it to `feature-manifest.json`
 - Use `[CmdletBinding()]` and `param()` blocks in all functions
 - Use `$ErrorActionPreference = 'Stop'` in scripts
 
@@ -162,8 +165,11 @@ Contains paths for Calibre, Balabolka, FFmpeg, inbox/output directories, voice s
 **Do not confuse with `.claude/settings.json`** — they are completely different files.
 
 ### EbookAutomation.psm1
-Main module exporting: `Convert-PdfToKindle`, `Convert-PdfToAudiobook`, `New-DailyBrief`,
-`Import-EbookSettings`, `Write-EbookLog`, `Test-EbookPipeline`
+The module (`module/EbookAutomation.psm1`) lists its exports twice: `Export-ModuleMember` in the psm1 and
+`FunctionsToExport` in `module/EbookAutomation.psd1`. A function in only one list is hidden when the module is
+imported through its manifest, as the three BookFinder functions were (EB-399). `tests/test_module_export_parity.py`
+fails when the two lists differ, and when `feature-manifest.json` lacks a BookFinder function. The manifest names
+all 30 exported functions; `tools/verify-manifest.ps1` checks it against the code.
 
 ### extract_tts_text.py — Extraction Engine
 Three extraction paths based on PDF characteristics:
@@ -275,6 +281,10 @@ changing book content. Current local scores are diagnostic; the scan-bench trust
 **`-ValidateVisual` (`EbookAutomation.psm1`):** still passes no provider/fallback flags to
 `visual_qa.py` — it runs whatever `--provider`/`--fallback-enabled` `config/settings.json` currently
 defaults to. It does not pin the resolver's inputs itself.
+
+**Batch QA cost (EB-346):** `tools/batch_qa.py` (`vqa_report_cost`) reads a book's VQA cost from the report's
+`token_usage` block: `total_estimated_cost_usd`, or else `estimated_cost_usd`. The report has no top-level
+`cost_usd`, which batch QA used to read, so the book cost and the batch total had read 0.
 
 **Claude fallback:** pages with known-fallback fingerprints are re-evaluated by Claude (`ANTHROPIC_API_KEY`)
 when `visual_qa.fallback.enabled` is explicitly true. It defaults to **false**, including when
@@ -621,6 +631,15 @@ Fields: title, author, series, series_number, publisher, year.
 ## Kindle Email Delivery
 Converts to KFX and emails to Kindle device via configured SMTP.
 Config in `settings.json`: `kindle_email`, `smtp_server`, `smtp_port`.
+
+## BookFinder downloads (EB-357, EB-442)
+`tools/book_downloader.py download` (wrapped by `Invoke-EbookBookDownload`) keeps its queue in `state.db` under
+the output root (`F:\Books\_Inbox\BookFinder` by default). A dry run with `--ids`, `--json` or `--resume` (on the
+wrapper, `-DryRun` with `-Ids`, `-File`, piped search results or `-Resume`) writes nothing, not even the folder or the
+database: it reads a copy of the queue held in memory (`_open_queue_copy` opens the real `state.db` read-only) and
+prints what a real run would download; for `--resume`, the failed rows of every session (EB-442). `--list`, `--stats`
+and `--history` only read, so `--dry-run` with any of them is refused (exit 2; the wrapper logs an ERROR and does not
+call Python). A real `--json` run downloads every pending row, older ones included, not only the rows of that file.
 
 ## FOH Daily Brief Generation
 Scrapes FOH (Friends of Habersham) forum, summarizes with Claude, generates formatted brief.

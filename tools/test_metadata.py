@@ -119,6 +119,61 @@ class TestMetadataHelpers(unittest.TestCase):
         self.assertEqual('None Such Press', pattern_db._clean_meta_field('None Such Press', field_type='publisher'))
         self.assertEqual('None of the Above', pattern_db._clean_meta_field('None of the Above', field_type='title'))
 
+    def test_clean_filters_template_placeholders_eb376(self):
+        """EB-376: a PDF template's literal someAuthor / someTitle counts as missing."""
+        for value in ('someAuthor', 'SomeAuthor', 'SOMEAUTHOR', '  someauthor '):
+            for ft in ('author', 'generic'):
+                self.assertIsNone(pattern_db._clean_meta_field(value, field_type=ft), (value, ft))
+        for value in ('someTitle', 'SomeTitle', 'SOMETITLE', ' sometitle '):
+            for ft in ('title', 'generic'):
+                self.assertIsNone(pattern_db._clean_meta_field(value, field_type=ft), (value, ft))
+
+    def test_clean_keeps_some_title_two_words_and_lowercase_names_eb376(self):
+        self.assertEqual('Some Title', pattern_db._clean_meta_field('Some Title', field_type='title'))
+        self.assertEqual('bell hooks', pattern_db._clean_meta_field('bell hooks', field_type='author'))
+        self.assertEqual('The someTitle Affair', pattern_db._clean_meta_field('The someTitle Affair', field_type='title'))
+
+    # EB-438: one junk-metadata rule (tools/junk_metadata.py), shared with the book filer.
+
+    def test_clean_title_untitled_document_names_eb438(self):
+        """A word processor's name for an untitled document counts as missing."""
+        for value in ('Untitled', 'unnamed', 'Document', 'Document1', 'document12', 'DOCUMENT3',
+                      'Microsoft Word', 'someTitle', '  untitled  '):
+            self.assertIsNone(pattern_db._clean_meta_field(value, field_type='title'), value)
+
+    def test_clean_title_office_file_name_prefix_eb438(self):
+        """Office writes '<application> - <file name>' as the title: missing."""
+        for value in ('Microsoft Word - Document1', 'Microsoft Word - Chapter 3.doc',
+                      'microsoft powerpoint - Lecture 4.ppt', 'MICROSOFT EXCEL - Budget.xls',
+                      '  Microsoft Word - Notes  '):
+            self.assertIsNone(pattern_db._clean_meta_field(value, field_type='title'), value)
+
+    def test_clean_title_keeps_real_titles_eb438(self):
+        for value in ('Microsoft Word 2019 Step by Step', 'Document Management Handbook'):
+            self.assertEqual(value, pattern_db._clean_meta_field(value, field_type='title'))
+
+    def test_clean_author_account_names_eb438(self):
+        """The computer's account name is not an author."""
+        for value in ('Administrator', 'admin', 'ADMIN', 'Owner', 'user', 'Windows User',
+                      'Microsoft Office User', 'someAuthor', ' administrator '):
+            self.assertIsNone(pattern_db._clean_meta_field(value, field_type='author'), value)
+
+    def test_clean_author_filer_handle_list_eb438(self):
+        """The book filer's handle list applies here too, punctuation folded as the filer folds it."""
+        for value in ('svejk', 'Svejk', 'svejk, josef', 'Svejk Josef'):
+            self.assertIsNone(pattern_db._clean_meta_field(value, field_type='author'), value)
+
+    def test_clean_author_one_word_user_handles_eb438(self):
+        """One token, all lower case or with a digit or an underscore: a user handle."""
+        for value in ('jroe', 'bookworm', 'jdoe42', 'JDoe42', 'j_smith', 'J_Smith', ' jroe '):
+            self.assertIsNone(pattern_db._clean_meta_field(value, field_type='author'), value)
+
+    def test_clean_author_keeps_real_names_eb438(self):
+        """A capitalized single name, a longer field that starts with 'Admin', and two
+        lower-case words stay authors."""
+        for value in ('Plato', 'Origen', 'Homer', 'Admin, Jane', 'jane doe', 'bell hooks'):
+            self.assertEqual(value, pattern_db._clean_meta_field(value, field_type='author'))
+
     def test_extract_year_from_pdf_date(self):
         self.assertEqual('2019', pattern_db._extract_year("D:20190415120000+00'00'"))
         self.assertEqual('2005', pattern_db._extract_year('D:20050101'))
@@ -851,6 +906,78 @@ class TestExtractMetadataPdf995EndToEnd(unittest.TestCase):
         # Year must be the publication year (1989) from the filename, NOT the PDF
         # creationDate year (2006).
         self.assertEqual(data.get('year'), '1989')
+
+
+class TestExtractMetadataPlaceholderEndToEnd(unittest.TestCase):
+    """EB-376: a PDF whose metadata is the template's someTitle / someAuthor is
+    named from its file name by `extract-metadata`."""
+
+    def setUp(self):
+        try:
+            import fitz
+        except ImportError:
+            self.skipTest('PyMuPDF not installed')
+        self.tmp_dir = tempfile.mkdtemp()
+        self.db_path = os.path.join(self.tmp_dir, 'test.db')
+        self.output_file = os.path.join(self.tmp_dir, 'meta.json')
+        self.script = str(Path(__file__).resolve().parent / 'pattern_db.py')
+        self.pdf_path = os.path.join(self.tmp_dir, 'Jane Roe - A Made-Up Book.pdf')
+        doc = fitz.open()
+        doc.new_page()
+        doc.set_metadata({'title': 'someTitle', 'author': 'someAuthor'})
+        doc.save(self.pdf_path)
+        doc.close()
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def test_placeholder_metadata_gives_way_to_file_name(self):
+        cmd = [sys.executable, self.script, '--db-path', self.db_path,
+               'extract-metadata', '--file', self.pdf_path,
+               '--output-file', self.output_file]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, f'stderr: {result.stderr}')
+        with open(self.output_file, encoding='utf-8') as f:
+            data = json.load(f)
+        self.assertEqual(data.get('title'), 'A Made-Up Book')
+        self.assertEqual(data.get('authors'), 'Jane Roe')
+
+
+class TestExtractMetadataWordTemplateEndToEnd(unittest.TestCase):
+    """EB-438: a PDF whose metadata is Word's 'Microsoft Word - Document1' and the
+    account 'Administrator' is named from its file name by `extract-metadata`."""
+
+    def setUp(self):
+        try:
+            import fitz
+        except ImportError:
+            self.skipTest('PyMuPDF not installed')
+        self.tmp_dir = tempfile.mkdtemp()
+        self.db_path = os.path.join(self.tmp_dir, 'test.db')
+        self.output_file = os.path.join(self.tmp_dir, 'meta.json')
+        self.script = str(Path(__file__).resolve().parent / 'pattern_db.py')
+        self.pdf_path = os.path.join(self.tmp_dir, 'Jane Roe - A Made-Up Book.pdf')
+        doc = fitz.open()
+        doc.new_page()
+        doc.set_metadata({'title': 'Microsoft Word - Document1', 'author': 'Administrator'})
+        doc.save(self.pdf_path)
+        doc.close()
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def test_word_template_metadata_gives_way_to_file_name(self):
+        cmd = [sys.executable, self.script, '--db-path', self.db_path,
+               'extract-metadata', '--file', self.pdf_path,
+               '--output-file', self.output_file]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, f'stderr: {result.stderr}')
+        with open(self.output_file, encoding='utf-8') as f:
+            data = json.load(f)
+        self.assertEqual(data.get('title'), 'A Made-Up Book')
+        self.assertEqual(data.get('authors'), 'Jane Roe')
 
 
 if __name__ == '__main__':

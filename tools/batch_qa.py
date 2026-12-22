@@ -430,6 +430,20 @@ FAILURE_PATTERNS = {
 # ═══════════════════════════════════════════════════════════════════════════
 
 
+_PRE_BLOCK_RE = re.compile(r'<pre\b[^>]*>.*?(?:</pre>|\Z)', re.DOTALL | re.IGNORECASE)
+
+
+def _squeeze_code_spaces(text):
+    """Runs of spaces inside <pre> (kept code indentation, EB-363) are not a
+    double-space defect: collapse them before counting. A segment cut out of the
+    middle of a block is handled up to its closing tag."""
+    close = text.find('</pre>')
+    opened = text.lower().find('<pre')
+    if close != -1 and (opened == -1 or close < opened):
+        text = re.sub(r' {2,}', ' ', text[:close]) + text[close:]
+    return _PRE_BLOCK_RE.sub(lambda m: re.sub(r' {2,}', ' ', m.group(0)), text)
+
+
 def score_segment_quality(text):
     """Lightweight quality score for a text segment. No API calls.
 
@@ -442,7 +456,7 @@ def score_segment_quality(text):
 
     replacement_chars = text.count('\ufffd')
     ligature_splits = len(LIGATURE_SPLIT_RE.findall(text)) if HAS_TEST_PIPELINE else 0
-    double_spaces = len(re.findall(r'  ', text))
+    double_spaces = len(re.findall(r'  ', _squeeze_code_spaces(text)))
     control_chars = sum(1 for c in text if ord(c) < 32 and c not in '\n\r\t')
 
     per_k = 1000 / max(chars, 1)
@@ -742,6 +756,22 @@ def run_kfx_conversion_for_book(pdf_path):
         return False, None, time.time() - t0
 
 
+def vqa_report_cost(report):
+    """EB-346: the cost in USD of one VQA report, read from its token_usage block.
+
+    visual_qa.py writes the cost only there: total_estimated_cost_usd (the
+    provider's cost plus any Claude fallback), or the older estimated_cost_usd.
+    A report with neither, or a malformed block, costs 0.
+    """
+    usage = report.get("token_usage") if isinstance(report, dict) else None
+    if not isinstance(usage, dict):
+        return 0
+    cost = usage.get("total_estimated_cost_usd", usage.get("estimated_cost_usd", 0))
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)):
+        return 0
+    return cost
+
+
 def run_visual_qa_for_book(kfx_path):
     """Run visual QA scoring on a KFX file. Returns (score, category_scores, cost, duration).
 
@@ -778,7 +808,7 @@ def run_visual_qa_for_book(kfx_path):
                 report = json.load(f)
             score = report.get('overall_score', report.get('score'))
             categories = report.get('category_scores', {})
-            cost = report.get('cost_usd', report.get('api_cost_usd', 0))
+            cost = vqa_report_cost(report)
             return score, categories, cost, duration
         return None, {}, 0, duration
     except (subprocess.TimeoutExpired, Exception):

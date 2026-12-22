@@ -1271,6 +1271,83 @@ def _small_image_places(doc):
     return places
 
 
+_TURNED_ORIENTATIONS = ("rot90", "rot270", "transpose", "transverse")
+
+
+def _placement_orientation(transform):
+    """How a page draws a picture, from PyMuPDF's placement transform (EB-144).
+
+    ``transform`` is ``(a, b, c, d, e, f)`` from ``page.get_image_info()``: it maps the stored image, as
+    fractions (u across the columns, v down the rows), to the page in top-left, y-down units, without the
+    page's /Rotate:  x = a*u + c*v + e,  y = b*u + d*v + f.  An upright placement has a > 0 and d > 0.
+
+    Returns 'identity', 'flip' (upside down), 'mirror' (left to right), 'rot180', 'rot90' (counter-clockwise),
+    'rot270' (clockwise), 'transpose' or 'transverse' (a turn with a mirror), or 'other' for anything that is
+    not a flip or a quarter turn (a real skew or an angle, or a picture with no size).
+    """
+    try:
+        a, b, c, d = (float(v) for v in tuple(transform)[:4])
+    except (TypeError, ValueError):
+        return "other"
+    near = 0.02                                   # a tilt under 2% of the side is a rounding of the matrix
+    if abs(a) > 0 and abs(d) > 0 and abs(b) <= near * abs(a) and abs(c) <= near * abs(d):
+        return {(True, True): "identity", (True, False): "flip",
+                (False, True): "mirror", (False, False): "rot180"}[(a > 0, d > 0)]
+    if abs(b) > 0 and abs(c) > 0 and abs(a) <= near * abs(b) and abs(d) <= near * abs(c):
+        return {(True, True): "rot90", (False, False): "rot270",
+                (False, True): "transpose", (True, False): "transverse"}[(b < 0, c > 0)]
+    return "other"
+
+
+def _orient_image_bytes(image_bytes, ext, orientation, log):
+    """Turn a saved picture's pixels to match ``orientation``; same format, JPEG at quality 95.
+
+    Returns ``(bytes, ext, (width, height))``, or ``None`` when the picture cannot be turned (it stays as
+    saved, and the log says so).
+    """
+    try:
+        import io
+        from PIL import Image as _PILImage
+        ops = {"flip": _PILImage.Transpose.FLIP_TOP_BOTTOM, "mirror": _PILImage.Transpose.FLIP_LEFT_RIGHT,
+               "rot180": _PILImage.Transpose.ROTATE_180, "rot90": _PILImage.Transpose.ROTATE_90,
+               "rot270": _PILImage.Transpose.ROTATE_270, "transpose": _PILImage.Transpose.TRANSPOSE,
+               "transverse": _PILImage.Transpose.TRANSVERSE}
+        with _PILImage.open(io.BytesIO(image_bytes)) as pil_img:
+            fmt = pil_img.format
+            icc = pil_img.info.get("icc_profile")
+            turned = pil_img.transpose(ops[orientation])
+            buf = io.BytesIO()
+            if fmt == "JPEG":
+                turned.save(buf, format="JPEG", quality=95, icc_profile=icc)
+            elif fmt == "PNG":
+                turned.save(buf, format="PNG", icc_profile=icc)
+            else:
+                raise ValueError(f"unexpected format {fmt}")
+            return buf.getvalue(), ext, turned.size
+    except Exception as e:
+        log(f"  [warn] image orientation ({orientation}) failed, saved as stored: {e}")
+        return None
+
+
+def _page_placements(page):
+    """Each picture placement on ``page`` as ``(xref, bbox, orientation)``, in the order PyMuPDF lists them."""
+    try:
+        infos = page.get_image_info(xrefs=True)
+    except Exception:
+        return []
+    return [(info.get("xref", 0), tuple(info["bbox"]), _placement_orientation(info.get("transform")))
+            for info in infos if info.get("bbox") is not None and info.get("transform") is not None]
+
+
+def _first_placement(placements, xref, rect):
+    """The orientation of the placement at ``rect`` (the first one PyMuPDF reports for ``xref``), or None."""
+    box = (rect.x0, rect.y0, rect.x1, rect.y1)
+    for p_xref, bbox, orientation in placements:
+        if p_xref == xref and all(abs(a - b) <= 0.5 for a, b in zip(bbox, box)):
+            return orientation
+    return None
+
+
 def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
                        min_size_kb=3, skip_full_page=True, max_page_share=None):
     """Extract embedded images from a PDF, saving to output_dir/images/.
@@ -1303,6 +1380,8 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
     small_images = []
     total_extracted = 0
     total_skipped = 0
+    saved_orientation = {}       # xref -> how its first placement draws it (EB-144)
+    n_oriented = n_angled = n_unknown = n_later = 0
 
     try:
         doc = pymupdf.open(pdf_path)
@@ -1312,6 +1391,7 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
                 page_height = page.rect.height
                 page_width = page.rect.width
                 page_images = []
+                placements = None
                 if max_page_share and page_idx == 0:
                     small_images = _small_image_places(doc)
 
@@ -1335,6 +1415,11 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
                     # Skip duplicate xrefs (logos, watermarks reused across pages)
                     if xref in seen_xrefs:
                         total_skipped += 1
+                        if xref in saved_orientation:
+                            if placements is None:
+                                placements = _page_placements(page)
+                            n_later += sum(1 for p_xref, _, o in placements
+                                           if p_xref == xref and o != saved_orientation[xref])
                         continue
                     seen_xrefs.add(xref)
 
@@ -1384,6 +1469,21 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
                         total_skipped += 1
                         continue
 
+                    # How the page draws this picture, from its first placement (EB-144). The transform is
+                    # the page's own for that placement: PyMuPDF reports it in the content's coordinates,
+                    # without the page's /Rotate, so a turned sheet does not turn its pictures.
+                    if placements is None:
+                        placements = _page_placements(page)
+                    orientation = _first_placement(placements, xref, r)
+                    if orientation is None:
+                        n_unknown += 1
+                    elif orientation == "other":
+                        n_angled += 1
+                    saved_orientation[xref] = orientation
+                    n_later += sum(1 for p_xref, bbox, o in placements
+                                   if p_xref == xref and o != orientation
+                                   and not all(abs(a - b) <= 0.5 for a, b in zip(bbox, (r.x0, r.y0, r.x1, r.y1))))
+
                     # Save image — convert JPEG2000/CMYK to standard JPEG/PNG
                     ext = base_image["ext"]
                     image_bytes = base_image["image"]
@@ -1421,6 +1521,12 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
                             except Exception:
                                 total_skipped += 1
                                 continue  # Skip entirely — undecodable image
+
+                    if orientation in ("flip", "mirror", "rot180") + _TURNED_ORIENTATIONS:
+                        turned = _orient_image_bytes(image_bytes, ext, orientation, log)
+                        if turned is not None:
+                            image_bytes, ext, (img_width, img_height) = turned
+                            n_oriented += 1
 
                     filename = f"img_{page_idx + 1:03d}_{img_index:02d}.{ext}"
                     filepath = os.path.join(images_dir, filename)
@@ -1488,6 +1594,11 @@ def extract_pdf_images(pdf_path, output_dir, log, min_width=100, min_height=100,
     if total_extracted > 0:
         log(f"  Images: extracted {total_extracted} across {len(images_by_page)} pages"
             f" ({total_skipped} skipped: small/full-page/duplicate)")
+        if n_oriented or n_angled or n_unknown or n_later:
+            log(f"  Images: {n_oriented} oriented to match the page (flip or turn), "
+                f"{n_angled} placed at an angle (saved as stored), "
+                f"{n_unknown} placement not found (saved as stored), "
+                f"{n_later} later placement(s) drawn another way (first placement kept)")
     elif total_skipped > 0:
         log(f"  Images: none suitable ({total_skipped} skipped: small/full-page/duplicate)")
 
@@ -1592,15 +1703,16 @@ def _resolve_internal_links(html, heading_registry, log):
         nonlocal _escaped_stripped
         _escaped_stripped += 1
         return m.group(1)
-    html = re.sub(
+    # Not inside <pre>: a code listing may show link markup, and it stays as printed (EB-363).
+    html = _apply_outside_code(html, lambda chunk: re.sub(
         r'&lt;a href="[^"]*"&gt;(.*?)&lt;/a&gt;',
         _strip_escaped_link,
-        html,
+        chunk,
         flags=re.DOTALL,
-    )
+    ))
     if _escaped_stripped:
         # Collapse double spaces left by stripped tag boundaries
-        html = re.sub(r'  +', ' ', html)
+        html = _apply_outside_code(html, lambda chunk: re.sub(r'  +', ' ', chunk))   # not in <pre> (EB-363)
         log(f"  Stripped {_escaped_stripped} escaped <a href> markup instances (SCRUM-301)")
 
     if '#__goto_page_' not in html:
@@ -5888,8 +6000,8 @@ def _is_word_glyph(ch):
                          or '\uf730' <= ch <= '\uf739' or '\uf761' <= ch <= '\uf77a')
 
 
-def _page_body_size(elements):
-    """The commonest glyph size on a page, rounded to 0.5 pt as the line builder rounds it, or None."""
+def _page_size_counts(elements):
+    """The glyph sizes on a page, rounded to 0.5 pt as the line builder rounds them, with their counts."""
     from collections import Counter
     from pdfminer.layout import LTChar, LTTextBox, LTTextLine
     sizes = Counter()
@@ -5902,7 +6014,63 @@ def _page_body_size(elements):
             for ch in line:
                 if isinstance(ch, LTChar) and ch.get_text().strip():
                     sizes[round(ch.size * 2) / 2] += 1
+    return sizes
+
+
+def _page_body_size(elements):
+    """The commonest glyph size on a page, rounded to 0.5 pt as the line builder rounds it, or None."""
+    sizes = _page_size_counts(elements)
     return sizes.most_common(1)[0][0] if sizes else None
+
+
+_NOTE_SAMPLE_PAGES = 30
+# A note's number is followed by its text, which begins with a letter, a quote or a bracket: table rows and the line
+# numbers of a listing ("3 1969 2606", "21 } ;") are not notes.
+_NOTE_START_RE = re.compile(r'^(\d{1,4})(?:\.\s*|\s+)(?=[^\W\d_]|["\u201c\u2018\'(\[\u00ab])')
+
+
+def _book_text_metrics(pdf_path, laparams, sample=_NOTE_SAMPLE_PAGES):
+    """EB-428: (body size, right edge of the text) of the whole book, from up to ``sample`` pages spread evenly.
+
+    Notes are told from body text by their type (smaller than the body) and a note "ends short" against the width
+    of the text. A chunk of a long book, or a run of notes pages, has neither of its own, so the book is sampled
+    once. The body size is the commonest glyph size; the right edge is the 95th percentile of the right ends of the
+    lines wider than half their page. Returns (None, None) when the pages cannot be read.
+    """
+    from collections import Counter
+    from pdfminer.high_level import extract_pages
+    from pdfminer.pdfpage import PDFPage
+    from pdfminer.layout import LTTextBox, LTTextLine
+    try:
+        with open(pdf_path, 'rb') as fh:
+            n_pages = sum(1 for _ in PDFPage.get_pages(fh))
+        if n_pages <= 0:
+            return None, None
+        if n_pages <= sample:
+            wanted = set(range(n_pages))
+        else:
+            wanted = {(i * n_pages) // sample for i in range(sample)}
+        sizes = Counter()
+        rights = []
+        for page_layout in extract_pages(pdf_path, laparams=laparams, page_numbers=wanted):
+            elements = list(page_layout)
+            sizes.update(_page_size_counts(elements))
+            for element in elements:
+                if isinstance(element, LTTextBox):
+                    for line in element:
+                        if isinstance(line, LTTextLine) and line.width > page_layout.width / 2:
+                            rights.append(line.x1)
+        rights.sort()
+        right = rights[int(len(rights) * 0.95)] if rights else None
+        return (sizes.most_common(1)[0][0] if sizes else None), right
+    except Exception:  # noqa: BLE001 - without them only the footnote zone counts as a note context
+        return None, None
+
+
+def _note_number_at_start(text):
+    """The note number a line begins with ("12. Text", "12 Text", "<em>12.</em> Text"), or None."""
+    m = _NOTE_START_RE.match(re.sub(r'<[^>]+>', '', text).lstrip())
+    return int(m.group(1)) if m else None
 
 
 def _drop_letter_spacing_spaces(char_data, body_size):
@@ -6099,6 +6267,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
     _offpage_lines = 0
     _offpage_chars = 0
     _offpage_pages = set()
+    _book_metrics = [False, None, None]  # EB-428: [measured, body size, right edge]; sampled once, when needed
 
     for page_num, page_layout in enumerate(
             extract_pages(pdf_path, laparams=laparams, page_numbers=_pdfminer_page_numbers)):
@@ -6200,6 +6369,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                         char_data.append((char.get_text(), sz, char.fontname, char.x0, char.y0, char.x1, char.y1))
                     elif isinstance(char, LTAnno):
                         char_data.append((char.get_text(), 0, None, None, None, None, None))
+                _raw_char_data = char_data
                 char_data = _drop_letter_spacing_spaces(char_data, page_body_size)
 
                 if char_total == 0:
@@ -6207,6 +6377,17 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
 
                 dominant_font = font_counts.most_common(1)[0][0]
                 dominant_size = size_counts.most_common(1)[0][0]
+                # EB-435/EB-363: a line set in a monospaced face keeps its inner spacing, read from where its
+                # glyphs stand; its indentation is read from the line's left edge (see _flush_line_group).
+                # The line's text is built from the code characters, and from the prose characters as well: a
+                # scan's hidden OCR layer (EB-430) is found only after the page is read, and its paragraphs go back
+                # to the prose text, built exactly as it always was.
+                code_x0 = code_cell = None
+                _code_chars = None
+                if _is_monospace_font(dominant_font):
+                    _code = _code_line_chars(_raw_char_data)
+                    if _code is not None:
+                        _code_chars, code_x0, code_cell = _code
 
                 # Detect dominant style from font name
                 dom_bold = 'Bold' in dominant_font or 'bold' in dominant_font
@@ -6217,111 +6398,120 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                 # A digit is superscript when its font size < 80% of line's dominant size
                 # Bold/italic tags wrap spans that DIFFER from the line's dominant style
                 # <a> tags wrap hyperlinks detected from PDF link annotations (outermost)
-                sup_threshold = dominant_size * 0.8
-                page_links = pdf_links.get(pg, [])
-                text_parts = []
-                in_sup = False
-                in_em = False
-                in_strong = False
-                in_link = False
-                current_link_uri = None
-                for ch, sz, fname, cx0, cy0, cx1, cy1 in char_data:
-                    is_sup = (sz > 0 and sz < sup_threshold and ch.isdigit()
-                              and dominant_size >= 9)  # only on body-sized lines
+                _variants = {}
+                for _as_code in ((True, False) if _code_chars is not None else (False,)):
+                    char_data_v = _code_chars if _as_code else char_data
+                    sup_threshold = dominant_size * 0.8
+                    page_links = pdf_links.get(pg, [])
+                    text_parts = []
+                    in_sup = False
+                    in_em = False
+                    in_strong = False
+                    in_link = False
+                    current_link_uri = None
+                    for ch, sz, fname, cx0, cy0, cx1, cy1 in char_data_v:
+                        is_sup = (sz > 0 and sz < sup_threshold and ch.isdigit()
+                                  and dominant_size >= 9)  # only on body-sized lines
 
-                    # Detect per-char bold/italic from font name
-                    if fname:
-                        ch_bold = 'Bold' in fname or 'bold' in fname
-                        ch_italic = ('Italic' in fname or 'italic' in fname
-                                     or 'Oblique' in fname or 'oblique' in fname)
-                    else:
-                        # LTAnno (space chars) — inherit dominant style
-                        ch_bold = dom_bold
-                        ch_italic = dom_italic
+                        # Detect per-char bold/italic from font name
+                        if fname:
+                            ch_bold = 'Bold' in fname or 'bold' in fname
+                            ch_italic = ('Italic' in fname or 'italic' in fname
+                                         or 'Oblique' in fname or 'oblique' in fname)
+                        else:
+                            # LTAnno (space chars) — inherit dominant style
+                            ch_bold = dom_bold
+                            ch_italic = dom_italic
 
-                    # Only tag spans that differ from the dominant style
-                    want_em = ch_italic and not dom_italic
-                    want_strong = ch_bold and not dom_bold
+                        # Only tag spans that differ from the dominant style
+                        want_em = ch_italic and not dom_italic
+                        want_strong = ch_bold and not dom_bold
 
-                    # Determine link state for this character
-                    want_link = False
-                    want_link_uri = None
-                    if cx0 is not None and page_links:
-                        # LTChar with coordinates — check against link rects
-                        char_cx = (cx0 + cx1) / 2
-                        char_cy = (cy0 + cy1) / 2
-                        for li, lnk in enumerate(page_links):
-                            lx0, ly0, lx1, ly1 = lnk['rect']
-                            if (char_cx >= lx0 - _link_tolerance and
-                                    char_cx <= lx1 + _link_tolerance and
-                                    char_cy >= ly0 - _link_tolerance and
-                                    char_cy <= ly1 + _link_tolerance):
-                                want_link = True
-                                want_link_uri = lnk['uri']
-                                _matched_link_keys.add((pg, li))
-                                break
-                    elif cx0 is None and in_link:
-                        # LTAnno (space/inferred char) — inherit current link state
-                        want_link = True
-                        want_link_uri = current_link_uri
+                        # Determine link state for this character
+                        want_link = False
+                        want_link_uri = None
+                        if cx0 is not None and page_links and not _as_code:   # EB-435: code carries no link tags
+                            # LTChar with coordinates — check against link rects
+                            char_cx = (cx0 + cx1) / 2
+                            char_cy = (cy0 + cy1) / 2
+                            for li, lnk in enumerate(page_links):
+                                lx0, ly0, lx1, ly1 = lnk['rect']
+                                if (char_cx >= lx0 - _link_tolerance and
+                                        char_cx <= lx1 + _link_tolerance and
+                                        char_cy >= ly0 - _link_tolerance and
+                                        char_cy <= ly1 + _link_tolerance):
+                                    want_link = True
+                                    want_link_uri = lnk['uri']
+                                    _matched_link_keys.add((pg, li))
+                                    break
+                        elif cx0 is None and in_link:
+                            # LTAnno (space/inferred char) — inherit current link state
+                            want_link = True
+                            want_link_uri = current_link_uri
 
-                    # If link state is changing, close all inner tags for proper nesting
-                    if in_link and (not want_link or current_link_uri != want_link_uri):
-                        if in_sup:
+                        # If link state is changing, close all inner tags for proper nesting
+                        if in_link and (not want_link or current_link_uri != want_link_uri):
+                            if in_sup:
+                                text_parts.append('</sup>')
+                                in_sup = False
+                            if in_em:
+                                text_parts.append('</em>')
+                                in_em = False
+                            if in_strong:
+                                text_parts.append('</strong>')
+                                in_strong = False
+                            text_parts.append('</a>')
+                            in_link = False
+                            current_link_uri = None
+
+                        # Open new link if needed (outermost tag)
+                        if want_link and not in_link:
+                            text_parts.append(f'<a href="{_html_escape(want_link_uri, quote=True)}">')
+                            in_link = True
+                            current_link_uri = want_link_uri
+
+                        # Close tags that are no longer needed (reverse order of opening)
+                        if in_sup and not is_sup:
                             text_parts.append('</sup>')
                             in_sup = False
-                        if in_em:
+                        if in_em and not want_em:
                             text_parts.append('</em>')
                             in_em = False
-                        if in_strong:
+                        if in_strong and not want_strong:
                             text_parts.append('</strong>')
                             in_strong = False
-                        text_parts.append('</a>')
-                        in_link = False
-                        current_link_uri = None
 
-                    # Open new link if needed (outermost tag)
-                    if want_link and not in_link:
-                        text_parts.append(f'<a href="{_html_escape(want_link_uri, quote=True)}">')
-                        in_link = True
-                        current_link_uri = want_link_uri
+                        # Open tags that are now needed
+                        if want_strong and not in_strong:
+                            text_parts.append('<strong>')
+                            in_strong = True
+                        if want_em and not in_em:
+                            text_parts.append('<em>')
+                            in_em = True
+                        if is_sup and not in_sup:
+                            text_parts.append('<sup>')
+                            in_sup = True
 
-                    # Close tags that are no longer needed (reverse order of opening)
-                    if in_sup and not is_sup:
+                        text_parts.append(ch)
+                    # Close any remaining open tags (innermost to outermost)
+                    if in_sup:
                         text_parts.append('</sup>')
-                        in_sup = False
-                    if in_em and not want_em:
+                    if in_em:
                         text_parts.append('</em>')
-                        in_em = False
-                    if in_strong and not want_strong:
+                    if in_strong:
                         text_parts.append('</strong>')
-                        in_strong = False
-
-                    # Open tags that are now needed
-                    if want_strong and not in_strong:
-                        text_parts.append('<strong>')
-                        in_strong = True
-                    if want_em and not in_em:
-                        text_parts.append('<em>')
-                        in_em = True
-                    if is_sup and not in_sup:
-                        text_parts.append('<sup>')
-                        in_sup = True
-
-                    text_parts.append(ch)
-                # Close any remaining open tags (innermost to outermost)
-                if in_sup:
-                    text_parts.append('</sup>')
-                if in_em:
-                    text_parts.append('</em>')
-                if in_strong:
-                    text_parts.append('</strong>')
-                if in_link:
-                    text_parts.append('</a>')
-                text = ''.join(text_parts)
-                # Normalize Unicode whitespace to regular spaces
-                text = re.sub(r'[\u00a0\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\t]+', ' ', text)
-                text = re.sub(r' +', ' ', text).strip()
+                    if in_link:
+                        text_parts.append('</a>')
+                    text = ''.join(text_parts)
+                    # Normalize Unicode whitespace to regular spaces
+                    if _as_code:
+                        text = re.sub(r'[\u00a0\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\t]', ' ', text).strip()
+                    else:
+                        text = re.sub(r'[\u00a0\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\t]+', ' ', text)
+                        text = re.sub(r' +', ' ', text).strip()
+                    _variants[_as_code] = text
+                text = _variants[code_x0 is not None]
+                prose_text = _variants[False]
                 is_bold = 'Bold' in dominant_font or 'bold' in dominant_font
                 is_italic = ('Italic' in dominant_font or 'italic' in dominant_font
                              or 'Oblique' in dominant_font or 'oblique' in dominant_font)
@@ -6330,6 +6520,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
 
                 page_lines.append({
                     'text': text,
+                    'prose_text': prose_text if code_x0 is not None else None,  # EB-435, see above
                     'font': dominant_font,
                     'font_name': dominant_font,  # EB-348: preserved for monospace detection
                     'size': dominant_size,
@@ -6339,6 +6530,8 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                     'y0': line.y0,
                     'x0': line.x0,
                     'x1': line.x1,
+                    'code_x0': code_x0,      # EB-435: left edge of the first glyph, for code lines only
+                    'code_cell': code_cell,  # EB-435: width of one code character
                     'page': pg,
                 })
 
@@ -6347,9 +6540,39 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
         # so it changes from run to run: read such pieces from left to right.
         page_lines.sort(key=lambda l: (-l['y0'], l['x0']))
 
+        # EB-428: where a notes section sets one-line notes in a row, each note number starts a paragraph.
+        # Note contexts only: the footnote zone (bottom 15% of the page), or type smaller than the book's body.
+        # A line breaks off when it begins with the next note number at the notes' left edge (the number after
+        # the previous numbered line at that edge on the page) and the line before it ends short of the notes'
+        # width; numbered lines in body type are never split.
+        _note_breaks = set()
+        _starts = [_note_number_at_start(l['text']) for l in page_lines]
+        if sum(1 for n in _starts if n is not None) >= 2:
+            if not _book_metrics[0]:
+                _book_metrics[0] = True
+                _book_metrics[1], _book_metrics[2] = _book_text_metrics(pdf_path, laparams)
+            _note_threshold = page_height * 0.15
+            _note_lines = [l for l in page_lines
+                           if l['y0'] < _note_threshold
+                           or (_book_metrics[1] is not None and l['size'] < _book_metrics[1] - 0.75)]
+            if _note_lines:
+                _note_left = min(l['x0'] for l in _note_lines)
+                _note_right = max([l['x1'] for l in _note_lines] + ([_book_metrics[2]] if _book_metrics[2] else []))
+                _note_ids = {id(l) for l in _note_lines}
+                _prev_entry = None  # (line index, number) of the last numbered line at the left edge
+                for li, ln in enumerate(page_lines):
+                    if (_starts[li] is None or id(ln) not in _note_ids
+                            or ln['x0'] > _note_left + 0.6 * ln['size']):
+                        continue
+                    if (_prev_entry is not None and _starts[li] == _prev_entry[1] + 1 and li > 0
+                            and page_lines[li - 1]['x1'] < _note_right - 2 * ln['size']):
+                        _note_breaks.add(li)
+                    _prev_entry = (li, _starts[li])
+
         # Group consecutive lines into paragraphs by font properties
         current_group = []
         for li, ln in enumerate(page_lines):
+            _note_break = li in _note_breaks
             if not current_group:
                 current_group.append(ln)
                 continue
@@ -6382,7 +6605,8 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                 ln['y0'] < footnote_threshold
             )
 
-            if same_size and same_bold and same_italic and align_ok and not big_gap and not crossing_into_footnotes:
+            if (same_size and same_bold and same_italic and align_ok and not big_gap and not crossing_into_footnotes
+                    and not _note_break):
                 current_group.append(ln)
             else:
                 # Flush current group as a paragraph
@@ -6412,9 +6636,16 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
             if p.get('is_monospace') and p['page_number'] in _hidden_pages:
                 p['is_monospace'] = False
                 _unmarked += 1
+                if p.get('prose_text') is not None:     # EB-435: back to the prose text, as it was before code lines
+                    p['text'] = p['prose_text']
+                    p['char_count'] = len(p['text'])
+                    t = p['text']
+                    p['is_all_caps'] = t == t.upper() and len(t) > 3 and any(c.isalpha() for c in t)
         if _unmarked:
             log(f"  Hidden text in a monospace font on {len(_hidden_pages)} pages: {_unmarked} paragraphs are not "
                 f"taken for code (EB-430)")
+    for p in all_paras:
+        p.pop('prose_text', None)
 
     # ── PyMuPDF fallback on budget exhaustion ─────────────────────────
     content_paras = [p for p in all_paras if not p.get('is_page_marker') and p.get('text', '').strip()]
@@ -6588,6 +6819,8 @@ def _fix_word_merges_html(para_dicts, log):
     for p in para_dicts:
         if p.get('is_page_marker') or not p.get('text'):
             continue
+        if p.get('is_monospace'):       # EB-435: code is not prose, and keeps its text as printed
+            continue
         text = p['text']
 
         # Apply known merge patterns
@@ -6692,10 +6925,19 @@ _MONO_FONTS = (
 )
 
 
+# EB-435: "mono" in a face name (TheSansMono, FreeMono, SansMono...) names a monospaced face. These names have
+# "mono" in them and are not monospaced: Monotype is a foundry, and Monoton and Monofett are display faces. The fixed-
+# pitch flag of the font is not used: a scan's hidden OCR layer (GlyphLessFont) declares it, and the names decide
+# for _hidden_monospace_pages as well. A census of the 164 PDFs in the library found no other "mono" name.
+_NOT_MONO_NAMES = ('monotype', 'monoton', 'monofett')
+
+
 def _is_monospace_font(font_name):
-    """EB-348: whether a font name is one of a monospace family."""
+    """EB-348, EB-435: whether a font name is one of a monospace family."""
     lower = font_name.lower() if font_name else ''
-    return any(kw in lower for kw in _MONO_FONTS) and 'monotype' not in lower
+    if any(bad in lower for bad in _NOT_MONO_NAMES):
+        return False
+    return 'mono' in lower or any(kw in lower for kw in _MONO_FONTS)
 
 
 def _hidden_monospace_pages(pdf_path, pages, log):
@@ -6729,15 +6971,46 @@ def _hidden_monospace_pages(pdf_path, pages, log):
     return found
 
 
+def _code_line_chars(char_data):
+    """EB-435/EB-363: the characters of one line set in a monospaced face, with the spaces its glyphs stand for.
+
+    ``char_data`` is the line builder's list of (text, size, font, x0, y0, x1, y1). The spaces pdfminer inferred (no
+    coordinates) are dropped, and each gap between two glyphs becomes as many spaces as whole code characters fit in
+    it, so a run of spaces the book leaves as a gap keeps its width, and so does a run it prints as space glyphs.
+    Blanks before the first glyph are dropped: the indentation comes from the line's left edge. Returns
+    ``(char_data, x0 of the first glyph, width of one code character)``, or None when the line has no glyph that
+    gives a width."""
+    from collections import Counter
+    placed = [e for e in char_data if e[3] is not None]
+    widths = Counter(round(e[5] - e[3], 1) for e in placed if e[5] - e[3] > 0 and e[0].strip())
+    if not widths:
+        return None
+    cell = widths.most_common(1)[0][0]
+    out = []
+    first_x0 = None
+    prev_x1 = None
+    for e in placed:
+        if first_x0 is None:
+            if not e[0].strip():
+                continue
+            first_x0 = e[3]
+        if prev_x1 is not None:
+            out.extend([(' ', 0, None, None, None, None, None)] * max(0, round((e[3] - prev_x1) / cell)))
+        out.append(e)
+        prev_x1 = e[5]
+    return out, first_x0, cell
+
+
 def _flush_line_group(lines, all_paras):
     """Helper: convert a group of lines with same font properties into a paragraph dict."""
     if not lines:
         return
     # Join lines; a word broken by a hyphen is joined as printed (EB-382 D5): "chal-" + "lenge" ->
-    # "challenge", "self-" + "made" -> "self-made".
+    # "challenge", "self-" + "made" -> "self-made". A code line carries its prose text too (EB-435), and this is
+    # the text a paragraph has unless it is code.
     parts = []
     for ln in lines:
-        t = ln['text']
+        t = ln['text'] if ln.get('prose_text') is None else ln['prose_text']
         joined = _join_broken_line(parts[-1], t) if parts and t else None
         if joined is not None:
             parts[-1] = joined
@@ -6748,7 +7021,29 @@ def _flush_line_group(lines, all_paras):
     text = re.sub(r' +', ' ', text).strip()
     first = lines[0]
     _fnt = first.get('font_name', first.get('font', ''))
-    is_monospace = _is_monospace_font(_fnt)
+    # EB-435: a paragraph is code only when every one of its lines is set in a monospaced face. Its lines stay
+    # lines, each with its indentation (the left edge against the block's, in code characters) and inner spacing.
+    is_code = all(_is_monospace_font(ln.get('font_name', ln.get('font', ''))) for ln in lines)
+    extra = {}
+    if is_code and all(ln.get('code_x0') is not None for ln in lines):
+        _left = min(ln['code_x0'] for ln in lines)
+        extra = {
+            'prose_text': text,       # what the paragraph reads as if its page turns out to be a hidden OCR layer
+            'code_left': _left,       # EB-363: where the block's left edge stands on the page, and the width of one
+            'code_cell': first['code_cell'],   # code character, so blocks printed apart share one left margin
+        }
+        # Pieces of one printed line (a title and a folio, a comment set apart) share a height: they are one row,
+        # spaced by where they stand, not two lines.
+        rows = []          # [y0, right edge of the last piece, text]
+        for ln in lines:
+            cell = ln['code_cell']
+            if rows and abs(rows[-1][0] - ln['y0']) <= 0.3 * ln['size']:
+                gap = max(1, round((ln['code_x0'] - rows[-1][1]) / cell))
+                rows[-1][2] += ' ' * gap + ln['text'].rstrip()
+            else:
+                rows.append([ln['y0'], 0, ' ' * max(0, round((ln['code_x0'] - _left) / cell)) + ln['text'].rstrip()])
+            rows[-1][1] = ln['x1']
+        text = '\n'.join(r[2] for r in rows)
     all_paras.append({
         'text': text,
         'font_size': first['size'],
@@ -6756,13 +7051,14 @@ def _flush_line_group(lines, all_paras):
         'is_bold': first['bold'],
         'is_italic': first['italic'],
         'is_centered': first['centered'],
-        'is_monospace': is_monospace,  # EB-348: True for courier/mono/consolas/etc.
+        'is_monospace': is_code,  # EB-348: True for courier/mono/consolas/etc.
         'is_all_caps': text == text.upper() and len(text) > 3 and any(c.isalpha() for c in text),
         'page_number': first['page'],
         'line_count': len(lines),
         'char_count': len(text),
         'y0_min': min(ln['y0'] for ln in lines),   # lowest y0 in group (closest to page bottom)
         'y0_max': max(ln['y0'] for ln in lines),   # highest y0 in group
+        **extra,
     })
 
 
@@ -6860,6 +7156,11 @@ def rejoin_html_fragments(para_dicts, body_size, log):
         # at a numeral, and "Chapter II" before a short verse looks like a page
         # fragment; either weld hides the label from the "Chapter X" heading rule.
         if _is_structural_label(a_text) or _is_structural_label(b_text):
+            i = j
+            continue
+
+        # ── Code is never joined to what is around it (EB-435): its lines are its own ──
+        if a.get('is_monospace') or b.get('is_monospace'):
             i = j
             continue
 
@@ -7941,6 +8242,27 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         else:
             _in_mono_run = False
             _pp.pop('_pre_group_id', None)
+    # EB-363: a code listing broken in paragraphs by a blank line is one <pre>. Each piece was indented against its
+    # own left edge, so give every piece of a block the margin of the block's leftmost one, and mark where a
+    # blank line stood between two pieces (the gap that broke the paragraph is more than 1.8 lines).
+    _pre_runs = {}
+    for _pp in para_dicts:
+        if _pp.get('_pre_group_id') is not None:
+            _pre_runs.setdefault(_pp['_pre_group_id'], []).append(_pp)
+    for _run in _pre_runs.values():
+        _lefts = [q['code_left'] for q in _run if q.get('code_left') is not None]
+        _block_left = min(_lefts) if _lefts else None
+        for _qi, _q in enumerate(_run):
+            _q.pop('_blank_before', None)
+            if _block_left is not None and _q.get('code_left') is not None and _q.get('code_cell'):
+                _extra = round((_q['code_left'] - _block_left) / _q['code_cell'])
+                if _extra > 0:
+                    _q['text'] = '\n'.join((' ' * _extra + ln) if ln else ln for ln in _q['text'].split('\n'))
+                    _q['code_left'] = _block_left
+            if _qi and _run[_qi - 1].get('page_number') == _q.get('page_number'):
+                _pitch = _run[_qi - 1].get('y0_min', 0) - _q.get('y0_max', 0)
+                if _pitch > 1.8 * max(_run[_qi - 1].get('font_size', 0), _q.get('font_size', 0)):
+                    _q['_blank_before'] = True
 
     html_parts = [_kindle_html_head(title)]
 
@@ -8234,10 +8556,11 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
                 _cur_pre_group = _this_pre_group
                 pre_count += 1
             else:
-                # Continuation of same pre block — add a newline separator
-                html_parts.append('\n')
-            # Emit the raw text (HTML-escaped, indentation preserved)
-            html_parts.append(_html_escape(text))
+                # Continuation of same pre block — add a newline separator (two where a blank line stood: EB-363)
+                html_parts.append('\n\n' if p.get('_blank_before') else '\n')
+            # Emit the raw text (HTML-escaped, indentation preserved: EB-363 keeps the leading spaces that
+            # the strip at the top of the loop took off the first line)
+            html_parts.append(_html_escape(p.get('text', '').strip('\n').rstrip()))
             after_heading = False
             prev_was_heading = False
             continue
@@ -8562,10 +8885,15 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             heading_html = f'<{htag}>{heading_text}</{htag}>'
             # Replace the <p> with the heading
             old_p = p_match.group(0)
-            html = html.replace(anchor + '\n' + old_p, anchor + '\n' + heading_html, 1)
+            # EB-435: a sentence is never replaced by a title. The first <p> after the anchor is only a guess at the
+            # title's place, and with code in <pre> (it was <p> before) the guess can be the prose that follows a
+            # listing: the heading then goes in front of it and the sentence stays.
+            _is_sentence = len(p_text.split()) > 6 and p_text[-1:] in '.!?;:,'
+            _new_html = (heading_html + '\n' + old_p) if _is_sentence else heading_html
+            html = html.replace(anchor + '\n' + old_p, anchor + '\n' + _new_html, 1)
             if not html.count(heading_html):
                 # If the anchor and <p> aren't on adjacent lines, try without newline
-                html = html.replace(old_p, heading_html, 1)
+                html = html.replace(old_p, _new_html, 1)
             if bm_lvl == 1:
                 _fallback_h1 += 1
             else:
@@ -10743,6 +11071,28 @@ def format_kindle_html(paragraphs, headings, log, theme='classic', book_title=''
 
     log(f"  Generated HTML output ({len(result):,} chars, theme: {theme})")
     return result
+
+
+_PRE_BLOCK_RE = re.compile(r'<pre\b[^>]*>.*?</pre>', re.DOTALL)
+
+
+def _apply_outside_code(html, fn):
+    """``fn`` applied to the HTML between <pre> blocks; the blocks stay as they are: code keeps its indentation
+    and inner spacing (EB-363)."""
+    out = []
+    last = 0
+    for m in _PRE_BLOCK_RE.finditer(html):
+        out.append(fn(html[last:m.start()]))
+        out.append(m.group(0))
+        last = m.end()
+    out.append(fn(html[last:]))
+    return ''.join(out)
+
+
+def _collapse_double_spaces_outside_code(html):
+    """Collapse runs of spaces in the text between tags, except inside <pre> (EB-363)."""
+    return _apply_outside_code(
+        html, lambda chunk: re.sub(r'(?<=>)([^<]*)', lambda m: re.sub(r'  +', ' ', m.group(0)), chunk))
 
 
 def _html_escape(text):
@@ -13459,6 +13809,8 @@ def _fix_ligature_splits(para_dicts, log):
     for p in para_dicts:
         if p.get('is_page_marker') or not p.get('text', '').strip():
             continue
+        if p.get('is_monospace'):       # EB-435: code keeps its spacing and its spelling
+            continue
         text = p['text']
         original = text
 
@@ -14239,7 +14591,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
     html = re.sub(r'\s+(</em>)\s*', r'\1 ', html)
     html = re.sub(r'\s+(</strong>)\s*', r'\1 ', html)
     # Belt-and-suspenders: collapse double spaces in text content between tags
-    html = re.sub(r'(?<=>)([^<]*)', lambda m: re.sub(r'  +', ' ', m.group(0)), html)
+    html = _collapse_double_spaces_outside_code(html)
 
     if _ocr_layout is not None and _ocr_layout.report['notes_linked']:
         log("\n-- STEP 2b: Notes already linked by the OCR page layout -")
@@ -14399,8 +14751,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                         html = re.sub(r'\s*</strong>\s*<strong>\s*', ' ', html)
                         html = re.sub(r'\s+(</em>)\s*', r'\1 ', html)
                         html = re.sub(r'\s+(</strong>)\s*', r'\1 ', html)
-                        html = re.sub(r'(?<=>)([^<]*)',
-                                      lambda m: re.sub(r'  +', ' ', m.group(0)), html)
+                        html = _collapse_double_spaces_outside_code(html)
                         if not skip_footnotes:
                             html = _link_endnotes(html, log)
                         html = _resolve_internal_links(html, heading_registry, log)

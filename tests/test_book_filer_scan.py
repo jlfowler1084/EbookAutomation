@@ -1359,3 +1359,70 @@ def test_low_confidence_file_keeps_generic_reason(tmp_path):
     row = next(r for r in rows if "jd55w3j" in r["original_path"])
     assert row["action"] == "review"
     assert row["canonical_reason"] == "low-confidence/ambiguous classification"
+
+
+# ---------------------------------------------------------------------------
+# EB-376 - placeholder metadata gives way to the file name
+# ---------------------------------------------------------------------------
+
+def _make_pdf_with_meta(path: Path, title: str, author: str) -> Path:
+    from pypdf import PdfWriter
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    writer.add_metadata({"/Title": title, "/Author": author})
+    with open(path, "wb") as fh:
+        writer.write(fh)
+    return path
+
+
+def test_scan_placeholder_metadata_is_named_from_the_file_name(tmp_path):
+    root = tmp_path / "root"
+    _make_pdf_with_meta(root / "Jane Roe - Python Programming.pdf", "someTitle", "someAuthor")
+
+    cfg = _make_settings(tmp_path, root)
+    tax = _make_taxonomy(tmp_path)
+    out = tmp_path / "out"
+
+    result = run_scan(root, out, cfg, tax)
+    assert result.returncode == 0, result.stderr
+
+    rows = _load_rows(out, "TEST20260101")
+    assert len(rows) == 1
+    row = rows[0]
+    dest = row["destination_path"]
+    assert dest, row
+    assert "someauthor" not in dest.lower()
+    assert "sometitle" not in dest.lower()
+    assert "Python Programming" in dest
+
+
+# ---------------------------------------------------------------------------
+# EB-438 - Word-template title and account-name author give way to the file name
+# ---------------------------------------------------------------------------
+
+def test_scan_word_template_metadata_is_named_from_the_file_name(tmp_path):
+    root = tmp_path / "root"
+    _make_pdf_with_meta(
+        root / "Jane Roe - Python Programming.pdf", "Microsoft Word - Document1", "Administrator"
+    )
+
+    cfg = _make_settings(tmp_path, root)
+    tax = _make_taxonomy(tmp_path)
+    out = tmp_path / "out"
+
+    result = run_scan(root, out, cfg, tax)
+    assert result.returncode == 0, result.stderr
+
+    rows = _load_rows(out, "TEST20260101")
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["title"] == "Jane Roe - Python Programming"
+    assert row["author_sort"] is None
+    dest = row["destination_path"]
+    assert dest, row
+    assert "microsoft word" not in dest.lower()
+    assert "document1" not in dest.lower()
+    assert "administrator" not in dest.lower()
+    assert "Python Programming" in dest
