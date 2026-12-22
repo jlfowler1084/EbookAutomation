@@ -122,6 +122,44 @@ def _pending_query(session_id: int | None, limit: int) -> tuple[str, list]:
     return query, params
 
 
+def _normalize_json_entry(book: dict, default_format: str) -> dict:
+    """EB-445: one file entry as the fields a queue row holds (real run and dry run)."""
+    return {
+        "title": book.get("title", "Unknown Title"),
+        "author": book.get("author", ""),
+        "format": book.get("format", default_format) or default_format,
+        "download_url": book.get("download_url", ""),
+        "md5": book.get("md5", ""),
+        "file_size": book.get("file_size", ""),
+        "source": book.get("source", ""),
+    }
+
+
+def _find_pending_match(conn: sqlite3.Connection, entry: dict) -> int | None:
+    """EB-445: the id of a pending row that is the same book as ``entry``, or None.
+
+    Identity: the md5 when the entry has one, else the download URL when it has
+    one, else title + author + format (case-insensitive). Only rows that are
+    still pending or downloading match, so a finished or failed row is queued
+    again as before. The lowest id wins.
+    """
+    pending = "status IN ('pending', 'downloading')"
+    md5 = (entry.get("md5") or "").strip().lower()
+    url = (entry.get("download_url") or "").strip()
+    if md5:
+        sql, params = f"lower(md5) = ? AND {pending}", [md5]
+    elif url:
+        sql, params = f"download_url = ? AND {pending}", [url]
+    else:
+        sql = (f"lower(title) = ? AND lower(author) = ? AND lower(format) = ? "
+               f"AND {pending}")
+        params = [str(entry["title"]).lower(), str(entry["author"]).lower(),
+                  str(entry["format"]).lower()]
+    row = conn.execute(f"SELECT id FROM books WHERE {sql} ORDER BY id LIMIT 1",
+                       params).fetchone()
+    return row[0] if row else None
+
+
 class DownloadDB:
     """SQLite-backed download queue manager."""
 
@@ -787,26 +825,35 @@ def dry_run_json_selection(output_root: str, raw: list[dict],
                            default_format: str) -> list[dict]:
     """What a real ``--json`` run would download now, computed in memory.
 
-    Queues the file's entries exactly as the real run does, then makes the real
-    run's selection (``get_pending()``: every pending row, older ones included).
+    EB-445: the same selection as the real run: each file entry is the pending
+    row that already is that book, else a new row; the result is those rows
+    only, once each, in file order. Older pending rows are not in it.
     """
     mem = _open_queue_copy(output_root)
     try:
+        selected_ids: list[int] = []
         for book in raw:
-            fmt = book.get("format", default_format) or default_format
-            mem.execute(
-                """
-                INSERT INTO books
-                    (title, author, format, download_url, md5, file_size,
-                     download_source, session_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (book.get("title", "Unknown Title"), book.get("author", ""),
-                 fmt, book.get("download_url", ""), book.get("md5", ""),
-                 book.get("file_size", ""), book.get("source", ""), None),
-            )
-        query, params = _pending_query(None, 100)
-        return [dict(r) for r in mem.execute(query, params).fetchall()]
+            entry = _normalize_json_entry(book, default_format)
+            book_id = _find_pending_match(mem, entry)
+            if book_id is None:
+                book_id = mem.execute(
+                    """
+                    INSERT INTO books
+                        (title, author, format, download_url, md5, file_size,
+                         download_source, session_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (entry["title"], entry["author"], entry["format"],
+                     entry["download_url"], entry["md5"], entry["file_size"],
+                     entry["source"], None),
+                ).lastrowid
+            if book_id not in selected_ids:
+                selected_ids.append(book_id)
+        placeholders = ",".join("?" for _ in selected_ids)
+        by_id = {r["id"]: dict(r) for r in mem.execute(
+            f"SELECT * FROM books WHERE id IN ({placeholders})",
+            selected_ids).fetchall()}
+        return [by_id[i] for i in selected_ids]
     finally:
         mem.close()
 
@@ -956,35 +1003,37 @@ def main() -> int:
 
             downloader.start_session()
 
-            for book in raw:
-                # Normalize fields from BookResult format
-                title = book.get("title", "Unknown Title")
-                author = book.get("author", "")
-                fmt = book.get("format", args.format)
-                download_url = book.get("download_url", "")
-                md5 = book.get("md5", "")
-                file_size = book.get("file_size", "")
-                source = book.get("source", "")
-
-                if not fmt:
-                    fmt = args.format  # Use default format
-
-                downloader.queue_book(
-                    title=title, author=author, format=fmt,
-                    download_url=download_url, md5=md5,
-                    file_size=file_size, source=source,
-                )
-
-            books_to_download = downloader.db.get_pending()
+            # EB-445: download only this file's entries. An entry that an earlier
+            # session left pending is that row (selected once); older pending
+            # rows that are not in the file stay queued for --list / --ids.
+            selected_ids: list[int] = []
+            with sqlite3.Connection(downloader.db.db_path) as conn:
+                for book in raw:
+                    entry = _normalize_json_entry(book, args.format)
+                    book_id = _find_pending_match(conn, entry)
+                    if book_id is None:
+                        book_id = downloader.queue_book(
+                            title=entry["title"], author=entry["author"],
+                            format=entry["format"],
+                            download_url=entry["download_url"],
+                            md5=entry["md5"], file_size=entry["file_size"],
+                            source=entry["source"],
+                        )
+                    if book_id not in selected_ids:
+                        selected_ids.append(book_id)
+                conn.row_factory = sqlite3.Row
+                placeholders = ",".join("?" for _ in selected_ids)
+                by_id = {r["id"]: dict(r) for r in conn.execute(
+                    f"SELECT * FROM books WHERE id IN ({placeholders})",
+                    selected_ids).fetchall()}
+            books_to_download = [by_id[i] for i in selected_ids]
 
         else:
             print("Error: Provide --ids, --json, or --list")
             return 1
 
-        # Run downloads — EB-356: pass the explicit selection (--ids / --json).
-        # NOTE (EB-357): on the --json path that selection is get_pending(), i.e.
-        # every pending row in state.db, not only the file's entries, so the
-        # EB-356 wording "exactly those books" holds for --ids only.
+        # Run downloads — EB-356/EB-445: pass the explicit selection, exactly the
+        # --ids rows or exactly the --json file's entries (never the whole queue).
         result = downloader.run(limit=args.limit, books=books_to_download)
         return 0
 
