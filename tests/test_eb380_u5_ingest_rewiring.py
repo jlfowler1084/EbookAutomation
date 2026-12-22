@@ -1,7 +1,7 @@
 """U5 ingest-rewiring verification tests (EB-380).
 
 Covers:
-- BookFinder.output_root → _Inbox\BookFinder (config + Python default + psm1 fallback)
+- BookFinder.output_root → _Inbox\\BookFinder (config + Python default + psm1 fallback)
 - Scan-BooksFolder.ps1 and Invoke-TesseractKindleBatch.ps1 exclusion filter
   (_-prefixed and Audio_Books top-level dirs are not scanned)
 - Literal-path audit: no remaining F:\\Books\\BookFinder (without _Inbox) in source files
