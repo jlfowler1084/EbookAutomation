@@ -44,3 +44,26 @@ Set file `set.json` written on 2026-12-22, sha256 `47022069eac44c3a6393acc2e7075
 
 7. **A1: one contents entry differs from its heading.** The contents and the body heading give chapter X different
    titles. The reference keeps the entry as printed in the contents. A1 is the smoke book and is not scored.
+
+## 2026-12-22: reading the census (notes, not departures)
+
+Census record `census-20261222-112216.json`, sha256 `67c63a71e0b4c1e7b72ac033a8aaffef686c66720420f849a05a79d318a65596`,
+run on `eec97b0` over the configured library root and the bench and archive PDFs. The plan asks for the record as it
+is; none of these notes changes it.
+
+8. **The bench_archive row counts files, not books.** Ten books are in the bench and the archive under two names
+   each, with the same sha256 (B1 and ARC11, B2 and ARC03, B3 and ARC09, ARC00 and 01, 17 and 18, 19 and 20, 25 and
+   26, 35 and 36, 44 and 45, 47 and 48): 63 rows, 53 books. Of the 26 rows with S0 0.90 or more, 22 are distinct
+   books, with 13,364 pages, not 15,464. Routing them all would take about 44.5 Spark hours and 7.4 text-check
+   hours, not 51.55 and 8.59.
+
+9. **Two invisible-layer scans the classifier calls `digital_native`.** ARC27 (341 pages) and ARC42 (713 pages) have
+   S0 1.0, but `classify_source` calls them `digital_native`. Their page images are JBIG2 (ARC42 also JPEG), so they
+   are 24.4 and 21.2 KB a page, under the 25 KB a page above which the size check calls a book `scan_with_text`.
+   ARC14, a `scan_with_text` book, is 133.9 KB a page. A routing rule should rest on S0, not on the classifier's
+   label.
+
+10. **The text check took twice the census's 2 s a page.** On the A1 smoke (OCR route, 498 scan pages), the check
+    read 668 pages of Calibre's PDF in 2,104 s: 3.1 s a Calibre page, 4.2 s a scan page. The census counts 2 s a
+    scan page, so its text-check hours (8.59 for the bench and archive, 22.73 for the library) may be about half
+    the real time. One book; the Spark hours are not affected.
