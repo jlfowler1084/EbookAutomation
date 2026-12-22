@@ -52,7 +52,7 @@
     },
     "kfx_size_kb": 2418,
     "pdf_pattern": "*Oil*Kings*",
-    "captured_at": "2026-12-22T03:32:12.468808+00:00"
+    "captured_at": "2026-12-22T12:32:27.674043+00:00"
   },
   "Mexico": {
     "headings": {
@@ -93,15 +93,15 @@
     },
     "kfx_size_kb": 1636,
     "pdf_pattern": "*Mexico*Illicit*",
-    "captured_at": "2026-12-22T03:32:27.272979+00:00"
+    "captured_at": "2026-12-22T12:32:52.288032+00:00"
   },
   "Return of the Gods": {
     "headings": {
-      "h1": 52,
+      "h1": 54,
       "h2": 61,
-      "h3": 336
+      "h3": 335
     },
-    "toc_entries": 449,
+    "toc_entries": 450,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 0,
     "footnote_unlinked": 179,
@@ -177,22 +177,17 @@
     "has_front_matter_h1": false,
     "chapter_openings": {
       "CONTENTS": "Is it possible that the ancient entities known as the “gods”",
-      "A Civilization Possessed": "Beyond the signs of individual possession were other signs a",
-      "6 THE HOUSE OF SPIRITS": "The passage speaks of a man possessed by an unclean spirit. ",
-      "The Dark Trinity": "So then what were the gods of Israel’s apostasy? There were ",
-      "The Altered": "Children’s entertainment, cartoons, video games, television,",
-      "The Lion’s Head": "But there was one part of the animal that most strongly disp",
-      "Junium": "Saint Jerome, who lived in the Roman Empire at the time of i",
-      "The Sign": "So what would happen if the goddess returned? Would the rain",
-      "Every Knee Shall Bow": "And though it was now dressed in modern clothing, the phenom",
       "Chapter 1\n": "Is it possible that the ancient entities known as the “gods”",
       "Chapter 2\n": "THE GODS HAVE returned.",
       "Chapter 3\n": "THE GODS WERE everywhere.",
       "Chapter 4\n": "IF THE GODS of the ancient world were joined to the spirits,",
+      "A Civilization Possessed": "Beyond the signs of individual possession were other signs a",
       "Chapter 5\n": "TWO THOUSAND YEARS ago, in the midst of the Greco-Roman worl",
       "Chapter 6\n": "COULD THE LAST clue be found in an ancient parable?",
+      "6 THE HOUSE OF SPIRITS": "The passage speaks of a man possessed by an unclean spirit. ",
       "Chapter 7\n": "WHAT WE’RE ABOUT to see will touch on subjects, issues, and ",
       "Chapter 8\n": "IF THE gods were to return, if they were to reenter Western ",
+      "The Dark Trinity": "So then what were the gods of Israel’s apostasy? There were ",
       "Chapter 9\n": "HE WAS the king of gods, leader of spirits. And he would bec",
       "Chapter 10\n": "HOW DOES a god of the ancient Middle East make his way into ",
       "Chapter 11\n": "As the gospel entered into Western civilization, the gods de",
@@ -217,12 +212,14 @@
       "Chapter 30\n": "HAVING USHERED IN the metamorphosis of gender, the goddess w",
       "Chapter 31\n": "IT WAS THE line that the goddess crossed at the end of the 1",
       "Chapter 32\n": "THE NEXT STAGE in the transforming of sexuality and gender w",
+      "The Altered": "Children’s entertainment, cartoons, video games, television,",
       "Chapter 33\n": "THE RETURN OF the goddess could be discerned from the beginn",
       "Chapter 34\n": "THE RETURN OF the goddess had ushered in the sexual revoluti",
       "Chapter 35\n": "ISHTAR DWELLED IN a place called the eshdam. What was it?",
       "Chapter 36\n": "ISHTAR WAS GODDESS and patroness of taverns and prostitutes.",
       "Chapter 37\n": "THE GODDESS HAD always been known as the one who broke down ",
       "Chapter 38\n": "WITH THE EXCEPTION of the planet Venus, the Star of Ishtar, ",
+      "The Lion’s Head": "But there was one part of the animal that most strongly disp",
       "Chapter 39\n": "THE WORD AVATAR comes from a Sanskrit root word meaning desc",
       "Chapter 40\n": "On the opening night of the Stonewall riots, a strange thing",
       "Chapter 41\n": "COULD THE TIMING of the explosion at Stonewall have been det",
@@ -230,16 +227,19 @@
       "Chapter 43\n": "IF WE WERE back in ancient times and witnessed the parades o",
       "Chapter 44\n": "COULD THE ROLE that women played in the processions of the g",
       "Chapter 45\n": "THERE WAS ONE time of the year especially indwelled by the g",
+      "Junium": "Saint Jerome, who lived in the Roman Empire at the time of i",
       "Chapter 46\n": "ONE SIGN ABOVE all others has come to represent the movement",
+      "The Sign": "So what would happen if the goddess returned? Would the rain",
       "Chapter 47\n": "THE RITES OF the goddess were meticulously timed. They could",
       "Chapter 48\n": "TO CHANGE A man into a woman or a woman into a man is to cha",
       "Chapter 49\n": "WE MUST NOW ask the question: If the gods that were cast out",
       "Chapter 50\n": "THE GODS HAD come back not only to exact vengeance but for d",
+      "Every Knee Shall Bow": "And though it was now dressed in modern clothing, the phenom",
       "Chapter 51\n": "THE PROPHET WALKED through the ruins of the holy city and we",
       "Chapter 52\n": "SO WHAT DOES the return of the gods tell us?"
     },
     "pdf_pattern": "*Return*Gods*",
-    "captured_at": "2026-05-10T00:07:16.635199+00:00"
+    "captured_at": "2026-12-22T12:33:10.130507+00:00"
   },
   "Python in Easy Steps": {
     "headings": {
@@ -449,7 +449,7 @@
       "Freezing the program": "Applications developed in the Python language can be frozen "
     },
     "pdf_pattern": "*Python*easy*steps*",
-    "captured_at": "2026-05-10T00:07:18.474047+00:00"
+    "captured_at": "2026-12-22T12:33:43.970633+00:00"
   },
   "Atomic Habits": {
     "headings": {
@@ -544,7 +544,7 @@
       "20: The Downside of Creating Good Habits": "ABITS CREATE THE FOUNDATION FOR MASTERY. In chess, it is onl"
     },
     "pdf_pattern": "*Atomic*Habits*",
-    "captured_at": "2026-12-22T03:32:49.640149+00:00"
+    "captured_at": "2026-12-22T12:34:16.460885+00:00"
   },
   "Decline of the West": {
     "headings": {
@@ -587,6 +587,8 @@
     "has_front_matter_h1": false,
     "chapter_openings": {
       "Decline of the West": "In the annotations to the volume I have followed the same co",
+      "Volume 1\n": "A well-formatted version based on the Alfred A. Knopf, 1926 ",
+      "Volume 2\n": "A well-formatted version based on the Alfred A. Knopf, 1926 ",
       "INTRODUCTION": "I",
       "The MEANING OF NUMBERS": "IT IS NECESSARY to begin by drawing attention to certain bas",
       "THE PROBLEM OF WORLD HISTORY: 1": "PHYSIOGNOMIC AND SYSTEMATIC",
@@ -602,12 +604,10 @@
       "PROBLEMS OF THE ARABIAN CULTURE: 3": "(C) PYTHAGORAS, MOHAMMED, CROMWELL",
       "THE STATE: 1": "(A) THE PROBLEM OF THE ESTATES — NOBILITY AND PRIESTHOOD",
       "THE STATE: 3": "(C) PHILOSOPHY OF POLITICS",
-      "THE FORM WORLD OF ECONOMIC LIFE: 1": "(A) MONEY",
-      "Volume 1\n": "A well-formatted version based on the Alfred A. Knopf, 1926 ",
-      "Volume 2\n": "A well-formatted version based on the Alfred A. Knopf, 1926 "
+      "THE FORM WORLD OF ECONOMIC LIFE: 1": "(A) MONEY"
     },
     "pdf_pattern": "*Decline*West*",
-    "captured_at": "2026-05-10T00:07:23.218044+00:00"
+    "captured_at": "2026-12-22T12:37:22.503665+00:00"
   },
   "Dionysius": {
     "headings": {
@@ -688,15 +688,15 @@
     },
     "kfx_size_kb": 832,
     "pdf_pattern": "*Dionysius*",
-    "captured_at": "2026-05-10T00:07:23.989128+00:00"
+    "captured_at": "2026-12-22T12:37:36.511873+00:00"
   },
   "Genesis (Barton)": {
     "headings": {
       "h1": 1,
-      "h2": 13,
-      "h3": 26
+      "h2": 15,
+      "h3": 27
     },
-    "toc_entries": 40,
+    "toc_entries": 43,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 0,
     "footnote_unlinked": 0,
@@ -713,7 +713,9 @@
       "Acknowledgments",
       "7. Science and Religion in 19th- and 20th Century Landscape Art",
       "8. Reading Genesis 1-3 in the Light of Modern Science",
-      "Reading Modern Science in the Light of Genesis 1-3"
+      "Reading Modern Science in the Light of Genesis 1-3",
+      "11. “Male and Female He Created Them” (Genesis 1:27). Interpreting Gender after Darwin",
+      "13. The Plausibility of Creationism. A Sociological Comment"
     ],
     "blockquotes": 6,
     "em_tags": 1241,
@@ -734,11 +736,13 @@
       "6. Genesis and the Scientists. Dissonance among the Harmonizers": "John Hedley Brooke",
       "7. Science and Religion in 19th- and 20th Century Landscape Art": "David Brown",
       "8. Reading Genesis 1-3 in the Light of Modern Science": "David Wilkinson",
-      "Reading Modern Science in the Light of Genesis 1-3": "The first option is that of six-day creationism, which uses "
+      "Reading Modern Science in the Light of Genesis 1-3": "The first option is that of six-day creationism, which uses ",
+      "11. “Male and Female He Created Them” (Genesis 1:27). Interpreting Gender after Darwin": "Them” (Genesis 1:27)",
+      "13. The Plausibility of Creationism. A Sociological Comment": "A Sociological Comment"
     },
     "pdf_pattern": "*Genesis*",
     "pdf_exclude": "Kass",
-    "captured_at": "2026-12-22T03:33:41.570358+00:00"
+    "captured_at": "2026-12-22T12:38:35.653037+00:00"
   },
   "Fate of Empires (Glubb)": {
     "headings": {
@@ -760,39 +764,7 @@
     "has_front_matter_h1": false,
     "chapter_openings": {},
     "pdf_pattern": "*Fate*Empires*",
-    "captured_at": "2026-05-10T00:07:49.157266+00:00"
-  },
-  "__known_issues__": [],
-  "__metadata__": {
-    "captured_at": "2026-12-22T03:33:41.570358+00:00",
-    "git_head_sha": "1dbd163",
-    "text_identity": {
-      "resolved": true,
-      "provider": "local",
-      "base_url": "http://localhost:8000/v1",
-      "model": "sb-chat",
-      "timeout_s": 120.0,
-      "target": "blackwell",
-      "identity_known": true,
-      "identity_sha": "774b2bad9d1d288270f458f3211906bff7afb1c3c6704b649e38a9f76dc7dd06",
-      "backend": {
-        "weights_file": "Qwen3.8-Flash-Next-heretic-2-IQ4_XS-00001-of-00005.gguf",
-        "quantisation": "IQ4_XS - 4.25 bpw",
-        "build": "b10679-50f068fff",
-        "n_ctx": 131072,
-        "backend_model": "sb-flash",
-        "tier": "flash"
-      },
-      "reason": null
-    },
-    "corpus_policy": "Full CLAUDE.md 6-book regression corpus (Oil Kings, Mexico, Return of the Gods, Python in Easy Steps, Atomic Habits, Decline of the West) plus Dionysius (SCRUM-299 running-header regression anchor), Genesis/Barton (EB-208 diverse-author edited collection anchor), Fate of Empires/Glubb (EB-160 two-column layout regression anchor), and Sherlock Holmes/Doyle (EB-217 EPUB regression anchor — exercises extract_html_from_epub and EPUB HTML merging). Atomic Habits + Decline of the West source PDFs were re-acquired under SCRUM-304.",
-    "scrum_tickets": [
-      "SCRUM-303",
-      "SCRUM-304",
-      "EB-208",
-      "EB-160",
-      "EB-217"
-    ]
+    "captured_at": "2026-12-22T12:38:38.379466+00:00"
   },
   "Sherlock Holmes (Doyle)": {
     "headings": {
@@ -833,6 +805,115 @@
       "The Project Gutenberg eBook of <span id=\"pg-title-no-subtitle\" lang=\"en\" xml:lang=\"en\">The Adventures of Sherlock Holmes</span>": "Title: The Adventures of Sherlock Holmes"
     },
     "pdf_pattern": "*Sherlock*Holmes*",
-    "captured_at": "2026-05-10T00:26:46.369857+00:00"
+    "captured_at": "2026-12-22T12:38:39.468329+00:00"
+  },
+  "__known_issues__": [],
+  "__metadata__": {
+    "captured_at": "2026-12-22T12:38:39.468329+00:00",
+    "git_head_sha": "d28c1b8",
+    "text_identity": {
+      "resolved": true,
+      "provider": "local",
+      "base_url": "http://localhost:8000/v1",
+      "model": "sb-chat",
+      "timeout_s": 120.0,
+      "target": "blackwell",
+      "identity_known": true,
+      "identity_sha": "774b2bad9d1d288270f458f3211906bff7afb1c3c6704b649e38a9f76dc7dd06",
+      "backend": {
+        "weights_file": "Qwen3.8-Flash-Next-heretic-2-IQ4_XS-00001-of-00005.gguf",
+        "quantisation": "IQ4_XS - 4.25 bpw",
+        "build": "b10679-50f068fff",
+        "n_ctx": 131072,
+        "backend_model": "sb-flash",
+        "tier": "flash"
+      },
+      "reason": null
+    },
+    "corpus_policy": "Full CLAUDE.md 6-book regression corpus (Oil Kings, Mexico, Return of the Gods, Python in Easy Steps, Atomic Habits, Decline of the West) plus Dionysius (SCRUM-299 running-header regression anchor), Genesis/Barton (EB-208 diverse-author edited collection anchor), Fate of Empires/Glubb (EB-160 two-column layout regression anchor), and Sherlock Holmes/Doyle (EB-217 EPUB regression anchor — exercises extract_html_from_epub and EPUB HTML merging). Atomic Habits + Decline of the West source PDFs were re-acquired under SCRUM-304.",
+    "scrum_tickets": [
+      "SCRUM-303",
+      "SCRUM-304",
+      "EB-208",
+      "EB-160",
+      "EB-217"
+    ],
+    "updates": [
+      {
+        "ticket": "EB-383",
+        "date": "2026-12-19",
+        "books": [
+          "Return of the Gods",
+          "Python in Easy Steps",
+          "Decline of the West",
+          "Dionysius",
+          "Sherlock Holmes (Doyle)"
+        ],
+        "fields": [
+          "headings",
+          "toc_entries",
+          "toc_max_depth",
+          "h2_headings",
+          "chapter_openings"
+        ],
+        "reason": "The heading counter now counts a heading written over two lines. Shifted by exactly what it adds on master's own output (a73dfdf); no extractor change and no other field moved."
+      },
+      {
+        "ticket": "EB-383",
+        "date": "2026-12-19",
+        "books": [
+          "Decline of the West"
+        ],
+        "fields": [
+          "headings",
+          "toc_entries",
+          "em_tags"
+        ],
+        "reason": "F1: a chapter label on a line of its own is no longer rejoined. Volume 2's \"CHAPTER IX\" label had been welded into an italic paragraph on page 323; it is now its own h3. h3 +1, toc_entries +1, em_tags -1; word count unchanged."
+      },
+      {
+        "ticket": "EB-382",
+        "date": "2026-12-20",
+        "books": [
+          "Mexico",
+          "Genesis (Barton)"
+        ],
+        "fields": [
+          "headings",
+          "toc_entries"
+        ],
+        "reason": "D1: running headers numbered with their page, or in small type on a few pages, are marked. Each heading removed was a running-header copy set as an h3 in mid-chapter: Mexico's \"Chapter 1\" and \"Chapter 3\" (8.5 pt, its real chapter titles are h2), Genesis (Barton)'s three headers with their page numbers. Once marked, a numbered copy still stands in for the header's later copies in FIX 3, so Genesis (Barton) also loses four more 7 pt header copies (\"ENGAGING AGAIN WITH THE SCRIPTURES\", \"UNDERSTANDING THE HISTORY\", two with their page numbers) that FIX 3 had kept as the first copy left. Its part titles stay. h3 and toc_entries move by exactly those; no other field moved on the 35-book snapshot."
+      },
+      {
+        "ticket": "EB-428",
+        "date": "2026-12-22",
+        "books": [
+          "Atomic Habits",
+          "Mexico",
+          "Oil Kings"
+        ],
+        "fields": [
+          "headings",
+          "toc_entries",
+          "em_tags"
+        ],
+        "reason": "One-line note entries set in a row are now paragraphs of their own (note contexts only). Atomic Habits h3 113 -> 112 (toc_entries 155 -> 154), Mexico h3 33 -> 34 (toc_entries 45 -> 46), Oil Kings em_tags 4224 -> 4227. Re-captured with the tool when #295 merged (0197f0a), which rewrote this block and dropped this log; restored with EB-427 (#294)."
+      },
+      {
+        "ticket": "EB-427",
+        "date": "2026-12-22",
+        "books": [
+          "Return of the Gods",
+          "Genesis (Barton)"
+        ],
+        "fields": [
+          "chapter_openings",
+          "h2_headings",
+          "headings",
+          "toc_entries"
+        ],
+        "reason": "F2: the chapter level is the largest heading size that appears on 3 pages or more (EB-383), not the largest size used once. Return of the Gods: the 25 pt chapter titles (55 on 55 pages) become the h1 candidates and the one 30 pt line on page 1 an h3; its Notes and About Jonathan Cahn sections are h1 (+2), its one promotional line is no longer a heading (h3 -1). Genesis (Barton): the 21 pt chapter titles (10 on 10 pages) are the h1 candidates, and chapters 11 and 13 are now found as h2 (+2) and one more h3 (Reading Genesis). No other field moved on the 45-book snapshot."
+      }
+    ]
   }
 }
