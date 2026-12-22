@@ -362,7 +362,8 @@ raw-PDF conversion. `result=ok` carries `pages=` and `reused=`; a warning says w
 `%LOCALAPPDATA%\EbookAutomation\ocr-pages\` (book text, never tracked; `EBOOK_OCR_PAGE_DIR` overrides) by
 `tools/ocr_page_store.py`, and reused only for the same file, DPI, prompt, model and serving build, so a rerun reads
 only what is missing and a layout fix needs no new OCR. An explicit `-NoCache` reads every page again. Measurement
-runs never use saved pages.
+runs never use saved pages. A `bench` run (job kind `bench`, EB-420) does: it measures a route as production runs it,
+and its call-log lines are counted apart from production and measurement (`arm_calls(..., job_kind="bench")`).
 Layout of a book read by OCR (EB-412). `tools/ocr_page_layout.py` (`layout_book`, then `render_book_body`) decides the
 layout of the whole book once, for either machine; `format_paragraphs_as_html` and `_link_endnotes` do not touch such a
 book. It drops page headers, page numbers and printer's marks by how they repeat and count across pages, joins
@@ -458,6 +459,25 @@ and 0.96. `EB394_LIVE=1 python -m pytest tests/test_classify_source_route.py` ch
   the pages not saved (EB-413). Processes the run started (the Python extractor, Calibre) may outlive the stop: not
   tested.
 - Plan: `docs/plans/2026-12-19-001-feat-eb394-route-scans-to-whole-book-ocr-plan.md`.
+
+## Text layer against whole-book OCR (EB-420)
+`tools/text_layer_bench.py` converts the same scans by both routes and judges them: `prepare`, `draw` (the set file
+`data/batch_reports/eb420-text-layer/set.json`, pass marks included; `draw --freeze` seals the judging code and the
+census), `census` (S0 to S3, and the hours a route-all rule would cost), `run --arm text|ocr`, `measure`,
+`report [--interim]` and `clean`. Everything that decides a number or a verdict is in `tools/text_layer_judge.py`, the
+one file the freeze digest covers: a change to it after the freeze needs a new dated freeze.
+- Runs go from the main tree. A Spark run needs `--quiet-attested-by NAME`, and Joe attests each Spark phase himself.
+  The first record of each route is the one scored; `--again` adds an attempt that is listed, never scored.
+- `measure` aligns each route's words with the judge's sealed transcriptions (E, wrong words per 1,000) and counts
+  contents entries found (F), false headings (P) and linked notes (N). A passage the aligner cannot place is listed in
+  the local `absent/<id>.json` with three words to search for; the judge answers in `judgments/<id>.json`, whose digest
+  is sealed at first use in the tracked `judgments-seal.json`.
+- `report` gives exit 2 (`changed:<field>`) when the judging code, the census, or a book's set, reference,
+  transcription, judgments or source digest differs from the freeze; otherwise 0 for the routing candidate, 1 for any
+  other class, 2 for could not assess. Config errors are 3.
+- The books file, references, transcriptions, run logs and absent lists hold book text and stay in
+  `%LOCALAPPDATA%\EbookAutomation\eb420\`; the tracked files hold counts, page numbers, digests and codes.
+- Plan: `docs/plans/2026-12-21-001-feat-eb420-text-layer-vs-whole-book-ocr-plan.md`.
 
 ## Calibre time limit (EB-423)
 Each Calibre step of `Convert-ToKindle` (the KFX or AZW3 conversion, the AZW3 fallback, and AZW3 to KFX) runs through

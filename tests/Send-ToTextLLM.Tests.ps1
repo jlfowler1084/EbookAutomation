@@ -216,6 +216,14 @@ Describe 'Local-first text routing' {
             $rec.job_kind | Should -Be 'production'
             [Environment]::SetEnvironmentVariable('EBOOK_LLM_JOB_KIND', $null)
         }
+        It 'Write-EbookLlmCall keeps the bench job kind (EB-420)' {
+            $env:EBOOK_LLM_JOB_KIND = 'Bench'
+            try {
+                Write-EbookLlmCall -Task 'chapter_structure' -Endpoint 'x.test:80' -Outcome 'ok' -Seconds 1
+            } finally { [Environment]::SetEnvironmentVariable('EBOOK_LLM_JOB_KIND', $null) }
+            $rec = ([IO.File]::ReadAllText($script:callLog).TrimEnd("`n")) | ConvertFrom-Json
+            $rec.job_kind | Should -Be 'bench'
+        }
         It 'treats a status or task ending in a newline as invalid' {
             Write-EbookLlmCall -Task 'text' -Endpoint 'x.test:80' -Outcome 'failed' -Status "TypeError`n"
             $rec = ([IO.File]::ReadAllText($script:callLog).TrimEnd("`n")) | ConvertFrom-Json

@@ -13,7 +13,8 @@ A write failure never reaches the caller: it is logged at DEBUG and dropped.
 
 Path precedence: env ``EBOOK_LLM_CALL_LOG`` > config ``llm.call_log.path`` > the default.
 ``llm.call_log.enabled: false`` disables the log. ``EBOOK_LLM_JOB_KIND`` is ``production`` (the
-default) or ``measurement``.
+default), ``measurement`` (a measurement harness: it never uses saved OCR pages) or ``bench`` (EB-420: a
+harness that runs a route as production does, saved pages included, and counts its own calls apart).
 """
 from __future__ import annotations
 
@@ -35,7 +36,7 @@ KEYS = (
     "prompt_tokens", "completion_tokens", "status", "job_kind",
 )
 OUTCOMES = ("ok", "waited", "skipped", "failed")
-JOB_KINDS = ("production", "measurement")
+JOB_KINDS = ("production", "measurement", "bench")
 
 TASK_RE = re.compile(r"^[a-z_]{1,32}$")
 ENDPOINT_RE = re.compile(r"^[A-Za-z0-9._-]{1,253}:[0-9]{1,5}$")

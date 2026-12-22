@@ -139,6 +139,17 @@ def test_unknown_endpoints_show_as_host_port_when_there_is_no_targets_block(tmp_
     assert rep.target_name("h.test:80", {}) == "h.test:80"
 
 
+def test_bench_calls_get_their_own_row(tmp_path):
+    """EB-420: a bench run's calls are counted apart from production and measurement."""
+    records = [line(), line(job_kind="measurement"), line(job_kind="bench", endpoint="127.0.0.1:13000", seconds=12)]
+    summary = rep.summarize(records, rep.load_targets(config_file(tmp_path)))
+    assert summary["production"]["calls"] == 1 and summary["measurement"]["calls"] == 1
+    assert summary["bench"]["calls"] == 1 and summary["bench"]["seconds_total"] == 12.0
+    path = write(tmp_path / "log.jsonl", *records)
+    records_read, skipped = rep.read_log(path)
+    assert skipped == 0 and len(records_read) == 3
+
+
 # --------------------------------------------------------------------------- command line
 def test_main_prints_text_and_json(tmp_path, capsys):
     path = write(tmp_path / "log.jsonl", line(), line(outcome="waited", seconds=5), raw=["garbage\n"])
@@ -146,6 +157,7 @@ def test_main_prints_text_and_json(tmp_path, capsys):
     assert rep.main(["--log", str(path), "--config", str(cfg)]) == 0
     text = capsys.readouterr().out
     assert "skipped as invalid: 1" in text and "flash_pc" in text and "== measurement ==" in text
+    assert "== bench ==" in text
     assert rep.main(["--log", str(path), "--config", str(cfg), "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["lines_skipped"] == 1 and data["job_kinds"]["production"]["calls"] == 2
@@ -266,3 +278,21 @@ def test_python_and_powershell_lines_parse_with_one_reader_into_the_same_rows(tm
     raw = ps_text.splitlines()[0]
     assert list(json.loads(raw)) == sorted(json.loads(raw))
     assert ", " not in raw and ": " not in raw
+
+
+@pytest.mark.skipif(PWSH is None, reason="pwsh not available")
+@pytest.mark.parametrize("kind,expected", [("bench", "bench"), ("measurement", "measurement"), ("bogus", "production")])
+def test_powershell_writer_keeps_the_job_kinds_python_keeps(tmp_path, kind, expected):
+    """EB-420: Write-EbookLlmCall (chapter structure in Convert-ToKindle) writes ``bench`` as Python does."""
+    path = tmp_path / "kind.jsonl"
+    env = {**os.environ, "EBOOK_LLM_CALL_LOG": str(path), "EBOOK_LLM_JOB_KIND": kind}
+    script = (
+        "$ErrorActionPreference='Stop';"
+        f"Import-Module '{REPO / 'module' / 'EbookAutomation.psm1'}' -Force;"
+        "Write-EbookLlmCall -Task chapter_structure -Endpoint 'localhost:8000' -Outcome ok -Seconds 1"
+    )
+    done = subprocess.run([PWSH, "-NoProfile", "-Command", script], env=env, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    records, skipped = rep.read_log(path)
+    assert skipped == 0 and [r["job_kind"] for r in records] == [expected]
+    assert cl.build_line("text", "h:80", "ok", env={"EBOOK_LLM_JOB_KIND": kind})["job_kind"] == expected

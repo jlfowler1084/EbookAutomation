@@ -47,7 +47,7 @@ OCR_DEFAULT_TARGET_VAR = "EBOOK_OCR_DEFAULT_TARGET"
 OCR_DEFAULT_TARGET_PINNED = "none"
 
 JOB_KIND_VAR = "EBOOK_LLM_JOB_KIND"
-JOB_KINDS: tuple[str, ...] = ("production", "measurement")
+JOB_KINDS: tuple[str, ...] = ("production", "measurement", "bench")
 
 
 def pinned_names(*, text: bool = True, vision: bool = True, cloud: bool = True) -> tuple[str, ...]:
@@ -76,7 +76,7 @@ def pinned_env(
     ``text`` / ``vision`` / ``cloud`` choose which groups are blanked to ``""``. ``overrides`` then sets
     explicit values for pinnable names only (an arm's text target, a harness's vision target); an unknown
     name is a ``ValueError`` so a typo cannot silently leave a variable unpinned. ``job_kind`` sets
-    ``EBOOK_LLM_JOB_KIND`` (``production`` or ``measurement``) for the call log.
+    ``EBOOK_LLM_JOB_KIND`` (``production``, ``measurement`` or ``bench``) for the call log.
     """
     env = dict(os.environ if base is None else base)
     for name in pinned_names(text=text, vision=vision, cloud=cloud):

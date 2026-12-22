@@ -134,6 +134,14 @@ def test_overrides_set_an_arms_text_values_on_top_of_the_pins() -> None:
     assert env["EBOOK_LLM_JOB_KIND"] == "measurement"
 
 
+def test_the_bench_job_kind_is_pinned_like_the_others() -> None:
+    """EB-420: a bench run pins its children like any harness and marks its calls ``bench``."""
+    env = pins.pinned_env({"LOCAL_LLM_BASE_URL": "http://other/v1"}, job_kind="bench")
+    assert env["EBOOK_LLM_JOB_KIND"] == "bench"
+    assert env["LOCAL_LLM_BASE_URL"] == "" and env["EBOOK_OCR_DEFAULT_TARGET"] == "none"
+    assert "bench" in pins.JOB_KINDS
+
+
 def test_overrides_reject_names_that_are_not_pinnable() -> None:
     with pytest.raises(ValueError):
         pins.pinned_env({}, overrides={"PATH": "x"})

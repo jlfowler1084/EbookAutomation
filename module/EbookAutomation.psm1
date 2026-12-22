@@ -5955,7 +5955,7 @@ function Write-EbookLlmCall {
         job_kind. No prompt text, file name, URL path or server text is ever written.
         Path precedence: $env:EBOOK_LLM_CALL_LOG, then llm.call_log.path in config/settings.json,
         then %LOCALAPPDATA%\EbookAutomation\llm-calls.jsonl. llm.call_log.enabled = false disables it.
-        $env:EBOOK_LLM_JOB_KIND selects production (default) or measurement.
+        $env:EBOOK_LLM_JOB_KIND selects production (default), measurement or bench (EB-420).
         Any failure is reported with Write-Verbose and dropped.
     .PARAMETER Task
         Lower-case task name, letters and underscores only (for example chapter_structure).
@@ -6020,7 +6020,7 @@ function Write-EbookLlmCall {
         }
 
         $kind = ([string]$env:EBOOK_LLM_JOB_KIND).Trim().ToLowerInvariant()
-        if ($kind -ne 'measurement') { $kind = 'production' }
+        if ($kind -ne 'measurement' -and $kind -ne 'bench') { $kind = 'production' }
 
         $ts = [DateTime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
 
