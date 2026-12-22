@@ -6,7 +6,7 @@ vs. scanned books (1 image per page = full-page scan, not useful for testing).
 
 Usage:
     python scan-image-density.py                          # scans inbox/
-    python scan-image-density.py --folder "F:\Books"      # scans custom folder
+    python scan-image-density.py --folder "F:\\Books"      # scans custom folder
     python scan-image-density.py --folder inbox --min-images 5
 """
 from __future__ import annotations

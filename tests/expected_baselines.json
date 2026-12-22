@@ -798,7 +798,7 @@
     "em_tags": 0,
     "attributions": 0,
     "ligature_splits": 0,
-    "double_spaces": 119,
+    "double_spaces": 4,
     "standalone_page_numbers": 0,
     "has_front_matter_h1": false,
     "chapter_openings": {
@@ -924,6 +924,17 @@
           "ligature_splits"
         ],
         "reason": "A word split at a ligature across two italic runs is joined when the runs merge (_merge_italic_runs). 22 -> 1: the 21 such splits in italic titles go (20 \"Th e\", 1 \"Th at\"); the one left is a web address on p.184 whose text layer has the space. The same joints also close 17 splits the counter does not list (\"Th eory\" 14, \"Th ings\" 2, \"Th ird\" 1), so the word count drops by 38. No other field moved against master (b1ebf4a)."
+      },
+      {
+        "ticket": "EB-388",
+        "date": "2026-12-22",
+        "books": [
+          "Sherlock Holmes (Doyle)"
+        ],
+        "fields": [
+          "double_spaces"
+        ],
+        "reason": "The double-space counter counts a run only inside one text node of the body, outside <pre> (test_pipeline.count_double_spaces): not a space on each side of an inline tag, not the <head>, not the indentation after a line break in the HTML source. 119 -> 4: 115 pairs were that indentation (34 runs, all in the Project Gutenberg header and licence); the 4 left are double spaces between words that the EPUB has. The ligature counter now joins inline tags (Th<em>e is one word); no baseline book moves on it. No other field moved against master (5a71be1)."
       }
     ]
   }

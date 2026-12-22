@@ -7943,7 +7943,7 @@ def _strip_page_number_debris(para_dicts, log):
 
     Pattern 2 — leading digit prefix before structural chapter keyword:
         '256 Chapter 3 Machine-Level...' → 'Chapter 3 Machine-Level...'
-        Matches collapsed digits (\d{3,4}) OR spaced digits ('2 5 6') before
+        Matches collapsed digits (\\d{3,4}) OR spaced digits ('2 5 6') before
         Chapter / Book / Part / Section.  Restricted to 3-4-digit sequences to
         avoid stripping genuine section numbers like '3 Chapter 1'.
     """

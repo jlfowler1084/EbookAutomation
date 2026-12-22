@@ -67,3 +67,39 @@ is; none of these notes changes it.
     read 668 pages of Calibre's PDF in 2,104 s: 3.1 s a Calibre page, 4.2 s a scan page. The census counts 2 s a
     scan page, so its text-check hours (8.59 for the bench and archive, 22.73 for the library) may be about half
     the real time. One book; the Spark hours are not affected.
+
+## 2026-12-22: what the A1 smoke showed
+
+11. **E counts a figure inside a passage as wrong words.** A1's passage on page 193 runs from one paragraph into the
+    next across Fig. 67, which the judge left out as the brief says. The OCR route sets the figure where the book
+    prints it, between the two paragraphs, so the aligner counted its caption (8 words) and the inscription read
+    from inside the picture (10 words) as 18 insertions: A1's OCR E was 28.0 per 1,000, all of it that passage; the
+    other 7 passages were exact. No scored passage spans a figure: the judges' notes name every figure near a drawn
+    passage (A1 193, 345 and 346; A6 40), and on A6 page 40 the passage ends inside the block quotation above the
+    picture (checked on the render). So no score is affected and the judging code stays as it is. A1 is not scored.
+
+## 2026-12-22: two changes before the freeze (departures, Joe's decisions)
+
+Both were decided by Joe on the A1 smoke, before any scored run and before the freeze. Code: #307 (`644224b`). The
+set file's digest was `47022069eac44c3a6393acc2e7075e71335ab034d71ea45d4e7a4a08b8f9fb2d` before them and
+`6ad5fa8b26ef127a5cc3e858d0e58e9c294821907d20294708818870e5e70750` after (the freeze then changes it again).
+
+12. **P counts every extra heading.** The set file had P as the h1 and h2 headings that match no contents entry.
+    On A1's text route each page's running head became an h3, the chapter's title again and again, often garbled;
+    396 h3s for 14 entries. An h3 never counted, and a clean repeat matches an entry, so the old P was 5 for the text
+    route against 7 for the OCR route. P is now every h1 to h3 heading beyond the one that opens each contents entry,
+    matched as F matches them. A1, measured again: OCR 20, text 388; E, F and N unchanged. A1's verdict is
+    `ocr_better` on E, P and N (it was on E and N). Counting only unmatched h1 to h3 headings would give OCR 20, text
+    278; Joe chose every extra heading.
+
+13. **The text check gets 20 s a scan page.** The set file gave it 600 s and 5 s a scan page. On A1's text route
+    it timed out at 3,090 s after about 330 of 566 Calibre pages: a call took 7.9 s there (median, 347 completion
+    tokens), against 3.2 s (6 tokens) on the OCR route; the text route's pages drew long answers. The limit is
+    now 600 s and 20 s a scan page, the OCR route's. The check is reported beside the verdict and does not decide it.
+
+14. **Each record names its own commit.** The OCR and text records of a book may come from different commits of
+    master, since docs and other merges land between runs. Each record (kept locally with the run) carries its
+    commit and `pipeline_hash` (the digest of `extract_tts_text.py`); the report does not show them, so the final
+    notes will list them for every scored record. #306 changed that digest and no output. #305
+    (EB-387, two-column pages) is held for Joe's decision; it would change only back pages of the text route on A1,
+    Wilson, Genesis, B5 and ARC31. The OCR route never calls the functions it changes.

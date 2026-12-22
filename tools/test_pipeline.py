@@ -247,6 +247,43 @@ def squeeze_code_spaces(html):
     return _PRE_BLOCK_RE.sub(lambda m: re.sub(r' {2,}', ' ', m.group(0)), html)
 
 
+# The counters below read the text a reader sees (EB-388). The <head> (title, CSS) is
+# not part of it, and a tag inside a line of text (em, strong, sup, a, ...) is not a
+# break in it: Th<em>e is one word.
+_BODY_RE = re.compile(r'<body\b[^>]*>(.*?)(?:</body>|\Z)', re.DOTALL | re.IGNORECASE)
+_INLINE_TAG_RE = re.compile(
+    r'</?(?:a|abbr|b|cite|code|em|i|small|span|strong|sub|sup|u)\b[^>]*>', re.IGNORECASE)
+
+
+def body_html(html):
+    """The <body> of the document, or the whole document when it has none."""
+    m = _BODY_RE.search(html)
+    return m.group(1) if m else html
+
+
+def reading_text(html):
+    """The body's text as a reader meets it: inline tags are removed with nothing, every
+    other tag (p, h2, br, img, ...) becomes a space, and whitespace runs become one."""
+    text = re.sub(r'<[^>]+>', ' ', _INLINE_TAG_RE.sub('', body_html(html)))
+    return re.sub(r'\s+', ' ', text)
+
+
+def count_ligature_splits(html):
+    """Ligature splits ("Th e", "fi x") in the reading text. A word written Th<em>e is
+    not one; <em>Th</em> <em>ese</em> is."""
+    return len(LIGATURE_SPLIT_RE.findall(reading_text(html)))
+
+
+def count_double_spaces(html):
+    """Runs of two spaces inside one text node of the body, outside <pre>. Not counted:
+    a space on each side of an inline tag (word <sup>1 </sup> next), which a reader sees
+    as one space and the extractor's collapse, working on text, cannot join; and the
+    indentation after a line break in the HTML source (an EPUB's wrapped lines)."""
+    body = squeeze_code_spaces(body_html(html))
+    return sum(len(re.findall(r'  ', re.sub(r'\n[ \t]+', '\n', node)))
+               for node in re.split(r'<[^>]+>', body))
+
+
 
 def extract_baseline_from_html(html, kfx_path=None):
     """Extract all verifiable properties from HTML output as a baseline snapshot."""
@@ -257,17 +294,13 @@ def extract_baseline_from_html(html, kfx_path=None):
     h2_list = [text for tag, text in all_headings if tag == 'h2']
     h3_list = [text for tag, text in all_headings if tag == 'h3']
 
-    body_text = re.sub(r'<[^>]+>', ' ', html)
-    body_text = re.sub(r'\s+', ' ', body_text)
-
     linked = len(re.findall(r'<sup><a\s+id="noteref_', html))
     unlinked = len(re.findall(r'<sup>\d+</sup>', html))
     blockquotes = len(re.findall(r'<blockquote>', html))
     em_count = len(re.findall(r'<em>', html))
     attributions = len(re.findall(r'class="attribution"', html))
-    ligature_splits = len(LIGATURE_SPLIT_RE.findall(body_text))
-    text_only = re.sub(r'<[^>]+>', '', squeeze_code_spaces(html))
-    double_spaces = len(re.findall(r'  ', text_only))
+    ligature_splits = count_ligature_splits(html)
+    double_spaces = count_double_spaces(html)
     standalone_pages = len(re.findall(r'<p>\d{1,3}</p>', html))
     has_front_matter = any("front matter" in h.lower() for h in h1_list)
 
@@ -832,7 +865,7 @@ def validate_html(html, expected, pipeline_stdout=""):
 
     # ── Ligature splits ──
     if "max_ligature_splits" in expected:
-        splits = LIGATURE_SPLIT_RE.findall(body_text)
+        splits = LIGATURE_SPLIT_RE.findall(reading_text(html))
         max_allowed = expected["max_ligature_splits"]
         if len(splits) <= max_allowed:
             passes.append(f"max_ligature_splits <= {max_allowed} (got {len(splits)})")
@@ -842,8 +875,7 @@ def validate_html(html, expected, pipeline_stdout=""):
 
     # ── Double spaces ──
     if "max_double_spaces" in expected:
-        text_only = re.sub(r'<[^>]+>', '', squeeze_code_spaces(html))
-        double_count = len(re.findall(r'  ', text_only))
+        double_count = count_double_spaces(html)
         max_allowed = expected["max_double_spaces"]
         if double_count <= max_allowed:
             passes.append(f"max_double_spaces <= {max_allowed} (got {double_count})")

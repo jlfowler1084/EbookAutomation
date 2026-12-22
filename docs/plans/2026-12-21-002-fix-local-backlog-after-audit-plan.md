@@ -360,7 +360,7 @@ have taken theirs. Unit 10 runs Calibre and Kindle Previewer, which are flaky un
 
 ### Phase A: tooling fixes (no book changes)
 
-- [ ] **Unit 1: EB-346: batch QA reads the VQA cost from `token_usage`**
+- [x] **Unit 1: EB-346: batch QA reads the VQA cost from `token_usage`**
 
 **Goal:** batch QA's per-book cost and batch total show what the VQA report says it cost. Today they always
 show 0.
@@ -399,7 +399,7 @@ green.
 
 ---
 
-- [ ] **Unit 2: EB-389: a repeated body phrase is not a header weld**
+- [x] **Unit 2: EB-389: a repeated body phrase is not a header weld**
 
 **Goal:** the header-bleed detector stops counting a phrase that repeats in body text as a running header glued
 into the text. Its true finds stay.
@@ -441,7 +441,7 @@ into the text. Its true finds stay.
 
 ---
 
-- [ ] **Unit 3: EB-357: a BookFinder dry run writes nothing**
+- [x] **Unit 3: EB-357: a BookFinder dry run writes nothing**
 
 **Goal:** `download --dry-run` prints what a real run would download and changes no file under the output root.
 This holds on the `--json` path and on the `--ids` path, and through the PowerShell wrapper.
@@ -490,7 +490,7 @@ The PR states the EB-356 question and the count of stale pending rows for Joe.
 
 ---
 
-- [ ] **Unit 4: EB-376: placeholder metadata gives way to the file name**
+- [x] **Unit 4: EB-376: placeholder metadata gives way to the file name**
 
 **Goal:** a PDF whose metadata says "someAuthor" / "someTitle" is named and filed from its file name, in both
 the book filer and the Kindle conversion.
@@ -531,7 +531,7 @@ title comes from the file name. It waits for Joe.
 
 ---
 
-- [ ] **Unit 5: EB-399 follow-up: the module manifest exports what the module exports**
+- [x] **Unit 5: EB-399 follow-up: the module manifest exports what the module exports**
 
 **Goal:** a test fails if `FunctionsToExport` in the module manifest and `Export-ModuleMember` in the module
 drift apart. That drift is the bug EB-399 fixed.
@@ -577,7 +577,7 @@ change moves, with a note, as the last commit of its PR, after rebasing onto the
 `tests/expected_baselines.json` with `tests/recapture_baselines.py`, and a `test-corpus/*.baseline.json` sidecar
 with `tools/test_pipeline.py --corpus NAME`. Merges are serial, so no two PRs edit these files at once.
 
-- [ ] **Unit 6: EB-144: a picture placed turned or flipped is saved as the page shows it**
+- [x] **Unit 6: EB-144: a picture placed turned or flipped is saved as the page shows it**
 
 **Goal:** an image that the page draws upside down, mirrored or turned is saved the way the page shows it. The
 Fate of Empires cover comes out upright.
@@ -633,7 +633,7 @@ changes, and no text change, so the streams after it need not be measured again.
 
 ---
 
-- [ ] **Unit 7: EB-435 and EB-363: code is found in any monospaced face and keeps its indentation**
+- [x] **Unit 7: EB-435 and EB-363: code is found in any monospaced face and keeps its indentation**
 
 **Goal:** lines set in a monospaced face become code (`<pre>`), whatever the face is called, and keep their
 leading indentation and inner spacing. A scan's hidden OCR layer (EB-430) is still not code.
@@ -701,7 +701,7 @@ explained. It waits for Joe.
 
 ---
 
-- [ ] **Unit 8: EB-428: one-line notes in a row are separate paragraphs**
+- [x] **Unit 8: EB-428: one-line notes in a row are separate paragraphs**
 
 **Goal:** a notes section set with a hanging indent gives one paragraph per note, so every note number starts a
 paragraph and can be linked.
@@ -750,7 +750,7 @@ is explained. It waits for Joe.
 
 ---
 
-- [ ] **Unit 9: EB-427: the chapter level is a size used on several pages, and back-of-book notes keep their
+- [x] **Unit 9: EB-427: the chapter level is a size used on several pages, and back-of-book notes keep their
   links**
 
 **Goal:** Versluis converts with its chapters, and each of its note links lands in its own chapter's run. No
@@ -809,7 +809,7 @@ PR says that this guard replaces the one first put to Joe. It waits for Joe.
 
 ### Phase C: diagnoses
 
-- [ ] **Unit 10: EB-184: why two KFX files are 10 and 50 times their source**
+- [x] **Unit 10: EB-184: why two KFX files are 10 and 50 times their source**
 
 **Goal:** know where the size comes from. Then close the ticket or re-scope it with a fix to put to Joe.
 
@@ -868,7 +868,7 @@ source (closed).
 
 ### Phase D: book intake
 
-- [ ] **Unit 12: EB-402 Units 6–7: record Joe's decisions, and a rename that cannot overwrite**
+- [x] **Unit 12: EB-402 Units 6–7: record Joe's decisions, and a rename that cannot overwrite**
 
 **Goal:** as in `prompts/EB-402-stage1-phase2a-decisions.md`.
 - Unit 7 adds a strict mode to `move.py`, which nothing calls yet.

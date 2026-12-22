@@ -556,7 +556,9 @@
       "transcription_sha256": "493184592cfe1846eaedf9eebfa44b7754a7018bec7bd4491dc9957bcf7a4ebb"
     }
   ],
-  "code_sha256": null,
+  "census_file": "census-20261222-112216.json",
+  "census_sha256": "67c63a71e0b4c1e7b72ac033a8aaffef686c66720420f849a05a79d318a65596",
+  "code_sha256": "05ac2b1088a138288d65d01fcc9bd695b5606e5b12d3c5bc722583370972945c",
   "controls": {
     "drawn": [
       "ARC14",
@@ -611,7 +613,7 @@
   },
   "created": "2026-12-22T11:13:49Z",
   "freeze_history": [],
-  "frozen_at": null,
+  "frozen_at": "2026-12-22T15:33:10Z",
   "job_kind": "bench",
   "marks": {
     "E": {
@@ -656,7 +658,7 @@
   "text_of_marks": [
     "E, wrong words per 1,000 transcribed words over a book's passages: a route is clearly better when its E is at most half the other's and at least 10 lower.",
     "F, the share of printed-contents entries that open an h1 to h3: clearly better when at least 0.25 higher.",
-    "P, h1 and h2 headings that match no contents entry: clearly better when at most half the other's and at least 10 fewer.",
+    "P, h1 to h3 headings beyond the one that opens each contents entry (matched as for F, so a running head that repeats a title counts): clearly better when at most half the other's and at least 10 fewer.",
     "N, note references that link to a note which links back: clearly better when at least 1.5 times the other's and at least 50 more.",
     "Structure is clearly better for a route when it is clearly better on at least one of F, P and N and clearly worse on none.",
     "A route that failed (refused, timed out, not result=ok, a changed identity, a cache hit, no intermediate HTML) gives could_not_assess, never a value.",
@@ -675,7 +677,7 @@
     },
     "text_check": {
       "base_s": 600,
-      "per_page_s": 5
+      "per_page_s": 20
     }
   },
   "waiver": null
