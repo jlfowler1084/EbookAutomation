@@ -4954,17 +4954,84 @@ function Get-EbookTaskTimeLimit {
     return [TimeSpan]::FromHours($hours)
 }
 
+# EB-459: where the scheduled task lives, its name, and how it logs on. ClaudeInfra's task standard (INFRA-404) keeps
+# each project's tasks in a folder of their own, \EbookAutomation\ here (EbookAutomation-PatternDBSync is in it), named
+# <Project>-<Purpose> and logged on as S4U, so a task runs in session 0 whether or not Joe is signed in and never
+# flashes a console window. The pipeline task was registered at the root as 'EbookAutomation', the name of that folder.
+# Task Scheduler keeps a folder as a directory and a task as a file under C:\Windows\System32\Tasks, so it refused the
+# task: "Cannot create a file when that file already exists". scheduler.task_path, task_name and logon_type change
+# these. logon_type is S4U or Interactive, in any case; for anything else LogonType is $null and LogonTypeSetting holds
+# what was written. ClaudeInfra's weekly compliance audit expects S4U unless its task registry declares the task
+# Interactive.
+function Get-EbookTaskTarget {
+    [CmdletBinding()]
+    param([AllowNull()]$Config)
+    $scheduler = if ($Config) { $Config.scheduler } else { $null }
+    $name  = if ($scheduler) { [string]$scheduler.task_name }  else { '' }
+    $path  = if ($scheduler) { [string]$scheduler.task_path }  else { '' }
+    $logon = if ($scheduler) { [string]$scheduler.logon_type } else { '' }
+    if ([string]::IsNullOrWhiteSpace($name))  { $name  = 'EbookAutomation-Pipeline' }
+    if ([string]::IsNullOrWhiteSpace($path))  { $path  = '\EbookAutomation\' }
+    if ([string]::IsNullOrWhiteSpace($logon)) { $logon = 'S4U' }
+    $folder = $path.Trim().Trim('\')
+    [pscustomobject]@{
+        TaskPath         = if ($folder) { "\$folder\" } else { '\' }
+        TaskName         = $name.Trim()
+        LogonType        = @{ 'S4U' = 'S4U'; 'Interactive' = 'Interactive' }[$logon.Trim()]
+        LogonTypeSetting = $logon.Trim()
+    }
+}
+
+# EB-459: the task runs PowerShell 7. Windows PowerShell 5.1 cannot parse this module (?? and the three-argument
+# Join-Path are PowerShell 7 only), so the task, which ran powershell.exe, would have failed at Import-Module on every
+# run. This takes the pwsh.exe running the install, else the first one on the PATH, else $null.
+function Get-EbookPwshPath {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    $here = Join-Path $PSHOME 'pwsh.exe'
+    if (Test-Path -LiteralPath $here -PathType Leaf) { return $here }
+    $found = Get-Command 'pwsh.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($found) { return $found.Source }
+    return $null
+}
+
+# EB-459: what a failed registration means. Every failure used to be reported as missing administrator rights, a name
+# already taken included. Task Scheduler's cmdlets throw a CimException whose own HResult is the generic 0x80131500;
+# the Win32 code is only in the error id ("HRESULT 0x80070005,Register-ScheduledTask"), so the hint is read from there.
+function Get-EbookTaskRegisterHint {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][System.Management.Automation.ErrorRecord]$ErrorRecord,
+        [string]$TaskPath,
+        [string]$TaskName
+    )
+    $id = [string]$ErrorRecord.FullyQualifiedErrorId
+    $ex = $ErrorRecord.Exception
+    if ($id -match '\b0x80070005\b' -or $ex -is [System.UnauthorizedAccessException]) {
+        return 'Registering the task needs PowerShell 7 run as Administrator.'
+    }
+    if ($id -match '\b0x800700b7\b' -or ($ex -and $ex.HResult -eq -2147024713)) {
+        return ("Task Scheduler already holds a folder or a task named '$TaskName' in '$TaskPath'; " +
+            'set scheduler.task_name or scheduler.task_path to another name.')
+    }
+    return $null
+}
+
 function Install-EbookScheduledTask {
     <#
     .SYNOPSIS
         Register a Windows Scheduled Task that runs the pipeline automatically.
     .DESCRIPTION
-        Creates a task that fires every N minutes (from settings.json
-        scheduler.interval_minutes) and is stopped after
-        scheduler.time_limit_hours (8 by default; see Get-EbookTaskTimeLimit).
-        Also creates the launcher script
-        (module\Run-Pipeline.ps1) that the task will execute.
-        Requires running PowerShell as Administrator once to register.
+        Creates the task \EbookAutomation\EbookAutomation-Pipeline (settings.json
+        scheduler.task_path and scheduler.task_name), which fires every N minutes
+        (scheduler.interval_minutes) and at logon (scheduler.run_on_login), and is
+        stopped after scheduler.time_limit_hours (8 by default; see
+        Get-EbookTaskTimeLimit). It runs PowerShell 7 (pwsh.exe), hidden, from the
+        project folder, logged on as S4U unless scheduler.logon_type says
+        Interactive (see Get-EbookTaskTarget).
+        Also writes the launcher script (module\Run-Pipeline.ps1) that the task runs.
     .PARAMETER Force
         Replace an existing scheduled task if one is already registered.
     .EXAMPLE
@@ -4974,7 +5041,8 @@ function Install-EbookScheduledTask {
         PS> Install-EbookScheduledTask -Force
         Re-registers the task, replacing the existing one.
     .NOTES
-        Requires Administrator privileges to register Windows Scheduled Tasks.
+        Run it from PowerShell 7 started as Administrator: the task runs at the
+        highest run level.
     #>
     [CmdletBinding()]
     param(
@@ -4982,13 +5050,27 @@ function Install-EbookScheduledTask {
     )
 
     $cfg          = Get-EbookConfig
-    $taskName     = $cfg.scheduler.task_name
+    $target       = Get-EbookTaskTarget -Config $cfg
+    $taskPath     = $target.TaskPath
+    $taskName     = $target.TaskName
+    $fullName     = "$taskPath$taskName"
     $intervalMins = $cfg.scheduler.interval_minutes
     $modulePath   = Join-Path $script:ModuleRoot 'module' 'EbookAutomation.psm1'
     $runnerScript = Join-Path $script:ModuleRoot 'module\Run-Pipeline.ps1'
 
-    if ((Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) -and -not $Force) {
-        Write-EbookLog "Scheduled task '$taskName' already exists. Use -Force to replace." -Level WARN
+    if (-not $target.LogonType) {
+        Write-EbookLog "scheduler.logon_type must be S4U or Interactive, not '$($target.LogonTypeSetting)'; nothing registered" -Level ERROR
+        return
+    }
+    $pwsh = Get-EbookPwshPath
+    if (-not $pwsh) {
+        Write-EbookLog ("PowerShell 7 (pwsh.exe) not found: the task needs it, as Windows PowerShell 5.1 cannot load " +
+            'this module (EB-459); nothing registered') -Level ERROR
+        return
+    }
+
+    if ((Get-ScheduledTask -TaskPath $taskPath -TaskName $taskName -ErrorAction SilentlyContinue) -and -not $Force) {
+        Write-EbookLog "Scheduled task '$fullName' already exists. Use -Force to replace." -Level WARN
         return
     }
 
@@ -5020,11 +5102,14 @@ catch {
     exit 1
 }
 "@
-    Set-Content $runnerScript $launcherContent -Encoding UTF8
+    # With a byte order mark, as the tracked copy has: in PowerShell 7, -Encoding UTF8 writes none, so each install
+    # showed module\Run-Pipeline.ps1 as changed (EB-459).
+    Set-Content $runnerScript $launcherContent -Encoding utf8BOM
 
     $action    = New-ScheduledTaskAction `
-        -Execute 'powershell.exe' `
-        -Argument "-NonInteractive -NoProfile -ExecutionPolicy Bypass -File `"$runnerScript`""
+        -Execute $pwsh `
+        -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$runnerScript`"" `
+        -WorkingDirectory $projectRoot
 
     $triggers = @(
         New-ScheduledTaskTrigger -RepetitionInterval (New-TimeSpan -Minutes $intervalMins) -Once -At (Get-Date)
@@ -5042,16 +5127,17 @@ catch {
         -MultipleInstances IgnoreNew
 
     $principal = New-ScheduledTaskPrincipal `
-        -UserId $env:USERNAME `
-        -LogonType Interactive `
+        -UserId "$env:USERDOMAIN\$env:USERNAME" `
+        -LogonType $target.LogonType `
         -RunLevel Highest
 
-    if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
-        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+    if (Get-ScheduledTask -TaskPath $taskPath -TaskName $taskName -ErrorAction SilentlyContinue) {
+        Unregister-ScheduledTask -TaskPath $taskPath -TaskName $taskName -Confirm:$false
     }
 
     try {
         Register-ScheduledTask `
+            -TaskPath  $taskPath `
             -TaskName  $taskName `
             -Action    $action `
             -Trigger   $triggers `
@@ -5061,10 +5147,12 @@ catch {
             -ErrorAction Stop |
             Out-Null
 
-        Write-EbookLog "Scheduled task '$taskName' registered (every $intervalMins min, time limit $($timeLimit.TotalHours) h)" -Level SUCCESS
+        Write-EbookLog ("Scheduled task '$fullName' registered (every $intervalMins min, time limit " +
+            "$($timeLimit.TotalHours) h); it runs $pwsh as $($principal.UserId), $($target.LogonType)") -Level SUCCESS
     } catch {
-        Write-EbookLog "Failed to register scheduled task: $_" -Level ERROR
-        Write-EbookLog "  Registration requires Administrator privileges. Run PowerShell as Admin." -Level ERROR
+        Write-EbookLog "Failed to register scheduled task '$fullName': $_" -Level ERROR
+        $hint = Get-EbookTaskRegisterHint -ErrorRecord $_ -TaskPath $taskPath -TaskName $taskName
+        if ($hint) { Write-EbookLog "  $hint" -Level ERROR }
     }
 }
 
@@ -5073,20 +5161,24 @@ function Uninstall-EbookScheduledTask {
     .SYNOPSIS
         Remove the Windows Scheduled Task created by Install-EbookScheduledTask.
     .DESCRIPTION
-        Unregisters the scheduled task whose name is defined in settings.json
-        (scheduler.task_name).  No-ops with a warning if the task is not found.
+        Unregisters the scheduled task that settings.json names (scheduler.task_path
+        and scheduler.task_name; see Get-EbookTaskTarget).  No-ops with a warning if
+        the task is not found.
     .EXAMPLE
         PS> Uninstall-EbookScheduledTask
-        Removes the EbookAutomation scheduled task.
+        Removes the \EbookAutomation\EbookAutomation-Pipeline scheduled task.
     #>
+    [CmdletBinding()]
+    param()
     $cfg      = Get-EbookConfig
-    $taskName = $cfg.scheduler.task_name
+    $target   = Get-EbookTaskTarget -Config $cfg
+    $fullName = "$($target.TaskPath)$($target.TaskName)"
 
-    if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
-        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
-        Write-EbookLog "Scheduled task '$taskName' removed" -Level SUCCESS
+    if (Get-ScheduledTask -TaskPath $target.TaskPath -TaskName $target.TaskName -ErrorAction SilentlyContinue) {
+        Unregister-ScheduledTask -TaskPath $target.TaskPath -TaskName $target.TaskName -Confirm:$false
+        Write-EbookLog "Scheduled task '$fullName' removed" -Level SUCCESS
     } else {
-        Write-EbookLog "Scheduled task '$taskName' not found" -Level WARN
+        Write-EbookLog "Scheduled task '$fullName' not found" -Level WARN
     }
 }
 
@@ -5095,31 +5187,38 @@ function Get-EbookTaskStatus {
     .SYNOPSIS
         Show the current state of the scheduled task and last run info.
     .DESCRIPTION
-        Queries the Windows Task Scheduler for the EbookAutomation task and
-        returns an object with TaskName, State, LastRunTime, LastResult, and
+        Queries the Windows Task Scheduler for the pipeline task (scheduler.task_path
+        and scheduler.task_name; see Get-EbookTaskTarget) and returns an object with
+        TaskPath, TaskName, State, LogonType, LastRunTime, LastResult, and
         NextRunTime.  Returns nothing if the task is not installed.
     .EXAMPLE
         PS> Get-EbookTaskStatus
 
-        TaskName    : EbookAutomation
+        TaskPath    : \EbookAutomation\
+        TaskName    : EbookAutomation-Pipeline
         State       : Ready
+        LogonType   : S4U
         LastRunTime : 2026-03-27 08:00:00
         LastResult  : 0
         NextRunTime : 2026-03-27 08:30:00
     #>
-    $cfg      = Get-EbookConfig
-    $taskName = $cfg.scheduler.task_name
-    $task     = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    [CmdletBinding()]
+    param()
+    $cfg    = Get-EbookConfig
+    $target = Get-EbookTaskTarget -Config $cfg
+    $task   = Get-ScheduledTask -TaskPath $target.TaskPath -TaskName $target.TaskName -ErrorAction SilentlyContinue
 
     if (-not $task) {
-        Write-Host "Task '$taskName' is not installed." -ForegroundColor Yellow
+        Write-Host "Task '$($target.TaskPath)$($target.TaskName)' is not installed." -ForegroundColor Yellow
         return
     }
 
-    $info = Get-ScheduledTaskInfo -TaskName $taskName
+    $info = Get-ScheduledTaskInfo -TaskPath $target.TaskPath -TaskName $target.TaskName
     [PSCustomObject]@{
-        TaskName    = $taskName
+        TaskPath    = $target.TaskPath
+        TaskName    = $target.TaskName
         State       = $task.State
+        LogonType   = $task.Principal.LogonType
         LastRunTime = $info.LastRunTime
         LastResult  = $info.LastTaskResult
         NextRunTime = $info.NextRunTime

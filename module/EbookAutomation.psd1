@@ -4,7 +4,8 @@
     GUID              = 'a3f2c1d4-8e7b-4a9f-b2c3-1d4e5f6a7b8c'
     Author            = 'Joe'
     Description       = 'Automated PDF/EPUB to TTS text and Kindle conversion pipeline'
-    PowerShellVersion = '5.1'
+    # 7.0: the module uses ?? and the three-argument Join-Path; Windows PowerShell 5.1 cannot parse it (EB-459).
+    PowerShellVersion = '7.0'
     RootModule        = 'EbookAutomation.psm1'
     FunctionsToExport = @(
         'Invoke-EbookPipeline'

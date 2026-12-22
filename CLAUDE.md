@@ -17,7 +17,8 @@ EbookAutomation is a PowerShell + Python automation suite for:
 **Repo:** jlfowler1084/EbookAutomation (private), **Branch:** master
 
 ## Environment (Project-Specific Overrides)
-- **Shell:** PowerShell 5.1+ — do NOT use bash syntax, `&` operator, or Unix-style paths
+- **Shell:** PowerShell 7 (`pwsh`). The module needs 7.0: Windows PowerShell 5.1 cannot parse it (`??`, the
+  three-argument `Join-Path`; EB-459). Do NOT use bash syntax, `&` operator, or Unix-style paths
 - **Python:** 3.12 (use `py -3.12 -m pip install`)
 
 ⚠️ This project runs on Windows with PowerShell as the primary shell. Use PowerShell syntax,
@@ -27,7 +28,7 @@ not bash/Unix syntax. Claude Code's default bash shell does NOT apply here.
 - Full suite: `python tools/test_pipeline.py`
 - Single book: `python tools/test_pipeline.py "Oil Kings"`
 - Quick (HTML only): `python tools/test_pipeline.py --quick`
-- Columns: `powershell -File tools/test_columns.ps1`
+- Columns: `pwsh -File tools/test_columns.ps1` (it imports the module, which Windows PowerShell 5.1 cannot load)
 - A harness that puts a path in a `pwsh -Command` string quotes it with `tools/ps_quote.py` (`ps_quote`, a
   single-quoted literal), so `$`, a backtick or a curly quote in a book's name reaches PowerShell as it is. In a
   double-quoted path, `$(...)` in a file name ran as code (EB-392, EB-421: scan_bench, test_pipeline, batch_qa).
@@ -500,11 +501,22 @@ and 0.96. `EB394_LIVE=1 python -m pytest tests/test_classify_source_route.py` ch
   headings of their first lines on every such scan (csapp 855, Wilson 294): EB-434, to be decided after EB-420.
 - The scheduled pipeline task (`Install-EbookScheduledTask`) stops a run after `scheduler.time_limit_hours`, 8 by
   default (`Get-EbookTaskTimeLimit`; a value not above zero is ignored, never above 72), not the 1 hour it had (EB-422).
-  A whole-book OCR takes about 14 s a page on the Spark (OCR and text check), so 8 hours is about 2,000 pages. The new
-  limit applies only once the task is registered again (`Install-EbookScheduledTask -Force`, as Administrator). A run
+  A whole-book OCR takes about 14 s a page on the Spark (OCR and text check), so 8 hours is about 2,000 pages. A run
   stopped at the limit leaves the book in the inbox without a strike; the next run starts it again and reads only
   the pages not saved (EB-413). Processes the run started (the Python extractor, Calibre) may outlive the stop: not
   tested.
+- The task is `\EbookAutomation\EbookAutomation-Pipeline` (EB-459; `scheduler.task_path` and `task_name`), in the
+  folder ClaudeInfra's task standard (INFRA-404) gives this project, beside `EbookAutomation-PatternDBSync`. It runs
+  `pwsh.exe` hidden from the project folder, logged on as S4U (session 0: it runs signed in or not, and no console
+  window opens) unless `scheduler.logon_type` says `Interactive`; ClaudeInfra's weekly compliance audit expects S4U
+  unless its task registry declares the task Interactive. Register it from PowerShell 7 started as Administrator
+  (`Install-EbookScheduledTask`; `-Force` replaces it). Before EB-459 it could not be registered: at the root its name,
+  `EbookAutomation`, was the folder's ("Cannot create a file when that file already exists", which it reported as
+  missing administrator rights), and it ran `powershell.exe`, which cannot parse the module. Its first run
+  (2026-12-22) made a KFX in session 0: Calibre's KFX step (Kindle Previewer) works there, so S4U needs no desktop.
+  Should it ever fail there, the AZW3 fallback still makes the book, and `logon_type` `Interactive` is the switch. The
+  first run comes one interval after registering, not at once: the trigger's start time has passed by then, and Task
+  Scheduler does not count it as missed.
 - Plan: `docs/plans/2026-12-19-001-feat-eb394-route-scans-to-whole-book-ocr-plan.md`.
 
 ## Text layer against whole-book OCR (EB-420)
@@ -693,6 +705,13 @@ placeholder (`someAuthor`), an account name (Administrator, Owner, User, ...), a
 the 102 PDFs of `archive/` and `processing/` this changed one title. A change to what the filer derives needs a fresh
 manifest and Joe's sign-off before the next apply: the signed GREEN verdict binds the manifest's digest, and the
 actuator refuses a stale one.
+
+A file name with one ` - ` is read as Author - Title (EB-167, EB-351: `_parse_metadata_from_filename` in
+`tools/pattern_db.py`, and Pattern 2 of `Get-EbookMetadataFromFilename`). A name in the other order, Title - Author
+(Year), comes out swapped, and SCRUM-323's guard (`_is_pdf_internal_suspicious`: the PDF's title contains the file
+name's author) then discards correct embedded metadata, so the swap reaches the book: open as EB-460 (Pilgrim People,
+the one such file of 51 in `archive/`). The filer calls neither function. For one book, pass `Convert-ToKindle -Title
+-Author -Year`.
 
 ## Book intake decisions (EB-402)
 `tools/book_intake.py decide` and `approve` write Joe's decisions on the review sheet to the decision record and move

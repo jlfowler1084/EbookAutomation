@@ -28,7 +28,7 @@ Primary use cases:
 - **Local AI routing** for text, vision QA and OCR, with paid providers available through explicit configuration.
 - **Production-style regression testing** against real artifacts — every pipeline change runs against a fixed 6-book corpus, with a feature manifest that catches deleted exports before they ship.
 - **Persistent learning** via a SQLite pattern database that tracks which fixes work, which books are in which extraction tier, and when to invalidate an extraction cache entry.
-- **Cross-language orchestration** — PowerShell 5.1+ drives the user-facing pipeline; Python 3.12 does the heavy lifting for text/vision work; both share a single `config/settings.json`.
+- **Cross-language orchestration** — PowerShell 7 drives the user-facing pipeline; Python 3.12 does the heavy lifting for text/vision work; both share a single `config/settings.json`.
 - **Pragmatic scope discipline** — this is a personal tool, so the codebase picks its battles: regression tests where the pain has been highest, quality gates where the cost of a bad output is highest, and plain scripts everywhere else.
 
 ---
@@ -193,7 +193,7 @@ Paid services require explicit selection: `EBOOK_TEXT_PROVIDER=claude`, `EBOOK_O
 ### Runtime
 
 - **Windows 10/11** — required for Microsoft Online neural voices, Scheduled Task integration
-- **PowerShell 5.1+** — ships with Windows
+- **PowerShell 7** (`pwsh`) — `winget install Microsoft.PowerShell`; the module does not load in Windows PowerShell 5.1
 - **Python 3.12** — all dependencies pinned in `requirements.txt`
 - **Calibre** with KFX Output plugin — `winget install calibre`
 - **Balabolka + balcon.exe** — [cross-plus-a.com/balabolka.htm](http://cross-plus-a.com/balabolka.htm)

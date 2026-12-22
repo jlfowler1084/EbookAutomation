@@ -64,7 +64,9 @@
   },
   "scheduler": {
     "interval_minutes": 15,
-    "task_name": "EbookAutomation",
+    "task_path": "\\EbookAutomation\\",
+    "task_name": "EbookAutomation-Pipeline",
+    "logon_type": "S4U",
     "run_on_login": true,
     "time_limit_hours": 8
   },
