@@ -52,6 +52,11 @@ from extract_tts_text import _is_monospace_font as _is_monospace  # noqa: E402  
     "LucidaConsole",
     "Lucida Console",
     "NimbusMono",
+    # EB-435: "mono" as a part of the name
+    "ABCDEF+TheSansMono-SemiLight",
+    "TheSansMonoCondensed-Plain",
+    "FreeMono",
+    "Monospace",
 ])
 def test_detected_as_monospace(font_name):
     assert _is_monospace(font_name), f"Expected {font_name!r} to be monospace"
@@ -68,6 +73,9 @@ def test_detected_as_monospace(font_name):
     "Monotype Corsiva",
     "MonotypeSorts",
     "MonotypeOldStyle",
+    # EB-435: display faces with "mono" in the name
+    "Monoton",
+    "Monofett",
     # Other non-monospace serif/script fonts
     "TimesNewRoman",
     "Arial",

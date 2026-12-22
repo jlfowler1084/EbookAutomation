@@ -236,6 +236,18 @@ TEST_CASES = {
 # Auto-capture: extract baseline from HTML
 # ═══════════════════════════════════════════════════════════════════════════
 
+# Code in <pre> keeps its indentation and inner spacing (EB-363), which is two
+# spaces or more by design, so the double-space counters must not count it.
+_PRE_BLOCK_RE = re.compile(r'<pre\b[^>]*>.*?(?:</pre>|\Z)', re.DOTALL | re.IGNORECASE)
+
+
+def squeeze_code_spaces(html):
+    """Collapse runs of spaces inside <pre> blocks to one space, so a double-space
+    count sees only prose. Text outside <pre> is returned unchanged."""
+    return _PRE_BLOCK_RE.sub(lambda m: re.sub(r' {2,}', ' ', m.group(0)), html)
+
+
+
 def extract_baseline_from_html(html, kfx_path=None):
     """Extract all verifiable properties from HTML output as a baseline snapshot."""
     # DOTALL: a heading the extractor writes over two lines ("Chapter 1.<br/>\nTitle")
@@ -254,7 +266,7 @@ def extract_baseline_from_html(html, kfx_path=None):
     em_count = len(re.findall(r'<em>', html))
     attributions = len(re.findall(r'class="attribution"', html))
     ligature_splits = len(LIGATURE_SPLIT_RE.findall(body_text))
-    text_only = re.sub(r'<[^>]+>', '', html)
+    text_only = re.sub(r'<[^>]+>', '', squeeze_code_spaces(html))
     double_spaces = len(re.findall(r'  ', text_only))
     standalone_pages = len(re.findall(r'<p>\d{1,3}</p>', html))
     has_front_matter = any("front matter" in h.lower() for h in h1_list)
@@ -830,7 +842,7 @@ def validate_html(html, expected, pipeline_stdout=""):
 
     # ── Double spaces ──
     if "max_double_spaces" in expected:
-        text_only = re.sub(r'<[^>]+>', '', html)
+        text_only = re.sub(r'<[^>]+>', '', squeeze_code_spaces(html))
         double_count = len(re.findall(r'  ', text_only))
         max_allowed = expected["max_double_spaces"]
         if double_count <= max_allowed:
