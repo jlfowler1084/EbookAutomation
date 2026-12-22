@@ -6000,8 +6000,8 @@ def _is_word_glyph(ch):
                          or '\uf730' <= ch <= '\uf739' or '\uf761' <= ch <= '\uf77a')
 
 
-def _page_body_size(elements):
-    """The commonest glyph size on a page, rounded to 0.5 pt as the line builder rounds it, or None."""
+def _page_size_counts(elements):
+    """The glyph sizes on a page, rounded to 0.5 pt as the line builder rounds them, with their counts."""
     from collections import Counter
     from pdfminer.layout import LTChar, LTTextBox, LTTextLine
     sizes = Counter()
@@ -6014,7 +6014,63 @@ def _page_body_size(elements):
             for ch in line:
                 if isinstance(ch, LTChar) and ch.get_text().strip():
                     sizes[round(ch.size * 2) / 2] += 1
+    return sizes
+
+
+def _page_body_size(elements):
+    """The commonest glyph size on a page, rounded to 0.5 pt as the line builder rounds it, or None."""
+    sizes = _page_size_counts(elements)
     return sizes.most_common(1)[0][0] if sizes else None
+
+
+_NOTE_SAMPLE_PAGES = 30
+# A note's number is followed by its text, which begins with a letter, a quote or a bracket: table rows and the line
+# numbers of a listing ("3 1969 2606", "21 } ;") are not notes.
+_NOTE_START_RE = re.compile(r'^(\d{1,4})(?:\.\s*|\s+)(?=[^\W\d_]|["\u201c\u2018\'(\[\u00ab])')
+
+
+def _book_text_metrics(pdf_path, laparams, sample=_NOTE_SAMPLE_PAGES):
+    """EB-428: (body size, right edge of the text) of the whole book, from up to ``sample`` pages spread evenly.
+
+    Notes are told from body text by their type (smaller than the body) and a note "ends short" against the width
+    of the text. A chunk of a long book, or a run of notes pages, has neither of its own, so the book is sampled
+    once. The body size is the commonest glyph size; the right edge is the 95th percentile of the right ends of the
+    lines wider than half their page. Returns (None, None) when the pages cannot be read.
+    """
+    from collections import Counter
+    from pdfminer.high_level import extract_pages
+    from pdfminer.pdfpage import PDFPage
+    from pdfminer.layout import LTTextBox, LTTextLine
+    try:
+        with open(pdf_path, 'rb') as fh:
+            n_pages = sum(1 for _ in PDFPage.get_pages(fh))
+        if n_pages <= 0:
+            return None, None
+        if n_pages <= sample:
+            wanted = set(range(n_pages))
+        else:
+            wanted = {(i * n_pages) // sample for i in range(sample)}
+        sizes = Counter()
+        rights = []
+        for page_layout in extract_pages(pdf_path, laparams=laparams, page_numbers=wanted):
+            elements = list(page_layout)
+            sizes.update(_page_size_counts(elements))
+            for element in elements:
+                if isinstance(element, LTTextBox):
+                    for line in element:
+                        if isinstance(line, LTTextLine) and line.width > page_layout.width / 2:
+                            rights.append(line.x1)
+        rights.sort()
+        right = rights[int(len(rights) * 0.95)] if rights else None
+        return (sizes.most_common(1)[0][0] if sizes else None), right
+    except Exception:  # noqa: BLE001 - without them only the footnote zone counts as a note context
+        return None, None
+
+
+def _note_number_at_start(text):
+    """The note number a line begins with ("12. Text", "12 Text", "<em>12.</em> Text"), or None."""
+    m = _NOTE_START_RE.match(re.sub(r'<[^>]+>', '', text).lstrip())
+    return int(m.group(1)) if m else None
 
 
 def _drop_letter_spacing_spaces(char_data, body_size):
@@ -6211,6 +6267,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
     _offpage_lines = 0
     _offpage_chars = 0
     _offpage_pages = set()
+    _book_metrics = [False, None, None]  # EB-428: [measured, body size, right edge]; sampled once, when needed
 
     for page_num, page_layout in enumerate(
             extract_pages(pdf_path, laparams=laparams, page_numbers=_pdfminer_page_numbers)):
@@ -6483,9 +6540,39 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
         # so it changes from run to run: read such pieces from left to right.
         page_lines.sort(key=lambda l: (-l['y0'], l['x0']))
 
+        # EB-428: where a notes section sets one-line notes in a row, each note number starts a paragraph.
+        # Note contexts only: the footnote zone (bottom 15% of the page), or type smaller than the book's body.
+        # A line breaks off when it begins with the next note number at the notes' left edge (the number after
+        # the previous numbered line at that edge on the page) and the line before it ends short of the notes'
+        # width; numbered lines in body type are never split.
+        _note_breaks = set()
+        _starts = [_note_number_at_start(l['text']) for l in page_lines]
+        if sum(1 for n in _starts if n is not None) >= 2:
+            if not _book_metrics[0]:
+                _book_metrics[0] = True
+                _book_metrics[1], _book_metrics[2] = _book_text_metrics(pdf_path, laparams)
+            _note_threshold = page_height * 0.15
+            _note_lines = [l for l in page_lines
+                           if l['y0'] < _note_threshold
+                           or (_book_metrics[1] is not None and l['size'] < _book_metrics[1] - 0.75)]
+            if _note_lines:
+                _note_left = min(l['x0'] for l in _note_lines)
+                _note_right = max([l['x1'] for l in _note_lines] + ([_book_metrics[2]] if _book_metrics[2] else []))
+                _note_ids = {id(l) for l in _note_lines}
+                _prev_entry = None  # (line index, number) of the last numbered line at the left edge
+                for li, ln in enumerate(page_lines):
+                    if (_starts[li] is None or id(ln) not in _note_ids
+                            or ln['x0'] > _note_left + 0.6 * ln['size']):
+                        continue
+                    if (_prev_entry is not None and _starts[li] == _prev_entry[1] + 1 and li > 0
+                            and page_lines[li - 1]['x1'] < _note_right - 2 * ln['size']):
+                        _note_breaks.add(li)
+                    _prev_entry = (li, _starts[li])
+
         # Group consecutive lines into paragraphs by font properties
         current_group = []
         for li, ln in enumerate(page_lines):
+            _note_break = li in _note_breaks
             if not current_group:
                 current_group.append(ln)
                 continue
@@ -6518,7 +6605,8 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                 ln['y0'] < footnote_threshold
             )
 
-            if same_size and same_bold and same_italic and align_ok and not big_gap and not crossing_into_footnotes:
+            if (same_size and same_bold and same_italic and align_ok and not big_gap and not crossing_into_footnotes
+                    and not _note_break):
                 current_group.append(ln)
             else:
                 # Flush current group as a paragraph
