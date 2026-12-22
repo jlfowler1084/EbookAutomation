@@ -8789,8 +8789,10 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         text_stripped = re.sub(r'^[\dOoIl]+\s+', '', text_lower).strip()
         text_stripped = re.sub(r'\s+[\dOoIl]+$', '', text_stripped).strip()
         rh_key = _running_header_key(text)
-        if rh_key is not None and p.get('_column_text') and not any(c.isalpha() for c in text):
-            # EB-387: a number inside a column ("1829-") is no chapter number before a running header ("-")
+        if (rh_key is not None and rh_key != text_lower and p.get('_column_text')
+                and not any(c.isalpha() for c in text)):
+            # EB-387: a number inside a column ("1829-") is no chapter number before a running header ("-"); a copy of
+            # the header itself is still one
             rh_key = None
         if rh_key is not None:
             if (rh_key in running_header_seen

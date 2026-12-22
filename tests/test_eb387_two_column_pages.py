@@ -13,6 +13,7 @@ prose. A book routed to the column extractor is read by it, as before.
 """
 from __future__ import annotations
 
+import html as H
 import re
 import sys
 from pathlib import Path
@@ -370,11 +371,13 @@ def test_a_number_inside_a_column_is_not_taken_for_a_running_head():
 
     paras = []
     for page in range(1, 7):
-        paras += [para(f"P{page:03d}x01 {PROSE}.", page), para("-", page)]
-    paras += [para("1829-", 7, _column_text=True), para("1830-", 7)]
+        paras += [para(f"P{page:03d}x01 {PROSE}.", page), para("-", page), para("' '", page)]
+    paras += [para("1829-", 7, _column_text=True), para("1830-", 7), para("' '", 7, _column_text=True)]
     html, _ = ett.format_paragraphs_as_html(paras, 10.0, [], _quiet)
     assert "1829-" in html
     assert "1830-" not in html                                          # outside a column, as before
+    # A copy of the repeated text itself, with no number taken off, is still a repeat (a scan's mark, csapp p.1084)
+    assert H.unescape(re.sub(r"<[^>]+>", " ", html)).split().count("'") == 2
 
 
 def test_a_number_inside_a_column_is_not_a_heading():
