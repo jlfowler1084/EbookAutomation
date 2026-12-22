@@ -77,7 +77,7 @@
     "blockquotes": 1,
     "em_tags": 934,
     "attributions": 0,
-    "ligature_splits": 22,
+    "ligature_splits": 1,
     "double_spaces": 0,
     "standalone_page_numbers": 0,
     "has_front_matter_h1": false,
@@ -818,6 +818,17 @@
           "toc_entries"
         ],
         "reason": "D1: running headers numbered with their page, or in small type on a few pages, are marked. Each heading removed was a running-header copy set as an h3 in mid-chapter: Mexico's \"Chapter 1\" and \"Chapter 3\" (8.5 pt, its real chapter titles are h2), Genesis (Barton)'s three headers with their page numbers. Once marked, a numbered copy still stands in for the header's later copies in FIX 3, so Genesis (Barton) also loses four more 7 pt header copies (\"ENGAGING AGAIN WITH THE SCRIPTURES\", \"UNDERSTANDING THE HISTORY\", two with their page numbers) that FIX 3 had kept as the first copy left. Its part titles stay. h3 and toc_entries move by exactly those; no other field moved on the 35-book snapshot."
+      },
+      {
+        "ticket": "EB-386",
+        "date": "2026-12-22",
+        "books": [
+          "Mexico"
+        ],
+        "fields": [
+          "ligature_splits"
+        ],
+        "reason": "A word split at a ligature across two italic runs is joined when the runs merge (_merge_italic_runs). 22 -> 1: the 21 such splits in italic titles go (20 \"Th e\", 1 \"Th at\"); the one left is a web address on p.184 whose text layer has the space. The same joints also close 17 splits the counter does not list (\"Th eory\" 14, \"Th ings\" 2, \"Th ird\" 1), so the word count drops by 38. No other field moved against master (4a43a0b)."
       }
     ]
   },
