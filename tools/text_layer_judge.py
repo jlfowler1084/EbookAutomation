@@ -123,8 +123,9 @@ def heading_matches(heading: str, entry: str, similarity: float) -> bool:
 
 
 def structure(html: str, entries: list[str], similarity: float) -> dict:
-    """F (the share of contents entries that open an ``h1`` to ``h3``, each heading used once) and P (``h1`` and
-    ``h2`` headings that match no entry). Without contents entries neither is assessed."""
+    """F (the share of contents entries that open an ``h1`` to ``h3``, each heading used once) and P (every ``h1`` to
+    ``h3`` heading beyond those, so a running head made a heading counts even when it repeats an entry's title, as
+    on A1's text route, EB-420). Without contents entries neither is assessed."""
     found_headings = headings(html)
     counts = {f"h{n}": sum(1 for level, _ in found_headings if level == n) for n in (1, 2, 3)}
     if not entries:
@@ -137,8 +138,7 @@ def structure(html: str, entries: list[str], similarity: float) -> dict:
                 used.add(i)
                 found += 1
                 break
-    false = sum(1 for level, text in found_headings
-                if level <= 2 and not any(heading_matches(text, entry, similarity) for entry in entries))
+    false = len(found_headings) - found
     return {"F": found / len(entries), "F_found": found, "entries": len(entries), "P": false, "headings": counts}
 
 

@@ -211,6 +211,11 @@ def test_draw_writes_books_marks_passages_and_digests(tmp_path, capsys):
     assert p1["contents_entries"] == 2 and p1["checked_by"] == "Joe"
     assert data["marks"]["E"] == {"ratio": 0.5, "min_diff": 10}
     assert data["time_limits"]["ocr"] == {"base_s": 600, "per_page_s": 20}
+    # The text check gets the OCR route's 20 s a page: on A1's text route it took 7.9 s a call and passed 5 s a page
+    # (EB-420 smoke, Joe's decision 2026-12-22).
+    assert data["time_limits"]["text_check"] == {"base_s": 600, "per_page_s": 20}
+    assert any(mark.startswith("P, h1 to h3 headings beyond the one that opens each contents entry")
+               for mark in data["text_of_marks"])
     assert data["s0_threshold"] == 0.90 and data["code_sha256"] is None
     assert line["event"] == "draw_finished" and line["exit_code"] == 0
 
