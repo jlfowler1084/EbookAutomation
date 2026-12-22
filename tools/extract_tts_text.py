@@ -8677,10 +8677,15 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             heading_html = f'<{htag}>{heading_text}</{htag}>'
             # Replace the <p> with the heading
             old_p = p_match.group(0)
-            html = html.replace(anchor + '\n' + old_p, anchor + '\n' + heading_html, 1)
+            # EB-435: a sentence is never replaced by a title. The first <p> after the anchor is only a guess at the
+            # title's place, and with code in <pre> (it was <p> before) the guess can be the prose that follows a
+            # listing: the heading then goes in front of it and the sentence stays.
+            _is_sentence = len(p_text.split()) > 6 and p_text[-1:] in '.!?;:,'
+            _new_html = (heading_html + '\n' + old_p) if _is_sentence else heading_html
+            html = html.replace(anchor + '\n' + old_p, anchor + '\n' + _new_html, 1)
             if not html.count(heading_html):
                 # If the anchor and <p> aren't on adjacent lines, try without newline
-                html = html.replace(old_p, heading_html, 1)
+                html = html.replace(old_p, _new_html, 1)
             if bm_lvl == 1:
                 _fallback_h1 += 1
             else:

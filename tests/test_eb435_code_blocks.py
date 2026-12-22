@@ -337,3 +337,32 @@ def test_two_pieces_of_one_printed_line_stay_one_line_of_code(tmp_path):
     rows = code["text"].split("\n")
     assert len(rows) == 2 and rows[0].startswith("VICTORY") and rows[0].endswith("529")
     assert len(rows[0]) == len("VICTORY") + 13 + 3         # the gap between "VICTORY" and "529", in code characters
+
+
+def test_a_sentence_printed_after_a_listing_survives_the_bookmark_heading_fallback(tmp_path):
+    """The zero-heading fallback puts a bookmark's title at the first <p> after the page anchor. With code in <pre>
+    that <p> can be the sentence that follows a listing: it must stay, whole and outside the <pre>."""
+    sentence = "In a terminal session the interpreter simply returns the result of the operation."
+
+    def build(page, put_code, put_prose):
+        for i, line in enumerate(PROSE):
+            put_prose(72, 80 + i * 14, line, 11)
+
+    pdf = tmp_path / "fallback.pdf"
+    _make_pdf(pdf, build)
+    doc = fitz.open(pdf)
+    page = doc.new_page()
+    page.insert_font(fontname="F0", fontbuffer=fitz.Font("cour").buffer)
+    for i, text in enumerate([">>> 3 / 2", "1.5"]):
+        page.insert_text((72, 100 + i * 13), text, fontsize=10, fontname="F0")
+    page.insert_text((72, 140), sentence, fontsize=10, fontname="helv")
+    page.insert_text((72, 154), "Python uses two multiplication symbols to write powers.", fontsize=10, fontname="helv")
+    _rename_code_fonts(doc, CODE_FONT)
+    doc.set_toc([[1, "Floats", 2]])
+    doc.saveIncr()
+    html = _convert(pdf, tmp_path / "out")
+    flat = " ".join(html.split())
+    assert sentence in flat
+    assert f"<p>{sentence}" in flat
+    assert flat.index("<h2") < flat.index(sentence)            # the heading went in front of it
+    assert sentence not in html[html.index("<pre>"):html.index("</pre>")]
