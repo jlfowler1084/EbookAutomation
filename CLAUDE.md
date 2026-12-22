@@ -512,9 +512,11 @@ and 0.96. `EB394_LIVE=1 python -m pytest tests/test_classify_source_route.py` ch
   unless its task registry declares the task Interactive. Register it from PowerShell 7 started as Administrator
   (`Install-EbookScheduledTask`; `-Force` replaces it). Before EB-459 it could not be registered: at the root its name,
   `EbookAutomation`, was the folder's ("Cannot create a file when that file already exists", which it reported as
-  missing administrator rights), and it ran `powershell.exe`, which cannot parse the module. Not yet seen: Calibre's
-  KFX step (Kindle Previewer) in session 0. If it fails there, the AZW3 fallback still makes the book, and
-  `logon_type` `Interactive` is the switch.
+  missing administrator rights), and it ran `powershell.exe`, which cannot parse the module. Its first run
+  (2026-12-22) made a KFX in session 0: Calibre's KFX step (Kindle Previewer) works there, so S4U needs no desktop.
+  Should it ever fail there, the AZW3 fallback still makes the book, and `logon_type` `Interactive` is the switch. The
+  first run comes one interval after registering, not at once: the trigger's start time has passed by then, and Task
+  Scheduler does not count it as missed.
 - Plan: `docs/plans/2026-12-19-001-feat-eb394-route-scans-to-whole-book-ocr-plan.md`.
 
 ## Text layer against whole-book OCR (EB-420)
@@ -703,6 +705,13 @@ placeholder (`someAuthor`), an account name (Administrator, Owner, User, ...), a
 the 102 PDFs of `archive/` and `processing/` this changed one title. A change to what the filer derives needs a fresh
 manifest and Joe's sign-off before the next apply: the signed GREEN verdict binds the manifest's digest, and the
 actuator refuses a stale one.
+
+A file name with one ` - ` is read as Author - Title (EB-167, EB-351: `_parse_metadata_from_filename` in
+`tools/pattern_db.py`, and Pattern 2 of `Get-EbookMetadataFromFilename`). A name in the other order, Title - Author
+(Year), comes out swapped, and SCRUM-323's guard (`_is_pdf_internal_suspicious`: the PDF's title contains the file
+name's author) then discards correct embedded metadata, so the swap reaches the book: open as EB-460 (Pilgrim People,
+the one such file of 51 in `archive/`). The filer calls neither function. For one book, pass `Convert-ToKindle -Title
+-Author -Year`.
 
 ## Book intake decisions (EB-402)
 `tools/book_intake.py decide` and `approve` write Joe's decisions on the review sheet to the decision record and move
