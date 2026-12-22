@@ -178,14 +178,15 @@ set file's digest was `47022069eac44c3a6393acc2e7075e71335ab034d71ea45d4e7a4a08b
 
 ## 2026-12-22: a word-joining defect in the text route is inside E (a note, not a departure)
 
-20. **EB-462 is in every text arm.** The step that mends words split at a ligature (`_fix_ligature_splits`) also changes
-    text that was right. It has two effects: it joins the first part of a hyphenated word to the next word and drops what
-    stood between them, and it glues two whole words into one that is not a word. The defect is on master and in every
-    conversion from a text layer; whole-book OCR does not pass through that step. So the text route is measured with it,
-    as production has it today.
-    How much of E it accounts for, in the sealed passages of the four books measured so far:
+20. **EB-462 and EB-464 are in every text arm.** The step that mends words split at a ligature (`_fix_ligature_splits`)
+    also changes text that was right, in two ways. It joins the first part of a hyphenated word to the next word and drops
+    what stood between them (EB-462), and it glues two whole words into one (EB-464). Both are on master and in every
+    conversion from a text layer; whole-book OCR does not pass through that step. So the text route is measured with
+    them, as production has it today.
+    How much of E they account for, in the sealed passages of the four books measured so far (every case found is of the
+    second kind, EB-464; none is EB-462):
 
-    | Book | Wrong words, text route | From EB-462 | E as measured | E without it |
+    | Book | Wrong words, text route | From the two defects | E as measured | E without them |
     |---|---|---|---|---|
     | A6 | 45 of 660 | 8 (pages 26 and 338) | 68.2 | 56.1 |
     | Genesis | 10 of 646 | 0 | 15.5 | 15.5 |
@@ -196,6 +197,6 @@ set file's digest was `47022069eac44c3a6393acc2e7075e71335ab034d71ea45d4e7a4a08b
     The first version of this count looked only for the first effect and found none anywhere. A control (the step run on
     the true text of the passages) showed that it missed the second, so the count was made again for both.
     The frozen verdicts and E stay as measured. No verdict so far turns on it: Genesis, the closest on
-    E, has none, and A6 without it is still far past the mark. F is not touched either: the step changes none of the 179
+    E, has none, and A6 without them is still far past the mark. F is not touched either: the step changes none of the 179
     contents entries of the eight books of the set that have a reference. The same count is made for Phase C's books
     before the final report.
