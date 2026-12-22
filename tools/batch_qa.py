@@ -25,6 +25,7 @@ import json
 import logging
 import os
 import re
+import struct
 import subprocess
 import sys
 import threading
@@ -180,6 +181,20 @@ def _looks_like_backmatter(heading_labels):
     return True
 
 
+# EB-184: a Kindle file over this many times the size of its source is flagged, with the share of it that is
+# pictures (Kass: 50.6 times its PDF, 99.7% pictures, each a scan's picture of its page's text).
+KINDLE_SIZE_LIMIT = 5
+
+
+def _kindle_size_detail(d):
+    """The flag's text for one book: how many times its source the Kindle file is, and the pictures' share."""
+    kc = d["kindle_conversion"]
+    share = kc.get("picture_share")
+    pictures = (f"pictures are {share:.1%} of it" if share is not None
+                else "share of pictures unknown (not a KFX container it could read)")
+    return f"Kindle file {kc['kfx_size_bytes'] / d['file_size_bytes']:.1f} times its source; {pictures}"
+
+
 FAILURE_PATTERNS = {
     "CHAPTER_DETECTION_ZERO": {
         "condition": lambda d: d["structure"]["chapter_count"] == 0,
@@ -278,6 +293,26 @@ FAILURE_PATTERNS = {
         "recommendation": (
             "Check Calibre error log; may need HTML cleanup "
             "before conversion"
+        ),
+    },
+    "KINDLE_FILE_OVERSIZED": {
+        "condition": lambda d: (
+            d.get("file_size_bytes", 0) > 0
+            and d.get("kindle_conversion", {}).get("kfx_size_bytes", 0)
+            > KINDLE_SIZE_LIMIT * d["file_size_bytes"]
+        ),
+        "severity": "high",
+        "label": f"Kindle file over {KINDLE_SIZE_LIMIT} times the size of its source",
+        "description": (
+            f"The Kindle file is more than {KINDLE_SIZE_LIMIT} times the size "
+            "of its source"
+        ),
+        # Each book's issue gives its own numbers (EB-184).
+        "detail": _kindle_size_detail,
+        "recommendation": (
+            "If pictures are most of the file, look at the pictures the book "
+            "kept: a scan's 1-bit picture of its page's text (EB-184), or a "
+            "small picture saved large"
         ),
     },
     "PAGE_NUMBERS_PRESENT": {
@@ -756,6 +791,90 @@ def run_kfx_conversion_for_book(pdf_path):
         return False, None, time.time() - t0
 
 
+# ═══════════════════════════════════════════════════════════════════════════
+# Kindle file size (EB-184)
+# ═══════════════════════════════════════════════════════════════════════════
+# A KFX file is one container: an 18-byte header (b"CONT", version, header length, and where its info
+# is), the info as an Ion binary struct, and an entity table of 24-byte rows (id, type, offset, length).
+# A picture is a raw-media entity, type $417: a 21-byte entity header, then the picture file's own bytes.
+# On the 92 KFX files in output/ the header and the entities add up to the file's size exactly.
+
+_KFX_RAW_MEDIA = 417
+_KFX_TABLE_OFFSET, _KFX_TABLE_LENGTH = 413, 414     # the info's fields that place the entity table
+
+
+def _ion_varuint(data, i):
+    """An Ion VarUInt at ``data[i]``: 7 bits a byte, the last byte marked by its high bit."""
+    value = 0
+    while True:
+        byte = data[i]
+        i += 1
+        value = (value << 7) | (byte & 0x7F)
+        if byte & 0x80:
+            return value, i
+
+
+def _kfx_info_ints(blob):
+    """The positive int fields of a KFX container's info (an Ion binary struct), by symbol id."""
+    if blob[:4] != b"\xe0\x01\x00\xea":
+        raise ValueError("no Ion version marker")
+    kind, length, i = blob[4] >> 4, blob[4] & 0x0F, 5
+    if kind != 0xD:
+        raise ValueError("the container info is not a struct")
+    if length in (1, 14):
+        length, i = _ion_varuint(blob, i)
+    end, fields = i + length, {}
+    while i < end:
+        sid, i = _ion_varuint(blob, i)
+        kind, length = blob[i] >> 4, blob[i] & 0x0F
+        i += 1
+        if kind == 1 or length == 15:          # a bool or a null: no body
+            continue
+        if length == 14:
+            length, i = _ion_varuint(blob, i)
+        if kind == 2:                         # a positive int, big-endian
+            fields[sid] = int.from_bytes(blob[i:i + length], "big")
+        i += length
+    return fields
+
+
+def kfx_picture_bytes(kfx_path):
+    """The bytes of a KFX file that are pictures: its raw-media entities, read from the entity table.
+
+    None when the file is not a KFX container this reads (not b"CONT", a table that does not fit, or a
+    header and entities that do not add up to the file's size).
+    """
+    try:
+        with open(kfx_path, "rb") as f:
+            signature, _version, header_len, info_offset, info_length = struct.unpack("<4sHLLL", f.read(18))
+            if signature != b"CONT":
+                return None
+            f.seek(info_offset)
+            info = _kfx_info_ints(f.read(info_length))
+            f.seek(info[_KFX_TABLE_OFFSET])
+            table = f.read(info[_KFX_TABLE_LENGTH])
+            size = os.fstat(f.fileno()).st_size
+        if len(table) != info[_KFX_TABLE_LENGTH] or len(table) % 24:
+            return None
+        rows = list(struct.iter_unpack("<LLQQ", table))
+        if header_len + sum(length for *_, length in rows) != size:
+            return None
+        return sum(length for _id, kind, _offset, length in rows if kind == _KFX_RAW_MEDIA)
+    except (OSError, ValueError, KeyError, IndexError, struct.error):
+        return None
+
+
+def kindle_size_facts(source_bytes, kfx_path):
+    """How many times its source the Kindle file is, and the share of the file that is pictures."""
+    kfx_bytes = os.path.getsize(kfx_path)
+    pictures = kfx_picture_bytes(kfx_path)
+    return {
+        "size_ratio": round(kfx_bytes / source_bytes, 2) if source_bytes else None,
+        "picture_bytes": pictures,
+        "picture_share": round(pictures / kfx_bytes, 4) if pictures is not None and kfx_bytes else None,
+    }
+
+
 def vqa_report_cost(report):
     """EB-346: the cost in USD of one VQA report, read from its token_usage block.
 
@@ -1226,6 +1345,8 @@ def collect_diagnostics(file_path, output_dir, run_id, quick=True, include_vqa=F
         # in the diagnostic JSON (evidence the classifier and report render).
         if kfx_path and os.path.isfile(kfx_path):
             diag["kindle_conversion"]["kfx_size_bytes"] = os.path.getsize(kfx_path)
+            # EB-184: its size against the source's, and the share of it that is pictures.
+            diag["kindle_conversion"].update(kindle_size_facts(file_size, kfx_path))
 
         if kfx_ok and kfx_path and os.path.isfile(kfx_path):
             # ── Phase 4: Visual QA (only if requested and KFX exists) ───
@@ -1381,10 +1502,11 @@ def _detect_issues(diag):
     for pattern_id, pattern in FAILURE_PATTERNS.items():
         try:
             if pattern["condition"](diag):
+                detail = pattern.get("detail")
                 diag["issues"].append({
                     "category": pattern_id.lower(),
                     "severity": pattern["severity"],
-                    "description": pattern["description"],
+                    "description": detail(diag) if detail else pattern["description"],
                 })
         except (KeyError, TypeError):
             continue
