@@ -6833,8 +6833,18 @@ def _flush_line_group(lines, all_paras):
             'code_left': _left,       # EB-363: where the block's left edge stands on the page, and the width of one
             'code_cell': first['code_cell'],   # code character, so blocks printed apart share one left margin
         }
-        text = '\n'.join(' ' * max(0, round((ln['code_x0'] - _left) / ln['code_cell'])) + ln['text'].rstrip()
-                         for ln in lines)
+        # Pieces of one printed line (a title and a folio, a comment set apart) share a height: they are one row,
+        # spaced by where they stand, not two lines.
+        rows = []          # [y0, right edge of the last piece, text]
+        for ln in lines:
+            cell = ln['code_cell']
+            if rows and abs(rows[-1][0] - ln['y0']) <= 0.3 * ln['size']:
+                gap = max(1, round((ln['code_x0'] - rows[-1][1]) / cell))
+                rows[-1][2] += ' ' * gap + ln['text'].rstrip()
+            else:
+                rows.append([ln['y0'], 0, ' ' * max(0, round((ln['code_x0'] - _left) / cell)) + ln['text'].rstrip()])
+            rows[-1][1] = ln['x1']
+        text = '\n'.join(r[2] for r in rows)
     all_paras.append({
         'text': text,
         'font_size': first['size'],

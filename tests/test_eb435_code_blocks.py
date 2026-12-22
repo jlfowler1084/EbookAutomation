@@ -321,3 +321,19 @@ def test_a_hidden_ocr_layer_reads_as_prose_text_not_as_code_text(tmp_path):
     paras = _paras(pdf)
     assert len(paras) == 1 and not paras[0]["is_monospace"]
     assert "\n" not in paras[0]["text"] and "challenge for the parish" in paras[0]["text"]
+
+
+def test_two_pieces_of_one_printed_line_stay_one_line_of_code(tmp_path):
+    """A title and its folio are separate text boxes at one height: one row of the block, spaced by position."""
+    def build(page, put_code, put_prose):
+        for i, line in enumerate(PROSE):
+            put_prose(72, 80 + i * 14, line, 11)
+        put_code(72, 200, "VICTORY")
+        put_code(72 + 20 * CELL, 200, "529")
+        put_code(72, 213, "next row")
+    pdf = tmp_path / "pieces.pdf"
+    _make_pdf(pdf, build)
+    code = next(p for p in _paras(pdf) if p.get("is_monospace"))
+    rows = code["text"].split("\n")
+    assert len(rows) == 2 and rows[0].startswith("VICTORY") and rows[0].endswith("529")
+    assert len(rows[0]) == len("VICTORY") + 13 + 3         # the gap between "VICTORY" and "529", in code characters
