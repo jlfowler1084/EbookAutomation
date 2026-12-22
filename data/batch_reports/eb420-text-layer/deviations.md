@@ -195,5 +195,7 @@ set file's digest was `47022069eac44c3a6393acc2e7075e71335ab034d71ea45d4e7a4a08b
     A wrong word counts here when the converted book has it joined and the PDF's own text layer near that page does not.
     The first version of this count looked only for the first effect and found none anywhere. A control (the step run on
     the true text of the passages) showed that it missed the second, so the count was made again for both.
-    The frozen verdicts and E stay as measured. No verdict so far turns on it. The same count is made for Phase C's books
+    The frozen verdicts and E stay as measured. No verdict so far turns on it: Genesis, the closest on
+    E, has none, and A6 without it is still far past the mark. F is not touched either: the step changes none of the 179
+    contents entries of the eight books of the set that have a reference. The same count is made for Phase C's books
     before the final report.
