@@ -430,6 +430,20 @@ FAILURE_PATTERNS = {
 # ═══════════════════════════════════════════════════════════════════════════
 
 
+_PRE_BLOCK_RE = re.compile(r'<pre\b[^>]*>.*?(?:</pre>|\Z)', re.DOTALL | re.IGNORECASE)
+
+
+def _squeeze_code_spaces(text):
+    """Runs of spaces inside <pre> (kept code indentation, EB-363) are not a
+    double-space defect: collapse them before counting. A segment cut out of the
+    middle of a block is handled up to its closing tag."""
+    close = text.find('</pre>')
+    opened = text.lower().find('<pre')
+    if close != -1 and (opened == -1 or close < opened):
+        text = re.sub(r' {2,}', ' ', text[:close]) + text[close:]
+    return _PRE_BLOCK_RE.sub(lambda m: re.sub(r' {2,}', ' ', m.group(0)), text)
+
+
 def score_segment_quality(text):
     """Lightweight quality score for a text segment. No API calls.
 
@@ -442,7 +456,7 @@ def score_segment_quality(text):
 
     replacement_chars = text.count('\ufffd')
     ligature_splits = len(LIGATURE_SPLIT_RE.findall(text)) if HAS_TEST_PIPELINE else 0
-    double_spaces = len(re.findall(r'  ', text))
+    double_spaces = len(re.findall(r'  ', _squeeze_code_spaces(text)))
     control_chars = sum(1 for c in text if ord(c) < 32 and c not in '\n\r\t')
 
     per_k = 1000 / max(chars, 1)
