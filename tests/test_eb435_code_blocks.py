@@ -296,3 +296,12 @@ def test_a_listing_broken_by_a_blank_line_is_one_block_with_one_left_margin(tmp_
     pre = html[html.index("<pre>") + 5:html.index("</pre>")]
     assert pre.split("\n") == ["def grind(corn):", "    total = 0", "", "    for sack in corn:",
                                "        total = total + sack", "    return total"]
+
+
+def test_stripping_escaped_link_markup_leaves_code_as_printed():
+    """_resolve_internal_links strips escaped <a href> text and collapses the double spaces that leaves: not in <pre>."""
+    code = '<pre>if x:\n    y  =  &lt;a href="#t"&gt;go&lt;/a&gt;</pre>'
+    html = '<p>See &lt;a href="#t"&gt;the  table&lt;/a&gt;  here.</p>\n' + code + "\n"
+    out = ett._resolve_internal_links(html, {}, lambda *a, **k: None)
+    assert code in out
+    assert out.startswith("<p>See the table here.</p>")

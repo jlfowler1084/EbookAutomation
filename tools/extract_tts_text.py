@@ -1592,15 +1592,16 @@ def _resolve_internal_links(html, heading_registry, log):
         nonlocal _escaped_stripped
         _escaped_stripped += 1
         return m.group(1)
-    html = re.sub(
+    # Not inside <pre>: a code listing may show link markup, and it stays as printed (EB-363).
+    html = _apply_outside_code(html, lambda chunk: re.sub(
         r'&lt;a href="[^"]*"&gt;(.*?)&lt;/a&gt;',
         _strip_escaped_link,
-        html,
+        chunk,
         flags=re.DOTALL,
-    )
+    ))
     if _escaped_stripped:
         # Collapse double spaces left by stripped tag boundaries
-        html = re.sub(r'  +', ' ', html)
+        html = _apply_outside_code(html, lambda chunk: re.sub(r'  +', ' ', chunk))   # not in <pre> (EB-363)
         log(f"  Stripped {_escaped_stripped} escaped <a href> markup instances (SCRUM-301)")
 
     if '#__goto_page_' not in html:
@@ -10847,20 +10848,23 @@ def format_kindle_html(paragraphs, headings, log, theme='classic', book_title=''
 _PRE_BLOCK_RE = re.compile(r'<pre\b[^>]*>.*?</pre>', re.DOTALL)
 
 
-def _collapse_double_spaces_outside_code(html):
-    """Collapse runs of spaces in the text between tags, except inside <pre>: code keeps its indentation and
-    inner spacing (EB-363)."""
-    def collapse(chunk):
-        return re.sub(r'(?<=>)([^<]*)', lambda m: re.sub(r'  +', ' ', m.group(0)), chunk)
-
+def _apply_outside_code(html, fn):
+    """``fn`` applied to the HTML between <pre> blocks; the blocks stay as they are: code keeps its indentation
+    and inner spacing (EB-363)."""
     out = []
     last = 0
     for m in _PRE_BLOCK_RE.finditer(html):
-        out.append(collapse(html[last:m.start()]))
+        out.append(fn(html[last:m.start()]))
         out.append(m.group(0))
         last = m.end()
-    out.append(collapse(html[last:]))
+    out.append(fn(html[last:]))
     return ''.join(out)
+
+
+def _collapse_double_spaces_outside_code(html):
+    """Collapse runs of spaces in the text between tags, except inside <pre> (EB-363)."""
+    return _apply_outside_code(
+        html, lambda chunk: re.sub(r'(?<=>)([^<]*)', lambda m: re.sub(r'  +', ' ', m.group(0)), chunk))
 
 
 def _html_escape(text):
