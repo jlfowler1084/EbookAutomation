@@ -95,13 +95,23 @@ def test_structure_counts_entries_found_and_false_headings():
             "<h2>It was a dark and stormy night, and the</h2><h3>Of Bishops</h3><h3>a stray line</h3>")
     got = judge.structure(html, ["Of Councils", "Of Bishops", "Of Letters"], 0.85)
     assert got["entries"] == 3 and got["F_found"] == 2 and got["F"] == pytest.approx(2 / 3)
-    assert got["P"] == 2  # "Contents" and the first line; an h3 never counts in P
+    assert got["P"] == 3  # "Contents", the first line and the stray h3: every heading that opens no entry
     assert got["headings"] == {"h1": 2, "h2": 1, "h3": 2}
 
 
 def test_two_headings_matching_one_entry_count_once():
     got = judge.structure("<h1>Of Councils</h1><h2>Of Councils</h2>", ["Of Councils", "Of Bishops"], 0.85)
-    assert got["F_found"] == 1 and got["P"] == 0
+    assert got["F_found"] == 1 and got["P"] == 1  # the second opens nothing: it is false, like a running head
+
+
+def test_running_heads_made_headings_count_in_p_at_any_level():
+    # A hidden text layer can make each page's running head an h3: the chapter's title again and again, clean or
+    # garbled. One heading opens the entry; every repeat is a false heading (EB-420 smoke, A1: 388 of them).
+    html = ("<h1>Of Councils</h1>" + "<p>x</p><h3>Of Councils.</h3>" * 5 + "<h3>Of C ouncilz.</h3>" * 3
+            + "<h1>Of Bishops</h1><p>y</p>")
+    got = judge.structure(html, ["Of Councils", "Of Bishops"], 0.85)
+    assert got["F_found"] == 2 and got["F"] == 1.0
+    assert got["P"] == 8 and got["headings"] == {"h1": 2, "h2": 0, "h3": 8}
 
 
 def test_one_heading_opens_only_one_of_two_like_entries():

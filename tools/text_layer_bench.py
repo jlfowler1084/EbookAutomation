@@ -111,8 +111,8 @@ TEXT_OF_MARKS = [
     "E, wrong words per 1,000 transcribed words over a book's passages: a route is clearly better when its E is at "
     "most half the other's and at least 10 lower.",
     "F, the share of printed-contents entries that open an h1 to h3: clearly better when at least 0.25 higher.",
-    "P, h1 and h2 headings that match no contents entry: clearly better when at most half the other's and at "
-    "least 10 fewer.",
+    "P, h1 to h3 headings beyond the one that opens each contents entry (matched as for F, so a running head that "
+    "repeats a title counts): clearly better when at most half the other's and at least 10 fewer.",
     "N, note references that link to a note which links back: clearly better when at least 1.5 times the other's "
     "and at least 50 more.",
     "Structure is clearly better for a route when it is clearly better on at least one of F, P and N and clearly "
@@ -125,7 +125,7 @@ TEXT_OF_MARKS = [
     "and calls the class decided when every such outcome gives the same class.",
 ]
 TIME_LIMITS = {"ocr": {"base_s": 600, "per_page_s": 20}, "text": {"base_s": 600, "per_page_s": 2},
-               "text_check": {"base_s": 600, "per_page_s": 5}}
+               "text_check": {"base_s": 600, "per_page_s": 20}}
 NORMALISATION_RULES = [
     "case is ignored",
     "punctuation is ignored, curly quotes included",
