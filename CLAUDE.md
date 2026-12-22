@@ -632,14 +632,14 @@ Fields: title, author, series, series_number, publisher, year.
 Converts to KFX and emails to Kindle device via configured SMTP.
 Config in `settings.json`: `kindle_email`, `smtp_server`, `smtp_port`.
 
-## BookFinder downloads (EB-357)
+## BookFinder downloads (EB-357, EB-442)
 `tools/book_downloader.py download` (wrapped by `Invoke-EbookBookDownload`) keeps its queue in `state.db` under
-the output root (`F:\Books\_Inbox\BookFinder` by default). A dry run with `--ids` or `--json` (on the wrapper,
-`-DryRun` with `-Ids`, `-File` or piped search results) writes nothing, not even the folder or the database: it reads
-a copy of the queue held in memory (`_open_queue_copy` opens the real `state.db` read-only) and prints what a real run
-would download. With `--resume`, `--list`, `--stats` or `--history` the dry-run flag is ignored, and `-Resume -DryRun`
-retries every failed download for real (EB-442). A real `--json` run downloads every pending row, older ones
-included, not only the rows of that file.
+the output root (`F:\Books\_Inbox\BookFinder` by default). A dry run with `--ids`, `--json` or `--resume` (on the
+wrapper, `-DryRun` with `-Ids`, `-File`, piped search results or `-Resume`) writes nothing, not even the folder or the
+database: it reads a copy of the queue held in memory (`_open_queue_copy` opens the real `state.db` read-only) and
+prints what a real run would download; for `--resume`, the failed rows of every session (EB-442). `--list`, `--stats`
+and `--history` only read, so `--dry-run` with any of them is refused (exit 2; the wrapper logs an ERROR and does not
+call Python). A real `--json` run downloads every pending row, older ones included, not only the rows of that file.
 
 ## FOH Daily Brief Generation
 Scrapes FOH (Friends of Habersham) forum, summarizes with Claude, generates formatted brief.
