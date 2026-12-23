@@ -971,6 +971,21 @@ def run_alignment_check(pdf_path, html_path, passes, failures):
 # Test runner
 # ═══════════════════════════════════════════════════════════════════════════
 
+def check_kfx_produced(pipeline_output):
+    """Whether the conversion made a KFX. Returns (produced, message).
+
+    EB-455: only "done -> <path>.kfx" says so, and only when the file is there. "SUCCESS" and ".kfx" also stand in lines
+    written before Calibre runs.
+    """
+    kfx_match = re.search(r'done -> (.+\.kfx)', pipeline_output)
+    if not kfx_match:
+        return False, "kfx_produced -- no KFX was made (no 'done -> ....kfx' line in the pipeline output)"
+    kfx_path = kfx_match.group(1)
+    if not os.path.isfile(kfx_path):
+        return False, f"kfx_produced -- the pipeline logged a KFX that is not there: {kfx_path}"
+    return True, f"kfx_produced ({os.path.getsize(kfx_path) / (1024 * 1024):.1f} MB)"
+
+
 def run_test(name, case, quick=False):
     """Run a single test case. Returns (passed, passes, failures, elapsed)."""
     t0 = time.time()
@@ -1011,15 +1026,8 @@ def run_test(name, case, quick=False):
         passes, failures = validate_html(html, expected, pipeline_output)
 
         if expected.get("kfx_produced"):
-            if "SUCCESS" in pipeline_output and ".kfx" in pipeline_output:
-                kfx_match = re.search(r'done -> (.+\.kfx)', pipeline_output)
-                if kfx_match and os.path.isfile(kfx_match.group(1)):
-                    size_mb = os.path.getsize(kfx_match.group(1)) / (1024 * 1024)
-                    passes.append(f"kfx_produced ({size_mb:.1f} MB)")
-                else:
-                    failures.append("kfx_produced -- SUCCESS logged but KFX file not found")
-            else:
-                failures.append("kfx_produced -- no SUCCESS in pipeline output")
+            produced, message = check_kfx_produced(pipeline_output)
+            (passes if produced else failures).append(message)
 
     # Chapter alignment check (non-blocking)
     run_alignment_check(pdf_path, html_path, passes, failures)
