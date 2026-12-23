@@ -250,6 +250,11 @@ def _is_numeral(plain: str) -> bool:
     return bool(re.fullmatch(rf"\d{{1,3}}|[IVXLC]+|(?i:{_WORDED})", plain.strip(" ."))) and _numeral(plain.strip(" .")) is not None
 
 
+def _number_alone(plain: str) -> set[tuple[str, int]]:
+    """The page numbers that a line with nothing else may be: "78", "[78]", "clxxviii"."""
+    return _as_page_numbers(plain) if len(plain) <= 9 and " " not in plain else set()
+
+
 def _bare_number(plain: str) -> str:
     """The number of a line that has nothing else but ornaments ("⚡ 2 ⚡", "— II —"), or ""."""
     bare = re.sub(r"^[^\w§(\[]+|[^\w)\]]+$", "", plain)
@@ -377,7 +382,7 @@ class _Evidence:
         tops: dict[int, list[str]] = {}
         marked: list[tuple[int, int]] = []              # page, number: a number alone, marked as a heading
         self.alone: dict[int, set[tuple[str, int]]] = defaultdict(set)      # votes of a number on a line of its own
-        self.first, self.inside = Counter(), Counter()  # lines that open a page, short lines within one
+        self.first, self.inside = Counter(), Counter()  # lines that open a page or its text, short lines within one
         for page in pages:
             filled = _filled(page.lines)
             top = tops[page.number] = []
@@ -393,9 +398,9 @@ class _Evidence:
                     self._vote(page.number, plain, self.alone)
             for i in filled[-2:]:
                 plain = _plain(page.lines[i])
-                if len(plain) <= 6:
+                if len(plain) <= 6 or _number_alone(plain):
                     self._vote(page.number, plain, self.votes)
-            self.first.update(_core(plain) for plain in top[:1])
+            self.first.update(_core(plain) for plain in [x for x in top if not _as_page_numbers(x)][:1])
             self.inside.update(_core(page.lines[i]) for i in filled[2:] if len(page.lines[i]) <= 60)
         # Votes of lines that are the page number, or a page header with it, and not just text with a number.
         rests = Counter(_core(self._without_number(plain)) for top in tops.values() for plain in top)
@@ -869,8 +874,8 @@ class _Reader:
                 self._drop(page, first, "credit")
             elif re.fullmatch(r"[.,;:'’`]{1,3}", plain):
                 self._drop(page, first, "speck")
-            elif len(plain) <= 6 and _as_page_numbers(plain) and " " not in plain:
-                if not _as_page_numbers(plain) & expected:
+            elif _number_alone(plain):
+                if not _number_alone(plain) & expected:
                     return
                 if (page.number in self.evidence.chapter_numbers and _hashes(line) and not unfinished
                         and len(filled) > 1 and not _starts_lower(page.lines[filled[1]])):
@@ -926,11 +931,13 @@ class _Reader:
                 return True
         head = self.evidence.head(plain, page.number)
         core = head.core
+        has_number = any(_as_page_numbers(_plain(page.lines[i])) & expected for i in below[:1])
+        if len(core) >= 3 and has_number and not (_is_marked(line) or numbered_title or _starts_lower(plain)):
+            return True                                 # a title has its text below it, not the page number
         if len(core) < 3 or self.evidence.is_spoken_inside(core):
             return False
         similar = self.evidence.similar_pages(page.number, head)
         following = next((page.lines[i] for i in below if not _as_page_numbers(_plain(page.lines[i]))), "")
-        has_number = any(_as_page_numbers(_plain(page.lines[i])) & expected for i in below[:1])
         cuts_sentence = unfinished and _starts_lower(following) and not _hashes(following)
         # A title comes first, and the pages after it repeat it (EB-469). A half-title gives it before its time.
         earlier = [(other, caps) for other, caps in similar if other < page.number and other not in self.title_pages]
@@ -947,6 +954,8 @@ class _Reader:
                  and bool(given or _MATTER.match(plain)))
         if cuts_sentence or (unfinished and not _is_caps(plain) and not opens):
             return True
+        if numbered_title and not similar:
+            return False                                # Chapter III of another part of the book heads no page near here
         # The same words head other pages. Is this one the title they repeat? Only if most of them are not in capitals:
         # among headers in capitals, the one first page that prints the title in small letters is no contrast (EB-432).
         # The first copy, that is: once a page has the words in small letters, those in capitals repeat them as well.
@@ -2426,8 +2435,12 @@ def _unaccounted(transcribed: list[tuple[int, list[str]]], blocks: list[Block],
 
 def layout_book(text: str) -> BookLayout:
     """Decide the layout of a whole transcribed book. See the module text."""
+    from ocr_double_pages import book_pages, by_scan    # it reads lines with the functions above
+
     text = _marks_apart(_latin_lookalikes(text))
     pages = _split_pages(text)
+    halves = book_pages(pages)
+    pages, dropped_heads = halves or (pages, [])
     words = _Words(text)
     pictures = _take_out_pictures(pages)
     contents_pages = _find_contents(pages)
@@ -2445,9 +2458,10 @@ def layout_book(text: str) -> BookLayout:
 
     reader = _Reader([p for p in pages if not any(p is page for page in contents_pages)], text, entries)
     transcribed = [(page.number, list(page.lines)) for page in reader.pages]
-    reader.dropped += pictures + false_heads
+    reader.dropped += pictures + false_heads + dropped_heads
     reader.read()
     report = reader.report
+    report.update(f"dropped_{reason}" for _, reason, _ in dropped_heads)
     _display_pages(reader)
     _find_plates(reader)
     _drop_repeated_text(reader.pages, reader)
@@ -2500,7 +2514,9 @@ def layout_book(text: str) -> BookLayout:
     result["broken_off_pages"] = sorted({_last_page(a) for a, b in zip(blocks, blocks[1:]) if a.kind == b.kind == "para"
                                          and _stops_short(a.text) and not _is_display_line(a.text)
                                          and not (a.role == "plate" or _is_caption(a.text) or _is_caps(_plain(a.text)))})
-    return BookLayout(blocks, reader.notes, [p.number for p in pages], result, reader.dropped, trailing)
+    result["double_pages"] = 0
+    layout = BookLayout(blocks, reader.notes, [p.number for p in pages], result, reader.dropped, trailing)
+    return by_scan(layout) if halves else layout
 
 
 # ── HTML ──────────────────────────────────────────────────────────────────

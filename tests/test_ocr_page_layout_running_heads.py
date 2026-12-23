@@ -200,3 +200,64 @@ def test_the_notes_of_each_chapter_keep_their_heading():
     chapter = [LONG] * 4 + [f"{LONG}\n\n## NOTES\n\n{books(1801)}"]
     pages = [CONTENTS, *chapter * 3]
     assert [page for page, text in titles(*pages) if text == "Notes"] == [6, 11, 16]
+
+
+# ── Heads and page numbers (EB-487) ───────────────────────────────────────
+
+
+def filled(n):
+    """A page too full to be taken for a title page."""
+    return " ".join(f"In the year {1700 + 10 * n + i} the miller sold {n + i + 2} sacks of corn at the fair." for i in range(8))
+
+
+def test_a_head_below_the_page_number_goes_though_title_pages_have_its_words_inside():
+    """Lines that stand inside pages as often as on top of them are speakers' names; under a number is on top."""
+    front = [f"{who}\n\nof York\n\nTHE OLD MILL\n\nA Story of the Flood" for who in ("John Barker", "Thomas Dyer", "Henry Lamb")]
+    pages = [*front, *(f"{n}\nTHE OLD MILL\n\n{filled(n)}" for n in range(4, 14))]
+    assert text_of(*pages).count("THE OLD MILL") == 3
+
+
+def test_a_long_roman_page_number_goes_with_the_head_below_it():
+    numbers = ["xxxii", "xxxiii", "xxxiv", "xxxv", "xxxvi", "xxxvii", "xxxviii", "xxxix"]
+    pages = [f"{number}\nThe Old Mill\n\n{filled(n)}" for n, number in enumerate(numbers, 32)]
+    text = text_of(*pages)
+    assert "xx" not in text and "Old Mill" not in text
+
+
+def test_a_long_roman_page_number_goes_from_the_foot_and_tells_the_page():
+    numbers = ["lxxxvi", "lxxxvii", "lxxxviii", "lxxxix"]
+    text = text_of(*(f"{filled(n)}\n\n{number}" for n, number in enumerate(numbers, 86)))
+    assert "lxxx" not in text
+
+
+def test_a_name_that_is_spoken_inside_pages_stays_below_a_page_number():
+    scene = "BARKER\n\nThe water rises in the yard.\n\nDYER\n\nThen shut the gate and call the men."
+    pages = [f"{n}\n{scene}\n\n{scene}" for n in range(1, 9)]
+    assert text_of(*pages).count("BARKER") == 16
+
+
+def test_a_chapter_number_without_a_mark_stays_when_other_parts_have_the_same_far_away():
+    """Chapter II, two pages before it, is another title and not the one it repeats."""
+    pages = []
+    for part in ("One", "Two", "Three", "Four"):
+        pages += [f"## Part {part}\n\n{filled(len(pages) + 1)}"]
+        for chapter, length in (("I", 8), ("II", 2), ("III", 4)):
+            pages += [f"Chapter {chapter}\n\n{filled(len(pages) + 1)}", *(filled(len(pages) + i) for i in range(2, length + 1))]
+    assert [t for _, t in titles(*pages)].count("Chapter III") == 4
+
+
+@pytest.mark.parametrize("head, stays", [
+    ("Additional Books", False), ("## Additional Books", True), ("Chapter II", True), ("and sold the sheep", True)])
+def test_a_line_over_the_number_of_its_page_is_a_head_unless_it_is_marked_as_a_title(head, stays):
+    pages = [f"{n}\n{filled(n)}" for n in range(1, 9)]
+    pages[5] = f"{head}\n6\n\n{filled(6)}"
+    assert (head.strip("# ") in text_of(*pages)) == stays
+
+
+def test_a_line_over_the_number_of_its_page_is_a_head_also_when_pages_have_it_inside():
+    """The title in the middle of page 3 and the list at the back do not make a speaker's name of it."""
+    pages = [f"{n}\n{filled(n)}" for n in range(1, 13)]
+    pages[2] = f"3\n{filled(3)}\n\nPREFACE OF THE CLERK\n\n{filled(3)}"
+    pages[5] = f"Preface of the Clerk\n6\n\n{filled(6)}"
+    pages[10] = f"11\n{filled(11)}\n\nPreface of the Clerk\n\n{filled(11)}"
+    assert text_of(*pages).lower().count("preface of the clerk") == 2

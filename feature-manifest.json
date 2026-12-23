@@ -289,6 +289,7 @@
     {"path": "tools/local_vlm_ocr.py", "type": "python_script", "min_lines": 200},
     {"path": "tools/ocr_page_store.py", "type": "python_script", "min_lines": 60},
     {"path": "tools/ocr_page_layout.py", "type": "python_script", "min_lines": 900},
+    {"path": "tools/ocr_double_pages.py", "type": "python_script", "min_lines": 200},
     {"path": "tools/scan_pictures.py", "type": "python_script", "min_lines": 200},
     {"path": "tools/text_check_book.py", "type": "python_script", "min_lines": 250},
     {"path": "tools/text_qa.py", "type": "python_script", "min_lines": 150},
