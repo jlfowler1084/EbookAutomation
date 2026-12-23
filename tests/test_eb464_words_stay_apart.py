@@ -6,7 +6,8 @@ that starts with a capital to the small letters before it ("Grand Master"), and 
 letter outside A-Z ("du décret" as "du" + "d").
 
 A join now has to make a dictionary word, out of a last piece read whole, and a capital after a small letter starts a
-new word. All phrases here are invented.
+new word. The suffix rule had also helped to build long words in steps in letter-spaced scans ("re s" as "res", then
+"result"), so a join may now take up to eight pieces at once, not four. All phrases here are invented.
 """
 
 from __future__ import annotations
@@ -74,6 +75,9 @@ def test_a_last_piece_is_looked_up_whole(text):
     ("some twent y-three men", "some twenty-three men"),
     ("the bett er able man", "the better able man"),        # not on to "betterable"
     ("it was oth er wise so", "it was otherwise so"),       # the longest word, not "other" and then "wise"
+    ("the re s u l t is", "the result is"),                 # letter-spaced scans: more than four pieces
+    ("an el em en t s of it", "an elements of it"),
+    ("a longer st ru ct ur e here", "a longer structure here"),
     ("he said SOM Ething", "he said SOMEthing"),            # a capital after a capital is no new word
 ])
 def test_split_words_are_joined_as_before(text, joined):

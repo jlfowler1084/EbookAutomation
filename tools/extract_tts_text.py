@@ -13940,9 +13940,9 @@ def _fix_ligature_splits(para_dicts, log):
             if not lc:
                 j += 1
                 continue
-            # Try merging 2, 3, or 4 consecutive fragments
+            # Try merging 2 to 8 consecutive fragments (EB-464: a letter-spaced scan cuts a word into more than 4)
             merged_match = None
-            for span in range(2, min(5, len(words) - j + 1)):
+            for span in range(2, min(9, len(words) - j + 1)):
                 fragments = []
                 all_ok = True
                 trailing_remainder = ''
