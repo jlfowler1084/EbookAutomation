@@ -39,6 +39,7 @@ TOOLS_DIR = PROJECT_ROOT / "tools"
 sys.path.insert(0, str(TOOLS_DIR))
 
 import scan_bench  # noqa: E402
+from kindle_output import PRINT_PATH  # noqa: E402
 
 STUB_TEXT_IDENTITY = {
     "resolved": True, "provider": "local", "base_url": "http://localhost:8000/v1", "model": "sb-chat",
@@ -1604,7 +1605,9 @@ def test_build_convert_command_neutralizes_powershell_metacharacters(payload):
     # No payload-sourced double quote or "$(" ever appears OUTSIDE a
     # single-quoted string -- i.e. it can never break out of the literal it
     # was embedded in and inject a second statement or trigger substitution.
-    outside = _text_outside_single_quoted_strings(ps_cmd)
+    # The constant tail that prints the output path (EB-478) has a statement separator of its own.
+    assert ps_cmd.endswith(PRINT_PATH)
+    outside = _text_outside_single_quoted_strings(ps_cmd.removesuffix(PRINT_PATH))
     assert '"' not in outside
     assert "$(" not in outside
     assert "`" not in outside

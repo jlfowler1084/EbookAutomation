@@ -60,6 +60,7 @@ if _settings_path.exists():
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from llm_targets.pins import pinned_env  # noqa: E402
+from kindle_output import PRINT_PATH, exact_path  # noqa: E402
 from ps_quote import ps_quote  # noqa: E402
 
 
@@ -752,7 +753,7 @@ def run_kfx_conversion_for_book(pdf_path):
     # EB-421: single-quoted literals (ps_quote), so $, a backtick or a curly quote in a path reaches PowerShell as is.
     ps_cmd = (
         f'Import-Module {ps_quote(module_path)} -Force; '
-        f'Convert-ToKindle -InputFile {ps_quote(pdf_path)} -UsePdfminer -NoCache -NoAutoOcr'
+        f'Convert-ToKindle -InputFile {ps_quote(pdf_path)} -UsePdfminer -NoCache -NoAutoOcr{PRINT_PATH}'
     )
     # -NoAutoOcr (EB-394): a sweep converts every book from its text layer, so a
     # scan with no text layer is not read whole by the local vision model, which
@@ -773,8 +774,9 @@ def run_kfx_conversion_for_book(pdf_path):
         )
         duration = time.time() - t0
 
-        kfx_match = re.search(r'done -> (.+\.kfx)', result.stdout + result.stderr)
-        kfx_path = kfx_match.group(1) if kfx_match else None
+        output = result.stdout + result.stderr
+        kfx_match = re.search(r'done -> (.+\.kfx)', output)
+        kfx_path = exact_path(kfx_match.group(1), output) if kfx_match else None  # EB-478
         success = result.returncode == 0 and kfx_path is not None
 
         # SCRUM-294: Calibre's exit 0 + path match does not guarantee a valid

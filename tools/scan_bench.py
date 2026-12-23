@@ -69,6 +69,7 @@ from llm_targets import pins as _pins  # noqa: E402
 import llm_text_identity as _text_identity  # noqa: E402
 from proc_tree import ProcessJob, kill_process_tree as _kill_process_tree  # noqa: E402
 # EB-421: the one quoting function, shared with test_pipeline and batch_qa (its docstring explains the rules).
+from kindle_output import PRINT_PATH, exact_path  # noqa: E402
 from ps_quote import PS_SINGLE_QUOTES as _PS_SINGLE_QUOTES, ps_quote as _ps_quote  # noqa: E402,F401
 
 logger = logging.getLogger("scan_bench")
@@ -1545,7 +1546,7 @@ def build_convert_command(
         if ocr_target not in OCR_TARGETS:
             raise ValueError(f"ocr_target must be one of {OCR_TARGETS}, not {ocr_target!r}")
         ps_cmd += f" -OcrTarget {ocr_target}"
-    ps_cmd += " -NoTextCheck"
+    ps_cmd += " -NoTextCheck" + PRINT_PATH
     return ["pwsh", "-NoProfile", "-Command", ps_cmd]
 
 
@@ -1835,11 +1836,12 @@ def parse_conversion_output(stdout: str, stderr: str) -> tuple[str | None, str |
     """(<output_path>, <output_format>) parsed from a Convert-ToKindle
     ``Kindle: done -> <path>`` log line in stdout or stderr, or (None, None).
     ``output_format`` is the matched extension, lowercased, without the dot.
+    The path itself comes from the child's ASCII line when there is one (EB-478).
     """
     m = _OUTPUT_PATH_RE.search(stdout or "") or _OUTPUT_PATH_RE.search(stderr or "")
     if not m:
         return None, None
-    path = m.group(1).strip()
+    path = exact_path(m.group(1).strip(), stdout)
     fmt = Path(path).suffix.lstrip(".").lower()
     return path, fmt
 
