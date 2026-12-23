@@ -345,3 +345,14 @@ set file's digest was `47022069eac44c3a6393acc2e7075e71335ab034d71ea45d4e7a4a08b
       finished book lead nowhere (EB-468).
     - **Running heads kept as headings (EB-469)** add to P on the OCR route: 12 pages in ARC31, where the three real headings
       they repeat are dropped, 21 in B5 and up to 64 in Origen.
+
+## 2026-12-23: Origen's second OCR attempt, listed and not scored (a note, not a departure)
+
+28. **Joe approved one more OCR attempt for Origen** (item 17; record 20261223-085922, attempt 2, `scored: false`). It reused
+    all 290 saved pages, made no Spark call and finished in 321.9 s. The first record still stands: Origen is
+    `could_not_assess` (`timeout`).
+    - **Its finished file gives the figures estimated in item 27**: E 44.5, F 0.89, P 219, N 7. The text check answered all 751
+      pages with text and made 273 claims.
+    - **184 of its 290 pages are also in the book as pictures (EB-470).** Each PDF page of this scan shows two book pages, and the
+      dark fold between them is taken for a picture. The Kindle file is 86.6 MB. The other five books with a finished OCR run
+      have none.
