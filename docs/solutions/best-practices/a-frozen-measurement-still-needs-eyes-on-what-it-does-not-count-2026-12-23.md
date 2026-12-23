@@ -137,5 +137,7 @@ A departure entry that keeps the verdict and says what it can change (`data/batc
 - `docs/solutions/best-practices/pictures-of-a-scanned-book-are-cut-from-the-scan-by-rule-2026-12-18.md`
 - `docs/plans/2026-12-21-001-feat-eb420-text-layer-vs-whole-book-ocr-plan.md`
 - `data/batch_reports/eb420-text-layer/conclusion.md`
-- Fixes on 2026-12-23: EB-468 (#313), EB-465 (#316) and EB-479 (#325) are merged. EB-434 (#331), EB-466 with EB-472 (#330),
-  EB-469 (#332) and EB-470 with EB-490 (#333) are open. EB-487 (two book pages on one scan, the text) is not started.
+- Fixes on 2026-12-23: EB-468 (#313), EB-465 (#316), EB-479 (#325), EB-434 (#331), EB-466 with EB-472 (#330),
+  EB-469 (#332) and EB-470 with EB-490 (#333), all merged
+- `docs/solutions/best-practices/join-ordinary-books-to-test-a-rule-for-one-rare-book-2026-12-23.md`: two book pages on one
+  scan (EB-487)

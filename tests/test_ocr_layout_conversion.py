@@ -139,9 +139,9 @@ def test_the_result_names_the_pages_without_print(scan, tmp_path, monkeypatch, r
     assert result["ocr_layout"]["blank_pages"] == named
 
 
-@pytest.mark.parametrize("rules", ["blank_pages.py", "scan_pictures.py"])
+@pytest.mark.parametrize("rules", ["blank_pages.py", "scan_pictures.py", "ocr_double_pages.py"])
 def test_a_change_to_a_rule_file_makes_cached_books_stale(monkeypatch, rules):
-    """EB-465, EB-470: these rules decide what text and pictures a book has, so the cache key covers them."""
+    """EB-465, EB-470, EB-487: these rules decide what text and pictures a book has, so the cache key covers them."""
     read = Path.read_bytes
     monkeypatch.setattr(Path, "read_bytes", lambda self: read(self) + (b"#" if self.name == rules else b""))
     assert pipeline._compute_pipeline_hash() != pipeline._PIPELINE_HASH
@@ -253,6 +253,23 @@ def test_the_log_says_how_many_misread_marks_were_put_right(monkeypatch):
     lines: list[str] = []
     pipeline._layout_ocr_book(f"<<PAGE:1>>\n{BODY}", lines.append)
     assert any(line.endswith("9 of 9 notes linked; 2 misread marks put right") for line in lines)
+
+
+@pytest.mark.parametrize("found, said", [
+    (209, ["  OCR layout: two book pages on a scan; 209 of 290 scans taken apart, the others show no sign of the right page"]),
+    (0, [])])
+def test_the_log_says_that_a_scan_holds_two_book_pages(monkeypatch, found, said):
+    import ocr_page_layout
+    real = ocr_page_layout.layout_book
+
+    def finds(text):
+        layout = real(text)
+        layout.report.update(double_pages=found, pages=290)
+        return layout
+    monkeypatch.setattr(ocr_page_layout, "layout_book", finds)
+    lines: list[str] = []
+    pipeline._layout_ocr_book(f"<<PAGE:1>>\n{BODY}", lines.append)
+    assert [line for line in lines if "two book pages" in line] == said
 
 
 def test_skipping_footnotes_leaves_them_out(scan, tmp_path, read_by_ocr):

@@ -543,8 +543,22 @@ six books are unchanged; every changed line was read.
   stop. It is not when a page number stands beside it or its title has had a page already (`titled`).
 - "NOTES TO PAGES 23–31" at the top of a page is always a running head. "Epilogue:" over a second heading is one title when
   the contents gives both in one line.
-- Left: a head whose number the pages around do not confirm (5 of some 5,000 pages), and scans with two book pages on a
-  PDF page (Origen, EB-487). To change a rule, add an invented book to `tests/test_ocr_page_layout_running_heads.py` first.
+- Left: a head whose number the pages around do not confirm (5 of some 5,000 pages). To change a rule, add an invented book
+  to `tests/test_ocr_page_layout_running_heads.py` first.
+Two book pages on one scan, read by OCR (EB-487, `tools/ocr_double_pages.py`). The right page's number and head stand in the
+middle of such a scan, and the printed numbers grow by two a scan, so no rule for page numbers held. `book_pages` takes each
+scan p apart into the pages 2p and 2p + 1 before the layout, and `by_scan` turns the numbers back into PDF pages after it.
+Origen: 39 of 43 contents entries find their heading (it found no contents before), h1 220 to 48, 383 running heads out of
+the text (1 before). The other nine saved books are unchanged. `ocr_layout.double_pages` and the log give the scans taken apart.
+- Such a book is known by its page numbers alone: n and n + 1 on a scan, the same n - 2p on five scans or more, and on at
+  least half of the scans that show a number. Without printed numbers it is laid out as before.
+- The right page begins at its number or the head over it; else at a head known from scans nearby, at the head that also
+  stands on top of the scan, where text goes on after the left page's footnotes, or at a title. A scan that shows none of
+  these stays in one piece (Origen: 75 scans with text on both halves). All 181 cuts in Origen are right by the coordinates
+  of the PDF's own text layer.
+- To change a rule, add an invented scan to `tests/test_ocr_double_pages.py` first, then join the pages of ordinary saved
+  books two by two and compare with their layout page by page: Origen alone shows neither footnotes nor heads with a full stop.
+- Left: Greek and Latin versions side by side on some 80 pages of Origen come out column by column (EB-493).
 Endnotes of a book read by OCR (EB-468, `_link_endnotes`). Before, a mark was linked only to a note on its own page or the
 next. Now the marks left over are matched, all at once and in order, with the paragraphs that begin with a number
 (`_pair_endnotes`): equal numbers, each note after its mark, and only a pair that every best match has. A numbered list

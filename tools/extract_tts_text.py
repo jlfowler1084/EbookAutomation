@@ -49,9 +49,9 @@ def _compute_pipeline_hash():
     import hashlib
     h = hashlib.sha256()
     here = Path(__file__).resolve()
-    for source in (here, here.with_name('ocr_page_layout.py'), here.with_name('blank_pages.py'),
-                   here.with_name('fitted_ocr_layer.py'), here.with_name('hidden_text.py'),
-                   here.with_name('scan_pictures.py')):
+    for source in (here, here.with_name('ocr_page_layout.py'), here.with_name('ocr_double_pages.py'),
+                   here.with_name('blank_pages.py'), here.with_name('fitted_ocr_layer.py'),
+                   here.with_name('hidden_text.py'), here.with_name('scan_pictures.py')):
         h.update(source.read_bytes())
     return h.hexdigest()[:16]
 
@@ -2506,6 +2506,9 @@ def _layout_ocr_book(text, log):
     log(f"  OCR layout: {facts['h1']} h1, {facts['h2']} h2, {facts['h3']} h3; "
         f"{facts.get('dropped_header', 0)} page headers, {facts.get('dropped_number', 0)} page numbers and "
         f"{facts.get('dropped_printers_mark', 0)} printer's marks left out")
+    if facts['double_pages']:       # EB-487
+        log(f"  OCR layout: two book pages on a scan; {facts['double_pages']} of {facts['pages']} scans taken apart, "
+            f"the others show no sign of the right page")
     repaired, open_marks = facts.get('repaired_note_marks', 0), facts.get('references_without_note', 0)     # EB-468
     log(f"  OCR layout: {facts.get('joined_words', 0)} words and {facts.get('joined_sentences', 0)} sentences "
         f"joined across page turns; {facts['notes_linked']} of {facts['notes']} notes linked"

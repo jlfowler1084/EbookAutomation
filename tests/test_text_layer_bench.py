@@ -626,6 +626,7 @@ class RunWorld(World):
         (self.root / "tools").mkdir(parents=True)
         (self.root / "tools" / "extract_tts_text.py").write_text("# extractor\n", encoding="utf-8")
         (self.root / "tools" / "ocr_page_layout.py").write_text("# layout\n", encoding="utf-8")
+        (self.root / "tools" / "ocr_double_pages.py").write_text("# double\n", encoding="utf-8")
         (self.root / "tools" / "blank_pages.py").write_text("# blank\n", encoding="utf-8")
         (self.root / "tools" / "fitted_ocr_layer.py").write_text("# fitted\n", encoding="utf-8")
         (self.root / "tools" / "hidden_text.py").write_text("# hidden\n", encoding="utf-8")
