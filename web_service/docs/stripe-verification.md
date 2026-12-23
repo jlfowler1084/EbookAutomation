@@ -121,6 +121,7 @@ to your app handshake. Specifically:
 
 **Run it:** `pwsh tools/verify_stripe_e2e.ps1` (defaults to localhost:8000).
 With a staging or canary URL: `pwsh tools/verify_stripe_e2e.ps1 -AppUrl https://staging.leafbind.io`.
+It exits 0 only when the app answered `checkout.session.completed` with 200; any failed step exits 1 (EB-492).
 
 **Prerequisites:**
 1. Stripe CLI installed (`winget install Stripe.StripeCLI` on Windows, `brew install stripe/stripe-cli/stripe` on macOS, official tarball on Linux).
