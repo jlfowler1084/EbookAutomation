@@ -50,6 +50,9 @@ The nine old books were measured again on 2026-12-23: master `a32743d`, the save
 | D3 | How extra headings (P) count | Only false ones. Twelve a route are compared with the page, blind, and P is taken times the share that is no printed heading. In EB-420 P counted real section headings against the OCR route (B5, Genesis) | As in EB-420: every extra heading counts |
 | D4 | Joe's check of one passage a book | Leave it out. In EB-420 Joe checked nine passages and changed nothing. A second agent copies one passage a book instead | Keep it: six passages |
 
+Correction, 2026-12-23: "unused" in D2 is too strong for the books with a one-font layer. EB-434's finished rule was run on each of them
+once, as a check. See note 1 of `data/batch_reports/eb494-hidden-layer/deviations.md`.
+
 When the runs are ready, Joe is asked to attest that the Spark is quiet. No agent does that in Joe's name.
 
 ## Pass marks
@@ -85,7 +88,7 @@ When the runs are ready, Joe is asked to attest that the Spark is quiet. No agen
 
 ## Implementation Units
 
-- [ ] **Unit 1: The bench takes a second set**
+- [x] **Unit 1: The bench takes a second set** (merged as #338)
 
 **Goal:** The same tool runs the new set without touching the old one.
 
@@ -114,7 +117,7 @@ When the runs are ready, Joe is asked to attest that the Spark is quiet. No agen
 
 **Verification:** the full suite passes, and `report` on the old set gives EB-420's result.
 
-- [ ] **Unit 2: The set**
+- [x] **Unit 2: The set** (F1, F2, F3, S2, S3, S5: 1,692 pages)
 
 **Goal:** Six books with their printed contents, eight passages each and sealed copies of them.
 

@@ -1,0 +1,597 @@
+{
+  "books": [
+    {
+      "body_first": 13,
+      "body_last": 223,
+      "check_corrections": 0,
+      "checked_by": "a second agent, blind to the first copy",
+      "checked_page": 146,
+      "contents_entries": 15,
+      "contents_pages": [
+        11
+      ],
+      "drawn_control": false,
+      "id": "F1",
+      "pages": 296,
+      "passage_pages": [
+        29,
+        42,
+        60,
+        136,
+        146,
+        163,
+        180,
+        194
+      ],
+      "passage_words": [
+        80,
+        80,
+        80,
+        80,
+        80,
+        80,
+        80,
+        80
+      ],
+      "passages_short": false,
+      "reference_sha256": "371696ff1c7e07ce3852959464991ebf27836895e3845ee7fa5e35dbd12462cd",
+      "role": "one_font",
+      "s0": 1.0,
+      "sha256": "e61786f4da0045ebc99fcab3c68110e90c38d55221a2a1858ffba1596d4db814",
+      "skip_pages": [],
+      "transcription_sha256": "3d85562ae5a684a7b4c6a77e83e3bbfd282c27c43b9b29d44af5ecaa55e75098"
+    },
+    {
+      "body_first": 35,
+      "body_last": 118,
+      "check_corrections": 0,
+      "checked_by": "a second agent, blind to the first copy",
+      "checked_page": 101,
+      "contents_entries": 51,
+      "contents_pages": [
+        9,
+        10,
+        11
+      ],
+      "drawn_control": false,
+      "id": "F2",
+      "pages": 328,
+      "passage_pages": [
+        43,
+        44,
+        61,
+        95,
+        101,
+        109,
+        111,
+        115
+      ],
+      "passage_words": [
+        80,
+        80,
+        80,
+        80,
+        80,
+        80,
+        80,
+        80
+      ],
+      "passages_short": false,
+      "reference_sha256": "cfc5ba978b3639bae530ec7f75b17e09f425ca16fcae05ab6a3638e6c5a5a3bf",
+      "role": "one_font",
+      "s0": 1.0,
+      "sha256": "cf0b0551538c034ffe6ca155397f49847c0397c5f936aeef9166814ca29feef7",
+      "skip_pages": [],
+      "transcription_sha256": "5c77d742ab4215e0c227098e35cc6ab342f4218da635ce1b043a436fbfbebda3"
+    },
+    {
+      "body_first": 19,
+      "body_last": 203,
+      "check_corrections": 0,
+      "checked_by": "a second agent, blind to the first copy",
+      "checked_page": 167,
+      "contents_entries": 36,
+      "contents_pages": [
+        13,
+        14
+      ],
+      "drawn_control": false,
+      "id": "F3",
+      "pages": 248,
+      "passage_pages": [
+        45,
+        51,
+        103,
+        106,
+        165,
+        167,
+        188,
+        192
+      ],
+      "passage_words": [
+        80,
+        80,
+        80,
+        80,
+        80,
+        80,
+        80,
+        80
+      ],
+      "passages_short": false,
+      "reference_sha256": "0fcd0f745b265f1e73e4d5f0250cba00c4a3bd045f6a508f7fb9038e33a191fe",
+      "role": "one_font",
+      "s0": 1.0,
+      "sha256": "a770e448377959474dcf07ea65a87277f8d0f0d6a17df5b9eab23eefdb167a0a",
+      "skip_pages": [
+        37,
+        47,
+        50,
+        56,
+        61,
+        70,
+        76,
+        85,
+        90,
+        108,
+        126,
+        150,
+        160
+      ],
+      "transcription_sha256": "1c8ac07b0b1d999914298c00bfe4406bcd28d9bab69e6baa176863e408684a2c"
+    },
+    {
+      "body_first": 20,
+      "body_last": 270,
+      "check_corrections": 0,
+      "checked_by": "a second agent, blind to the first copy",
+      "checked_page": 264,
+      "contents_entries": 61,
+      "contents_pages": [
+        6,
+        7,
+        8
+      ],
+      "drawn_control": false,
+      "id": "S2",
+      "pages": 318,
+      "passage_pages": [
+        23,
+        89,
+        101,
+        109,
+        117,
+        179,
+        225,
+        264
+      ],
+      "passage_words": [
+        80,
+        80,
+        80,
+        80,
+        80,
+        80,
+        80,
+        80
+      ],
+      "passages_short": false,
+      "reference_sha256": "ff54feb2540c2bec062cca462d9d14a0577d7cb2489f011a0a3d5ab31302a724",
+      "role": "several_fonts",
+      "s0": 1.0,
+      "sha256": "a888801e19d83f59762f1d5ef81e9efa9535c4b77d78eee6d0a9d6ed92be8415",
+      "skip_pages": [
+        75,
+        247,
+        267
+      ],
+      "transcription_sha256": "fb130ef02d84283b246fa35e698470ce03a8f946d8a332f0bcfd69c011e5e01f"
+    },
+    {
+      "body_first": 9,
+      "body_last": 82,
+      "check_corrections": 0,
+      "checked_by": "a second agent, blind to the first copy",
+      "checked_page": 35,
+      "contents_entries": 53,
+      "contents_pages": [
+        7,
+        8
+      ],
+      "drawn_control": false,
+      "id": "S3",
+      "pages": 172,
+      "passage_pages": [
+        10,
+        22,
+        27,
+        35,
+        46,
+        53,
+        55,
+        76
+      ],
+      "passage_words": [
+        80,
+        80,
+        80,
+        80,
+        80,
+        80,
+        80,
+        80
+      ],
+      "passages_short": false,
+      "reference_sha256": "7dcb80c5ac979769ade716f83399dbeda8e1c956523250e4d992be2f21c3d420",
+      "role": "several_fonts",
+      "s0": 0.9954,
+      "sha256": "df0161277ed624f3fbbd1f96612b8089d8c4f4c179d35644cc98fc9c436438ac",
+      "skip_pages": [
+        11,
+        14,
+        16,
+        18,
+        19,
+        21,
+        23,
+        24,
+        26,
+        28,
+        32,
+        33,
+        34,
+        36,
+        39,
+        41,
+        44,
+        45,
+        50,
+        51,
+        52,
+        56,
+        57,
+        60,
+        64,
+        66,
+        68,
+        69,
+        71,
+        75,
+        77,
+        78,
+        79,
+        81
+      ],
+      "transcription_sha256": "731ced79ebfc1c3941de4845143a58bd25427c72912ab782b65678d336b33350"
+    },
+    {
+      "body_first": 12,
+      "body_last": 311,
+      "check_corrections": 0,
+      "checked_by": "a second agent, blind to the first copy",
+      "checked_page": 34,
+      "contents_entries": 21,
+      "contents_pages": [
+        8
+      ],
+      "drawn_control": false,
+      "id": "S5",
+      "pages": 330,
+      "passage_pages": [
+        34,
+        174,
+        193,
+        229,
+        250,
+        260,
+        271,
+        288
+      ],
+      "passage_words": [
+        80,
+        80,
+        80,
+        80,
+        80,
+        80,
+        80,
+        80
+      ],
+      "passages_short": false,
+      "reference_sha256": "ee4cdd7d6db1e95743dcfc44d8a81a0e45ce6f91fa6aa8030503d1b368b1a628",
+      "role": "several_fonts",
+      "s0": 1.0,
+      "sha256": "4d2420a03071bd3c03a383eb5b8608e09e1bf1581b571084d3d90dfcf0be2a99",
+      "skip_pages": [
+        30,
+        135,
+        162,
+        163,
+        164,
+        165,
+        166,
+        167,
+        168,
+        169,
+        178,
+        188
+      ],
+      "transcription_sha256": "74ab48abc9d5d5400730af1578b43fe62977f2c56619c717b3b4247f3df00d3b"
+    },
+    {
+      "body_first": 20,
+      "body_last": 249,
+      "check_corrections": [],
+      "checked_by": "Joe",
+      "checked_page": 133,
+      "contents_entries": 20,
+      "contents_pages": [
+        8,
+        9
+      ],
+      "drawn_control": false,
+      "id": "Genesis",
+      "pages": 270,
+      "passage_pages": [
+        41,
+        68,
+        133,
+        147,
+        153,
+        180,
+        203,
+        220
+      ],
+      "passage_words": [
+        80,
+        80,
+        80,
+        80,
+        80,
+        80,
+        80,
+        80
+      ],
+      "passages_short": false,
+      "reference_sha256": "b490c41362236968eaee1be3f163b99c9f73c526f5f5f04eddc76b9faec33f73",
+      "role": "smoke",
+      "s0": 1.0,
+      "sha256": "3cc342abbe2bd5bf780e132406ae9a5167a26a1d98e7795a31dba825e247a00a",
+      "skip_pages": [
+        33,
+        34,
+        35,
+        36,
+        37,
+        51,
+        52,
+        53,
+        69,
+        70,
+        71,
+        84,
+        85,
+        86,
+        87,
+        88,
+        89,
+        105,
+        106,
+        107,
+        122,
+        123,
+        124,
+        125,
+        137,
+        138,
+        139,
+        140,
+        141,
+        158,
+        159,
+        174,
+        175,
+        176,
+        177,
+        193,
+        194,
+        195,
+        212,
+        213,
+        214,
+        215,
+        216,
+        217,
+        230,
+        231
+      ],
+      "transcription_sha256": "97de3b0dafcd8b0b90add5c33680515e2063f1c778614cccce7f81cb6a9282ae"
+    }
+  ],
+  "code_sha256": null,
+  "created": "2026-12-23T21:13:45Z",
+  "freeze_history": [],
+  "frozen_at": null,
+  "headings": {
+    "answers": [
+      "heading",
+      "running_head",
+      "title_matter",
+      "other",
+      "not_on_page"
+    ],
+    "dpi": 80,
+    "per_route": 12
+  },
+  "job_kind": "bench",
+  "judging_code": [
+    "hidden_layer_judge.py",
+    "text_layer_judge.py"
+  ],
+  "marks": {
+    "E": {
+      "min_diff": 10,
+      "ratio": 0.5
+    },
+    "F": {
+      "min_diff": 0.25
+    },
+    "N": {
+      "min_diff": 50,
+      "ratio": 1.5
+    },
+    "P": {
+      "min_diff": 10,
+      "ratio": 0.5
+    },
+    "absent_window": 0.3,
+    "body_words_ratio": [
+      0.85,
+      1.15
+    ],
+    "heading_similarity": 0.85,
+    "text_run_differ_max": 0.01,
+    "unanswered_pages_max": 0.02
+  },
+  "normalisation": [
+    "case is ignored",
+    "punctuation is ignored, curly quotes included",
+    "ligatures are read as their letters",
+    "a word broken at a line end by a hyphen is joined",
+    "an old spelling is right only if it matches the print",
+    "a route's text is read as a reader sees it: tags and line breaks are spaces, and a note mark is not a word"
+  ],
+  "order_seed": 494001,
+  "passage_words": 80,
+  "passages_per_book": 8,
+  "pool": {
+    "eligible": {
+      "one_font": 5,
+      "several_fonts": 6
+    },
+    "latin_min": 0.9,
+    "order": [
+      {
+        "id": "F1",
+        "kind": "one_font",
+        "pages": 296,
+        "sha256": "e61786f4da0045ebc99fcab3c68110e90c38d55221a2a1858ffba1596d4db814"
+      },
+      {
+        "id": "F2",
+        "kind": "one_font",
+        "pages": 328,
+        "sha256": "cf0b0551538c034ffe6ca155397f49847c0397c5f936aeef9166814ca29feef7"
+      },
+      {
+        "id": "F3",
+        "kind": "one_font",
+        "pages": 248,
+        "sha256": "a770e448377959474dcf07ea65a87277f8d0f0d6a17df5b9eab23eefdb167a0a"
+      },
+      {
+        "id": "F4",
+        "kind": "one_font",
+        "pages": 336,
+        "sha256": "44a5ae21bff612b36164190475aec253d7d36e1324b601f8466002fa67a873ca"
+      },
+      {
+        "id": "F5",
+        "kind": "one_font",
+        "pages": 180,
+        "sha256": "017845b3708e97d3aeb8b6c661c0d67bd81a504a02e015d7a8678881c4eab9dd"
+      },
+      {
+        "id": "S1",
+        "kind": "several_fonts",
+        "pages": 171,
+        "sha256": "2f3efd7ea4ff0255ab6402fb4b58711cca901f94766f91e98080ea1f59be8832"
+      },
+      {
+        "id": "S2",
+        "kind": "several_fonts",
+        "pages": 318,
+        "sha256": "a888801e19d83f59762f1d5ef81e9efa9535c4b77d78eee6d0a9d6ed92be8415"
+      },
+      {
+        "id": "S3",
+        "kind": "several_fonts",
+        "pages": 172,
+        "sha256": "df0161277ed624f3fbbd1f96612b8089d8c4f4c179d35644cc98fc9c436438ac"
+      },
+      {
+        "id": "S4",
+        "kind": "several_fonts",
+        "pages": 240,
+        "sha256": "b9ed8fc725888443a481ac22456fb1093879e4c222a7904ffc44c1ca79fd1cf5"
+      },
+      {
+        "id": "S5",
+        "kind": "several_fonts",
+        "pages": 330,
+        "sha256": "4d2420a03071bd3c03a383eb5b8608e09e1bf1581b571084d3d90dfcf0be2a99"
+      },
+      {
+        "id": "S6",
+        "kind": "several_fonts",
+        "pages": 261,
+        "sha256": "6376e6c1ad294575931d5d513bc5d60ecba6a9c8660745dafca77421fd54c2b3"
+      }
+    ],
+    "pages": [
+      150,
+      350
+    ],
+    "passed_over": {
+      "S1": "no_contents",
+      "S4": "second_scan"
+    },
+    "reasons": {
+      "duplicate": 8,
+      "eligible": 11,
+      "intake_source:under_root": 8,
+      "no_text": 4,
+      "not_invisible": 34,
+      "too_long": 165,
+      "too_short": 263,
+      "unreadable": 7,
+      "used": 46
+    }
+  },
+  "redrawn": [],
+  "s0_sample_pages": 25,
+  "s0_threshold": 0.9,
+  "schema": "eb494-hidden-layer-set-v1",
+  "second_run_after": [
+    "timeout",
+    "identity_unreadable"
+  ],
+  "seed": 420001,
+  "text_of_marks": [
+    "E, wrong words per 1,000 transcribed words over a book's passages: a route is clearly better when its E is at most half the other's and at least 10 lower.",
+    "F, the share of printed-contents entries that open an h1 to h3: clearly better when at least 0.25 higher.",
+    "N, note references that link to a note which links back: clearly better when at least 1.5 times the other's and at least 50 more.",
+    "Structure is clearly better for a route when it is clearly better on at least one of F, P and N and clearly worse on none.",
+    "A route that failed (refused, timed out, not result=ok, a changed identity, a cache hit, no intermediate HTML) gives could_not_assess, never a value.",
+    "P, false headings: the h1 to h3 beyond the one that opens each contents entry, times the share of a blind sample (12 a route, compared with the page) that is no printed heading there. Clearly better when at most half the other's and at least 10 fewer.",
+    "OCR is ahead in a book when its verdict is ocr_better or ocr_structure_only; the text layer is ahead when it is text_better, text_structure_only or mixed.",
+    "A kind of layer is routed to OCR when OCR is ahead in all three of its books; it is left as it is when the text layer is ahead in one or nothing is clearly better in two; else it stays open, and the routing stays as it is.",
+    "After a timeout, or when the Spark could not be reached after the run, one more run counts."
+  ],
+  "ticket": "EB-494",
+  "time_limits": {
+    "ocr": {
+      "base_s": 600,
+      "per_page_s": 45
+    },
+    "text": {
+      "base_s": 600,
+      "per_page_s": 2
+    },
+    "text_check": {
+      "base_s": 600,
+      "per_page_s": 20
+    }
+  },
+  "waiver": null
+}
