@@ -27,6 +27,7 @@ import os
 import re
 import sqlite3
 import sys
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 
@@ -3205,6 +3206,34 @@ def _is_pdf_internal_suspicious(internal_meta, filename_author):
     return False
 
 
+def _name_words(text):
+    """The words of a title or a name, for comparing: no accents, case, order, figures or single letters."""
+    plain = ''.join(c for c in unicodedata.normalize('NFKD', text or '') if not unicodedata.combining(c))
+    return {w for w in re.findall(r'[^\W\d_]+', plain.casefold()) if len(w) > 1}
+
+
+def _own_details_swap_the_filename(title, author, internal_meta):
+    """True when the PDF's own title and author say that the file is named "Title - Author" (EB-460).
+
+    _parse_metadata_from_filename reads "Author - Title". On a file named the other way round the misread author then
+    stands in the PDF's title, and _is_pdf_internal_suspicious dropped correct details as junk. Both own details must
+    match the other side of the dash, and not their own side as well (a book named after its author). A title may lack
+    its subtitle on either side. A name may have more words in the PDF, but at most two more in the file name.
+    """
+    title, author = _name_words(title), _name_words(author)
+    own_title, own_author = _name_words(internal_meta.get('title')), _name_words(internal_meta.get('authors'))
+    if not (title and author and own_title and own_author):
+        return False
+
+    def is_title(words):
+        return words <= own_title or own_title <= words
+
+    def is_author(words):
+        return words <= own_author or (own_author <= words and len(words - own_author) <= 2)
+
+    return is_title(author) and is_author(title) and not (is_title(title) and is_author(author))
+
+
 # Source priority for merge decisions
 _SOURCE_PRIORITY = {
     'filename_parser': 1,
@@ -3361,6 +3390,13 @@ def get_book_metadata(title_hash=None, isbn=None, title=None, author=None,
 # ---------------------------------------------------------------------------
 
 
+def _write_output_json(path, output):
+    """Write a command's JSON result, and its folder if missing: a fresh checkout has no processing/ (EB-460)."""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(output, f, indent=2, ensure_ascii=False)
+
+
 def _cmd_extract_metadata(args):
     """Extract internal metadata, merge with DB, store, output JSON."""
     file_path = os.path.abspath(args.file)
@@ -3373,6 +3409,10 @@ def _cmd_extract_metadata(args):
     filename = os.path.basename(file_path)
     parsed_title, parsed_author = _parse_metadata_from_filename(filename)
     parsed_year = _parse_year_from_filename(filename)
+    if _own_details_swap_the_filename(parsed_title, parsed_author, internal_meta):
+        # EB-460: the PDF confirms the file name, so its year counts too; the PDF's own is the date of the file
+        parsed_title, parsed_author = parsed_author, parsed_title
+        internal_meta['year'] = parsed_year or internal_meta.get('year')
 
     ext = os.path.splitext(file_path)[1].lower()
     source_type = 'pdf_internal' if ext == '.pdf' else 'epub_opf' if ext == '.epub' else 'filename_parser'
@@ -3440,8 +3480,7 @@ def _cmd_extract_metadata(args):
 
     output = {k: v for k, v in merged.items()
               if v is not None and k not in ('id', 'created_at', 'updated_at')}
-    with open(args.output_file, 'w', encoding='utf-8') as f:
-        json.dump(output, f, indent=2, ensure_ascii=False)
+    _write_output_json(args.output_file, output)
 
 
 def _cmd_get_metadata(args):
@@ -3457,8 +3496,7 @@ def _cmd_get_metadata(args):
     if result:
         output = {k: v for k, v in result.items()
                   if v is not None and k not in ('id', 'created_at', 'updated_at')}
-    with open(args.output_file, 'w', encoding='utf-8') as f:
-        json.dump(output, f, indent=2, ensure_ascii=False)
+    _write_output_json(args.output_file, output)
 
 
 def _cmd_update_metadata(args):
@@ -3491,8 +3529,7 @@ def _cmd_update_metadata(args):
     if args.output_file:
         output = {k: v for k, v in merged.items()
                   if v is not None and k not in ('id', 'created_at', 'updated_at')}
-        with open(args.output_file, 'w', encoding='utf-8') as f:
-            json.dump(output, f, indent=2, ensure_ascii=False)
+        _write_output_json(args.output_file, output)
 
 
 def _cmd_store_metadata(args):
