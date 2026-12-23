@@ -980,5 +980,78 @@ class TestExtractMetadataWordTemplateEndToEnd(unittest.TestCase):
         self.assertEqual(data.get('authors'), 'Jane Roe')
 
 
+class TestTitleAuthorFileNameEB460(unittest.TestCase):
+    """EB-460: a "Title - Author" file name is read in that order when the PDF's own title and author confirm it."""
+
+    def _swapped(self, title, author, own_title, own_author):
+        return pattern_db._own_details_swap_the_filename(title, author, {'title': own_title, 'authors': own_author})
+
+    def test_own_details_the_other_way_round(self):
+        for own_author in ('Doe, Jane Mary, 1896-1987', 'Jane Mary Doe', 'JANE M. DOE'):
+            with self.subTest(own_author=own_author):
+                self.assertTrue(self._swapped('Jane Mary Doe', 'River People', 'River people', own_author))
+
+    def test_a_subtitle_or_an_accent_makes_no_difference(self):
+        self.assertTrue(self._swapped('Jose Nunez', 'River People', 'River people: a history', 'Jos\u00e9 N\u00fa\u00f1ez'))
+
+    def test_the_usual_order_stays(self):
+        self.assertFalse(self._swapped('River People', 'Jane Mary Doe', 'River People', 'Doe, Jane Mary'))
+
+    def test_a_book_named_after_its_author_stays(self):
+        self.assertFalse(self._swapped('The Letters of Plato', 'Plato', 'The Letters of Plato', 'Plato'))
+
+    def test_both_details_are_needed(self):
+        self.assertFalse(self._swapped('Jane Mary Doe', 'River People', 'River people', None))
+        self.assertFalse(self._swapped('Jane Mary Doe', 'River People', None, 'Jane Mary Doe'))
+        self.assertFalse(self._swapped('Jane Mary Doe', 'River People', 'River people', 'A Library'))
+        self.assertFalse(self._swapped('River People', None, 'River People', 'Jane Mary Doe'))
+
+    def test_a_long_title_that_holds_the_authors_name_is_no_author(self):
+        self.assertFalse(self._swapped('How To Write Series] A Book For Children by Jane Doe', 'How To Write Series',
+                                       'How To Write', 'Jane Doe'))
+
+    def _extract(self, name, **details):
+        try:
+            import fitz
+        except ImportError:
+            self.skipTest('PyMuPDF not installed')
+        with tempfile.TemporaryDirectory() as folder:
+            pdf, out = os.path.join(folder, name), os.path.join(folder, 'meta.json')
+            doc = fitz.open()
+            doc.new_page()
+            doc.set_metadata(details)
+            doc.save(pdf)
+            doc.close()
+            script = str(Path(__file__).resolve().parent / 'pattern_db.py')
+            result = subprocess.run([sys.executable, script, '--db-path', os.path.join(folder, 'test.db'),
+                                     'extract-metadata', '--file', pdf, '--output-file', out],
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, f'stderr: {result.stderr}')
+            with open(out, encoding='utf-8') as f:
+                return json.load(f)
+
+    def test_correct_details_are_kept(self):
+        """They were dropped as junk: the misread author, 'River People', stands in the PDF's title."""
+        data = self._extract('River People - Jane Mary Doe (1950).pdf', title='River people', author='Doe, Jane Mary, 1896-')
+        self.assertEqual((data['title'], data['authors']), ('River people', 'Doe, Jane Mary, 1896-'))
+        self.assertEqual(data['source_type'], 'pdf_internal')
+
+    def test_the_file_names_year_stays(self):
+        """The PDF only knows when it was made, here the date of a scan."""
+        details = {'title': 'River people', 'author': 'Doe, Jane Mary, 1896-', 'creationDate': 'D:20200420073213'}
+        self.assertEqual(self._extract('River People - Jane Mary Doe (1950).pdf', **details)['year'], '1950')
+        self.assertEqual(self._extract('River People - Jane Mary Doe.pdf', **details)['year'], '2020')
+
+    def test_a_tool_that_writes_junk_still_gives_way_in_the_right_order(self):
+        data = self._extract('River People - Jane Mary Doe (1950).pdf', title='River people', author='Jane Mary Doe',
+                             creator='Pdf995')
+        self.assertEqual((data['title'], data['authors'], data['year']), ('River People', 'Jane Mary Doe', '1950'))
+
+    def test_a_file_name_written_into_the_title_is_still_junk(self):
+        data = self._extract('Jane Mary Doe - River People (1950).pdf', title='Jane Mary Doe - River People',
+                             author='Some Scanner')
+        self.assertEqual((data['title'], data['authors']), ('River People', 'Jane Mary Doe'))
+
+
 if __name__ == '__main__':
     unittest.main()
