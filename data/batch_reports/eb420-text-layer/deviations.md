@@ -256,3 +256,28 @@ set file's digest was `47022069eac44c3a6393acc2e7075e71335ab034d71ea45d4e7a4a08b
       nothing that is not in the print.
     - The final report is to say this beside the OCR route's figures, and to give the same count for B5, ARC14 and ARC31
       (and A4, if it is read).
+
+## 2026-12-23: B5's OCR route ran out of time, and A4 is now needed (a note, not a departure)
+
+24. **B5's OCR route timed out in the last minutes of its conversion** (record 20261223-022132). Its limit was 600 s plus
+    20 s for each of its 468 scan pages, 9,960 s. The OCR read every page: 468 Spark answers, none failed, and the
+    Spark's identity was the same before and after. The last page call was at 05:04:01Z and the limit stopped the
+    conversion at 05:07:35Z, before the OCR step had handed its result back. Under the frozen rules B5 is
+    `could_not_assess` (`timeout`), as Origen is (item 17), and a first record is never replaced. The limit stays as
+    frozen.
+    - **The cause is the size of its page images, not the Spark.** B5's scan pages average 145 square inches, against 37
+      to 92 for the four books read before it, so a page image costs 6,055 input tokens (Wilson: 1,844). That adds a
+      fixed 7.8 s to each page (Wilson: 2.3 s). The writing speed was the same as on the other four, 15.6 to 16.0 s for
+      1,000 tokens, and it did not change during the run. The last 78 pages (notes, bibliography, index) are dense, and
+      took 24.3 s a page against 16 to 18 s before them. No other caller of this workstation used the Spark meanwhile.
+    - The limit belongs to the bench. `Convert-ToKindle` has none on its extraction step, so an ordinary conversion of
+      B5 would not have been stopped there. The timeout says nothing about how well the OCR route reads the book.
+    - **Without A4's OCR route the class can only be `could_not_assess`.** The rules ask for three problem books that can
+      be judged. A6 and Wilson can, Origen and B5 cannot, and A4 is the only one left. Whatever ARC14 and ARC31 give,
+      the class needs A4; with it, `keep_routing`, `bad_layers_only`, `fix_structure_first` and `split` are all still
+      possible.
+    - The remaining books should fit their limits. ARC14, ARC31 and A4 have pages of 52 to 56 square inches and less
+      text a page than Wilson, so about 12 to 14 s a page is expected against the 20 s allowed.
+    - **Invented text (item 23): none in B5.** All 468 saved pages were compared with the scans. The 8 pages with no print
+      were read as empty. The 18 pages with words but little dark print were looked at: 17 are printed in faint ink, and
+      one is the dark back cover.
