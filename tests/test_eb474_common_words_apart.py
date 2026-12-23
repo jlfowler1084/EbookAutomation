@@ -40,6 +40,15 @@ def test_small_letters_after_capitals_start_a_new_word(text):
 
 
 @pytest.mark.parametrize("text, joined", [
+    ("the ST rata of the rock", "the STrata of the rock"),
+    ("see CHA rter 6", "see CHArter 6"),                                # small capitals of a scan's running header
+    ("the PRO jEC t S here", "the PROjECt S here"),
+])
+def test_a_piece_after_capitals_that_is_no_common_word_is_still_joined(text, joined):
+    assert fixed(text) == joined
+
+
+@pytest.mark.parametrize("text, joined", [
     ("a matter of under standing", "a matter of understanding"),        # "standing" is not common enough
     ("he spoke very care fully", "he spoke very carefully"),
     ("the Presi dent arrived", "the President arrived"),

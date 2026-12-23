@@ -14331,9 +14331,11 @@ def _fix_ligature_splits(para_dicts, log):
                     if fragments and frag[0].isupper() and fragments[-1][-1].islower():
                         all_ok = False
                         break
-                    # EB-474: so does a small letter after two capitals or more ("VI and"); "T hermal" is a split word.
+                    # EB-474: so does a common word in small letters after two capitals or more ("VI and"). Any other
+                    # piece there is one of a split word ("T hermal", "CHA rter" in a scan's small capitals).
                     before = ''.join(fragments)
-                    if not marked and len(before) > 1 and before.isupper() and frag[0].islower():
+                    if (not marked and len(before) > 1 and before.isupper() and frag.islower()
+                            and spell.word_frequency[frag] >= _COMMON_WORD_COUNT):
                         all_ok = False
                         break
                     fragments.append(frag)
