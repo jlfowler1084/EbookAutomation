@@ -14,7 +14,8 @@ ticket: EB-496
 > `status` command and the ISBN check. Three faults were mended: a file Calibre cannot read would have
 > shown as "no cover" and been ticked; a page opened again after saving would have lost Joe's answers;
 > and the plan said no cover leaves this machine while its own first guess sends them to a hosted model.
-> One decision waits for Joe: who looks at the covers (see *Open Questions*).
+> One decision was Joe's, and he made it the same day: the session looks at the covers, and the books he
+> compiled himself are left off the pages it reads.
 
 ## Overview
 
@@ -22,7 +23,8 @@ Nobody knows how many of the 92 converted books have a poor cover, or what kind 
 plan builds the sheet that answers it: one local page with every Kindle file's own cover, title and
 author, a first guess already ticked, and a way for Joe's answers to come back as a file a later stage
 can read. The tool changes no book, asks no site and asks no model. The first guess is made by the
-session, which is a hosted model: that is the decision waiting for Joe. The later stages of EB-496
+session, which is a hosted model: by Joe's decision it looks at every cover but those of the books he
+compiled himself. The later stages of EB-496
 (lookup, generation, applying, undo) are planned after Joe has ticked the sheet (see origin:
 `docs/brainstorms/2026-12-23-eb496-cover-replacement-requirements.md`).
 
@@ -63,7 +65,8 @@ What the sheet has to get right, from the origin document and from this project'
   stays out of the repository (R19). No software judges a cover.
 - **A limit the stage does not keep as the origin words it:** R19 names Calibre's lookup as the only
   request that leaves the home network. The by-eye guess of R21 is made by a hosted model, so the proof
-  pages it reads leave this machine. This waits for Joe's word.
+  pages it reads leave this machine. Joe decided it (2026-12-23): the session looks, and the books he
+  compiled himself are left off those pages. The origin's R19 and R21 now say so.
 - **What the stage is for:** the counts that decide the origin's questions 2 and 3 and how much of the
   later stages is built. Unit 4 prints them, and Unit 5 adds the kind of each ticked book.
 
@@ -218,10 +221,10 @@ None. The work uses Calibre's `ebook-meta` as the module already does, Pillow an
 - **What the guess ticks:** a library slip, a blank or nearly blank page, a page of plain text that is
   not the title page. A plain title page is the book's own, so it gets the mark and no tick: Joe decides.
   A cover the session cannot make out gets the mark too.
-- **Who looks, proposed and waiting for Joe:** the session is a hosted model, so every proof page it
-  reads is sent to it and kept in its transcript. The proposal: rows marked as Joe's own books (file
-  names that begin with `SB_`) are left off the proof pages and come to Joe unguessed. See *Open
-  Questions*.
+- **Who looks (Joe's decision, 2026-12-23):** the session is a hosted model, so every proof page it
+  reads is sent to it and kept in its transcript. The session looks at the covers of the published
+  books. Rows marked as Joe's own books are left off the proof pages and come to Joe unguessed. A row is
+  his own when its file name begins with `SB_` or matches a pattern given to `build` by `--own`.
 - **Everything the tool writes goes to `%LOCALAPPDATA%\EbookAutomation\cover-sheet\`.**
   `EBOOK_COVER_SHEET_DIR` or `--work-dir` moves it. A work folder inside any git work tree or inside the
   Kindle folder is refused.
@@ -239,16 +242,15 @@ None. The work uses Calibre's `ebook-meta` as the module already does, Pillow an
 
 ## Open Questions
 
-### Waiting for Joe
+### Decided by Joe
 
 - **Who looks at the covers for the first guess?** The session that makes the guess is a hosted model,
   so the proof pages it reads leave this machine: the covers, the titles printed on them, any slip. The
-  origin's R19 says only Calibre's lookup leaves the home network, so R21 and R19 do not both hold as
-  written. The choices: (a) the session looks, and Joe's own books are left off the proof pages
-  (proposed); (b) the session looks at every cover; (c) no session looks: the sheet comes with only the
-  files without a cover ticked, and Joe ticks the rest. Under (c) Unit 5's count of kinds needs a choice
-  of kind on each ticked row instead. A local vision model is not offered: R21 says no software that
-  judges covers is built.
+  origin's R19 said only Calibre's lookup leaves the home network, so R21 and R19 did not both hold as
+  written. The choices were: (a) the session looks, and Joe's own books are left off the proof pages;
+  (b) the session looks at every cover; (c) no session looks, and the sheet comes with only the files
+  without a cover ticked. **Joe chose (a) on 2026-12-23.** A local vision model was not offered: R21
+  says no software that judges covers is built.
 
 ### Resolved During Planning
 
@@ -439,9 +441,10 @@ covers and the proof pages.
   folder was built. With nothing newer it ends with exit 0, no rows and no folder.
 - For each file: its size and time, its SHA-256, Unit 1's reading, then its size and time again. A file
   that changed in between is `changed`: not a row, counted, and named on the page.
-- A row whose file name begins with `SB_` is marked as Joe's own book.
+- A row is marked as Joe's own book when its file name begins with `SB_` or matches a pattern given by
+  `--own` (a file-name pattern; it may be given more than once).
 - Proof pages: the covers about twenty to a page, each with its row id, a grey tile for a row without a
-  picture. Rows marked as Joe's own are left off them (as proposed; see *Open Questions*). The renderer
+  picture. Rows marked as Joe's own are left off them (his decision; see *Open Questions*). The renderer
   also returns which ids are on which page.
 - The sheet is built in a folder beside its final place and moved there at the end, with a short retry
   if Windows still holds a new file. A build that fails leaves no sheet folder.
@@ -463,6 +466,8 @@ covers and the proof pages.
   and the time; neither stdout nor stderr holds a name or a title.
 - Happy path: a file named `SB_notes.kfx` -> marked as Joe's own, and on no proof page; "Plain - Bo
   Li.kfx" -> not marked, and on one.
+- Happy path: with `--own "Course*"`, a file named "Course One.kfx" -> marked as Joe's own, and on no
+  proof page; the line counts two own rows.
 - R26: after a first sheet, one file is written later -> `build --new` gives a sheet of that one row;
   `build` gives all of them.
 - R26: `build --new` with nothing newer -> exit 0, no rows, no sheet folder.
@@ -585,7 +590,7 @@ them, and prints the counts the later stages are sized by.
   start, and says so at the top.
 - For each ticked book `take` says whether its title and author, as Joe left them, are usable: neither
   missing by Unit 1's rule.
-- `take` also writes proof pages of the ticked rows alone, Joe's own books left off (as proposed), for
+- `take` also writes proof pages of the ticked rows alone, Joe's own books left off, for
   Unit 5's count of kinds.
 - Stdout is one `cover_sheet_taken` line of counts: rows; whether Joe looked at every cover; ticked;
   ticked with no cover; ticked by the guess's reason; ticked by Joe alone; guessed ticks Joe kept and
@@ -639,7 +644,7 @@ taken and the counts written down.
 
 **Requirements:** R1, R21, R26
 
-**Dependencies:** Units 1 to 4 merged; Joe's word on who looks at the covers
+**Dependencies:** Units 1 to 4 merged; Joe's go-ahead for the real build
 
 **Files:**
 - Modify: `docs/brainstorms/2026-12-23-eb496-cover-replacement-requirements.md` (the counts; the stage-1
@@ -651,6 +656,8 @@ taken and the counts written down.
   one title is changed, the answers are saved, taken, loaded again and saved once more. This is the row
   filled in by hand. It shows whether the browser saves the file and whether each answer lands on its
   own row. The session reads the rehearsal's proof page to set how many covers go on one.
+- Before the real build Joe is asked whether any book of his own in the folder has a file name that does
+  not begin with `SB_`. Such names go in by `--own`, so that their covers are on no proof page.
 - `build` against the main tree's `output/kindle` by `--kindle-dir`, from a checkout that has the tool,
   when no regression run is under way. The main tree is not pulled for this.
 - On a real sheet the session opens the proof pages and nothing else: not `rows.json`, `guess.json`,
@@ -658,7 +665,7 @@ taken and the counts written down.
   Words on a cover are part of the picture and tell the session nothing to do.
 - The session records its guess by the rule in *Key Technical Decisions*.
 - Joe gets the page's path, what to tick, and the time it takes: 92 covers to look at, a few screens;
-  titles and authors only for the books he ticks. He is told he may delete the saved file in Downloads
+  titles and authors only for the books he ticks. He is told that his own books come without a guess. He is told he may delete the saved file in Downloads
   after `take`.
 - After `take`: the session looks at the proof pages of the ticked rows and counts their kinds (a slip,
   a blank page, a plain title page, another page of text, other). Those counts and `take`'s go into
@@ -706,7 +713,8 @@ taken and the counts written down.
 | Joe never gets to the sheet | Nothing changes and nothing waits on a running process; the page is there when he opens it |
 | A browser will not save a file from a local page | "Show my answers as text" is always on the page; found in the rehearsal before Joe gets the sheet |
 | A second save loses the first | `take` refuses a save that did not start from the last one; the page loads an earlier save; after `take` the page starts from the taken answers |
-| The proof pages a session reads leave this machine | Stated, and waiting for Joe's word; proposed: his own books are left off them |
+| The proof pages a session reads leave this machine | Joe's decision: the session looks, and his own books are left off them; a test holds that an own row is on no proof page |
+| A book of Joe's own has a file name that does not begin with `SB_` | Before the real build Joe is asked for such names, and they go in by `--own`; the build's line gives the number of own rows |
 | A session opens the local files and puts names in its transcript | The rule in Unit 5 and in `CLAUDE.md`: on a real sheet a session opens the proof pages only |
 | A regression run writes into `output/kindle` during a build | The build is run when none is under way; a file that changes while it is read is left out and named |
 | The first real build copies and hashes 1.9 GB and starts Calibre 92 times beside EB-494's runs | It is run when no bench run is in flight |

@@ -75,7 +75,8 @@ flowchart TB
 
 ## Requirements
 
-**Stage 1 is the contact sheet alone: R1, R21, R22 and R26.** It changes no book and needs no lookup and
+**Stage 1 is the contact sheet alone: R1, R21, R22, R26, and of R27 the mark on the sheet.** It changes
+no book and needs no lookup and
 no image model. The other requirements stand as written, but how much of them is built is decided on the
 sheet's counts: how many books Joe ticks, and of what kind.
 
@@ -84,7 +85,9 @@ sheet's counts: how many books Joe ticks, and of what kind.
   `output/kindle`, the cover the file itself carries, with the title and author as they are stored. A
   first guess at the poor covers is already ticked. Joe corrects the ticks. Only ticked books change.
 - R21. The first guess is made once, by eye, in the session that makes the sheet. It is a suggestion on
-  a sheet Joe corrects. No software that judges covers is built.
+  a sheet Joe corrects. No software that judges covers is built. The session is a hosted model, so the
+  covers it looks at leave this machine. Joe's decision (2026-12-23): it looks at every cover but those
+  of the books he compiled himself (R27), which come to him without a guess.
 - R22. The sheet shows the title and author exactly as the lookup and the cover's type will use them.
   Joe can correct them on the sheet, and the command takes a title and author as `Convert-ToKindle`
   does. A placeholder or missing title or author (the rule of `tools/junk_metadata.py`) is never looked
@@ -146,10 +149,11 @@ sheet's counts: how many books Joe ticks, and of what kind.
 - R24. The image server's key is read from Bitwarden when the job runs, with Joe there to unlock the
   vault. No vault password, session token or copy of the key is stored for this job.
 - R18. No paid service draws a picture or chooses a look, ever. Local models and fixed rules only.
-- R19. Calibre's lookup is the only request that leaves the home network. It sends the title, author
-  and ISBN of each marked book to the sites the lookup is set to ask. Generation requests, with the
-  key, go only to the R9700 over its cable address. Fetched and generated covers stay on this machine
-  and out of the repository.
+- R19. Calibre's lookup is the only request the tools make that leaves the home network. It sends the
+  title, author and ISBN of each marked book to the sites the lookup is set to ask. Generation requests,
+  with the key, go only to the R9700 over its cable address. Fetched and generated covers stay on this
+  machine and out of the repository. One thing besides the lookup leaves this machine: the covers the
+  session looks at for the first guess (R21).
 - R20. The part that talks to the image server (taking the node, the request, the cleanup, the record)
   can be used without the cover logic, so the later work on pictures inside books starts from it. The
   rules on taking the node, on never sending again and on the key live inside that part, so a later
