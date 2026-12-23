@@ -2403,6 +2403,20 @@ else:
         Write-EbookLog "Kindle: ocr-target $OcrTarget was named, but no whole-book OCR ran: the text is the PDF's own or Tesseract's" -Level WARN
     }
 
+    # EB-455: a fresh clone, a worktree or a new paths.kindle has no output folder yet, and Calibre does not make one.
+    # Made here, not at the start, so that a refused job leaves nothing behind.
+    if (-not (Test-Path -LiteralPath $OutputDir -PathType Container)) {
+        try {
+            New-Item -ItemType Directory -Path $OutputDir -Force -ErrorAction Stop | Out-Null
+            # New-Item -Force gives neither a folder nor an error when a file stands in the path.
+            if (-not (Test-Path -LiteralPath $OutputDir -PathType Container)) { throw 'a file stands in its path' }
+            Write-EbookLog "Kindle: created the output folder $OutputDir"
+        } catch {
+            Write-EbookLog "Kindle: cannot create the output folder $OutputDir -- $($_.Exception.Message)" -Level ERROR
+            return $failResult
+        }
+    }
+
     # Run Calibre conversion
     Write-EbookLog "Kindle: converting '$fileName' -> .$outFmt via Calibre"
 
