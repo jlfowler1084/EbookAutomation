@@ -2444,6 +2444,9 @@ else:
             Write-EbookLog "Kindle: created the output folder $OutputDir"
         } catch {
             Write-EbookLog "Kindle: cannot create the output folder $OutputDir -- $($_.Exception.Message)" -Level ERROR
+            foreach ($f in @($tempDir, $hintsJson, $rawTextFile, $coverImage)) {
+                if ($f -and (Test-Path -LiteralPath $f)) { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }
+            }
             return $failResult
         }
     }

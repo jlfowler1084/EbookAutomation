@@ -86,6 +86,14 @@ Describe 'Temp files that belong to one call' {
             @(Get-ChildItem $script:TempDir).Name | Should -BeNullOrEmpty
         }
 
+        It 'leaves nothing there either when the output folder cannot be made' {
+            $book = Join-Path $script:Base 'Alpha.pdf'
+            Set-Content -LiteralPath $book -Value 'stub'
+            Set-Content -LiteralPath $script:OutDir -Value 'a file where the folder should be'
+            (Convert-ToKindle -InputFile $book -NoCache).Success | Should -BeFalse
+            @(Get-ChildItem $script:TempDir -Directory).Name | Should -BeNullOrEmpty
+        }
+
         It 'returns another path on every call, no longer than the name by the clock was' {
             $paths = 1..50 | ForEach-Object { Get-EbookTempPath -Prefix 'ebook_kindle' }
             @($paths | Sort-Object -Unique).Count | Should -Be 50
