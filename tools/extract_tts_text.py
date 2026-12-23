@@ -14102,6 +14102,11 @@ _SPLIT_WORD_PIECE = re.compile(r'''[^A-Za-z]*[A-Za-z]+[^\w'\u2018\u2019"\u201c\u
 # holds one.
 _DASH_GAP = '\ufdd0'
 
+# EB-474: words with this count or more in pyspellchecker's word list, and 3 letters or more, are common: a run of them
+# stays apart even when it makes a dictionary word ("cut off", "every day"). Measured on 49 books: at 200,000 about 1,000
+# wrong joins go and at most 100 right ones ("some thing"); at 50,000 real repairs go too ("under standing").
+_COMMON_WORD_COUNT = 200_000
+
 
 def _fix_ligature_splits(para_dicts, log):
     """
@@ -14290,6 +14295,8 @@ def _fix_ligature_splits(para_dicts, log):
                 fragments = []
                 all_ok = True
                 trailing_remainder = ''
+                # EB-474: a mark at the break, such as a line-end hyphen, says that the pieces are one word
+                marked = any(not words[k][-1:].isalpha() for k in range(j, j + span - 1))
                 for k in range(j, j + span):
                     # Punctuation ends a word boundary. It must not disappear
                     # when combining extraction fragments ("Rite, es tablished"
@@ -14326,6 +14333,13 @@ def _fix_ligature_splits(para_dicts, log):
                         trailing_remainder = ''
                     # EB-464: a capital after a small letter starts a new word ("Grand Master", "Arthur S.").
                     if fragments and frag[0].isupper() and fragments[-1][-1].islower():
+                        all_ok = False
+                        break
+                    # EB-474: so does a common word in small letters after two capitals or more ("VI and"). Any other
+                    # piece there is one of a split word ("T hermal", "CHA rter" in a scan's small capitals).
+                    before = ''.join(fragments)
+                    if (not marked and len(before) > 1 and before.isupper() and frag.islower()
+                            and spell.word_frequency[frag] >= _COMMON_WORD_COUNT):
                         all_ok = False
                         break
                     fragments.append(frag)
@@ -14371,6 +14385,9 @@ def _fix_ligature_splits(para_dicts, log):
                 joined = ''.join(f.lower() for f in fragments)
                 if len(joined) > 20:
                     break
+                if not marked and all(len(f) > 2 and spell.word_frequency[f.lower()] >= _COMMON_WORD_COUNT
+                                      for f in fragments):
+                    continue        # EB-474: common words, not the pieces of one
                 # Keep looking after a match: a longer merge might also work (prefer longest).
                 # EB-464: only a dictionary word counts. A word plus a suffix also let whole words
                 # through ("were able" as "wereable", "Roman city" as "Romancity").
