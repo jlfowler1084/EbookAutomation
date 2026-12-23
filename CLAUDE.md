@@ -925,7 +925,20 @@ comes out swapped. The filer calls neither function. For one book, pass `Convert
 `Get-EbookOwnDetails`, by Calibre's `ebook-meta --to-opf`). `Convert-ToKindle` names its files Title - Author, so read by
 name 62 of 93 converted files would have been mailed swapped. Without a title of its own the file goes by its name, and a
 PDF always does. Give `ebook-meta` a copy under a neutral name: it fills missing details from the file name. Tests mock
-the mail step; never send a real mail to check this. The pipeline's USB step has a fault of its own (EB-481).
+the mail step; never send a real mail to check this.
+
+`Send-ToKindle` returns `$true` for a book that was sent, else `$false` (EB-481); a mail the mail script could not deliver
+still throws. `Invoke-EbookPipeline -SendToKindle` sends the file `Convert-ToKindle` returns (`OutputPath`), and
+`-EmailToKindle` the EPUB beside it, unless that is older than the file. Before, it looked by the source file's name: of 96
+recorded conversions it found the right file for 5, none for 77 and a QA report for 14. A send that fails shows as
+`USB: FAILED` or `Email: FAILED` with a WARN; the book is still archived.
+- `return` in the `begin` block of an advanced function does not stop the function: `process` runs all the same. The checks
+  there set `$ready`. The device checks (Calibre closed, library, `calibredb`) are for USB only: mail goes out with Calibre
+  open, as all 8 mails in the logs did.
+- After a send without a Kindle the book is taken out of the Calibre library again. `calibredb add` gives no ID for a book
+  the library already holds, so the next try would fail.
+- Tests mock `Start-Process`. For a live check, set the module's `$script:ModuleRoot` to a folder with a stand-in
+  `tools/send_to_kindle.py`; a Calibre library path must be under 75 characters.
 
 ## Book intake decisions (EB-402)
 `tools/book_intake.py decide` and `approve` write Joe's decisions on the review sheet to the decision record and move

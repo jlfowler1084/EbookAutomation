@@ -31,6 +31,8 @@ Describe 'Send-ToKindle -Email' {
             $script:Mail = $null    # the arguments of email_to_kindle.py
             $script:Lookup = $null  # the arguments of pattern_db.py get-metadata
             $script:Made = $null    # the arguments of ebook-convert
+            $script:MailEnd = @{ Exit = 0; Answer = '{"success": true, "file": "x.epub", "size_mb": 0.1, "method": "direct"}' }
+            $script:Logs = [System.Collections.Generic.List[string]]::new()
             $script:Cfg = [pscustomobject]@{
                 paths           = [pscustomobject]@{ calibre = (Join-Path $script:Bin 'ebook-convert.exe'); python = 'ebook-test-no-python'; ghostscript = $null; logs = $TestDrive }
                 kindle_delivery = [pscustomobject]@{
@@ -42,7 +44,7 @@ Describe 'Send-ToKindle -Email' {
                 }
             }
             Mock Get-EbookConfig { $script:Cfg }
-            Mock Write-EbookLog { }
+            Mock Write-EbookLog { $lv = if ($Level) { $Level } else { 'INFO' }; $script:Logs.Add("[$lv] $Message") }
             Mock Send-EbookNotification { }
             Mock Get-Process { }
             Mock Export-EbookOpf {
@@ -57,7 +59,12 @@ Describe 'Send-ToKindle -Email' {
             }
             Mock Start-Process {
                 $argText = "$ArgumentList"
-                if ($argText -match 'email_to_kindle\.py') { $script:Mail = $argText }
+                $exit = 0
+                if ($argText -match 'email_to_kindle\.py') {
+                    $script:Mail = $argText
+                    $exit = $script:MailEnd.Exit
+                    [IO.File]::WriteAllText($RedirectStandardOutput, $script:MailEnd.Answer)
+                }
                 elseif ($argText -match 'pattern_db\.py" get-metadata') { $script:Lookup = $argText }
                 elseif ($FilePath -like '*ebook-convert.exe') {
                     $script:Made = $argText
@@ -70,7 +77,7 @@ Describe 'Send-ToKindle -Email' {
                     $script:Own[[IO.Path]::GetFileName($target)] = @{ Title = $title; Authors = @($names) }
                 }
                 if ($PassThru) {
-                    $p = [pscustomobject]@{ HasExited = $true; ExitCode = 0; Id = 0 }
+                    $p = [pscustomobject]@{ HasExited = $true; ExitCode = $exit; Id = 0 }
                     $p | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { } -PassThru
                 }
             }
@@ -147,6 +154,55 @@ Describe 'Send-ToKindle -Email' {
             Send-ToKindle -InputFile $book -Email
             $script:Made | Should -Match '--title "The Long Road" --authors "Ann Smith"'
             Get-MailTitle | Should -Be 'The Long Road - Ann Smith'
+        }
+
+        It 'returns $true, and nothing else, for a book that was mailed (EB-481)' {
+            $answer = @(Send-ToKindle -InputFile (New-Book 'The Long Road.epub') -Email)
+            $answer.Count | Should -Be 1
+            $answer[0] | Should -BeExactly $true
+        }
+
+        It 'still throws when the mail script fails' {
+            $script:MailEnd = @{ Exit = 3; Answer = '{"success": false, "error": "recipient_rejected"}' }
+            { Send-ToKindle -InputFile (New-Book 'The Long Road.epub') -Email } | Should -Throw 'Email delivery failed*'
+        }
+
+        It 'returns $false, with a warning, when the mail script does not say the mail was sent (<Case>)' -TestCases @(
+            @{ Case = 'nothing said'; Answer = '' }, @{ Case = 'not JSON'; Answer = '{broken' }, @{ Case = 'it says no'; Answer = '{"success": false}' }
+        ) {
+            param($Case, $Answer)
+            $script:MailEnd = @{ Exit = 0; Answer = $Answer }
+            Send-ToKindle -InputFile (New-Book 'The Long Road.epub') -Email | Should -BeExactly $false
+            @($script:Logs | Where-Object { $_ -like '*[[]WARN]*' }).Count | Should -Be 1
+        }
+
+        # A mail needs neither the device nor the Calibre library. It always went out with Calibre open, but the log asked
+        # for Calibre to be closed.
+        It 'mails with no error when <Case>' -TestCases @(@{ Case = 'Calibre is open' }, @{ Case = 'the Calibre library is missing' }) {
+            param($Case)
+            if ($Case -eq 'Calibre is open') { Mock Get-Process { [pscustomobject]@{ Name = 'calibre' } } }
+            else { $script:Cfg.kindle_delivery.calibre_library = Join-Path $TestDrive 'no such library' }
+            Send-ToKindle -InputFile (New-Book 'The Long Road.epub') -Email | Should -BeExactly $true
+            $script:Mail | Should -Not -BeNullOrEmpty
+            @($script:Logs | Where-Object { $_ -like '*[[]ERROR]*' }).Count | Should -Be 0
+        }
+
+        It 'starts nothing and returns $false when <Case>' -TestCases @(
+            @{ Case = 'delivery is disabled' }, @{ Case = 'no address is set' }, @{ Case = 'the password is not set' }
+        ) {
+            param($Case)
+            switch ($Case) {
+                'delivery is disabled' { $script:Cfg.kindle_delivery.enabled = $false }
+                'no address is set' { $script:Cfg.kindle_delivery.email.kindle_address = '' }
+                'the password is not set' { $script:Cfg.kindle_delivery.email.smtp_app_password_env = 'EBOOK_TEST_NO_SUCH_WORD' }
+            }
+            Send-ToKindle -InputFile (New-Book 'The Long Road.epub') -Email | Should -BeExactly $false
+            Should -Invoke Start-Process -Times 0 -Exactly
+        }
+
+        It 'returns $false for a kind of file that cannot be mailed' {
+            Send-ToKindle -InputFile (New-Book 'The Long Road.azw3') -Email | Should -BeExactly $false
+            $script:Mail | Should -BeNullOrEmpty
         }
 
         It 'leaves nothing behind in the temp folder' {
