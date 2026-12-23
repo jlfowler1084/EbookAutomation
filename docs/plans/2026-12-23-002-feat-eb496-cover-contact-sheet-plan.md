@@ -266,15 +266,12 @@ None. The work uses Calibre's `ebook-meta` as the module already does, Pillow an
 
 ### Deferred to Implementation
 
-Unit 1's first step answers the first four on copies of a few real files.
+Unit 1's probe answered four of these on 2026-12-23 (see *Probe results* under Unit 1): one call is
+enough; the wait is 60 s plus 0.25 s a MB; a year is in some files and absent in others; and
+`ebook-convert` makes an AZW3 with no cover, so `no_cover` is tested with the real Calibre. Still open:
 
-- Whether `ebook-meta` takes both options in one call on a real Kindle file as it did on the invented
-  ones, or needs two calls.
-- What it leaves behind for a real Kindle file with no cover.
-- How long it takes on the largest file, and so how the wait grows with a file's size.
-- Whether the year is in the Kindle files at all. A year that is absent is counted as absent.
-- Whether `ebook-convert` can make an AZW3 with no cover at all for the test. If it always adds one, the
-  `no_cover` state is tested with the stand-in only.
+- What `ebook-meta` leaves behind for a real KFX with no cover. None was among the 14 files probed. The
+  first real build shows it, and such a row is `no_cover` only when a title or an author was read.
 - How many covers go on a proof page so that the session can tell a slip from a cover. The session reads
   one proof page of the rehearsal first, and the number is set from that.
 - Where the browser saves. `take` looks in the user's Downloads folder; `--file` names any other place.
@@ -361,7 +358,9 @@ holds, or that it could not be read.
 - The result is judged by the files Calibre wrote, as in the table above.
 - Title and authors by `Get-EbookOwnDetails`'s rule: "Unknown", "Untitled" and the copy's own name are
   none, whatever their case, and each author is tested before the join. The year is the first four
-  digits of the OPF's date, and none when Calibre wrote its "no date" value.
+  digits of the OPF's date. There is none when the file holds no date, when Calibre wrote its "no date"
+  value, or when the date's time of day is not midnight (the time of conversion, not a year of
+  publication).
 - A title or author is `missing` when it is none or junk by `tools/junk_metadata.py`. It is cleaned by
   the one rule (no control characters, cut at the limit) and marked when the rule changed it.
 - The cover's digest is taken of the bytes as they came. The picture is then decoded in full (JPEG or
@@ -371,6 +370,26 @@ holds, or that it could not be read.
   everything under it is stopped at the limit. The runner is a small one of this module's own on
   `tools/proc_tree.py`. Calibre's output is captured and goes nowhere.
 - The call that runs Calibre is passed in, so tests use a stand-in that records what it was asked.
+
+**Probe results (2026-12-23).** `ebook-meta` on scratch copies of 14 of the 92 files: the 12 smallest,
+the median and the largest (745.6 MB); six of them are `SB_` files. An AZW3 was made from an invented
+page as well.
+- One call gave the OPF and the cover on all 14, with exit 0. The cover was the same, byte for byte, as
+  from two calls, and as from a call that allows a rendered cover.
+- All 14 hold a cover: a JPEG in RGB, from 934 x 1,142 to 2,550 x 3,300 pixels. No real file without a
+  cover was among them, so what such a KFX leaves behind is still not seen.
+- A call took about 1 s, and 10.9 s for the largest file, whose copy took 0.4 s. The wait is therefore
+  60 s plus 0.25 s a MB: 246 s for the largest.
+- Calibre prints the book's details on stdout (about 2 KB) and nothing on stderr. It says "Cover saved
+  to" for a cover and "No cover found" without one.
+- All 14 have a title of their own. Each has one creator, and in 7 of them it is "Unknown" (5 of the 6
+  `SB_` files among them).
+- 6 of the 14 hold a date (2002 to 2026); the other 8 hold none at all. The identifiers are `calibre`
+  and `mobi-asin` only: no ISBN.
+- The invented AZW3 without `--cover`: exit 0, the title and both authors read, no cover file, "No cover
+  found". So `no_cover` is tested with the real Calibre. Without `--pubdate` its date is the time of
+  conversion, with a time of day; with `--pubdate 1987-01-01` it is midnight of that day. A date whose
+  time of day is not midnight is therefore no year.
 
 **Execution note:** The probe comes before any test. Then the guard tests first; switch each guard off
 once to see its test fail.
@@ -391,7 +410,8 @@ once to see its test fail.
 - Edge case: the author is "moocow", "Administrator" or "someAuthor" -> marked missing. "Plato" and
   "Dads Computer" -> not marked (this pins the rule's known limit).
 - Edge case: a title and an author, and no cover file -> `no_cover`, with the details read.
-- Edge case: Calibre's "no date" value -> no year; "1987-01-01" -> 1987.
+- Edge case: Calibre's "no date" value -> no year; no date at all -> no year; a date with a time of day
+  ("2026-12-23T18:51:53.507330-05:00") -> no year; "1987-01-01T00:00:00-05:00" -> 1987.
 - Edge case: a title with a tab in it and one of 3,000 letters -> the tab gone, the length at the limit,
   each marked as cleaned.
 - Error path: the stand-in does what Calibre does for a file it cannot read (exit 0, an OPF with the
