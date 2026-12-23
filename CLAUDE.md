@@ -531,7 +531,7 @@ carry their number. Genesis: every chapter is found, and author names no longer 
 Titles and running heads of a book read by OCR (EB-469, `_is_header`). Of several lines with the same words the first is the
 title and the later ones repeat it, whatever their letters. Before, a line in capitals was the title when most copies were
 in small letters. ARC31 prints its running heads in capitals on left pages only, so its Epilogue, Bibliography and Index
-lost their title or came again on every second page. On the ten saved books 57 running heads go, 7 titles come back and
+lost their title or came again on every second page. On the ten saved books 57 running heads go, 8 titles come back and
 six books are unchanged; every changed line was read.
 - A copy on a half-title or title page (`title_pages`, a page of a few short lines) does not count as the first.
 - A marked line that the contents gives, or a word such as "Index", is a title also when the page before ends without a full
