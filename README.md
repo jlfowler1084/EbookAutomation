@@ -147,9 +147,9 @@ Import-Module .\module\EbookAutomation.psd1
 # Convert a single PDF to TTS-ready text
 Convert-ToTTS -InputFile "book.pdf"
 
-# Convert to Kindle (KFX) and email it
-Convert-ToKindle -InputFile "book.pdf"
-Send-ToKindle    -InputFile "output\kindle\book.kfx"
+# Convert to Kindle (KFX) and send it by USB (add -Email to mail it)
+$book = Convert-ToKindle -InputFile "book.pdf"
+Send-ToKindle -InputFile $book.OutputPath
 
 # Merge multiple markdown notes into one KFX
 Merge-ToKindle -InputFiles note1.md, note2.md, note3.md -Title "My Collected Notes"

@@ -3505,9 +3505,12 @@ function Send-ToKindle {
         - A Kindle device connected via USB and recognized by Windows
         - Calibre GUI must NOT be running (exclusive device access)
 
+        With -Email the book is mailed instead: no device, no Calibre library,
+        and Calibre may be open.
+
     .PARAMETER InputFile
         Full path to the ebook file to send (.kfx, .azw3, .epub, .mobi, .pdf).
-        Accepts pipeline input (e.g. from Convert-ToKindle output path).
+        Accepts paths from the pipeline.
 
     .PARAMETER CoverImage
         Optional path to a cover image (.jpg/.png) to embed with the book.
@@ -3522,12 +3525,17 @@ function Send-ToKindle {
         Seconds to wait for Kindle device detection. Default: 60.
 
     .PARAMETER WhatIf
-        Check if a Kindle is connected without sending anything.
+        Show what would be sent without sending anything.
+
+    .OUTPUTS
+        System.Boolean. For each file, $true when the book was sent, else $false;
+        the log says why. An e-mail that the mail script could not deliver throws.
 
     .EXAMPLE
         Send-ToKindle -InputFile "F:\Projects\EbookAutomation\output\kindle\MyBook.kfx"
     .EXAMPLE
-        Convert-ToKindle -InputFile ".\inbox\book.pdf" | Send-ToKindle
+        $book = Convert-ToKindle -InputFile ".\inbox\book.pdf"
+        if ($book.Success) { Send-ToKindle -InputFile $book.OutputPath }
     .EXAMPLE
         Send-ToKindle -InputFile ".\output\kindle\book.kfx" -WhatIf
     .EXAMPLE
@@ -3554,6 +3562,8 @@ function Send-ToKindle {
     )
 
     begin {
+        # 'return' in this block ends the block, not the function: process{} asks $ready (EB-481).
+        $ready = $false
         $cfg = Get-EbookConfig
 
         # Validate kindle_delivery config exists
@@ -3599,6 +3609,11 @@ function Send-ToKindle {
 
         # Resolve Calibre paths -- calibredb and calibre-debug are in the same folder as ebook-convert
         if (-not $cfg.paths.calibre) { throw "paths.calibre is not set in config/settings.json" }
+        if ($Email) {
+            # The checks below are for the device. A mail needs neither it nor the library, and goes out with Calibre open.
+            $ready = $true
+            return
+        }
         $calibreDir   = Split-Path (Resolve-ProjectPath $cfg.paths.calibre) -Parent
         $exeSuffix    = if ($IsLinux -or $IsMacOS) { '' } else { '.exe' }
         $calibreDb    = Join-Path $calibreDir "calibredb$exeSuffix"
@@ -3637,12 +3652,16 @@ function Send-ToKindle {
         $deleteAfter = if ($DeleteFromLibrary) { $true }
                        elseif ($cfg.kindle_delivery.delete_from_library_after_send) { $true }
                        else { $false }
+        $ready = $true
     }
 
     process {
-        if (-not (Test-Path $InputFile)) {
+        if (-not $ready) { return $false }
+        $sent = $false   # the answer for this file
+
+        if (-not (Test-Path -LiteralPath $InputFile)) {
             Write-EbookLog "SendToKindle: file not found: $InputFile" -Level ERROR
-            return
+            return $false
         }
 
         $fileName = [System.IO.Path]::GetFileName($InputFile)
@@ -3721,7 +3740,7 @@ function Send-ToKindle {
                         $epubArgs = "`"$($htmlCandidate.FullName)`" `"$epubFile`" --input-encoding utf-8"
                         $epubArgs += $detailArgs
                         Start-Process -FilePath $calibreExe -ArgumentList $epubArgs -NoNewWindow -Wait
-                        if (Test-Path $epubFile) {
+                        if (Test-Path -LiteralPath $epubFile) {
                             $emailFile = $epubFile
                         } else {
                             Write-EbookLog "SendToKindle: EPUB generation from HTML failed" -Level WARN
@@ -3734,7 +3753,7 @@ function Send-ToKindle {
                         $epubFile = [System.IO.Path]::ChangeExtension($InputFile, '.epub')
                         $lossyArgs = "`"$InputFile`" `"$epubFile`"$detailArgs"
                         Start-Process -FilePath $calibreExe -ArgumentList $lossyArgs -NoNewWindow -Wait
-                        if (Test-Path $epubFile) { $emailFile = $epubFile }
+                        if (Test-Path -LiteralPath $epubFile) { $emailFile = $epubFile }
                     }
                 }
             }
@@ -3743,12 +3762,12 @@ function Send-ToKindle {
             $emailExt = [System.IO.Path]::GetExtension($emailFile).TrimStart('.').ToUpper()
             if ($emailExt -notin $supportedEmailFormats) {
                 Write-EbookLog "SendToKindle: format .$emailExt is not supported for email delivery. Supported: EPUB, PDF" -Level ERROR
-                return
+                return $false
             }
 
             $emailFileName = [System.IO.Path]::GetFileName($emailFile)
             if (-not $PSCmdlet.ShouldProcess($emailFileName, "Email to Kindle via SMTP")) {
-                return
+                return $false
             }
 
             # The book's own title and author, else those of the file name (libgen/Anna's Archive patterns). The file
@@ -3829,17 +3848,15 @@ function Send-ToKindle {
 
             if ($proc.ExitCode -eq 0 -or $null -eq $proc.ExitCode) {
                 $lastJson = ($output -split "`n" | Where-Object { $_ -match '^\{' } | Select-Object -Last 1)
-                if ($lastJson) {
-                    try {
-                        $result = $lastJson | ConvertFrom-Json
-                        if ($result.success) {
-                            $elapsed = [math]::Round($sw.Elapsed.TotalSeconds, 1)
-                            Write-EbookLog "SendToKindle: EMAIL SUCCESS -- '$emailFileName' sent to $($emailCfg.kindle_address) (${elapsed}s)" -Level SUCCESS
-                            Send-EbookNotification -Title 'Emailed to Kindle' -Message "$emailFileName -> Kindle" -Type Success
-                        }
-                    } catch {
-                        Write-EbookLog "SendToKindle: email completed but could not parse result" -Level WARN
-                    }
+                $result = $null
+                if ($lastJson) { try { $result = $lastJson | ConvertFrom-Json } catch { } }
+                if ($result -and $result.success) {
+                    $sent = $true
+                    $elapsed = [math]::Round($sw.Elapsed.TotalSeconds, 1)
+                    Write-EbookLog "SendToKindle: EMAIL SUCCESS -- '$emailFileName' sent to $($emailCfg.kindle_address) (${elapsed}s)" -Level SUCCESS
+                    Send-EbookNotification -Title 'Emailed to Kindle' -Message "$emailFileName -> Kindle" -Type Success
+                } else {
+                    Write-EbookLog "SendToKindle: the mail script ended without saying that the mail was sent" -Level WARN
                 }
             } else {
                 Write-EbookLog "SendToKindle: EMAIL FAILED (exit code $($proc.ExitCode))" -Level ERROR
@@ -3863,11 +3880,11 @@ function Send-ToKindle {
                 Remove-Item $metaTempFile -Force -ErrorAction SilentlyContinue
             }
 
-            return  # Email path complete -- don't fall through to USB
+            return $sent  # Email path complete -- don't fall through to USB
         }
 
         if (-not $PSCmdlet.ShouldProcess($fileName, 'Send to Kindle device')) {
-            return
+            return $false
         }
 
         # --- Step 1: Add book to Calibre library ---
@@ -3911,7 +3928,7 @@ function Send-ToKindle {
             foreach ($f in @($addErrFile, $addOutFile)) {
                 if (Test-Path $f) { Remove-Item $f -Force -ErrorAction SilentlyContinue }
             }
-            return
+            return $false
         }
 
         # --- Step 2: Send to device via calibre-debug ---
@@ -3950,30 +3967,25 @@ function Send-ToKindle {
 
         # Check result
         if ($sendProc.ExitCode -eq 0) {
-            # Try to parse JSON result from last line
+            # The helper's last line says whether the book was sent
             $lastLine = ($sendOutput -split "`n" | Where-Object { $_ -match '^\{' } | Select-Object -Last 1)
-            if ($lastLine) {
-                try {
-                    $result = $lastLine | ConvertFrom-Json
-                    if ($result.success) {
-                        Write-EbookLog "SendToKindle: SUCCESS -- '$($result.title)' sent as $($result.format) to $($result.device) (${elapsed}s)" -Level SUCCESS
-                        Send-EbookNotification -Title 'Sent to Kindle' -Message "$fileName -> $($result.device)" -Type Success
-                    }
-                } catch {
-                    Write-EbookLog "SendToKindle: completed (${elapsed}s) -- could not parse result JSON" -Level WARN
-                }
+            $result = $null
+            if ($lastLine) { try { $result = $lastLine | ConvertFrom-Json } catch { } }
+            if ($result -and $result.success) {
+                $sent = $true
+                Write-EbookLog "SendToKindle: SUCCESS -- '$($result.title)' sent as $($result.format) to $($result.device) (${elapsed}s)" -Level SUCCESS
+                Send-EbookNotification -Title 'Sent to Kindle' -Message "$fileName -> $($result.device)" -Type Success
             } else {
-                Write-EbookLog "SendToKindle: completed (${elapsed}s)" -Level SUCCESS
+                Write-EbookLog "SendToKindle: send_to_kindle.py ended without saying that the book was sent (${elapsed}s)" -Level WARN
             }
         }
         elseif ($sendProc.ExitCode -eq 2) {
             Write-EbookLog "SendToKindle: No Kindle device detected -- is it plugged in via USB?" -Level ERROR
-            # Clean up the library entry if device wasn't found
-            if (-not $deleteAfter) {
-                Write-EbookLog "SendToKindle: removing book from library (send failed)..."
-                $rmArgs = "remove $bookId --library-path `"$libraryPath`" --permanent"
-                Start-Process -FilePath $calibreDb -ArgumentList $rmArgs -NoNewWindow -Wait
-            }
+            # Take the book out of the library again, also with --delete-after: the helper deletes it only after a send.
+            # calibredb gives no ID for a book the library already holds, so the next try would fail (EB-481).
+            Write-EbookLog "SendToKindle: removing book from library (send failed)..."
+            $rmArgs = "remove $bookId --library-path `"$libraryPath`" --permanent"
+            Start-Process -FilePath $calibreDb -ArgumentList $rmArgs -NoNewWindow -Wait
         }
         else {
             Write-EbookLog "SendToKindle: FAILED (exit code $($sendProc.ExitCode), ${elapsed}s)" -Level ERROR
@@ -3992,6 +4004,7 @@ function Send-ToKindle {
         foreach ($f in @($addErrFile, $addOutFile, $sendErrFile, $sendOutFile)) {
             if (Test-Path $f) { Remove-Item $f -Force -ErrorAction SilentlyContinue }
         }
+        return $sent
     }
 }
 
@@ -4872,49 +4885,41 @@ function Invoke-EbookPipeline {
             }
         }
 
+        # The file Convert-ToKindle made. It is named "Title - Author", so the source's name does not find it (EB-481).
+        $kindleFile = if ($kindleOk) { $kindleResult.OutputPath }
+        if ($kindleFile -and -not (Test-Path -LiteralPath $kindleFile)) { $kindleFile = $null }
+
         # Send to Kindle device
         $sentToKindle = $false
         if ($kindleOk -and $sendActive -and (-not $deliveryBlocked)) {
-            $stem = [System.IO.Path]::GetFileNameWithoutExtension($workCopy)
-            $kindleOutputFile = Get-ChildItem -Path $kindleDir -Filter "$stem*" -File |
-                                Sort-Object LastWriteTime -Descending |
-                                Select-Object -First 1
-            if ($kindleOutputFile) {
+            if ($kindleFile) {
                 try {
                     Write-EbookLog "  Sending to Kindle device..."
-                    Send-ToKindle -InputFile $kindleOutputFile.FullName
-                    $sentToKindle = $true
+                    $sentToKindle = (Send-ToKindle -InputFile $kindleFile) -eq $true
+                    if (-not $sentToKindle) { Write-EbookLog "  Send to Kindle: the book was not sent (the reason is logged above)" -Level WARN }
                 } catch {
                     Write-EbookLog "  Send to Kindle failed: $_" -Level WARN
-                    $sentToKindle = $false
                 }
+            } else {
+                Write-EbookLog "  Send to Kindle: the converted file is not there, nothing sent" -Level WARN
             }
         }
 
-        # Email to Kindle
+        # Email to Kindle: the EPUB beside that file. One older than the file is from an earlier conversion.
         $emailedToKindle = $false
         if ($kindleOk -and $emailActive -and (-not $deliveryBlocked)) {
-            $stem = [System.IO.Path]::GetFileNameWithoutExtension($workCopy)
-            # Try stem match first; fall back to most-recent EPUB created during this book's conversion
-            $epubFile = Get-ChildItem -Path $kindleDir -Filter "$stem*.epub" -File -ErrorAction SilentlyContinue |
-                        Sort-Object LastWriteTime -Descending | Select-Object -First 1
-            if (-not $epubFile) {
-                # Output filename may differ from input (Title - Author vs Author - Title)
-                $epubFile = Get-ChildItem -Path $kindleDir -Filter "*.epub" -File -ErrorAction SilentlyContinue |
-                            Where-Object { $_.LastWriteTime -ge $bookStart } |
-                            Sort-Object LastWriteTime -Descending | Select-Object -First 1
-            }
+            $epubFile = if ($kindleFile) { Get-Item -LiteralPath ([IO.Path]::ChangeExtension($kindleFile, '.epub')) -ErrorAction SilentlyContinue }
+            if ($epubFile -and $epubFile.LastWriteTime -lt (Get-Item -LiteralPath $kindleFile).LastWriteTime) { $epubFile = $null }
             if ($epubFile) {
                 try {
                     Write-EbookLog "  Emailing to Kindle..."
-                    Send-ToKindle -InputFile $epubFile.FullName -Email
-                    $emailedToKindle = $true
+                    $emailedToKindle = (Send-ToKindle -InputFile $epubFile.FullName -Email) -eq $true
+                    if (-not $emailedToKindle) { Write-EbookLog "  Email to Kindle: the book was not sent (the reason is logged above)" -Level WARN }
                 } catch {
                     Write-EbookLog "  Email to Kindle failed: $_" -Level WARN
-                    $emailedToKindle = $false
                 }
             } else {
-                Write-EbookLog "  Email to Kindle: no EPUB found for email delivery" -Level WARN
+                Write-EbookLog "  Email to Kindle: no EPUB of this conversion beside the converted file, nothing sent" -Level WARN
             }
         }
 
