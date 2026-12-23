@@ -7751,7 +7751,8 @@ function Invoke-ConvergeLoop {
                         $alignJson = ($alignResult -join "`n") | ConvertFrom-Json
                         $alignScore = $alignJson.alignment_score
                         $aligned = $alignJson.summary.aligned
-                        $total = $alignJson.total_bookmarks
+                        # EB-473: chapters whose PDF page has no text to compare are not in the score
+                        $total = $alignJson.total_bookmarks - [int]$alignJson.summary.not_compared
 
                         if ($null -ne $alignScore) {
                             if ($alignScore -ge 70) {
@@ -7759,13 +7760,13 @@ function Invoke-ConvergeLoop {
                             } else {
                                 Write-EbookLog "  Chapter alignment: $alignScore% ($aligned/$total) — review misaligned chapters" -Level WARN
                                 foreach ($ch in $alignJson.chapters) {
-                                    if ($ch.status -ne 'aligned') {
+                                    if ($ch.status -notin 'aligned', 'not_compared') {
                                         Write-EbookLog "    $($ch.status): '$($ch.bookmark_title)' (page $($ch.bookmark_page))" -Level WARN
                                     }
                                 }
                             }
                         } else {
-                            Write-EbookLog "  Chapter alignment: skipped (no bookmarks or not applicable)" -Level INFO
+                            Write-EbookLog "  Chapter alignment: skipped (no bookmarks, or no text to compare)" -Level INFO
                         }
                     }
                 } else {
