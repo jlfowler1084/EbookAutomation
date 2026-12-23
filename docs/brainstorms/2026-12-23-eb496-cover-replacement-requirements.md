@@ -7,8 +7,9 @@ ticket: EB-496
 # EB-496: Replace poor covers on converted books
 
 > **Revised by the document review (2026-12-23).** Six reviewers read the first version and checked it
-> against the code and the files. Several of its facts were wrong and are corrected below. Six questions
-> are now open for Joe under *Resolve Before Planning*. Planning waits for them.
+> against the code and the files. Several of its facts were wrong and are corrected below. Joe then
+> answered three of the six questions it raised: he sends by mail, the contact sheet comes first as a
+> stage of its own, and the rest is sized by his ticks. Three questions wait for those counts.
 
 ## Problem Frame
 
@@ -74,6 +75,10 @@ flowchart TB
 
 ## Requirements
 
+**Stage 1 is the contact sheet alone: R1, R21, R22 and R26.** It changes no book and needs no lookup and
+no image model. The other requirements stand as written, but how much of them is built is decided on the
+sheet's counts: how many books Joe ticks, and of what kind.
+
 **Choosing the books**
 - R1. One pass over the converted books starts from a contact sheet: for every Kindle file in
   `output/kindle`, the cover the file itself carries, with the title and author as they are stored. A
@@ -84,8 +89,12 @@ flowchart TB
   Joe can correct them on the sheet, and the command takes a title and author as `Convert-ToKindle`
   does. A placeholder or missing title or author (the rule of `tools/junk_metadata.py`) is never looked
   up and never set in type: the book is left unchanged with that reason.
+- R26. The sheet can be made again at any time for the books converted since the last one, so that a
+  new poor cover is caught before the book is mailed.
 - R2. After the pass, a command replaces the cover of one named book, or of several. Conversion itself
   does not judge covers.
+- R27. A book Joe compiled himself (the SecondBrain books, the Monte Cristo course) can be marked as his
+  own, on the sheet or on the command. It gets no lookup: its cover is generated, or is Joe's own choice.
 
 **Finding a cover**
 - R3. For a marked book the published cover is looked for first, through Calibre's lookup: by ISBN when
@@ -150,8 +159,8 @@ flowchart TB
 
 - Every book Joe ticked ends with the published cover or a generated one whose title reads as a Kindle
   thumbnail, or is listed on the result sheet as not changed, with the reason.
-- At least one changed book, mailed again, shows its new cover in the Kindle library (see *Resolve
-  Before Planning*, question 1).
+- At least one changed book, mailed again, shows its new cover in the Kindle library (question 1 under
+  *Outstanding Questions*).
 - One command replaces one book's cover and touches no other book.
 - Putting a book back gives the same Kindle file as before, byte for byte.
 - A book converted again keeps its chosen cover.
@@ -192,6 +201,15 @@ flowchart TB
 - **The look fits each book (Joe), from a named set (added in the brainstorm; Joe did not object).** Each
   look needs its own cleanup, and a new seed changes little, so a look is a piece of prompt text. A
   named set lets each one be tried and fixed once, and makes "try another look" a real option.
+- **The sheet comes first (Joe, after the review).** Nobody knows whether 8 books or 50 need a cover, or
+  whether they are old scans or modern books with a plain first page. That mix decides whether the
+  lookup or generation is the main path, and how many looks are worth building. The sheet answers it
+  for a few minutes of Joe's time. Two choices wait for its counts: whether published matches are
+  applied without a look, and whether the sheet offers a book's own first pages.
+- **A sheet that can be made again, and Joe's own books (added after the review; Joe may strike
+  either).** R26 keeps Joe's eye in the loop for later conversions without any judge. R27 takes the
+  books for which generation is the only source, which is the nearest step towards pictures in books he
+  compiles.
 - **Mail is the route (Joe, after the review).** His converted books reach the Kindle by mail. The copy
   that matters is therefore the mailed EPUB: a cover put into the Kindle file alone would change nothing
   he sees (R25).
@@ -226,26 +244,22 @@ flowchart TB
 
 ### Resolve Before Planning
 
-1. [Affects R25, Success Criteria][Needs Joe] **Does a mailed cover show on the Kindle?** Joe sends by
-   mail (answered 2026-12-23), so R25 was added. Still to do before planning: one small test book with a
-   cover, mailed, looked at in the Kindle library. Also to settle: what becomes of the copy already on
-   the Kindle when a changed book is mailed again (a second copy, and the old copy's place and notes).
+For stage 1, the contact sheet: none.
+
+### Resolve After Stage 1, Before the Later Stages Are Planned
+
+1. [Affects R25, Success Criteria][Needs Joe] **Does a mailed cover show on the Kindle?** One small test
+   book with a cover, mailed, looked at in the Kindle library. It needs Joe's yes to send and his eye on
+   the device. Also to settle: what becomes of the copy already on the Kindle when a changed book is
+   mailed again (a second copy, and the old copy's place and notes).
 2. [Affects R3, R4, R12, R15][User decision] **Are published matches still applied without a look?**
    Nearly all will be by title and author. The choices: keep "apply all"; show published matches first
    while generated covers apply at once; or use a match by title and author only when a second detail
-   (year, author) agrees, and otherwise treat it as none found.
+   (year, author) agrees, and otherwise treat it as none found. Decided on the sheet's counts.
 3. [Affects R6, Scope Boundaries][User decision] **Should the sheet offer each ticked book's own first
    pages?** A scan's real title page is usually within a few pages of the slip, and it is the one source
    sure to be this book. Choosing it would cost one tick. Today R6 makes Joe find the page number.
-4. [Affects R1, R2][User decision] **Can the sheet be made again for books converted since the last
-   one?** Without it, the next library slip is first seen on the Kindle, after the book is sent. This
-   needs no judge.
-5. [Affects R2, R3][User decision] **Does the command take a book Joe compiled himself?** The SecondBrain
-   books in `output/kindle` and the Monte Cristo course have no published cover, so the lookup would be
-   skipped for them. This is the nearest step towards the later work.
-6. [Affects R3 to R11][User decision] **Does the sheet run first, alone?** Its counts (ticked, with a
-   valid ISBN, found by a trial lookup) would decide how much of the lookup and how many looks are worth
-   building. If Joe ticks eight books, a page picker and one look may be enough.
+   Decided on the sheet's counts.
 
 ### Deferred to Planning
 
@@ -276,4 +290,5 @@ flowchart TB
 
 ## Next Steps
 
--> Resume `/ce:brainstorm` to answer the six questions under *Resolve Before Planning*. Then `/ce:plan`.
+-> `/ce:plan` for stage 1, the contact sheet. After Joe has ticked it, the three questions above are
+answered on its counts and the later stages are planned.
