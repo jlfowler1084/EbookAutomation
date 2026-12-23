@@ -8908,6 +8908,31 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             bm_page_best_para.pop(pg, None)
     picture_titles_added = 0
 
+    # EB-495: from the notes on, a paragraph that matches a bookmark is a heading only under one of a few words
+    # ("Notes", "Index"), because the notes repeat the chapter titles. A title that stands on its own bookmark's page
+    # is one as well ("Acknowledgments"), also when it is set letter by letter or links back to the contents. Not
+    # when an earlier bookmark has the same title: that is the chapter's name over its notes.
+    back_matter_titles = {}  # index of the paragraph → the bookmark's title
+    if back_matter_start_page is not None:
+        _own_page = {}       # (page, letters) → title
+        _seen_before = set()
+        for bm in sorted((b for b in bookmarks or [] if b.get('page')), key=lambda b: b['page']):
+            letters = _title_letters(bm['title'])
+            if bm['page'] >= back_matter_start_page and len(letters) >= 3 and letters not in _seen_before:
+                _own_page[bm['page'], letters] = bm['title'].strip()
+            _seen_before.add(letters)
+        _largest = {}        # (page, letters) → index of the paragraph; a page head in the same words is smaller
+        for idx, p in enumerate(para_dicts):
+            if (p.get('is_page_marker') or p.get('is_raw_html') or p.get('is_footnote')
+                    or p.get('_is_a2_running_header') or p.get('_pre_group_id') is not None
+                    or idx in _rh_strip_indices or p.get('font_size', 0) < body_size - 0.5):
+                continue
+            key = (p.get('page_number', 0), _title_letters(p.get('text', '')))
+            if key in _own_page and (key not in _largest
+                                     or p['font_size'] > para_dicts[_largest[key]]['font_size']):
+                _largest[key] = idx
+        back_matter_titles = {idx: _own_page[key] for key, idx in _largest.items()}
+
     in_blockquote = False
     in_footnotes = False  # tracks whether we're inside a <div class="footnotes"> block
     footnote_rendered = 0  # count of footnote paragraphs rendered
@@ -9004,6 +9029,14 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             html_parts.append('</div>\n')
             in_footnotes = False
 
+        own_title = i in back_matter_titles     # EB-495
+        linked_title = own_title and '<a ' in text
+        if own_title:
+            # as printed, without its link; the bookmark's words only where the title is set letter by letter
+            printed = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', '', text)).strip()
+            same_words = printed.lower().split() == back_matter_titles[i].lower().split()
+            text = printed if same_words else back_matter_titles[i]
+
         # Skip running header candidates identified by pre-scan
         header_title = p.get('_title_of_header', False)  # EB-476: the title that a running header repeats
         if i in _rh_strip_indices and not header_title:
@@ -9063,7 +9096,7 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         if _is_repeated_sentence(p):
             rh_key = None
         if rh_key is not None:
-            if not header_title and (
+            if not header_title and not own_title and (
                     rh_key in running_header_seen
                     or marked_header_first_page.get(rh_key, float('inf')) < p.get('page_number', 0)):
                 running_header_skipped += 1
@@ -9124,7 +9157,8 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             # Match exact labels AND multi-word variants like "Index of Modern Authors"
             text_norm = text.strip().lower()
             is_section_heading = (
-                text_norm in back_matter_labels
+                own_title
+                or text_norm in back_matter_labels
                 or any(text_norm.startswith(bml + ' ') or text_norm.startswith(bml + ':')
                        for bml in back_matter_labels)
             )
@@ -9314,7 +9348,7 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             in_blockquote = False
 
         # Use corrected bookmark title for headings (fixes OCR artifacts like "Modem" → "Modern")
-        if is_heading and current_page in bm_page_title:
+        if is_heading and not linked_title and current_page in bm_page_title:
             bm_title = bm_page_title[current_page]
             # Strip leading number prefix from bookmark for comparison
             bm_stripped = re.sub(r'^\d+[\.\):]?\s*', '', bm_title)
@@ -9478,6 +9512,20 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             # Find the first <p> tag after this page anchor
             anchor_pos = html.find(anchor)
             if anchor_pos < 0:
+                continue
+            # EB-448: a title that stands on the page is the heading, and nothing is overwritten.
+            _page_end = html.find('<a id="page_', anchor_pos + len(anchor))
+            _page_end = _page_end if _page_end > 0 else len(html)
+            _printed_title = next((m for m in re.finditer(r'<h3>(.*?)</h3>', html[anchor_pos:_page_end], re.DOTALL)
+                                   if _title_letters(m.group(1)) == _title_letters(bm_title) != ''), None)
+            if _printed_title:
+                htag = 'h1' if bm_lvl == 1 else 'h2'
+                html = (html[:anchor_pos + _printed_title.start()] + f'<{htag}>{_printed_title.group(1)}</{htag}>'
+                        + html[anchor_pos + _printed_title.end():])
+                if bm_lvl == 1:
+                    _fallback_h1 += 1
+                else:
+                    _fallback_h2 += 1
                 continue
             # Search for the first <p> or <p class="..."> after the anchor
             p_match = re.search(r'<p(?:\s[^>]*)?>(.+?)</p>', html[anchor_pos:anchor_pos + 2000])
@@ -9772,11 +9820,13 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         log(f"  Lone numbers inside a column kept (EB-387): {_column_numbers}")
 
     # FIX 5: Insert synthetic Front Matter h1 for pre-Part h2s.
-    has_part_h1 = bool(re.search(
+    # A title of the back matter is no part of the book either (EB-495: "Subject Index").
+    _back_titles = {_title_letters(t) for t in back_matter_titles.values()}
+    has_part_h1 = any(_title_letters(m.group(1)) not in _back_titles for m in re.finditer(
         r'<h1>(?!(?:CONTENTS|Contents|Front Matter|NOTES|Notes|BIBLIOGRAPHY'
         r'|Bibliography|INDEX|Index|Epilogue|Further reading|Further Reading'
         r'|FURTHER READING|References|REFERENCES|Glossary|GLOSSARY'
-        r'|Appendix|APPENDIX|Abbreviation|ABBREVIATION|Table of Contents))', html))
+        r'|Appendix|APPENDIX|Abbreviation|ABBREVIATION|Table of Contents))(.*?)</h1>', html, re.DOTALL))
     if has_part_h1:
         # Check if an h2 appears before the first real h1
         first_h1 = re.search(r'<h1>', html)
@@ -13517,6 +13567,8 @@ def _link_endnotes(html, log):
       3. Per-page footnotes: inline note paragraphs near their references
       4. Footnote-div footnotes: entries inside <div class="footnotes"> blocks
     Creates bidirectional links: body → endnote and endnote → body.
+    A numbered paragraph that no reference points to stays as printed (EB-457): it may be no note at all (a year or a
+    page number at the start of an index entry), and its link back would lead nowhere.
     """
     if '<sup>' not in html:
         log("  No <sup> tags found — skipping endnote linking")
@@ -13611,9 +13663,12 @@ def _link_endnotes_collected(html, log):
         after_notes = html[notes_end:]
 
         endnote_numbers = set()
+        referenced = set(re.findall(r'<sup>(\d{1,4})</sup>', body_html))
         def _add_anchor(m):
             num = m.group(1)
             endnote_numbers.add(num)
+            if num not in referenced:
+                return m.group(0)
             full = m.group(0)
             num_idx = full.index(num)
             prefix = full[:num_idx]
@@ -13628,6 +13683,8 @@ def _link_endnotes_collected(html, log):
             if num in endnote_numbers:
                 return m.group(0)
             endnote_numbers.add(num)
+            if num not in referenced:
+                return m.group(0)
             # Preserve <p> or <p><em> prefix before the number
             full = m.group(0)
             num_idx = full.index(num)
@@ -13714,21 +13771,26 @@ def _link_endnotes_collected(html, log):
         # Make chapter-scoped unique IDs (sanitize heading for use in id)
         ch_id = re.sub(r'[^a-zA-Z0-9]', '', heading[:15])
         chapter_notes = set()
+        chapter_refs = set(re.findall(r'<sup>(\d{1,4})</sup>', body_part))
 
-        def _make_anchor(m, _ch_id=ch_id, _notes=chapter_notes):
+        def _make_anchor(m, _ch_id=ch_id, _notes=chapter_notes, _refs=chapter_refs):
             num = m.group(1)
             _notes.add(num)
+            if num not in _refs:
+                return m.group(0)
             uid = f'{_ch_id}_{num}'
             return f'<p><a id="endnote_{uid}"></a><a href="#noteref_{uid}">{num}.</a>{m.group(2)}'
 
         # Pass 1: N. format (number + period)
         notes_linked = re.sub(r'<p>(\d{1,4})\.\s*(.)', _make_anchor, notes_part)
 
-        def _make_anchor2(m, _ch_id=ch_id, _notes=chapter_notes):
+        def _make_anchor2(m, _ch_id=ch_id, _notes=chapter_notes, _refs=chapter_refs):
             num = m.group(1)
             if num in chapter_notes:
                 return m.group(0)
             _notes.add(num)
+            if num not in _refs:
+                return m.group(0)
             uid = f'{_ch_id}_{num}'
             return (f'<p><a id="endnote_{uid}"></a>'
                     f'<a href="#noteref_{uid}">{num}.</a> {m.group(2)}')
