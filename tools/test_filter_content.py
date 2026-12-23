@@ -139,7 +139,7 @@ class TestProfiles(unittest.TestCase):
         self.assertNotIn('Abraham, 12', result)
         self.assertNotIn('href="https', result)
         self.assertNotIn('Endorsements', result)
-        self.assertIn('Bibliography', result)
+        self.assertNotIn('Bibliography', result)    # 871865e added no_bibliography to this profile (EB-471)
         self.assertIn('Chapter 1', result)
 
     def test_text_only_profile(self):
