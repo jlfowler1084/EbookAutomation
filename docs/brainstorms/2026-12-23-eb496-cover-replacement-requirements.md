@@ -209,8 +209,9 @@ flowchart TB
 - EB-494's report refuses when the converter's code changes between its scored runs. Cover work that
   touches the extractor (for R6's page option, say) waits for its last run.
 - Not verified: that Calibre's lookup finds a cover for a useful share of these books.
-- Not verified: that a cover can be changed inside an existing Kindle file. Calibre's `ebook-meta` lists
-  KFX as writable on this machine. Nobody has tried it.
+- Tried once (2026-12-23): Calibre's `ebook-meta --cover` changed the cover inside a copy of one small
+  Kindle file, and the cover read back from the file was the new picture, byte for byte. Not checked: a
+  large book, a book that came out by the AZW3 fallback, and the book's text after the change.
 - Not verified: that a replaced cover shows in the Kindle library once the book is sent again.
 - Not verified: whether the image model can keep one figure looking the same from picture to picture.
   Covers do not need it. The later work on pictures inside books does.
@@ -244,7 +245,7 @@ flowchart TB
 ### Deferred to Planning
 
 - [Affects R12, R13][Technical] How a new cover gets into an existing Kindle file: a change to the
-  file's cover alone (to be tried first), or a full conversion from the source. A new conversion from
+  file's cover alone (it worked on one small file), or a full conversion from the source. A new conversion from
   the saved HTML is not possible (see the Problem Frame).
 - [Affects R14][Technical] What identifies a book from one conversion to the next. Its output name
   changes when the title or author is corrected: one book has three saved covers under three names. The
