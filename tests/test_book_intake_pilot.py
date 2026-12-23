@@ -198,6 +198,45 @@ def test_draw_changes_no_source_file_and_writes_nothing_outside_the_working_root
     assert outside == set()
 
 
+def test_draw_reads_downloads_at_the_top_level_only_unless_told(world, capsys):
+    put(world.downloads / "One Download Folder" / "Nested Book Download.pdf")
+    assert run(world, "draw") == 0
+    m = manifest(world)
+    assert m["downloads"]["depth"] == pf.DEPTH_TOP
+    assert not any("Nested Book Download" in r["path"] for r in m["rows"])
+    assert "draw: downloads depth=top in_frame=3 key=3 reserve=0" in capsys.readouterr().out
+
+
+def test_draw_can_read_downloads_below_the_top_level(world, capsys):
+    put(world.downloads / "One Download Folder" / "Nested Book Download.pdf")
+    assert run(world, "draw", "--downloads-depth", "all") == 0
+    m = manifest(world)
+    assert m["downloads"]["depth"] == pf.DEPTH_ALL
+    assert any("Nested Book Download" in r["path"] for r in pf.key_rows(m))
+    assert "draw: downloads depth=all in_frame=4 key=4 reserve=0" in capsys.readouterr().out
+
+
+def test_draw_can_sample_downloads_and_says_how_many_rows_it_kept(world, capsys):
+    assert run(world, "draw", "--downloads-sample", "2") == 0
+    m = manifest(world)
+    rows = [r for r in m["rows"] if r["source"] == pf.SRC_DOWNLOADS]
+    assert sorted(r["role"] for r in rows) == [pf.ROLE_KEY, pf.ROLE_KEY, pf.ROLE_RESERVE]
+    assert m["downloads"]["sample_size"] == 2
+    left_out = {r["row_id"] for r in rows if r["role"] == pf.ROLE_RESERVE}
+    assert not left_out & {line["row_id"] for line in read_sheet(world)}  # a row left out is not on Joe's sheet
+    assert "draw: downloads depth=top in_frame=3 key=2 reserve=1" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("flag,bad", [("--downloads-sample", "0"), ("--downloads-sample", "-4"), ("--downloads-depth", "deeper")])
+def test_a_bad_downloads_option_is_a_usage_error_before_anything_is_read(world, flag, bad, monkeypatch):
+    listed = []
+    monkeypatch.setattr(pf, "list_sources", lambda *a, **k: listed.append(1) or [])
+    client = FakeClient()
+    assert run(world, "draw", flag, bad, client=client) == cli.ExitCode.ERROR
+    assert not listed and client.probes == 0  # refused while reading the command line, not after hashing a library
+    assert not (world.work / cli.MANIFEST_FILE).exists()
+
+
 def test_downloads_file_still_arriving_is_not_in_the_draw(world):
     put(world.downloads / "just arrived book download.pdf", age_s=2)
     assert run(world, "draw") == 0

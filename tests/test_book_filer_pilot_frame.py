@@ -16,8 +16,9 @@ from book_filer.pathsafe import sanitize_component  # noqa: E402
 from pilot_fixtures import NOW, SENTINEL, make_world, names, populate_review, put, snapshot  # noqa: E402
 
 
-def frame(world, *, hasher=None, settle_s=600):
-    entries = pf.list_sources(world.lib, world.downloads, world.taxonomy)
+def frame(world, *, hasher=None, settle_s=600, downloads_depth=None):
+    depth = {"downloads_depth": downloads_depth} if downloads_depth else {}
+    entries = pf.list_sources(world.lib, world.downloads, world.taxonomy, **depth)
     kw = {"hasher": hasher} if hasher else {}
     pf.classify_entries(entries, now=NOW, settle_s=settle_s, **kw)
     return entries
@@ -122,6 +123,26 @@ def test_each_special_file_lands_in_its_own_state(tmp_path):
     assert state_of(entries, old)[0] == pf.STATE_IN_FRAME
     assert not any(e.path == subdir_file for e in entries)  # Downloads is top level only...
     assert state_of(entries, w.downloads / "sub") == (pf.STATE_SKIPPED, "subdirectory_not_scanned")  # ...and said so
+
+
+def test_downloads_read_all_the_way_down_lists_the_files_inside_its_folders(tmp_path):
+    w = make_world(tmp_path)
+    top = put(w.downloads / "Top Level Book Download.pdf")
+    inner = put(w.downloads / "One Download Folder" / "Inner Book Download.epub")
+    deep = put(w.downloads / "A Pack" / "Volume Folder" / "Deep Book Download.pdf")
+    fresh = put(w.downloads / "Still Arriving" / "Fresh Book Download.pdf", age_s=30)
+    entries = frame(w, downloads_depth=pf.DEPTH_ALL)
+    for f in (top, inner, deep):
+        assert state_of(entries, f)[0] == pf.STATE_IN_FRAME
+    assert state_of(entries, fresh) == (pf.STATE_SETTLING, "modified_recently")  # the Downloads rules follow the file down
+    assert not any(e.reason == "subdirectory_not_scanned" for e in entries)
+    assert {e.source for e in entries if e.path in (top, inner, deep, fresh)} == {pf.SRC_DOWNLOADS}
+
+
+def test_an_unknown_downloads_depth_is_refused(tmp_path):
+    w = make_world(tmp_path)
+    with pytest.raises(ValueError):
+        pf.list_sources(w.lib, w.downloads, w.taxonomy, downloads_depth="deeper")
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="hidden/system attributes are a Windows concept")
@@ -316,6 +337,92 @@ def test_key_rows_are_the_pilot_rows_plus_every_in_frame_downloads_row(tmp_path)
     assert sum(1 for r in keys if r["source"] == pf.SRC_DOWNLOADS) == 4
     assert sum(1 for r in keys if r["role"] == pf.ROLE_PILOT) == 10
     assert all(r["source"] != pf.SRC_SHELF for r in keys)
+
+
+_DOWNLOAD_WORDS = ["Amber", "Basalt", "Cedar", "Delta", "Ember", "Fjord", "Garnet", "Harbor", "Indigo", "Juniper", "Kestrel", "Lantern"]
+
+
+def _world_with_downloads(tmp_path, pdf_named=12, pdf_opaque=6, epub_named=6):
+    """Downloads files in three strata. The named ones end in a word, not a number: three files that differ
+    only by a trailing number are a fragment set and would leave the frame."""
+    w = _world_for_draw(tmp_path, pdf_named=20, pdf_opaque=10, epub_named=5)
+    for word in _DOWNLOAD_WORDS[:pdf_named]:
+        put(w.downloads / f"Downloaded Book About {word}.pdf")
+    for i in range(pdf_opaque):
+        put(w.downloads / f"scan{i:04d}.pdf", f"download scan {i}\n".encode() * 8)
+    for word in _DOWNLOAD_WORDS[:epub_named]:
+        put(w.downloads / f"Downloaded Novel About {word}.epub")
+    return w
+
+
+def downloads_roles(manifest):
+    out = {}
+    for r in manifest["rows"]:
+        if r["source"] == pf.SRC_DOWNLOADS:
+            out.setdefault(r["role"], set()).add(r["row_id"])
+    return out
+
+
+def test_a_downloads_sample_makes_that_many_key_rows_and_holds_the_rest_in_reserve(tmp_path):
+    w = _world_with_downloads(tmp_path)
+    m = pf.build_manifest(frame(w), seed=2, pilot_size=10, dev_size=3, downloads_sample=8)
+    d = downloads_roles(m)
+    assert len(d[pf.ROLE_KEY]) == 8 and len(d[pf.ROLE_RESERVE]) == 16
+    assert {r["row_id"] for r in pf.key_rows(m) if r["source"] == pf.SRC_DOWNLOADS} == d[pf.ROLE_KEY]
+    assert not {r["row_id"] for r in pf.sheet_rows(m)} & d[pf.ROLE_RESERVE]  # Joe is never asked about a row left out
+
+
+def test_the_downloads_sample_is_proportional_across_its_strata(tmp_path):
+    w = _world_with_downloads(tmp_path, pdf_named=12, pdf_opaque=6, epub_named=6)
+    m = pf.build_manifest(frame(w), seed=2, pilot_size=10, dev_size=3, downloads_sample=8)
+    assert {k: v["key"] for k, v in m["downloads"]["strata"].items()} == {"pdf-named": 4, "pdf-opaque": 2, "epub-named": 2}
+    by_id = {r["row_id"]: r for r in m["rows"]}
+    for key, rec in m["downloads"]["strata"].items():  # the recorded order is what the roles follow
+        assert all(by_id[rid]["role"] == pf.ROLE_KEY for rid in rec["order"][: rec["key"]])
+        assert all(by_id[rid]["role"] == pf.ROLE_RESERVE for rid in rec["order"][rec["key"]:])
+
+
+def test_the_same_seed_gives_the_same_downloads_sample_and_another_seed_a_different_one(tmp_path):
+    w = _world_with_downloads(tmp_path)
+    a = pf.build_manifest(frame(w), seed=7, pilot_size=10, dev_size=3, downloads_sample=8)
+    b = pf.build_manifest(frame(w), seed=7, pilot_size=10, dev_size=3, downloads_sample=8)
+    c = pf.build_manifest(frame(w), seed=8, pilot_size=10, dev_size=3, downloads_sample=8)
+    assert downloads_roles(a)[pf.ROLE_KEY] == downloads_roles(b)[pf.ROLE_KEY]
+    assert pf.manifest_digest(a) == pf.manifest_digest(b)
+    assert downloads_roles(a)[pf.ROLE_KEY] != downloads_roles(c)[pf.ROLE_KEY]
+
+
+def test_a_downloads_sample_larger_than_the_folder_takes_every_row(tmp_path):
+    w = _world_with_downloads(tmp_path, pdf_named=3, pdf_opaque=1, epub_named=1)
+    m = pf.build_manifest(frame(w), seed=2, pilot_size=10, dev_size=3, downloads_sample=50)
+    d = downloads_roles(m)
+    assert len(d[pf.ROLE_KEY]) == 5 and pf.ROLE_RESERVE not in d
+
+
+def test_the_manifest_records_how_downloads_was_read_and_sampled(tmp_path):
+    w = _world_with_downloads(tmp_path)
+    plain = pf.build_manifest(frame(w), seed=2, pilot_size=10, dev_size=3)
+    assert plain["downloads"] == {"depth": pf.DEPTH_TOP, "sample_size": None, "in_frame": 24, "strata": {}}
+    assert len(downloads_roles(plain)[pf.ROLE_KEY]) == 24  # no sample asked for: every in-frame row is a key row
+    sampled = pf.build_manifest(
+        frame(w, downloads_depth=pf.DEPTH_ALL), seed=2, pilot_size=10, dev_size=3, downloads_depth=pf.DEPTH_ALL, downloads_sample=8
+    )
+    assert (sampled["downloads"]["depth"], sampled["downloads"]["sample_size"], sampled["downloads"]["in_frame"]) == (pf.DEPTH_ALL, 8, 24)
+    assert pf.manifest_digest(plain) != pf.manifest_digest(sampled)
+
+
+def test_a_further_draw_never_takes_a_downloads_row(tmp_path):
+    w = _world_with_downloads(tmp_path)
+    m = pf.build_manifest(frame(w), seed=2, pilot_size=10, dev_size=3, downloads_sample=8)
+    further = pf.further_rows(m, 12)
+    assert len(further) == 12 and all(rid.startswith("P-") for rid in further)
+
+
+@pytest.mark.parametrize("bad", [0, -3])
+def test_a_downloads_sample_below_one_is_refused(tmp_path, bad):
+    w = _world_with_downloads(tmp_path)
+    with pytest.raises(ValueError):
+        pf.build_manifest(frame(w), seed=2, pilot_size=10, dev_size=3, downloads_sample=bad)
 
 
 def test_manifest_counts_reconcile_to_the_listing_and_digest_ignores_provenance(tmp_path):
