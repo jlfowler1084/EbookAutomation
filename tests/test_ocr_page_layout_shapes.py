@@ -1290,3 +1290,108 @@ def test_short_lines_inside_a_sentence_that_are_not_a_maps_lettering_stay(pages,
     layout = layout_book(book(*pages, LONG))
     assert layout.report.get("dropped_picture_words", 0) == 0
     assert kept in " ".join(lines(render_book_body(layout)))       # printed, not left out
+
+
+# ── A page headed Contents that lists nothing (EB-465) ────────────────────────
+
+
+LISTING = "## Contents\n\nThe Old Mill 5\nThe Long Road 6\nThe Bridge 7"
+
+
+def test_a_page_headed_contents_that_lists_nothing_gives_way_to_the_one_that_does():
+    """The word of the contents page showed through on the page before it, a dedication."""
+    pages = ("## THE VALLEY", "## Contents\n\n*To Ann and Tom,*\n*in lieu of a letter*", "", LISTING,
+             f"## The Old Mill\n\n{LONG}", f"## The Long Road\n\n{LONG}", f"## The Bridge\n\n{LONG}")
+    layout = layout_book(book(*pages))
+    html = render_book_body(layout)
+    assert layout.report["contents_entries"] == layout.report["contents_matched"] == 3
+    assert headings(html).count("Contents") == 1
+    assert [h for h in headings(html) if h != "Contents"][-3:] == ["The Old Mill", "The Long Road", "The Bridge"]
+    assert "To Ann and Tom," in strip(html) and "in lieu of a letter" in strip(html)
+    assert strip(html).index("in lieu of a letter") < strip(html).index("Contents")
+    assert (2, "contents_head", "## Contents") in layout.dropped
+    assert layout.report["unaccounted_lines"] == 0
+
+
+def test_contents_without_page_numbers_stay_when_no_other_page_lists_more():
+    html = html_of("## Contents\n\nThe Old Mill\n\nThe Long Road", f"## The Old Mill\n\n{LONG}", f"## The Long Road\n\n{LONG}")
+    assert headings(html) == ["Contents", "The Old Mill", "The Long Road"]
+    assert len(re.findall(r'class="contents-entry"><a href="#sec_', html)) == 2
+
+
+def test_the_first_of_two_real_contents_pages_stays_the_contents():
+    layout = layout_book(book("## Contents\n\nThe Old Mill 3\nThe Long Road 4", "## Part One", f"## The Old Mill\n\n{LONG}",
+                              f"## The Long Road\n\n{LONG}", "## Contents\n\nThe Wheel 6\nThe Stones 7"))
+    assert [b.text for b in layout.blocks if b.kind == "contents"] == ["The Old Mill", "The Long Road"]
+
+
+def test_a_first_contents_page_with_page_numbers_stays_although_no_title_comes_back():
+    layout = layout_book(book("## Contents\n\nThe Old Mill 3\nThe Long Road 4\nThe Bridge 5", LONG, LONG,
+                              "## Contents\n\nThe Wheel 6\nThe Stones 7\nThe Race 8", LONG, LONG))
+    assert [b.text for b in layout.blocks if b.kind == "contents"][:3] == ["The Old Mill", "The Long Road", "The Bridge"]
+
+
+def test_a_contents_page_stays_when_the_next_one_is_far_back_in_the_book():
+    """The contents of a second book bound in with the first."""
+    pages = ["## Contents\n\nOf mills\nOf roads"] + [LONG] * 45 + ["## Contents\n\nThe Wheel 48\nThe Stones 49\nThe Race 50", LONG]
+    layout = layout_book(book(*pages))
+    assert [b.text for b in layout.blocks if b.kind == "contents"][:2] == ["Of mills", "Of roads"]
+
+
+def test_a_contents_page_in_words_only_stays_when_a_later_list_names_other_things():
+    """A list further on that shares no title with the first page is not the contents of this book."""
+    layout = layout_book(book("## Contents\n\nThe Old Mill\n\nThe Long Road\n\nThe Bridge", f"## The Old Mill\n\n{LONG}",
+                              f"## The Long Road\n\n{LONG}", f"## The Bridge\n\n{LONG}", "## Contents\n\nWheels 6\nStones 7"))
+    assert [b.text for b in layout.blocks if b.kind == "contents"][:3] == ["The Old Mill", "The Long Road", "The Bridge"]
+
+
+# ── Page numbers of the contents in a book that hardly shows its own (EB-465) ─
+
+
+def few_numbers_book():
+    """191 pages. The text has no page numbers. Ten plates after printed page 100 move the count from 2 to 12. Only
+    the notes at the back show numbers: their own on every other page, and between them the numbers of the notes."""
+    pages = {n: LONG for n in range(1, 192)}
+    pages[1] = "## THE VALLEY"
+    pages[2] = "## Contents\n\nThe Old Mill 1\nThe Ferry 51\nThe Long Road 71\nThe Weir 130\nThe Bridge 141\nNotes 161"
+    pages[3], pages[73] = f"## The Old Mill\n\n{LONG}", f"## The Long Road\n\n{LONG}"
+    pages.update({n: "" for n in range(103, 113)})
+    pages[153], pages[173] = f"## The Bridge\n\n{LONG}", "## Notes\n\n1. Smith, p. 4.\n2. Jones, p. 9."
+    for i, n in enumerate(range(174, 191, 2)):
+        pages[n] = f"{n - 12} THE VALLEY\n\n{LONG}"
+        pages[n + 1] = "\n".join(f"{k}. Ibid., p. {k + 40}." for k in range(3 + 3 * i, 6 + 3 * i))
+    return book(*(pages[n] for n in sorted(pages)))
+
+
+def test_contents_find_their_headings_by_title_where_no_page_number_is_near():
+    html = render_book_body(layout_book(few_numbers_book()))
+    links = dict(re.findall(r'class="contents-entry"><a href="#([^"]+)">([^<]+)</a>', html))
+    ids = {title: target for target, title in links.items()}
+    for title in ("The Old Mill", "The Long Road", "The Bridge", "Notes"):
+        assert re.search(rf'<h[1-6][^>]*id="{ids[title]}"[^>]*>{title}<', html), title
+
+
+def test_a_contents_entry_without_a_heading_gets_no_link_rather_than_a_wrong_one():
+    html = render_book_body(layout_book(few_numbers_book()))
+    assert "The Ferry" in strip(html)
+    assert not re.search(r"<a [^>]*>The Ferry</a>", html)
+
+
+def test_a_contents_entry_without_a_heading_leads_to_its_page_where_page_numbers_are_near():
+    """The nearest page that shows its number is 32 printed pages on, behind the plates."""
+    assert '<a href="#page_142">The Weir</a>' in render_book_body(layout_book(few_numbers_book()))
+
+
+def test_contents_lead_to_the_chapters_and_not_to_their_notes_at_the_back():
+    """The notes repeat every heading of the book; no page number tells the two apart."""
+    pages = ("## THE VALLEY",
+             "## Contents\n\nPART ONE THE HILLS 1\nOne The Old Mill 3\nPART TWO THE PLAIN 30\nTwo The Long Road 32\nNotes 60",
+             "## I\n\n## THE HILLS", f"## The Old Mill\n\n{LONG}", LONG, "## II\n\n## THE PLAIN", f"## The Long Road\n\n{LONG}", LONG,
+             "## Notes\n\n## Part One\n\n## Chapter One: The Old Mill\n\nSmith, page four of the first book.",
+             "## Part Two\n\n## Chapter Two: The Long Road\n\nJones, page nine of the second book.")
+    html = render_book_body(layout_book(book(*pages)))
+    links = re.findall(r'class="contents-[a-z]+"><a href="#([^"]+)"', html)
+    page, at = 0, {}
+    for m in re.finditer(r'id="page_(\d+)"|<h[1-6][^>]*id="(sec_\d+)"', html):
+        page, at[m[2]] = int(m[1] or page), int(m[1] or page)
+    assert [at[target] for target in links] == [3, 4, 6, 7, 9]

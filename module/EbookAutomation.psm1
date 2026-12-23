@@ -1018,6 +1018,13 @@ function Write-OcrLayoutSummary {
         Write-EbookLog ("Kindle: page layout: the pictures cut from $($whole.Count) of $([int]$Layout.pages) pages cover most of " +
             "their page (pages $($whole -join ', ')); look at them, a frame round the text may have been cut as a picture") -Level WARN
     }
+    # EB-465: on a blank page the model reads the print of the other side, or makes a text up.
+    $blank = @($Layout.blank_pages | Where-Object { $_ })
+    if ($blank.Count -gt 0) {
+        $noun = if ($blank.Count -eq 1) { 'page' } else { 'pages' }
+        Write-EbookLog ("Kindle: page layout: no print on $($blank.Count) $noun; the text the OCR gave there is left out " +
+            "($noun $($blank -join ', '))")
+    }
 }
 
 # EB-411: run the text check of a converted book (tools\text_check_book.py) on the local text machine.

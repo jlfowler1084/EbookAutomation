@@ -329,6 +329,16 @@ Describe 'Convert-ToKindle -OcrTarget' {
             ($script:Logs | Where-Object { $_ -like '*[[]WARN]*page layout: the pictures cut from 3 of 5 pages cover most of their page (pages 2, 3, 4)*' }).Count | Should -Be 1
         }
 
+        It 'names the pages without print whose text was left out, and does not when there are none (EB-465)' {
+            $script:ChildJson = '{"html_path": "x", "ocr_book": {"provider": "local", "pages": 5, "reused": 5}, "ocr_layout": {"pages": 5, "h1": 1, "blank_pages": [2, 4]}}'
+            Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -UseGemini | Out-Null
+            ($script:Logs | Where-Object { $_ -like '*[[]INFO]*page layout: no print on 2 pages; the text the OCR gave there is left out (pages 2, 4)*' }).Count | Should -Be 1
+            $script:Logs.Clear()
+            $script:ChildJson = '{"html_path": "x", "ocr_book": {"provider": "local", "pages": 5, "reused": 5}, "ocr_layout": {"pages": 5, "h1": 1, "blank_pages": []}}'
+            Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -UseGemini | Out-Null
+            ($script:Logs | Where-Object { $_ -like '*no print*' }).Count | Should -Be 0
+        }
+
         It 'says so when the named machine had nothing to read (EB-413)' {
             $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -OcrTarget spark
             $result.Success | Should -BeTrue

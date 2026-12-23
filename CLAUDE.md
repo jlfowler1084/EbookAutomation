@@ -490,6 +490,23 @@ them no picture is cut and the log says so). Known limits: a ruled table could b
 carry the top of its caption. A contents page that the model loses in a long run of dots, or that times out over
 them, is asked once more without them and with a frequency penalty (`local_vlm_ocr.lost_in_dots`); the first request never
 changes. `Convert-ToKindle -Title -Author -Year` override the file's own details.
+Pages without print (EB-465). Paper lets its other side show through, and on a blank page the model reads that print or
+makes up a text from it (a page of 36 invented notes, the contents a second time). Once the pages are read,
+`local_vlm_ocr._leave_out_invented_text` empties every page whose picture cannot hold the text the model gave
+(`tools/blank_pages.py`): almost no mark as dark as print, few faint marks, and at most one for every ten letters. Two PDF
+readers must agree (MuPDF, then Poppler at the picture the model saw), and every doubt keeps the text. On 3,730 pages of ten
+books it found 13, each confirmed on the scan. The log names the pages, and so does `ocr_layout.blank_pages`. The saved
+pages keep what the model said, so a book read before is checked the same way without new OCR.
+- It takes about 0.05 s a page, 0.35 s where the scan is JPEG 2000 (three minutes for 500 pages).
+- To change the rule, add an invented picture to `tests/test_ocr_blank_pages.py` first. Not covered: strong show-through
+  (not told from print), a strip of the facing page, page repair (`remediate_pages_ocr`) and the paid Gemini route. Without
+  numpy and scipy nothing is checked and the log says so.
+- Contents: a page headed "Contents" that lists nothing gives way to a later one that does (`_lists_nothing`; the word had
+  shown through on ARC31's dedication). A printed page number becomes a scan page only by way of a page within 50 printed
+  pages that shows its own number (`_Evidence.page_of`, `_FAR`), and only numbers that grow through the book count, not the
+  numbers of notes. Otherwise an entry finds its heading by title, or gets no link. `contents_matched` does not say that a
+  link lands in the right place: compare the pages the links lead to. ARC31: 24 of 24 entries lead to their chapter, none
+  before; A6: 9 of 9, 1 before.
 Endnotes of a book read by OCR (EB-468, `_link_endnotes`). Before, a mark was linked only to a note on its own page or the
 next. Now the marks left over are matched, all at once and in order, with the paragraphs that begin with a number
 (`_pair_endnotes`): equal numbers, each note after its mark, and only a pair that every best match has. A numbered list
