@@ -78,6 +78,7 @@ import text_layer_judge as judge  # noqa: E402 - the frozen judging code
 logger = logging.getLogger("text_layer_bench")
 
 SET_SCHEMA = "eb420-text-layer-set-v1"
+SECOND_SET_SCHEMA = "eb494-hidden-layer-set-v1"  # written by hidden_layer_bench.py; run and measure take both
 JOB_KIND = "bench"
 DEFAULT_OUT_DIR = Path("data") / "batch_reports" / "eb420-text-layer"
 DEFAULT_SET = DEFAULT_OUT_DIR / "set.json"
@@ -91,7 +92,8 @@ CONTROL_MAX_PAGES = 600
 S0_THRESHOLD = 0.90
 S0_SAMPLE_PAGES = 25
 
-ROLES = ("problem", "control", "smoke", "pool")
+LAYER_KINDS = ("one_font", "several_fonts")  # EB-494: a scored book's role is its kind of hidden layer
+ROLES = ("problem", "control", "smoke", "pool", *LAYER_KINDS)
 BOOK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 RUN_NAME_RE = re.compile(r"^\d{8}-\d{6}(?:-[a-z0-9]{1,16})?$")
 
@@ -257,8 +259,27 @@ def bytes_sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def judging_code_sha256() -> str:
-    return text_sha256("\0".join((TOOLS_DIR / name).read_text(encoding="utf-8") for name in JUDGING_CODE))
+def judging_code_sha256(names: Iterable[str] = JUDGING_CODE) -> str:
+    return text_sha256("\0".join((TOOLS_DIR / name).read_text(encoding="utf-8") for name in names))
+
+
+def set_code_sha256(set_data: Mapping) -> str:
+    """The digest of the judging files a set names; the first set (EB-420) names none and has its one file."""
+    names = set_data.get("judging_code")
+    return judging_code_sha256(names) if names else judging_code_sha256()
+
+
+def second_run_counts(set_data: Mapping, code: str | None) -> bool:
+    """Whether a set lets one more run count after a first record that failed with ``code`` (EB-494: a timeout, or the
+    Spark went away: such a failure says nothing about the book)."""
+    return bool(code) and str(code).split(":")[0] in (set_data.get("second_run_after") or ())
+
+
+def _scored_index(set_data: Mapping, records: list[tuple[Path, dict]]) -> int:
+    """Which of a route's records is judged: the first, or the second where the set lets it count."""
+    first = records[0][1]
+    return 1 if len(records) > 1 and first.get("status") == "finished" and second_run_counts(
+        set_data, first.get("code")) else 0
 
 
 def _iso(moment: datetime) -> str:
@@ -501,7 +522,7 @@ def build_set(books: list[dict], deps: Deps, work_dir: Path, seed: int) -> dict:
 def load_set(path: Path) -> tuple[dict, str]:
     """The set file and the sha256 of its bytes."""
     data, raw = _read_json(Path(path), "no_set", "set_invalid")
-    if data.get("schema") != SET_SCHEMA or not isinstance(data.get("books"), list):
+    if data.get("schema") not in (SET_SCHEMA, SECOND_SET_SCHEMA) or not isinstance(data.get("books"), list):
         raise BenchError("set_invalid")
     return data, bytes_sha256(raw)
 
@@ -513,7 +534,7 @@ def freeze_set(path: Path, now: datetime, *, force: bool = False, census: Path |
             raise BenchError("already_frozen")
         data.setdefault("freeze_history", []).append(
             {"code_sha256": data["code_sha256"], "frozen_at": data.get("frozen_at")})
-    data["code_sha256"] = judging_code_sha256()
+    data["code_sha256"] = set_code_sha256(data)
     data["frozen_at"] = _iso(now)
     if census is not None:
         if not Path(census).is_file():
@@ -720,7 +741,7 @@ def render_census_markdown(census: dict) -> str:
 # =========================================================================== the two routes (unit 3)
 RUN_SCHEMA = "eb420-run-v1"
 ARMS = ("text", "ocr")
-SCORED_ROLES = ("problem", "control")
+SCORED_ROLES = ("problem", "control", *LAYER_KINDS)
 # D3: the text route reads fresh; D4: the OCR route asks for the Spark and keeps the pages it saved (no -NoCache).
 ROUTE_SWITCHES = {"text": "-NoCache -NoTextCheck", "ocr": "-UseOCR -OcrTarget spark -NoTextCheck"}
 # D3's second text run compared two runs while the extractor's order could change between them. PR #285 (EB-429)
@@ -936,7 +957,8 @@ def _summary(record: dict, **extra: Any) -> dict:
 def run_route(*, book_id: str, row: dict, source: Path, arm: str, stamp: str, set_data: dict, set_sha: str,
               attested_by: str | None, again: bool, work_dir: Path, deps: Deps, endpoints: dict) -> dict:
     """One book by one route: start or resume its record, convert, judge what the logs and files show, then run the
-    text check. Returns the line for ``run_finished``. A first record is never replaced."""
+    text check. Returns the line for ``run_finished``. A first record is never replaced; where the set allows it, the
+    second counts in its place."""
     records = _records(work_dir, book_id, arm)
     if any(r.get("outcome") == "ok" and r.get("status") == "finished" for _, r in records):
         return _summary(next(r for _, r in records if r.get("outcome") == "ok"), skipped="finished")
@@ -967,13 +989,15 @@ def run_route(*, book_id: str, row: dict, source: Path, arm: str, stamp: str, se
     env = bench_env(deps.base_env, temp_dir)
     log_path = deps.call_log(env)
     git = deps.git_state(Path(deps.repo_root)) or {}
+    instead = record["attempt"] == 2 and second_run_counts(set_data, records[0][1].get("code"))
     record.update({
-        "schema": RUN_SCHEMA, "ticket": "EB-420", "book": book_id, "arm": arm, "role": row.get("role"),
+        "schema": RUN_SCHEMA, "ticket": set_data.get("ticket"), "book": book_id, "arm": arm, "role": row.get("role"),
         "stamp": arm_dir.parents[1].name, "status": "started", "outcome": None, "code": None,
-        "scored": record["attempt"] == 1 and row.get("role") in SCORED_ROLES,
+        "scored": (record["attempt"] == 1 or instead) and row.get("role") in SCORED_ROLES,
+        "counts_for_attempt": 1 if instead else None,
         "started_at": _iso(deps.now()), "finished_at": None,
         "set_sha256": set_sha, "frozen": bool(set_data.get("code_sha256")),
-        "code_sha256": set_data.get("code_sha256"), "judging_code_sha256": judging_code_sha256(),
+        "code_sha256": set_data.get("code_sha256"), "judging_code_sha256": set_code_sha256(set_data),
         "commit": git.get("commit"), "code_dirty": git.get("dirty"),
         "pipeline_hash": pipeline_hash(Path(deps.repo_root) / "tools"), "source_sha256": row.get("sha256"),
         "quiet_attested_by": attested_by if arm == "ocr" else None,
@@ -1066,9 +1090,9 @@ def _read_judgments(work_dir: Path, book_id: str) -> tuple[dict, str | None]:
     return data, bytes_sha256(raw)
 
 
-def _load_seal(path: Path) -> dict:
+def _load_seal(path: Path, ticket: str | None = "EB-420") -> dict:
     if not path.exists():
-        return {"schema": SEAL_SCHEMA, "ticket": "EB-420", "books": {}}
+        return {"schema": SEAL_SCHEMA, "ticket": ticket, "books": {}}
     data, _ = _read_json(path, "seal_unreadable", "seal_invalid")
     if data.get("schema") != SEAL_SCHEMA or not isinstance(data.get("books"), dict):
         raise BenchError("seal_invalid")
@@ -1144,9 +1168,10 @@ def measure_book(*, book_id: str, row: dict, set_data: dict, set_sha: str, work_
     measured: dict[str, dict] = {}
     for arm in ARMS:
         found = _records(work_dir, book_id, arm)
-        arm_dir, record = found[0] if found else (None, None)
+        judged = _scored_index(set_data, found) if found else 0
+        arm_dir, record = found[judged] if found else (None, None)
         records[arm] = _record_view(record) if record is not None else None
-        listed[arm] = [_record_view(r) for _, r in found[1:]]
+        listed[arm] = [_record_view(r) for i, (_, r) in enumerate(found) if i != judged]
         code, html = _route_html(arm_dir, record)
         layout = (record or {}).get("layout")
         if code:
@@ -1176,9 +1201,9 @@ def measure_book(*, book_id: str, row: dict, set_data: dict, set_sha: str, work_
         for p in numbers["passages"]:
             p.pop("search_words", None)
     measures = {
-        "schema": MEASURE_SCHEMA, "ticket": "EB-420", "book": book_id, "role": row.get("role"),
+        "schema": MEASURE_SCHEMA, "ticket": set_data.get("ticket"), "book": book_id, "role": row.get("role"),
         "scored": row.get("role") in SCORED_ROLES, "measured_at": now, "set_sha256": set_sha,
-        "frozen_code_sha256": set_data.get("code_sha256"), "code_sha256": judging_code_sha256(),
+        "frozen_code_sha256": set_data.get("code_sha256"), "code_sha256": set_code_sha256(set_data),
         "reference_sha256": ref_sha, "transcription_sha256": trans_sha, "judgments_sha256": judgments_sha,
         "marks": {k: marks[k] for k in ("heading_similarity", "absent_window", "unanswered_pages_max")},
         "records": records, "listed": listed, "accuracy": {"excluded": accuracy["excluded"]}, "routes": routes,
@@ -1468,7 +1493,7 @@ def _cmd_run(args, deps: Deps, work_dir: Path) -> int:
         if rows[book_id].get("role") in SCORED_ROLES:
             if not set_data.get("code_sha256"):
                 raise BenchError("not_frozen")
-            if set_data["code_sha256"] != judging_code_sha256():
+            if set_data["code_sha256"] != set_code_sha256(set_data):
                 raise BenchError("code_changed")
         if book_id not in books:
             raise BenchError(f"not_in_books:{book_id}")
@@ -1516,7 +1541,7 @@ def _cmd_measure(args, deps: Deps, work_dir: Path) -> int:
     else:
         ids = [r["id"] for r in set_data["books"] if any(_records(work_dir, r["id"], arm) for arm in ARMS)]
     seal_path = set_path.parent / SEAL_FILE
-    seal = _load_seal(seal_path)
+    seal = _load_seal(seal_path, set_data.get("ticket"))
     reseal = set(args.reseal)
     now = _iso(deps.now())
     results: dict[str, dict] = {}
@@ -1524,7 +1549,7 @@ def _cmd_measure(args, deps: Deps, work_dir: Path) -> int:
         if rows[book_id].get("role") in SCORED_ROLES:
             if not set_data.get("code_sha256"):
                 raise BenchError("not_frozen")
-            if set_data["code_sha256"] != judging_code_sha256():
+            if set_data["code_sha256"] != set_code_sha256(set_data):
                 raise BenchError("code_changed")
         results[book_id] = measure_book(book_id=book_id, row=rows[book_id], set_data=set_data, set_sha=set_sha,
                                         work_dir=work_dir, seal=seal, reseal=reseal, now=now)
@@ -1555,7 +1580,7 @@ def _cmd_report(args, deps: Deps, work_dir: Path) -> int:
         raise BenchError("census_not_sealed")
     out_dir = set_path.parent
     changes: list[dict] = []
-    if set_data["code_sha256"] != judging_code_sha256():
+    if set_data["code_sha256"] != set_code_sha256(set_data):
         changes.append({"book": None, "field": "code_sha256"})
     census_path = out_dir / set_data["census_file"]
     census: dict = {}

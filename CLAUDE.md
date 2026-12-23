@@ -676,6 +676,23 @@ one file the freeze digest covers: a change to it after the freeze needs a new d
   `%LOCALAPPDATA%\EbookAutomation\eb420\`; the tracked files hold counts, page numbers, digests and codes.
 - Plan: `docs/plans/2026-12-21-001-feat-eb420-text-layer-vs-whole-book-ocr-plan.md`.
 
+The question again, on six books no rule was made on (EB-494, Joe's decisions D1 to D4 of 2026-12-23): `tools/hidden_layer_bench.py`.
+Three books for each kind of hidden layer, set in one font (EB-434's test) or in several; each kind gets its own answer:
+`route` when OCR is ahead in all three, `leave` when the text layer is ahead in one or nothing is clearly better in two,
+else `open`. Routing changes only by a ticket of its own, on Joe's word.
+- Commands: `pool` (which PDFs of the library were not used for tuning; local), `books` (the seeded order, ids F1.. and S1..), `prepare`,
+  `draw`, `freeze`, `headings --book ID [--score]`, `report`; `run`, `measure` and `clean` are `text_layer_bench.py`'s, with this
+  set. The work folder is `%LOCALAPPDATA%\EbookAutomation\eb494\`, the tracked one `data/batch_reports/eb494-hidden-layer/`.
+- The rules are in `tools/hidden_layer_judge.py` (the false headings and the answers) and in the frozen
+  `text_layer_judge.py` (the rest); the freeze covers both, so change neither between the freeze and the last run.
+- P counts false headings only: a judge compares 12 extra headings a route with the page, without knowing the route.
+  A judged sheet is never drawn again.
+- After a timeout, or when the Spark went away, one more run counts (`second_run_after` in the set file). The time limit
+  is 600 s and 45 s a page.
+- `report` refuses (`changed:<field>`, exit 2) also when the judged runs were made by different converter code
+  (`pipeline_hash`): from the first scored run to the last, nothing that changes the extractor or the layout is merged.
+- Plan: `docs/plans/2026-12-23-001-feat-eb494-hidden-layer-routing-new-draw-plan.md`.
+
 ## Calibre time limit (EB-423)
 Each Calibre step of `Convert-ToKindle` (the KFX or AZW3 conversion, the AZW3 fallback, and AZW3 to KFX) runs through
 `Invoke-CalibreStep` with a time limit: 300 s plus 4 s a MB of what Calibre is given, the `images` folder beside an HTML

@@ -1,0 +1,2 @@
+# EB-494: the bench seals these files by their bytes, so Git must never change their line endings.
+*.json -text
