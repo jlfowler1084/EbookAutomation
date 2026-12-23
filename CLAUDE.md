@@ -531,8 +531,20 @@ carry their number. Genesis: every chapter is found, and author names no longer 
   (`_numbers_chapter`); otherwise it may be a page number (Origen).
 - A heading with the words of a title that stands elsewhere is h3 (the note headings of B5), and a title that the contents
   gives once is a page header after three pages with it as header; one given to every part ("Commentary") is not.
-- Open: "Notes" and "Conclusion" inside a chapter are h1 (EB-486), page headers kept as headings (EB-469).
+- Open: "Notes" and "Conclusion" inside a chapter are h1 (EB-486).
 - To change a rule, add an invented book to `tests/test_ocr_page_layout_levels.py` first.
+Titles and running heads of a book read by OCR (EB-469, `_is_header`). Of several lines with the same words the first is the
+title and the later ones repeat it, whatever their letters. Before, a line in capitals was the title when most copies were
+in small letters. ARC31 prints its running heads in capitals on left pages only, so its Epilogue, Bibliography and Index
+lost their title or came again on every second page. On the ten saved books 57 running heads go, 8 titles come back and
+six books are unchanged; every changed line was read.
+- A copy on a half-title or title page (`title_pages`, a page of a few short lines) does not count as the first.
+- A marked line that the contents gives, or a word such as "Index", is a title also when the page before ends without a full
+  stop. It is not when a page number stands beside it or its title has had a page already (`titled`).
+- "NOTES TO PAGES 23–31" at the top of a page is always a running head. "Epilogue:" over a second heading is one title when
+  the contents gives both in one line.
+- Left: a head whose number the pages around do not confirm (5 of some 5,000 pages), and scans with two book pages on a
+  PDF page (Origen, EB-487). To change a rule, add an invented book to `tests/test_ocr_page_layout_running_heads.py` first.
 Endnotes of a book read by OCR (EB-468, `_link_endnotes`). Before, a mark was linked only to a note on its own page or the
 next. Now the marks left over are matched, all at once and in order, with the paragraphs that begin with a number
 (`_pair_endnotes`): equal numbers, each note after its mark, and only a pair that every best match has. A numbered list
