@@ -33,6 +33,10 @@ not bash/Unix syntax. Claude Code's default bash shell does NOT apply here.
   (`tests/test_tools_test_files.py`, EB-471). Before, nothing ran them, and one had been failing unnoticed.
 - `kfx_produced` in `test_pipeline.py` passes only on a `done -> <path>.kfx` line that names an existing file (EB-455).
   `Convert-ToKindle` creates its output folder just before Calibre, so a run from a fresh worktree makes its KFX.
+- The harnesses take the converted file's path from `tools/kindle_output.py` (EB-478), not from the `done ->` line alone:
+  PowerShell writes redirected output in code page 437, and a curly apostrophe in a title came out straight, so a good
+  conversion counted as failed. Do not set the console's encoding instead: the module reads its Python helpers through
+  it, and the harness would then test something else than production runs.
 - A harness that puts a path in a `pwsh -Command` string quotes it with `tools/ps_quote.py` (`ps_quote`, a
   single-quoted literal), so `$`, a backtick or a curly quote in a book's name reaches PowerShell as it is. In a
   double-quoted path, `$(...)` in a file name ran as code (EB-392, EB-421: scan_bench, test_pipeline, batch_qa).
@@ -167,6 +171,9 @@ EbookAutomation/
   `.psd1` (EB-399), and add it to `feature-manifest.json`
 - Use `[CmdletBinding()]` and `param()` blocks in all functions
 - Use `$ErrorActionPreference = 'Stop'` in scripts
+- Name every temp file or folder of the module with `Get-EbookTempPath`, and remove it at the end of the call (EB-477).
+  The work folder was named by the clock, and of two conversions started in the same second one came out with the other
+  book's text. `tests/Module.TempFiles.Tests.ps1` refuses a fixed temp name.
 
 ### Python
 - Use `argparse` for CLI interfaces
@@ -766,7 +773,7 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   window's 40,000-character floor reaches past a short chapter (EB-450: block1, r06); with pairing refused, the last
   chapter's window takes in the whole block (EB-451); block1 links most of its footnotes far from their page (EB-452).
 
-## Joining split words (EB-462, EB-464)
+## Joining split words (EB-462, EB-464, EB-474)
 `_fix_ligature_splits` (STEP 1c, `tools/extract_tts_text.py`) puts the pieces of split words back together ("fi gures",
 "re s u l t"). It runs on the text-layer Kindle HTML route only, not on books read by whole-book OCR or for TTS.
 - A join never loses text (EB-462). Only a mark that stands where the word was broken may go; a piece with a letter
@@ -775,13 +782,16 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
 - Whole words stay apart (EB-464). The joined string must be a dictionary word itself (not a word plus a suffix), a
   capital after a small letter starts a new word, and the last piece counts as its whole first word. A word may come in
   up to 8 pieces; with 4, letter-spaced scans kept words in pieces. About 2,500 places in 46 of 50 books.
-- A Kindle file made from a text layer before 2026-12-23 keeps both faults until the book is converted again.
+- Common words stay apart (EB-474, Joe's decision 2026-12-23), also when they make a dictionary word together: "cut off",
+  "every day". Common means 3 letters or more and 200,000 or more in pyspellchecker's list (`_COMMON_WORD_COUNT`). After
+  two capitals or more a common word in small letters starts a new word ("VI and"); any other piece there is still
+  joined. A mark at the break, such as a line-end hyphen, switches both rules off. 1,130 places in 45 of 50 books. Known
+  cost: a word split into two common words with no mark ("some thing") stays split, at most about 100 places.
+- A Kindle file made from a text layer before 2026-12-23 keeps these faults until the book is converted again.
 - Changed spelling changes what a later step drops as a repeated running header, so compare whole books, not only the
   joins: `docs/solutions/best-practices/review-extraction-changes-by-paragraph-not-by-totals-2026-12-22.md`, section 10.
 - The step puts a space after a dash before one to four small letters, to join the pieces of a split word behind it, and
   takes it out again (EB-467; `_DASH_GAP` marks it). A space that was in the text stays.
-- Open: common words that make a dictionary word together ("cut off", "every day") and a small letter after capitals
-  ("VI and") are still joined (EB-464, last comments).
 
 ## Two-column pages in a single-column book (EB-387)
 `detect_column_layout` routes a whole book. In a book it reads single-column, `_pages_in_two_columns` tests every page, and
@@ -795,9 +805,11 @@ interleaved line by line; 19 of the 50 kit books change. Open: a false h3 (EB-46
 Cross-references detected chapters against source PDF TOC/bookmarks.
 Flags: missed chapters, phantom chapters, misnumbered sequences.
 `tools/chapter_alignment.py` reads headings with an `id` and over line breaks (EB-456); before, it read none and gave
-every PDF 0%. Scores on 2026-12-23: Python 85%, Oil Kings 76%, Mexico 64%, Return of the Gods 63%, Atomic Habits 54%,
-Genesis (Barton) 50%, Decline 36%, Dionysius 17%, Fate of Empires 0%. A chapter whose heading is found but which has no
-text on one side (a picture or part title page) counts against the score, so read the counts, not only the percentage.
+every PDF 0%. A chapter whose heading is found and whose PDF page has under 50 characters beside the title (a picture or
+part title page) is `not_compared`: named, but left out of the score (EB-473). A heading followed at once by a second one
+takes that one and the text after it. With nothing to compare the score is None, not 0. Scores on 2026-12-23: Python 86%,
+Oil Kings 76%, Return of the Gods 73%, Atomic Habits 71%, Mexico 64%, Genesis (Barton) 55%, Decline 38%, Dionysius 24%,
+Fate of Empires 0% (a fault of the converted book: EB-476).
 
 ## Claude API Integration
 Used for: heading classification, chapter boundary detection, content type identification.
@@ -823,10 +835,10 @@ actuator refuses a stale one.
 
 A file name with one ` - ` is read as Author - Title (EB-167, EB-351: `_parse_metadata_from_filename` in
 `tools/pattern_db.py`, and Pattern 2 of `Get-EbookMetadataFromFilename`). A name in the other order, Title - Author
-(Year), comes out swapped, and SCRUM-323's guard (`_is_pdf_internal_suspicious`: the PDF's title contains the file
-name's author) then discards correct embedded metadata, so the swap reaches the book: open as EB-460 (Pilgrim People,
-the one such file of 51 in `archive/`). The filer calls neither function. For one book, pass `Convert-ToKindle -Title
--Author -Year`.
+(Year), is read in that order only when the PDF's own title and author confirm it (EB-460, Joe's decision 2026-12-23:
+`_own_details_swap_the_filename`, called by `extract-metadata`); the file name's year stays. Without such details it still
+comes out swapped, and so it does in `Send-ToKindle`, which reads the name only (EB-475). The filer calls neither
+function. For one book, pass `Convert-ToKindle -Title -Author -Year`.
 
 ## Book intake decisions (EB-402)
 `tools/book_intake.py decide` and `approve` write Joe's decisions on the review sheet to the decision record and move
