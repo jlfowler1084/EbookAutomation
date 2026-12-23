@@ -136,8 +136,21 @@ def _extract_source_snippets(reader, bookmarks, log):
 # Step 3: Parse output HTML headings + body text
 # ═══════════════════════════════════════════════════════════════════════════
 
+# EB-456: headings carry an id, and one can run over two lines. The same pattern as test_pipeline's heading count.
+_HEADING_RE = re.compile(r'<(h[123])(?:\s[^>]*)?>(.+?)</\1>', re.DOTALL)
+_PARAGRAPH_RE = re.compile(r'<p(?:\s[^>]*)?>(.*?)</p>', re.DOTALL)
+
+
+def _plain_text(fragment):
+    """The text of an HTML fragment on one line; a <br> counts as a space."""
+    text = re.sub(r'<br\b[^>]*>', ' ', fragment)
+    return ' '.join(re.sub(r'<[^>]+>', '', text).split())
+
+
 def _extract_output_headings(html_path, log):
     """Parse output HTML and extract headings with following body text.
+
+    A heading without text (only an anchor) is left out.
 
     Returns list of dicts:
     [
@@ -153,32 +166,24 @@ def _extract_output_headings(html_path, log):
     with open(html_path, 'r', encoding='utf-8') as f:
         html = f.read()
 
+    found = [(m, title) for m in _HEADING_RE.finditer(html) if (title := _plain_text(m.group(2)))]
     headings = []
-    for m in re.finditer(r'<(h[123])>(.*?)</\1>', html):
-        tag = m.group(1)
-        title = re.sub(r'<[^>]+>', '', m.group(2)).strip()
-        position = m.start()
-
-        # Extract body text after this heading (paragraphs until next heading)
-        after = html[m.end():]
+    for i, (m, title) in enumerate(found):
+        # Body text after this heading: its paragraphs, up to the next heading
+        end = found[i + 1][0].start() if i + 1 < len(found) else len(html)
         body_parts = []
-        for p_match in re.finditer(r'<p>(.*?)</p>', after):
-            # Stop if we hit the next heading before this paragraph
-            between = after[:p_match.start()]
-            if re.search(r'<h[123]>', between):
-                break
-            text = re.sub(r'<[^>]+>', '', p_match.group(1)).strip()
+        for p_match in _PARAGRAPH_RE.finditer(html, m.end(), end):
+            text = _plain_text(p_match.group(1))
             if text:
                 body_parts.append(text)
                 if sum(len(t) for t in body_parts) >= 200:
                     break
-        body_snippet = ' '.join(body_parts)[:200]
 
         headings.append({
-            "tag": tag,
+            "tag": m.group(1),
             "title": title,
-            "body_snippet": body_snippet,
-            "position": position,
+            "body_snippet": ' '.join(body_parts)[:200],
+            "position": m.start(),
         })
 
     log(f"  Found {len(headings)} headings in output HTML")

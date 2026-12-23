@@ -224,6 +224,46 @@ class TestExtractOutputHeadings(unittest.TestCase):
         finally:
             os.unlink(tmp_path)
 
+    def _headings(self, body):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'book_kindle.html'
+            path.write_text(f'<html><body>{body}</body></html>', encoding='utf-8')
+            return _extract_output_headings(path, LOG)
+
+    def test_heading_with_an_id(self):
+        """EB-456: the extractor gives headings an id. A bare-tag pattern found none of them."""
+        headings = self._headings(
+            '<h1 id="heading_5_part-one">Part One</h1><p>First text.</p>'
+            '<h2 id="heading_6_the-road" class="x">The Road</h2><p>Second text.</p>')
+        self.assertEqual([(h['tag'], h['title']) for h in headings], [('h1', 'Part One'), ('h2', 'The Road')])
+        self.assertEqual([h['body_snippet'] for h in headings], ['First text.', 'Second text.'])
+
+    def test_heading_over_two_lines(self):
+        """EB-456: a line break inside a heading, and a <br/>, count as a space between words."""
+        headings = self._headings(
+            '<h1>The Mystery\n</h1><p>One.</p>'
+            '<h2 id="a">Chapter 1.<br/>\nThe Road</h2><p>Two.</p>'
+            '<h2 id="b">Chapter 2.<br/>The River</h2><p>Three.</p>')
+        self.assertEqual([h['title'] for h in headings],
+                         ['The Mystery', 'Chapter 1. The Road', 'Chapter 2. The River'])
+
+    def test_text_stops_at_the_next_heading_with_an_id(self):
+        headings = self._headings(
+            '<h2 id="a">One</h2><h2 id="b">Two</h2><p>Text of two.</p><h3 id="c">Three</h3><p>Text of three.</p>')
+        self.assertEqual([h['body_snippet'] for h in headings], ['', 'Text of two.', 'Text of three.'])
+
+    def test_paragraph_with_an_attribute_or_over_two_lines(self):
+        headings = self._headings(
+            '<h2 id="a">One</h2><p class="attribution">A first\nline.</p><pre>not a paragraph</pre><p>More.</p>')
+        self.assertEqual(headings[0]['body_snippet'], 'A first line. More.')
+
+    def test_only_h1_to_h3_and_whole_tag_names(self):
+        headings = self._headings('<header>Top</header><hr/><h4 id="d">Four</h4><h3 id="c">Three</h3><p>x</p>')
+        self.assertEqual([h['title'] for h in headings], ['Three'])
+
+    def test_a_heading_without_text_is_left_out(self):
+        self.assertEqual(self._headings('<h2 id="a"><a id="page_3"></a></h2><p>x</p>'), [])
+
 
 class TestOrderingPreserved(unittest.TestCase):
     """Bookmarks in page order should match headings in document order."""
@@ -261,6 +301,22 @@ class TestVerifyChapterAlignmentIntegration(unittest.TestCase):
         )
         self.assertIn('error', report)
         self.assertIsNone(report['alignment_score'])
+
+    def test_todays_html_scores_above_zero(self):
+        """EB-456: a book whose chapters are all in place scored 0%, every bookmark 'unmatched'."""
+        import chapter_alignment
+        text = ['It was a cold day on the hill and the wind blew hard.', 'The river ran past the mill and on to the sea.']
+        with tempfile.TemporaryDirectory() as folder:
+            pdf, page = Path(folder) / 'book.pdf', Path(folder) / 'book_kindle.html'
+            pdf.write_bytes(b'%PDF-1.4 stand-in')
+            page.write_text(f'<html><body><h2 id="h1">The Hill\n</h2><p>{text[0]}</p>'
+                            f'<h2 id="h2">The River</h2><p>{text[1]}</p></body></html>', encoding='utf-8')
+            marks = [{'title': 'The Hill', 'page': 0, 'level': 0}, {'title': 'The River', 'page': 1, 'level': 0}]
+            with patch.object(chapter_alignment, '_extract_bookmarks', lambda *_: (marks, None)), \
+                    patch.object(chapter_alignment, '_extract_source_snippets', lambda *_: dict(enumerate(text))):
+                report = verify_chapter_alignment(pdf, page, log=LOG)
+        self.assertEqual(report['total_output_headings'], 2)
+        self.assertEqual(report['alignment_score'], 100)
 
     def test_no_bookmarks_graceful(self):
         """PDF without bookmarks returns null alignment score."""
