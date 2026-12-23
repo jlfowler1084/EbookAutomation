@@ -14276,9 +14276,9 @@ def _fix_ligature_splits(para_dicts, log):
             if not lc:
                 j += 1
                 continue
-            # Try merging 2, 3, or 4 consecutive fragments
+            # Try merging 2 to 8 consecutive fragments (EB-464: a letter-spaced scan cuts a word into more than 4)
             merged_match = None
-            for span in range(2, min(5, len(words) - j + 1)):
+            for span in range(2, min(9, len(words) - j + 1)):
                 fragments = []
                 all_ok = True
                 trailing_remainder = ''
@@ -14293,7 +14293,8 @@ def _fix_ligature_splits(para_dicts, log):
                     # word, so a piece that holds more is no piece of a split word ("non-Jewish readers" came out
                     # "nonreaders", and a year before an "s" as the "s" alone), nor is one that starts with a mark
                     # ("farmer 's", "Miller (ed.)"). A mark where the word was broken still goes ("ex- ample").
-                    if (k > j and not re.match(r'[A-Za-z]', words[k])) or (
+                    # EB-464: that run must be the piece's whole first word: "du décret" was looked up as "dud".
+                    if (k > j and not re.match(r'[A-Za-z]+(?![^\W\d_])', words[k])) or (
                             k < j + span - 1 and not _SPLIT_WORD_PIECE.fullmatch(words[k])):
                         all_ok = False
                         break
@@ -14315,6 +14316,10 @@ def _fix_ligature_splits(para_dicts, log):
                         frag = alpha_m.group(1)
                     else:
                         trailing_remainder = ''
+                    # EB-464: a capital after a small letter starts a new word ("Grand Master", "Arthur S.").
+                    if fragments and frag[0].isupper() and fragments[-1][-1].islower():
+                        all_ok = False
+                        break
                     fragments.append(frag)
                 if not all_ok:
                     break
@@ -14358,19 +14363,11 @@ def _fix_ligature_splits(para_dicts, log):
                 joined = ''.join(f.lower() for f in fragments)
                 if len(joined) > 20:
                     break
+                # Keep looking after a match: a longer merge might also work (prefer longest).
+                # EB-464: only a dictionary word counts. A word plus a suffix also let whole words
+                # through ("were able" as "wereable", "Roman city" as "Romancity").
                 if joined in spell:
                     merged_match = (span, fragments, joined, trailing_remainder)
-                    # Keep looking — a longer merge might also work (prefer longest)
-                    continue
-                # Also check with common suffixes for inflected forms
-                for suf in ('ing', 'ed', 'tion', 'sion', 'ly', 'er', 'ers', 'ment',
-                            'ness', 'ous', 'ive', 'al', 'ence', 'ance', 'ity',
-                            'able', 'ible', 'es', 's', 'ies', 'ful'):
-                    if joined.endswith(suf):
-                        root = joined[:len(joined)-len(suf)]
-                        if root in spell or root + 'e' in spell:
-                            merged_match = (span, fragments, joined, trailing_remainder)
-                            break
 
             if merged_match:
                 span, fragments, joined, trailing_remainder = merged_match
