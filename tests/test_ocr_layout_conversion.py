@@ -139,10 +139,11 @@ def test_the_result_names_the_pages_without_print(scan, tmp_path, monkeypatch, r
     assert result["ocr_layout"]["blank_pages"] == named
 
 
-def test_a_change_to_the_blank_page_rule_makes_cached_books_stale(monkeypatch):
-    """EB-465: the rule decides what text a book has, so the cache key covers its file."""
+@pytest.mark.parametrize("rules", ["blank_pages.py", "scan_pictures.py"])
+def test_a_change_to_a_rule_file_makes_cached_books_stale(monkeypatch, rules):
+    """EB-465, EB-470: these rules decide what text and pictures a book has, so the cache key covers them."""
     read = Path.read_bytes
-    monkeypatch.setattr(Path, "read_bytes", lambda self: read(self) + (b"#" if self.name == "blank_pages.py" else b""))
+    monkeypatch.setattr(Path, "read_bytes", lambda self: read(self) + (b"#" if self.name == rules else b""))
     assert pipeline._compute_pipeline_hash() != pipeline._PIPELINE_HASH
 
 

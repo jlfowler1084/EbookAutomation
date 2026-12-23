@@ -788,7 +788,7 @@ def pipeline_hash(tools_dir: Path) -> str | None:
     """``extract_tts_text._PIPELINE_HASH``, worked out the same way without importing the extractor."""
     h = hashlib.sha256()
     try:
-        for name in ("extract_tts_text.py", "ocr_page_layout.py", "blank_pages.py"):
+        for name in ("extract_tts_text.py", "ocr_page_layout.py", "blank_pages.py", "scan_pictures.py"):
             h.update((Path(tools_dir) / name).read_bytes())
     except OSError:
         return None

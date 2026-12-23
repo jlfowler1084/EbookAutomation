@@ -49,7 +49,8 @@ def _compute_pipeline_hash():
     import hashlib
     h = hashlib.sha256()
     here = Path(__file__).resolve()
-    for source in (here, here.with_name('ocr_page_layout.py'), here.with_name('blank_pages.py')):
+    for source in (here, here.with_name('ocr_page_layout.py'), here.with_name('blank_pages.py'),
+                   here.with_name('scan_pictures.py')):
         h.update(source.read_bytes())
     return h.hexdigest()[:16]
 
