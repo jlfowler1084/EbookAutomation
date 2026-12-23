@@ -27,6 +27,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 from chapter_alignment import (
     _compare_body_snippets,
     _extract_output_headings,
+    _extract_source_snippets,
     _match_bookmarks_to_headings,
     _normalize_text,
     verify_chapter_alignment,
@@ -177,6 +178,33 @@ class TestScoreCalculation(unittest.TestCase):
         self.assertEqual(total, 4)
         self.assertEqual(aligned, 3)
         self.assertEqual(score, 75)
+
+
+class TestExtractSourceSnippets(unittest.TestCase):
+    """The text of a bookmark's page, without its title."""
+
+    BODY = 'Along the way a writer gets help from many people, and this page names some of them.'
+
+    def _snippet(self, page_text, title='Acknowledgments'):
+        reader = MagicMock()
+        reader.pages = [MagicMock(extract_text=lambda: page_text)]
+        return _extract_source_snippets(reader, [{'title': title, 'page': 0, 'level': 0}], LOG)[0]
+
+    def test_title_before_the_text(self):
+        self.assertEqual(self._snippet(f'Acknowledgments\n{self.BODY}'), self.BODY.lower())
+
+    def test_title_painted_after_the_text(self):
+        """EB-456: some PDFs paint the title last. The text after it was empty, so nothing could match."""
+        self.assertEqual(self._snippet(f'{self.BODY}\nAcknowledgments'), self.BODY.lower())
+
+    def test_title_painted_before_the_page_foot_only(self):
+        self.assertEqual(self._snippet(f'{self.BODY}\nAcknowledgments\nthe foot'), self.BODY.lower())
+
+    def test_a_short_text_after_the_title_is_kept(self):
+        self.assertEqual(self._snippet('p. x\nAcknowledgments\nTo my family.'), 'to my family.')
+
+    def test_page_with_the_title_only(self):
+        self.assertEqual(self._snippet('Acknowledgments'), '')
 
 
 class TestExtractOutputHeadings(unittest.TestCase):

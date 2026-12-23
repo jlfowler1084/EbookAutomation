@@ -122,11 +122,12 @@ def _extract_source_snippets(reader, bookmarks, log):
             title_norm = _normalize_text(bm['title'])
             title_pos = clean.find(title_norm[:30]) if len(title_norm) >= 5 else -1
             if title_pos >= 0:
-                start = title_pos + len(title_norm)
+                before, after = clean[:title_pos].strip(), clean[title_pos + len(title_norm):].strip()
+                # EB-456: a PDF can paint the title after the page's text; at most the page's foot follows it then
+                text = before if len(after) < 50 and len(before) > 50 else after
             else:
-                start = min(50, len(clean))
-            snippet = clean[start:start + 200].strip()
-            snippets[i] = snippet
+                text = clean[min(50, len(clean)):]
+            snippets[i] = text[:200].strip()
         except Exception:
             snippets[i] = ""
     return snippets
