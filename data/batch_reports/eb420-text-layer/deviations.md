@@ -281,3 +281,21 @@ set file's digest was `47022069eac44c3a6393acc2e7075e71335ab034d71ea45d4e7a4a08b
     - **Invented text (item 23): none in B5.** All 468 saved pages were compared with the scans. The 8 pages with no print
       were read as empty. The 18 pages with words but little dark print were looked at: 17 are printed in faint ink, and
       one is the dark back cover.
+
+## 2026-12-23: ARC14, the first of the last two controls (notes, not departures)
+
+25. **ARC14, both routes measured** (OCR record 20261223-050858, 424 pages, 5,045.7 s of its 9,080 s; text record
+    20261222-221451): E 0.0 against 100.5, F 0.38 against 0.38, P 35 against 940, N 0 against 1. By the frozen marks
+    accuracy and P are clearly better on the OCR route.
+    - **This control's text layer is not a good one.** Of its 66 wrong words, 6 come from words that the extractor left
+      split (item 21: 91.3 without them) and the rest are in the layer. The text check makes 1,338 claims on the text
+      route and 30 on the OCR route.
+    - **Eye check of its extra headings** (item 18; answers digest `91293b9f`): of 12 drawn from each route, all 12 of the
+      OCR route's are real headings; the text route has 1 heading and 11 lines of ordinary text.
+    - **F is low on the OCR route because of the layout, not the reading (EB-466).** The three contents pages were read
+      correctly. The chapters are numbered in words, without the word "Chapter", under numbered sections, and the
+      layout takes them for details of the sections: all 25 come out as h3, 15 of them with the number as a second
+      heading. F finds 11 of 29 entries. Nothing is changed before the Spark runs end, so that every run is on the same
+      code.
+    - **Invented text (item 23): none.** All 424 saved pages were compared with the scans. The 12 pages without print were
+      left empty, though the other side shows through several of them and 4 carry a printed pattern.
