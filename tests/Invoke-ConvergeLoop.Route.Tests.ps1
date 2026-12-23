@@ -12,6 +12,7 @@ Describe 'Invoke-ConvergeLoop routing (EB-394)' {
             $script:Routes = @{
                 ocr  = [pscustomobject]@{ Route = 'ocr'; Reason = 'no_text_layer'; Detail = $null; Pages = 4; LowTextPages = 4; LowTextShare = 1.0; Mixed = $false }
                 text = [pscustomobject]@{ Route = 'text'; Reason = 'text_layer'; Detail = $null; Pages = 300; LowTextPages = 3; LowTextShare = 0.01; Mixed = $false }
+                hidden = [pscustomobject]@{ Route = 'text'; Reason = 'text_layer'; Detail = $null; Pages = 300; LowTextPages = 3; LowTextShare = 0.01; Mixed = $false; HiddenTextShare = 1.0; HiddenTextLayer = $true }
             }
             # A preflight answer with the given recipe and classification.
             $script:Preflight = {
@@ -112,6 +113,15 @@ Describe 'Invoke-ConvergeLoop routing (EB-394)' {
                 $c.NoAutoOcr | Should -BeTrue
             }
             ($script:Logs | Where-Object { $_ -like "*dropped the 'ocr' strategy*EB-420*" }).Count | Should -Be 1
+        }
+
+        It 'names -UseOCR once for a scan with a hidden text layer (EB-479)' {
+            $script:RouteAnswer = $script:Routes.hidden
+            Invoke-ConvergeLoop -InputFile $script:InputPdf -OutputDir $script:OutDir -SkipPreflight -MaxIterations 2 | Out-Null
+            $hint = @($script:Logs | Where-Object { $_ -like '*hidden_text_share=*' })
+            $hint.Count | Should -Be 1
+            $hint[0] | Should -BeLike '[[]INFO] ConvergeLoop: hidden_text_share=1 *Convert-ToKindle -UseOCR*'
+            $script:Calls | ForEach-Object { $_.ContainsKey('UseOCR') | Should -BeFalse }
         }
 
         It 'falls back to HTML extraction when the ocr strategy was the only one' {

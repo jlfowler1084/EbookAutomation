@@ -171,6 +171,7 @@
     "route_low_text_chars": 50,
     "route_min_low_text_share": 0.90,
     "route_warn_low_text_share": 0.20,
+    "route_hidden_text_share": 0.90,
     "scan_producers": [
       "Google",
       "ABBYY",

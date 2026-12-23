@@ -72,6 +72,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 from ocr_bench import file_sha256, text_sha256, write_json  # noqa: E402,F401 - shared helpers, re-exported
+import hidden_text  # noqa: E402
 import text_layer_judge as judge  # noqa: E402 - the frozen judging code
 
 logger = logging.getLogger("text_layer_bench")
@@ -310,41 +311,12 @@ def book_facts(path: Path) -> dict:
     return {"sha256": file_sha256(Path(path)), "pages": pages}
 
 
-def _sample_pages(count: int, sample: int) -> list[int]:
-    if count <= sample:
-        return list(range(count))
-    return sorted({round(i * (count - 1) / (sample - 1)) for i in range(sample)})
-
-
 def hidden_share(path: Path, sample_pages: int = S0_SAMPLE_PAGES) -> dict:
-    """S0: of the characters on up to ``sample_pages`` evenly spaced pages, the share drawn invisible.
-
-    Invisible is PDF text render mode 3 or opacity 0, as a scan's OCR layer is drawn (EB-430's test without its
-    font condition). A book with no characters gives ``None``, not 0. A page PyMuPDF cannot trace is counted
-    unreadable and adds nothing. ``pages_with_text`` shows when a few pages decide it: a no-text scan whose
-    downloader added a cover page of visible text gives 0.0 from that page alone (A5: 1 of 25).
-    """
+    """S0 of the PDF at ``path``: the share of its sampled characters drawn invisible (``hidden_text.hidden_share``)."""
     import pymupdf
 
-    hidden = chars = unreadable = with_text = 0
     with pymupdf.open(path) as doc:
-        picks = _sample_pages(doc.page_count, sample_pages)
-        for index in picks:
-            try:
-                spans = doc[index].get_texttrace()
-            except Exception:  # noqa: BLE001 - counted, never read as visible
-                unreadable += 1
-                continue
-            page_chars = 0
-            for span in spans:
-                count = len(span.get("chars", ()))
-                page_chars += count
-                chars += count
-                if span.get("type") == 3 or span.get("opacity", 1) == 0:
-                    hidden += count
-            with_text += bool(page_chars)
-    return {"s0": round(hidden / chars, 4) if chars else None, "chars": chars, "hidden": hidden,
-            "pages_sampled": len(picks), "pages_with_text": with_text, "pages_unreadable": unreadable}
+        return hidden_text.hidden_share(doc, sample_pages)
 
 
 # =========================================================================== the draws

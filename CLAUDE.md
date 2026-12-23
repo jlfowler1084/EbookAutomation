@@ -568,12 +568,18 @@ and 0.96. `EB394_LIVE=1 python -m pytest tests/test_classify_source_route.py` ch
   whole) and `scan_bench.py` (`run --ocr-target r9700|spark`).
 - The extractor never starts a whole-book vision OCR by itself. OCR debris on a book with a text layer is a warning
   that names EB-420. Kindle-mode `--ocr` without `--html-extraction` runs the legacy pypdf extractor, not OCR.
-- Not covered: scans that carry an OCR text layer route `text`; whether reading them whole does better is EB-420.
-  Such a layer is hidden (render mode 3 or opacity 0), and its font and line sizes come from the scan, not the type.
+- A scan that carries an OCR text layer routes `text` (Joe's decision on the EB-420 result, 2026-12-23), and the log
+  says how to read it again (EB-479): `Kindle: hidden_text_share=N -- ... Convert-ToKindle -UseOCR reads all N pages
+  again on the spark (about N min)`, one line, also from `Invoke-ConvergeLoop`. It comes when 90% or more of the
+  characters on 25 sampled pages are drawn hidden (`tools/hidden_text.py`: render mode 3 or opacity 0;
+  `classify.route_hidden_text_share`). Of the 63 bench and archive PDFs that is 26, and every other text-routed one has 0.
+  Route, text and output do not change; the result carries `HiddenTextShare`. No line under `-NoAutoOcr`, `-UseOCR` or
+  another route of the caller's own.
+- Such a layer's font and line sizes come from the scan, not the type.
   Text in a monospace font that is all hidden on its page is not taken for code (`_hidden_monospace_pages`, EB-430): a
   layer set in Courier had come out as one `<pre>` a page (Phoenix 461, Wilson 517; now none, and Phoenix links 516
   notes, not 1). Courier that is drawn on the page stays code (Codex). The sizes still split paragraphs and make
-  headings of their first lines on every such scan (csapp 855, Wilson 294): EB-434, to be decided after EB-420.
+  headings of their first lines on every such scan (csapp 855, Wilson 294): EB-434.
 - The scheduled pipeline task (`Install-EbookScheduledTask`) stops a run after `scheduler.time_limit_hours`, 8 by
   default (`Get-EbookTaskTimeLimit`; a value not above zero is ignored, never above 72), not the 1 hour it had (EB-422).
   A whole-book OCR takes about 14 s a page on the Spark (OCR and text check), so 8 hours is about 2,000 pages. A run
@@ -595,6 +601,11 @@ and 0.96. `EB394_LIVE=1 python -m pytest tests/test_classify_source_route.py` ch
 - Plan: `docs/plans/2026-12-19-001-feat-eb394-route-scans-to-whole-book-ocr-plan.md`.
 
 ## Text layer against whole-book OCR (EB-420)
+Result (2026-12-23, `data/batch_reports/eb420-text-layer/conclusion.md`): could not assess by the frozen rules, so
+routing stays as it is. In all 5 books measured by both routes, whole-book OCR had fewer wrong words (0 to 9 in 1,000,
+against 16 to 101). Its faults lay elsewhere: unlinked endnotes (EB-468) and invented text on blank pages (EB-465) are
+fixed; heading levels and running heads (EB-466, EB-469, EB-472) and a cut page fold (EB-470) are open. Routing by default is asked again after EB-466, EB-469 and EB-472, with a smaller new draw.
+
 `tools/text_layer_bench.py` converts the same scans by both routes and judges them: `prepare`, `draw` (the set file
 `data/batch_reports/eb420-text-layer/set.json`, pass marks included; `draw --freeze` seals the judging code and the
 census), `census` (S0 to S3, and the hours a route-all rule would cost), `run --arm text|ocr`, `measure`,
