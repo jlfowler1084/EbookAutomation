@@ -2,9 +2,9 @@
 title: "Review an extraction change paragraph by paragraph, not by totals: a word count hid lost prose"
 date: 2026-12-22
 category: best-practices
-module: extract_tts_text.py reviews on the 45-book measurement kit (EB-435/EB-363, EB-428, EB-427, EB-386, EB-184, EB-388, EB-387)
+module: extract_tts_text.py reviews on the 45-book measurement kit (EB-435/EB-363, EB-428, EB-427, EB-386, EB-184, EB-388, EB-387, EB-462, EB-464)
 problem_type: best_practice
-last_updated: 2026-12-22
+last_updated: 2026-12-23
 component: testing_framework
 severity: high
 related_components: [tooling, development_workflow]
@@ -14,7 +14,7 @@ applies_when:
   - a change adds text in some places (code kept, notes split out) and may drop it in others
   - writing a quick checker that compares HTML text with a PDF's text layer
   - an agent's numbers are about to be posted to Jira or a PR
-tags: [measurement-kit, prose-loss, word-totals, note-links, running-headers, checker-bugs, extraction-review, eb-435, three-way-composition, counters, page-runs]
+tags: [measurement-kit, prose-loss, word-totals, note-links, running-headers, checker-bugs, extraction-review, eb-435, three-way-composition, counters, page-runs, split-words, property-test]
 ---
 
 # Review an extraction change paragraph by paragraph, not by totals: a word count hid lost prose
@@ -176,6 +176,31 @@ field that moved, would have stopped it.
   same change read 100 to 95, because #301 had not yet joined most splits in the extractor. Measure a counter change on
   the master it will land on.
 
+### 10. A before-and-after comparison cannot see a fault that is on both sides
+
+Every check above compares a branch with master. A word that both lose is equal on both sides, so nothing reports it.
+That is how EB-462 stayed hidden through every kit review: `_fix_ligature_splits` rebuilt a joined word from each piece's
+first run of A-Z and dropped the rest, so a hyphenated word lost its middle and a year before an "s" lost its figures.
+Master did it in 43 of 49 text-layer books, at 1,154 places.
+
+- **What exposed it:** #305 moved lines on one page of Schurer, so the word before the fault changed and the same
+  loss came out differently on the two sides. The first reading called it "noise", because the word was also missing from
+  the branch's earlier snapshot. A difference that has no named cause is a finding, not noise.
+- **The check that measures it** compares one side with the source. Run the PDF's own text layer through the function
+  under suspicion, and count the places where letters or figures go in and do not come out. Then confirm each place in the
+  real HTML of master, because later phases may repair it or never reach it. The first count here was 1,161: seven
+  places had a margin number between the two halves in the text layer only.
+- **Give a text-cleaning step a property test:** letters and figures in must equal letters and figures out, for every
+  recorded phrase, apart from the substitutions the step names. That test needs no expected output, and it finds the next
+  loss as well.
+- **Measure what the stricter rule stops doing.** The first fix lost nothing, but it also refused joins that only dropped a
+  stray mark, and some of those then read worse than on master. Splitting the changed phrases by what was at stake (letters
+  and figures, or marks only) showed it, and the rule was narrowed.
+- **A replay of single steps does not see steps that build on each other.** For EB-464, every recorded join was replayed
+  under the new rule and the result looked complete. The full 50-book run then left "result" in pieces in CSAPP: the old
+  suffix rule had joined "re s" to "res", and a later join had finished the word. Use a replay to choose between rules, and
+  the full run to accept one.
+
 ## Why This Matters
 
 Joe says yes to an extraction PR on the numbers posted with it, and a fix for one book has broken others before
@@ -215,5 +240,5 @@ paragraphs looked invented, and had the error run the other way, lost text could
 - `docs/solutions/logic-errors/chapter-detection-books-with-no-chapters-eb383-2026-12-19.md`: EB-383's F2, which
   #294 completes.
 - Plan: `docs/plans/2026-12-21-002-fix-local-backlog-after-audit-plan.md`.
-- Tickets EB-435, EB-363, EB-428, EB-427, EB-439, EB-440, EB-441, EB-386, EB-184, EB-388, EB-454 and EB-387; PRs
-  #294, #295, #296, #301, #302, #304 and #305 (held).
+- Tickets EB-435, EB-363, EB-428, EB-427, EB-439, EB-440, EB-441, EB-386, EB-184, EB-388, EB-454, EB-387, EB-462 and EB-464;
+  PRs #294, #295, #296, #301, #302, #304, #305, #310 and #312.

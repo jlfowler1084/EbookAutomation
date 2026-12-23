@@ -716,6 +716,29 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   window's 40,000-character floor reaches past a short chapter (EB-450: block1, r06); with pairing refused, the last
   chapter's window takes in the whole block (EB-451); block1 links most of its footnotes far from their page (EB-452).
 
+## Joining split words (EB-462, EB-464)
+`_fix_ligature_splits` (STEP 1c, `tools/extract_tts_text.py`) puts the pieces of split words back together ("fi gures",
+"re s u l t"). It runs on the text-layer Kindle HTML route only, not on books read by whole-book OCR or for TTS.
+- A join never loses text (EB-462). Only a mark that stands where the word was broken may go; a piece with a letter
+  outside A-Z, a figure, an apostrophe, a quote or a bracket behind its first letters is not joined to the next. Before,
+  the text between the pieces was dropped: 1,154 places in 43 of 49 books.
+- Whole words stay apart (EB-464). The joined string must be a dictionary word itself (not a word plus a suffix), a
+  capital after a small letter starts a new word, and the last piece counts as its whole first word. A word may come in
+  up to 8 pieces; with 4, letter-spaced scans kept words in pieces. About 2,500 places in 46 of 50 books.
+- A Kindle file made from a text layer before 2026-12-23 keeps both faults until the book is converted again.
+- Changed spelling changes what a later step drops as a repeated running header, so compare whole books, not only the
+  joins: `docs/solutions/best-practices/review-extraction-changes-by-paragraph-not-by-totals-2026-12-22.md`, section 10.
+- Open: common words that make a dictionary word together ("cut off", "every day") and a small letter after capitals
+  ("VI and") are still joined (EB-464, last comments); a stray space after a dash before a short word (EB-467).
+
+## Two-column pages in a single-column book (EB-387)
+`detect_column_layout` routes a whole book. In a book it reads single-column, `_pages_in_two_columns` tests every page, and
+`_column_reading_order` puts a page's lines in order: head, left column, right column, foot. A page that fails any of its
+checks keeps the order by height. The log line is `Two-column pages read column by column (EB-387)`. A number alone on a
+line inside a column joins the entry above it, and is never a heading or a page number. Schurer's index had come out
+interleaved line by line; 19 of the 50 kit books change. Open: a false h3 (EB-461), back-links without a reference
+(EB-457), running heads glued to paragraphs (EB-458).
+
 ## Chapter Alignment Verification
 Cross-references detected chapters against source PDF TOC/bookmarks.
 Flags: missed chapters, phantom chapters, misnumbered sequences.
