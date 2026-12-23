@@ -7001,6 +7001,8 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                         _note_breaks.add(li)
                     _prev_entry = (li, _starts[li])
 
+        _note_edge_rows(page_lines)     # EB-458
+
         # Group consecutive lines into paragraphs by font properties
         _page_first_para = len(all_paras)
         current_group = []
@@ -7460,6 +7462,28 @@ def _code_line_chars(char_data):
     return out, first_x0, cell
 
 
+def _note_edge_rows(page_lines):
+    """EB-458: give each line of the page's first two and last two printed rows its row, a dict the lines of one row
+    share: where it stands ('top' or 'bottom', and how many rows from the edge), its height, type size and words. The
+    size is that of its longest line: a scan reads a mark beside the head as a letter of any size."""
+    rows = []
+    for ln in sorted((l for l in page_lines if l['text'].strip()), key=lambda l: (-l['y0'], l['x0'])):
+        if rows and rows[-1][0]['y0'] - ln['y0'] <= 0.4 * max(ln['size'], rows[-1][0]['size']):
+            rows[-1].append(ln)
+        else:
+            rows.append([ln])
+    for place, some in (('top', rows[:_HEADER_EDGE]), ('bottom', rows[::-1][:_HEADER_EDGE])):
+        for n, row in enumerate(some):
+            if any('_edge_row' in ln for ln in row):
+                continue            # a page of a few rows: the row is counted from the top
+            row.sort(key=lambda l: l['x0'])
+            longest = max(row, key=lambda l: len(re.sub(r'<[^>]+>|\W', '', l['text'])))
+            facts = {'place': place, 'n': n, 'y': row[0]['y0'], 'size': longest['size'], 'page': row[0]['page'],
+                     'text': re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', '', ' '.join(l['text'] for l in row))).strip()}
+            for ln in row:
+                ln['_edge_row'] = facts
+
+
 def _flush_line_group(lines, all_paras):
     """Helper: convert a group of lines with same font properties into a paragraph dict."""
     if not lines:
@@ -7518,6 +7542,8 @@ def _flush_line_group(lines, all_paras):
         extra['_running_text'] = True
     if any(ln.get('_inside') for ln in lines):
         extra['_inside_page'] = True
+    if any(ln.get('_edge_row') for ln in lines):    # EB-458: _take_off_running_heads builds the paragraph again
+        extra['_edge_lines'] = lines
     _sides = {ln.get('_column_side') for ln in lines}
     if len(_sides) == 1 and None not in _sides:
         extra['_column_side'] = _sides.pop()
@@ -8231,6 +8257,145 @@ def _take_off_page_numbered_headers(para_dicts, body_size, edge):
                 p['is_centered'] = p['is_all_caps'] = p['is_bold'] = False
                 taken_off += 1
     return marked, taken_off
+
+
+# ── EB-458: running heads told by their printed row ─────────────────────────────────────────────────────────
+_HEAD_ROW_CHARS = 100       # a head is no longer than this
+_HEAD_ROW_PAGES = 5         # heads stand at one height, in one type size, on this many pages or more
+_HEAD_ROW_HEIGHT = 3.0      # ... give or take this many points
+_HEAD_ROW_SIZE = 1.0
+_HEAD_ROW_ASKEW = 15.0      # a page scanned askew has its head, page number and all, this far off at most
+_HEAD_ROW_LINE = 10.0       # ... and a head whose number cannot be read, this far
+_HEAD_ROW_REPEATED = 0.2    # the share of heads whose words are on a second page; in a book of numbered items, none
+_HEAD_ROW_SCRAP = 4         # a page number misread as letters ("lO7", "1 Q$") has this many characters at most
+
+
+def _numbers_at_the_ends(text):
+    """{number: the text without it} for the numbers a row starts or ends with. A scan sets the figures of a page number
+    apart ("2 0 Chapter 1"), so each run of figures is read piece by piece: 2 and 20."""
+    found = {}
+    for run, at_start in ((re.match(r'\d(?:\s?\d){0,5}', text), True), (re.search(r'(?:\d\s?){0,5}\d$', text), False)):
+        pieces = run[0].split() if run else []
+        for n in range(1, len(pieces) + 1):
+            figures = ''.join(pieces[:n] if at_start else pieces[-n:])
+            if len(figures) <= 4:
+                rest = text.split(None, n)[n:] if at_start else text.rsplit(None, n)[:1]
+                found.setdefault(int(figures), rest[0] if rest and text != run[0] else '')
+    return found
+
+
+def _row_words(text):
+    """The letters of a row, without case, spaces, marks and figures."""
+    return re.sub(r'[\W\d_]+', '', text).casefold()
+
+
+def _row_words_without_scrap(text):
+    """The words a row can have: all of them, and those without a misread page number, one piece or two, at an end."""
+    pieces = text.split()
+    found = {_row_words(text)}
+    for n in (1, 2):
+        for scrap, rest in ((pieces[:n], pieces[n:]), (pieces[-n:], pieces[:-n])):
+            if len(''.join(scrap)) <= _HEAD_ROW_SCRAP:
+                found.add(_row_words(' '.join(rest)))
+    return {words for words in found if len(words) >= 4 and words.upper() not in _HEADER_LABELS}
+
+
+def _running_head_rows(rows):
+    """The ids of the rows that are running heads or feet, out of the rows _note_edge_rows gave the whole book's pages.
+
+    A head starts or ends with its page's own number: the PDF page less the same offset, on _HEAD_ROW_PAGES pages or
+    more that have it in the same place, at the same height and in the same type size. Its words need not repeat: a
+    scan misreads them, and a short chapter has its title on one page only. A row without that number, or with a
+    misread one, is a head when it stands where a numbered head with the same words stands, in type of the same size: a
+    title is larger. A label ("Chapter 2") is none: it can open the chapter.
+    """
+    def alike(a, b, height):
+        return (a['place'] == b['place'] and abs(a['y'] - b['y']) <= height
+                and abs(a['size'] - b['size']) <= _HEAD_ROW_SIZE)
+
+    # (place, offset, has words) -> rows. Apart, because a note can have its page's number among bare page numbers.
+    by_offset = {}
+    for row in rows:
+        text = row['text'].translate(_ADOBE_VIEW)
+        if len(text) > _HEAD_ROW_CHARS:
+            continue
+        for number, rest in _numbers_at_the_ends(text).items():
+            # "Chapter 12" on page 12 of its own sequence is a label; "12 Chapter 1" is a head
+            if re.sub(r'[\W_]+', '', rest).upper() not in _HEADER_LABELS:
+                by_offset.setdefault((row['place'], row['page'] - number, bool(_row_words(text))), []).append(row)
+    heads = {}
+    for group in by_offset.values():
+        sure = []
+        for row in group:
+            pages = set()
+            for other in group:
+                if alike(row, other, _HEAD_ROW_HEIGHT):
+                    pages.add(other['page'])
+                    if len(pages) >= _HEAD_ROW_PAGES:
+                        sure.append(row)
+                        break
+        for row in group:
+            if any(abs(row['y'] - head['y']) <= _HEAD_ROW_ASKEW for head in sure):
+                heads[id(row)] = row
+
+    by_words = {}
+    for row in heads.values():
+        if _row_words(row['text']):
+            by_words.setdefault(_row_words(row['text']), []).append(row)
+    named = sum(len(same) for same in by_words.values())
+    if sum(len(same) for same in by_words.values() if len(same) > 1) < _HEAD_ROW_REPEATED * named:
+        # One numbered item a page ("12 Drink Water"): its number runs with the pages as well.
+        heads = {key: row for key, row in heads.items() if not _row_words(row['text'])}
+        by_words = {}
+    for row in rows:
+        if id(row) not in heads and len(row['text']) <= _HEAD_ROW_CHARS and any(
+                alike(row, head, _HEAD_ROW_LINE)
+                for words in _row_words_without_scrap(row['text']) for head in by_words.get(words, ())):
+            heads[id(row)] = row
+    return set(heads)
+
+
+def _take_off_running_heads(para_dicts, log):
+    """EB-458: take the running heads and feet off the paragraphs they were set together with.
+
+    A head in the type of the text, close above it, is in one paragraph with it, and the rules below see it only in
+    capitals or on many pages. Such a paragraph is built again from its other lines. One that is a head and nothing else
+    is marked, as _mark_a2_running_headers marks its own, and so is its number when it stands apart; a page number alone
+    on its row is left to _strip_page_number_debris. Works on the paragraphs of the whole book, as they come from the line builder.
+    """
+    rows = {}
+    for p in para_dicts:
+        for ln in p.get('_edge_lines') or ():
+            if ln.get('_edge_row'):
+                rows[id(ln['_edge_row'])] = ln['_edge_row']
+    heads = _running_head_rows(list(rows.values()))
+    marked = taken_off = 0
+    for p in para_dicts:
+        lines = p.pop('_edge_lines', None)
+        text_lines = [ln for ln in lines or () if id(ln.get('_edge_row')) not in heads]
+        if not lines or len(text_lines) == len(lines):
+            continue
+        if not text_lines:
+            if any(_row_words(ln['_edge_row']['text']) for ln in lines):
+                p['_is_a2_running_header'] = True
+                p['_header_copy_fix3_saw'] = True
+                marked += 1
+            continue
+        rebuilt = []
+        _flush_line_group(text_lines, rebuilt)
+        new = rebuilt[0]
+        new.pop('_edge_lines', None)
+        prose = new.pop('prose_text', None)
+        if new['is_monospace'] and not p.get('is_monospace'):       # EB-430: a scan's hidden layer, no code
+            new['is_monospace'] = False
+            new['text'] = prose if prose is not None else new['text']
+            new['char_count'] = len(new['text'])
+        new.update({key: p[key] for key in ('is_footnote', '_margin_zone') if key in p})
+        p.clear()
+        p.update(new)
+        taken_off += 1
+    if marked or taken_off:
+        log(f"  Running heads by their printed row (EB-458): marked {marked}, took {taken_off} off a paragraph")
 
 
 def _strip_page_number_debris(para_dicts, log):
@@ -9331,13 +9496,15 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         # Duplicate consecutive heading detection: if this heading is nearly
         # identical to the previous heading (decorative title page + body title),
         # demote the second one. Require very high overlap to avoid false positives
-        # on headings that just share some common words.
+        # on headings that just share some common words, and the shared words in the same order: a section's title
+        # may turn its chapter's round ("A in the Light of B", "B in the Light of A"; EB-458).
         if is_heading and tag in ('h1', 'h2') and last_heading_text:
-            cur_words = set(text_lower.split())
-            prev_words = set(last_heading_text.lower().split())
+            cur_words = dict.fromkeys(text_lower.split())
+            prev_words = dict.fromkeys(last_heading_text.lower().split())
             if cur_words and prev_words and len(cur_words) >= 2:
-                overlap = len(cur_words & prev_words) / max(len(cur_words), len(prev_words))
-                if overlap >= 0.9:
+                shared = [w for w in cur_words if w in prev_words]
+                overlap = len(shared) / max(len(cur_words), len(prev_words))
+                if overlap >= 0.9 and shared == [w for w in prev_words if w in cur_words]:
                     tag = 'p'
                     is_heading = False
                     heading_dedup_skipped += 1
@@ -13989,6 +14156,31 @@ def _note_entry_runs(tokens):
     return runs
 
 
+def _notes_blocks_by_chapter(note_starts, sup_starts):
+    """EB-451: the places where a block of notes, numbered again for each chapter, stands.
+
+    note_starts: (position, number) of the "<p>N. " entries, in order; sup_starts: positions of the references.
+    Returns [(start of the block, start of its last run)].  Notes at the foot of the page or after their chapter
+    have their references before each run.  In a block at the back one run comes straight after the other, so
+    there are next to no references between their starts: fewer than half as many as the run has notes (a few
+    raised figures are misread inside notes).
+    """
+    import bisect
+    runs = _note_entry_runs([{'pos': pos, 'num': num} for pos, num in note_starts])
+    blocks, start = [], None
+    for run, after in zip(runs, runs[1:] + [None]):
+        here = run[0]['pos']
+        if after is not None:
+            between = bisect.bisect_left(sup_starts, after[0]['pos']) - bisect.bisect_left(sup_starts, here)
+            if between * 2 < len(run):
+                start = here if start is None else start
+                continue
+        if start is not None:
+            blocks.append((start, here))
+            start = None
+    return blocks
+
+
 def _pair_back_of_book_notes(html, sups, log):
     """Pair references with the notes of one block at the back, run by run.
 
@@ -14130,7 +14322,23 @@ def _link_inline_note_paragraphs(html, total_sups, log):
             inline_joined[im.group(1)].append(nm.start())
     # ── end pre-scan ──────────────────────────────────────────────────────────
 
+    # ── EB-451: after the last heading the window is the rest of the book ─────
+    # So the last chapter's reference 1 finds the first "1." of a block of notes at the back: the first
+    # chapter's.  Of such a block only the last run can be the last chapter's.  A note on the reference's own
+    # page is a footnote, whatever numbered list follows it.
+    _page_starts = [m.start() for m in re.finditer(r'<a id="page_\d+"', html)]
+    _note_blocks = _notes_blocks_by_chapter([(nm.start(), int(nm.group(1))) for nm in all_notes],
+                                            [sm.start() for sm in all_sups])
+
+    def _note_of_another_chapter(ref_pos, note_pos):
+        """True when the note stands in a block that begins after the reference, but not in its last run."""
+        if not any(ref_pos < start <= note_pos < last_run for start, last_run in _note_blocks):
+            return False
+        return not _page_starts or (bisect.bisect_right(_page_starts, ref_pos)
+                                    != bisect.bisect_right(_page_starts, note_pos))
+
     counter = 0
+    not_theirs = 0
     replacements = []
     used_notes = set()
 
@@ -14149,6 +14357,9 @@ def _link_inline_note_paragraphs(html, total_sups, log):
                 best = nm
                 break
         if best is None:
+            continue
+        if _note_of_another_chapter(pos, best.start()):
+            not_theirs += 1
             continue
 
         # ── EB-179: prefer inline-joined over standalone ──────────────────────
@@ -14241,6 +14452,10 @@ def _link_inline_note_paragraphs(html, total_sups, log):
             inline_abs_end = para_body_offset + im.end(1)
             replacements.append((inline_abs_end, inline_abs_end + 2,
                 f'.</a> '))
+
+    if not_theirs:
+        log(f"  {not_theirs} reference(s) left without a link: the nearest note with their number stands in a "
+            f"block of notes numbered again for each chapter, in another chapter's run (EB-451)")
 
     # ── EB-427: notes in one block at the back, numbered again for each chapter ──
     # The bounded pass cannot reach such a block.  When it linked under 20% of the references, pair the
@@ -15041,6 +15256,8 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                 f" (threshold: {_debris_threshold:.0%}). The text layer is kept: reading a book that has"
                 f" one whole with the vision model is not measured yet (EB-420). -UseOCR reads it whole;"
                 f" -OcrPages repairs named pages.")
+
+        _take_off_running_heads(para_dicts, log)    # EB-458: before anything changes the paragraphs' text
 
         log("\n-- STEP 1a: Fixing word merges in extraction output ----")
         _fix_word_merges_html(para_dicts, log)

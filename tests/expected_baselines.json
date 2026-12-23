@@ -704,9 +704,9 @@
     "headings": {
       "h1": 2,
       "h2": 15,
-      "h3": 26
+      "h3": 13
     },
-    "toc_entries": 43,
+    "toc_entries": 30,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 0,
     "footnote_unlinked": 0,
@@ -974,6 +974,18 @@
           "em_tags"
         ],
         "reason": "A title that stands on its own bookmark's page is a heading in the back matter too. Atomic Habits: five titles after its notes begin are h2 (36 -> 41) and one is h1 (6 -> 7), toc_entries 154 -> 160. Dionysius: \"Indexes\" is h1 (4 -> 5), toc_entries 65 -> 66. Genesis (Barton): \"Subject Index\" is h1 (1 -> 2). Genesis (Barton)'s h3 27 -> 26 and em_tags 1228 -> 1257 had moved before, with EB-463 (#337), inside the tolerance; master (507aef2) gives the same two numbers. No other field moved against master."
+      },
+      {
+        "ticket": "EB-458",
+        "date": "2026-12-23",
+        "books": [
+          "Genesis (Barton)"
+        ],
+        "fields": [
+          "headings",
+          "toc_entries"
+        ],
+        "reason": "Page heads are taken off before headings are looked for. Genesis (Barton): 13 page heads whose page number the text layer misreads had come out as h3 (26 -> 13), toc_entries 43 -> 30. Its h1, h2 and every other field are the same as on master (67ace22). The other nine books give the same HTML as master."
       }
     ]
   }

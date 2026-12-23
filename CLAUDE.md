@@ -819,22 +819,29 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   Phoenix 1 to 8, now 5, Pegis 1 to 9, Wilson 1 to 3; EB-434). The inline note linker (`_link_inline_note_paragraphs`) stops
   at the next `h1`/`h2`, so the notes the new chapters cut off are paired run by run (see "Note entries").
 
-## Note entries (EB-428, EB-427)
+## Note entries (EB-428, EB-427, EB-451)
 - One-line note entries in a row (EB-428): in note contexts only (the footnote zone, or type more than 0.75 pt smaller
   than the body, from `_book_text_metrics`), a line that starts with the next note number followed by a letter, quote
   or bracket, at the notes' left edge, after a line that ends short, starts a new paragraph
   (`extract_with_pdfminer_html`). On the 45-book kit 14 books change and none loses a word: someAuthor links 9 more
   notes, r09 81 more (118 gained, 37 lost, all on the reference's own page), block1 one fewer; genesis6's numbered
-  contents and endnotes stand one entry to a paragraph (2,563 more paragraphs). Known cost: r09's title-case running
-  headers land mid-sentence more often (48 to 72; EB-441). Open: one anchor per note number (EB-439), block1's chained
-  pairing (EB-440).
+  contents and endnotes stand one entry to a paragraph (2,563 more paragraphs). r09's title-case running
+  headers, which this had put into sentences, go with EB-458. Open: one anchor per note number (EB-439), block1's
+  chained pairing (EB-440).
 - Notes in one block at the back (EB-427): when the chapter-bounded pass (Strategy 5, `_link_inline_note_paragraphs`)
   links under 20% of the references, `_pair_back_of_book_notes` splits the references and the notes after the last reference into runs (a new
   run where the numbering falls back) and pairs the k-th run with the k-th, only when both sides have the same number of
   runs and each pair ends on the same number (a run of notes may end one past its references). Versluis: 544 links, all
   in their own chapter's run (370 before, about 202 of them in another chapter's). Mexico keeps its 593. Open: the
-  window's 40,000-character floor reaches past a short chapter (EB-450: block1, r06); with pairing refused, the last
-  chapter's window takes in the whole block (EB-451); block1 links most of its footnotes far from their page (EB-452).
+  window's 40,000-character floor reaches past a short chapter (EB-450: block1, r06); block1 links most of its footnotes far
+  from their page (EB-452); notes whose numbers carry the PDF's own links are not seen at all (EB-497: genesis6, Return of
+  the Gods).
+- The last chapter's references are not linked to the first chapters' notes (EB-451). After the last heading the window is
+  the rest of the book, so reference 1 found the first "1." of the block. `_notes_blocks_by_chapter` finds a block: runs of
+  notes that follow one another with next to no reference between their starts. From before the block a link goes only to
+  its last run; a note on the reference's own page is always linked. Every link this takes away in codex (20),
+  unholy (21), knock (7), ezekiel2 (6), schurer (5) and origen (1) was wrong; block1 has more links to the same or the
+  next page (548 to 574). To change the rule, add an invented book to `tests/test_eb451_last_chapter_notes.py` first.
 - A numbered paragraph that no reference points to stays as printed (EB-457, `_link_endnotes_collected`). It had become
   a note whose link back led nowhere (572 links on the 50-book kit, now 0), and it may be no note at all: an index entry
   that begins with a year. Every reference that had a link keeps it.
@@ -889,7 +896,7 @@ lines. Every other book comes out byte for byte as before.
 `_column_reading_order` puts a page's lines in order: head, left column, right column, foot. A page that fails any of its
 checks keeps the order by height. The log line is `Two-column pages read column by column (EB-387)`. A number alone on a
 line inside a column joins the entry above it, and is never a heading or a page number. Schurer's index had come out
-interleaved line by line; 19 of the 50 kit books change. Open: running heads glued to paragraphs (EB-458).
+interleaved line by line; 19 of the 50 kit books change.
 - No line of a column is "centred" (EB-463). The middle of the page is the gutter, so a short line beside it had passed for
   a centred one: that cut entries in two and made false headings.
 - In a list set in columns (an index, a bibliography) each entry is a paragraph of its own (`_mark_list_entries`,
@@ -913,6 +920,25 @@ Fate of Empires had lost both essay titles where the essays start. Two rules, bo
   Size alone is no sign: Pegis, a scan, has 126 header copies in larger type, and none of them is the first.
 - On the 50-book kit 43 books are unchanged. Four get titles back (Fate of Empires 3, Israelology, Unholy and someAuthor
   one each); three only have lines moved. Fate of Empires' chapter alignment: 0 of 3 before, 3 of 3 now.
+
+## Running heads told by their printed row (EB-458)
+A page head in the type of the text, close above it, comes out of the line builder as the first words of the page's first
+paragraph, a foot as the last words of the last one. `_note_edge_rows` keeps the first two and last two printed rows of
+each page; `_take_off_running_heads` runs before every other step and takes the heads off, so a sentence goes on over the
+page turn.
+- A row is a head when it starts or ends with its page's own number: the PDF page less one offset, at one height and in one
+  type size on 5 pages or more (`_running_head_rows`). Its words need not repeat. A row without that number, or with a misread
+  one ("lO7", "1 Q$"), is a head when it stands where a numbered head with the same words stands, in type of the same size.
+- Kept: a title in larger type, a label with its number ("Chapter 2"), a book of numbered items ("12 Drink Water"), a note
+  that happens to have its page's number. A page number alone on its row is left to `_strip_page_number_debris`.
+- 50-book kit: heads go in 25 books, and no word of the text is lost. Printed heads with a number inside a paragraph 664 to
+  483, taken for headings 183 to 120; h2 562 to 475, h3 5,956 to 5,281. r09's title-case heads 175 to 0 (EB-441).
+- With the false headings gone, a section's title can follow its chapter's directly. The rule that demotes a repeated title
+  therefore asks for the same words in the same order ("A in the Light of B", "B in the Light of A": Genesis (Barton)).
+- Not covered: books laid out by the column route, which has no printed rows, and a head whose words and number are both
+  misread.
+- To change a rule, add an invented page to `tests/test_eb458_running_head_rows.py` first, then list the rows it takes or
+  leaves on the kit before a full run.
 
 ## Titles in the back matter (EB-495)
 From the notes on, a paragraph that matches a bookmark was a heading only under a few words ("Notes", "Index"), because the
