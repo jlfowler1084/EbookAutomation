@@ -5737,6 +5737,20 @@ def _extract_html_with_pymupdf_columns(pdf_path, log, page_range=None, use_table
                     else:
                         right_col_body.append(block)
 
+            # EB-476: a line centred on the page above both columns (a title, a running head) belongs to neither; by
+            # its middle it went into one of them, and a title could come out after the left column's text.
+            def _centred_on_page(b):
+                return abs((b["bbox"][0] + b["bbox"][2]) / 2.0 - page_mid) < page_w * 0.05
+
+            columns_top = min((b["bbox"][1] for b in col_blocks if not _centred_on_page(b)), default=None)
+            over_columns = [] if columns_top is None else [
+                b for b in col_blocks
+                if "_table_html" not in b and _centred_on_page(b) and b["bbox"][1] < columns_top]
+            over_ids = {id(b) for b in over_columns}
+            col_blocks = [b for b in col_blocks if id(b) not in over_ids]
+            left_col_body = [b for b in left_col_body if id(b) not in over_ids]
+            right_col_body = [b for b in right_col_body if id(b) not in over_ids]
+
             # Partition wide blocks relative to first column content
             if col_blocks:
                 min_col_y0 = min(b["bbox"][1] for b in col_blocks)
@@ -5748,6 +5762,7 @@ def _extract_html_with_pymupdf_columns(pdf_path, log, page_range=None, use_table
             else:
                 # No column blocks on this page — all wide blocks go to top_wide
                 top_wide = wide_blocks_raw[:]
+            top_wide.extend(over_columns)
 
             # Sort each group by y0
             top_wide.sort(key=lambda b: b["bbox"][1])
@@ -5764,7 +5779,7 @@ def _extract_html_with_pymupdf_columns(pdf_path, log, page_range=None, use_table
             # (not wide blocks — those are title-page or index content)
             _header_y_threshold = page_h * 0.15
             header_candidate_blocks = set(
-                id(b) for b in (left_col_body + right_col_body)
+                id(b) for b in (over_columns + left_col_body + right_col_body)
                 if b["bbox"][1] < _header_y_threshold
             )
 
@@ -7710,11 +7725,29 @@ def _mark_adobe_folio_headers(para_dicts: list[dict], log: Callable[[str], None]
     return marked
 
 
+_TITLE_OVER_HEADER = 1.2      # a title's type is this many times the body's, and the header's
+
+
+def _title_of_running_header(para_dicts, occurrences, body_size):
+    """Index of the printed title that a running header repeats, or None (EB-476).
+
+    A chapter's title and the header of its pages are the same words, so the frequency rule marked the title too and
+    the chapter lost it. The title is the header's first copy, in type clearly larger than the body's and than every
+    other copy's. Both tests are needed: a scan's header copies differ in size (Pegis: 126 larger ones, none of them
+    first), and the first copy of a small header can be larger than the rest (Kass) without being a title.
+    """
+    first, *rest = sorted({idx for idx, _page in occurrences})
+    size = para_dicts[first].get('font_size') or 0
+    others = max((para_dicts[idx].get('font_size') or 0 for idx in rest), default=0)
+    return first if size >= _TITLE_OVER_HEADER * max(body_size, others) else None
+
+
 def _mark_a2_running_headers(para_dicts, log, body_size=None):
     """Mark para_dicts entries that are A2 running headers.
 
     With body_size, also the headers the frequency rule below cannot reach (EB-382 D1): see
-    _mark_headers_on_few_pages and _take_off_page_numbered_headers.
+    _mark_headers_on_few_pages and _take_off_page_numbered_headers. And the title that a header repeats is told from
+    its copies and kept, flagged _title_of_header (EB-476): see _title_of_running_header.
 
     Format-agnostic frequency filter: groups paragraphs by normalized text,
     counts distinct page_number values, and marks all occurrences of any
@@ -7826,17 +7859,27 @@ def _mark_a2_running_headers(para_dicts, log, body_size=None):
     strip_count = 0
     pattern_count = 0
     confirmed_short_headers = []  # EB-367: all-caps header patterns proven by frequency
+    frequent = []
     for norm, occurrences in candidates.items():
         distinct_pages = {pg for _, pg in occurrences}
         if (len(distinct_pages) >= 5
                 and len(distinct_pages) / total_pages >= min_density):
-            pattern_count += 1
-            if _is_short_allcaps_header(norm):
-                confirmed_short_headers.append(norm)
-            for idx, _ in occurrences:
-                if not para_dicts[idx].get('_is_a2_running_header'):
-                    para_dicts[idx]['_is_a2_running_header'] = True
-                    strip_count += 1
+            frequent.append((norm, occurrences))
+    if body_size:
+        for _norm, occurrences in frequent:
+            title = _title_of_running_header(para_dicts, occurrences, body_size)
+            if title is not None:
+                para_dicts[title]['_title_of_header'] = True
+    for norm, occurrences in frequent:
+        pattern_count += 1
+        if _is_short_allcaps_header(norm):
+            confirmed_short_headers.append(norm)
+        for idx, _ in occurrences:
+            if para_dicts[idx].get('_title_of_header'):
+                continue
+            if not para_dicts[idx].get('_is_a2_running_header'):
+                para_dicts[idx]['_is_a2_running_header'] = True
+                strip_count += 1
 
     # EB-367: strip a confirmed all-caps running header welded to the START of a
     # body paragraph during per-page line grouping (within-page weld). Marking +
@@ -8711,6 +8754,7 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
     if page_images is None:
         page_images = {}
     heading_seen_pages = {}  # text_lower → first page where it was tagged as heading
+    header_title_headings = []  # EB-476: (page, heading) of the titles that running headers repeat; FIX 7 keeps them
     heading_dedup_skipped = 0
 
     for i, p in enumerate(para_dicts):
@@ -8792,7 +8836,8 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             in_footnotes = False
 
         # Skip running header candidates identified by pre-scan
-        if i in _rh_strip_indices:
+        header_title = p.get('_title_of_header', False)  # EB-476: the title that a running header repeats
+        if i in _rh_strip_indices and not header_title:
             running_header_skipped += 1
             continue
 
@@ -8847,7 +8892,8 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             # the header itself is still one
             rh_key = None
         if rh_key is not None:
-            if (rh_key in running_header_seen
+            if not header_title and (
+                    rh_key in running_header_seen
                     or marked_header_first_page.get(rh_key, float('inf')) < p.get('page_number', 0)):
                 running_header_skipped += 1
                 continue
@@ -9062,12 +9108,13 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
                 if text_stripped in heading_seen_pages:
                     dedup_key = text_stripped
             if dedup_key in heading_seen_pages:
-                if abs(current_page - heading_seen_pages[dedup_key]) < 50:
+                if abs(current_page - heading_seen_pages[dedup_key]) < 50 and not header_title:
                     tag = 'p'
                     is_heading = False
                     heading_dedup_skipped += 1
                 else:
-                    # Far enough away — allow (e.g. front-matter vs back-matter)
+                    # Far enough away — allow (e.g. front-matter vs back-matter); or a title that a header repeats,
+                    # which the title page may name too (EB-476)
                     heading_seen_pages[dedup_key] = current_page
             else:
                 heading_seen_pages[text_lower] = current_page
@@ -9163,6 +9210,8 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             after_heading = False
         elif is_heading:
             html_parts.append(f'<{tag}>{escaped_text}</{tag}>\n')
+            if header_title:
+                header_title_headings.append((current_page, escaped_text))
             if tag == 'h1':
                 h1_count += 1
             elif tag == 'h2':
@@ -9505,11 +9554,17 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
     # demote subsequent ones within 50 pages to <p>
     _dedup_seen = {}  # norm_text → page of first occurrence
     _dedup_remove = set()  # positions to demote
+    # EB-476: the title that a running header repeats is the copy to keep, not the first one: Fate of Empires names
+    # its essays on the title page too, and their own titles were demoted.
+    _titles = ({(page, _normalize_heading_for_dedup(text)) for page, text in header_title_headings}
+               & {(entry['page'], entry['norm']) for entry in _dedup_entries})
     for entry in _dedup_entries:
         norm = entry['norm']
-        if not norm:
+        if not norm or (entry['page'], norm) in _titles:
             continue
-        if norm in _dedup_seen:
+        if any(norm == title and abs(entry['page'] - page) <= 50 for page, title in _titles):
+            _dedup_remove.add(entry['pos'])
+        elif norm in _dedup_seen:
             first_page = _dedup_seen[norm]
             if abs(entry['page'] - first_page) <= 50:
                 _dedup_remove.add(entry['pos'])
