@@ -13753,6 +13753,12 @@ def _link_per_page_footnotes(html, total_sups, log):
     return result
 
 
+# EB-462: a piece of a split word that another piece follows: letters, then at most a mark that stands where the word was
+# broken (a line-end hyphen, or what a scan or a font makes of one or of an accent), but no letter outside A-Z, figure,
+# apostrophe, quote or bracket.
+_SPLIT_WORD_PIECE = re.compile(r'''[^A-Za-z]*[A-Za-z]+[^\w'\u2018\u2019"\u201c\u201d()\[\]{}]*''')
+
+
 def _fix_ligature_splits(para_dicts, log):
     """
     Fix ligature decomposition splits in paragraph text.
@@ -13945,6 +13951,14 @@ def _fix_ligature_splits(para_dicts, log):
                     # when combining extraction fragments ("Rite, es tablished"
                     # otherwise becomes "Ritees tablished").
                     if k < j + span - 1 and re.search(r'[.,;:!?][^A-Za-z]*$', words[k]):
+                        all_ok = False
+                        break
+                    # EB-462: a join must not lose text. Only each piece's first run of A-Z goes into the joined
+                    # word, so a piece that holds more is no piece of a split word ("non-Jewish readers" came out
+                    # "nonreaders", and a year before an "s" as the "s" alone), nor is one that starts with a mark
+                    # ("farmer 's", "Miller (ed.)"). A mark where the word was broken still goes ("ex- ample").
+                    if (k > j and not re.match(r'[A-Za-z]', words[k])) or (
+                            k < j + span - 1 and not _SPLIT_WORD_PIECE.fullmatch(words[k])):
                         all_ok = False
                         break
                     # Skip words containing HTML tags — merging tag fragments
