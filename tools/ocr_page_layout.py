@@ -35,11 +35,15 @@ _CONFUSED_DIGITS = str.maketrans({"O": "0", "o": "0", "Q": "0", "I": "1", "l": "
 _NUMBER_WORDS = {word: n for n, word in enumerate(
     "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
     "seventeen eighteen nineteen twenty".split(), 1)}
+_NUMBER_WORDS.update({f"{tens}{'-' * bool(unit)}{unit}": 10 * n + _NUMBER_WORDS.get(unit, 0) for n, tens in enumerate(
+    "twenty thirty forty fifty sixty seventy eighty ninety".split(), 2) for unit in ("", *list(_NUMBER_WORDS)[:9])})
 _ORDINALS = {word: n for n, word in enumerate(
     "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth".split(), 1)}
 
 _ROMAN = re.compile(r"(?=[ivxlc])(c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})", re.I)
-_NUMERAL = r"(?:[ivxlc]+|\d{1,3}|" + "|".join(list(_NUMBER_WORDS) + list(_ORDINALS)) + r")"
+_WORDED = "|".join(sorted(_NUMBER_WORDS, key=len, reverse=True)).replace("-", "[- ]")      # "Twenty-one" before "Twenty"
+_NUMERAL = rf"(?:[ivxlc]+|\d{{1,3}}|{_WORDED}|{'|'.join(_ORDINALS)})"
+_NUMBERED = re.compile(rf"^(\d{{1,3}}|[IVXLC]+|(?i:{_WORDED}))\s*[.:]?\s+(\S.*)$")      # "One The Old Mill", "1. The Old Mill"
 _SECTION = re.compile(rf"^(?:§+|sect(?:ion)?\b\.?)\s*([ivxlc]+|\d{{1,3}})\b\s*([.,:]?\s*[—–-]+|[.:,])?\s*(.*)$", re.I)
 _CHAPTER = re.compile(rf"^(chapter|chap\.|lecture|letter|sermon|essay|canto|act)\s+({_NUMERAL})\b\s*[.:,]?\s*[—–-]*\s*(.*)$",
                       re.I)
@@ -88,6 +92,7 @@ _BETWEEN_MARKS = re.compile(rf"(?<=[\]{_CLOSE}]),\s?(?=\[\^|{_OPEN})")
 # A note printed as a paragraph of its own: "12. Smith", "12 Smith", "¹² Smith"; not "1.5 miles".
 _LISTED_NOTE = re.compile(rf"^[\s*_]*(?:(\d{{1,4}})(?:[.)](?!\d)\s*|\s+)|([{_SUPER_CHARS}]{{1,4}})\s*)(?=\S)")
 _NOTES_TITLE = re.compile(r"^(?:(?:end|foot)[ -]?)?notes(?:\s+(?:to|for|and)\b.*)?[.:]?$", re.I)
+_NOTES_OF_PAGES = re.compile(r"^notes to (?:pages?|pp?\.?) \d+\s*(?:[–—-]|to)\s*\d+\.?$", re.I)     # never a title
 _OPEN_MARK = re.compile(rf"{_OPEN}s([^{_CLOSE}]*){_CLOSE}|([{_SUPER_CHARS}]{{1,4}})")    # one that found no note yet
 # Notes marked with a sign. The asterisk gets a look-alike, since a real one is markdown.
 _SIGNS = {"*": "∗", "†": "†", "‡": "‡"}
@@ -234,7 +239,7 @@ def _roman(token: str) -> int | None:
 
 
 def _numeral(token: str) -> int | None:
-    token = token.lower().strip(".")
+    token = token.lower().strip(".").replace(" ", "-")
     if token.isdigit():
         return int(token)
     return _NUMBER_WORDS.get(token) or _ORDINALS.get(token) or _roman(token)
@@ -242,7 +247,13 @@ def _numeral(token: str) -> int | None:
 
 def _is_numeral(plain: str) -> bool:
     """A number and nothing else, as some books head their chapters."""
-    return bool(re.fullmatch(r"\d{1,3}|[IVXLC]+", plain.strip(" ."))) and _numeral(plain.strip(" .")) is not None
+    return bool(re.fullmatch(rf"\d{{1,3}}|[IVXLC]+|(?i:{_WORDED})", plain.strip(" ."))) and _numeral(plain.strip(" .")) is not None
+
+
+def _bare_number(plain: str) -> str:
+    """The number of a line that has nothing else but ornaments ("⚡ 2 ⚡", "— II —"), or ""."""
+    bare = re.sub(r"^[^\w§(\[]+|[^\w)\]]+$", "", plain)
+    return bare if _is_numeral(bare) else ""
 
 
 def _as_page_numbers(token: str) -> set[tuple[str, int]]:
@@ -758,6 +769,8 @@ class _Reader:
         self.dropped: list[tuple[int, str, str]] = []
         self.notes: dict[int, Note] = {}
         self.report = Counter()
+        self.titled: set[str] = set()                   # the headings so far
+        self.title_pages = {page.number for page in pages if any(map(str.strip, page.lines)) and self._is_sparse(page)}
 
     def _drop(self, page: _Page, index: int, reason: str) -> None:
         self.dropped.append((page.number, reason, page.lines[index].strip()))
@@ -788,6 +801,7 @@ class _Reader:
             open_refs = set().union(*map(_note_refs, body)) - {n.label for n in page.notes} if body else set()
             page.body = body
             page.blocks = self._read_blocks(page, body)
+            self.titled.update(_core(block.text) for block in page.blocks if block.kind == "heading")
             recent = [(n, t) for n, t in recent if page.number - n <= 3]
             recent += [(page.number, b.text) for b in page.blocks if b.kind == "heading" or (
                 _is_caps(_plain(b.text)) and len(b.text.split()) <= 15)]
@@ -844,7 +858,7 @@ class _Reader:
 
     def _strip_head(self, page: _Page, recent: list[tuple[int, str]], unfinished: bool) -> None:
         expected = self.evidence.expected(page.number)
-        header_seen = False
+        header_seen = number_seen = False
         for _ in range(3):
             filled = _filled(page.lines)
             if not filled:
@@ -862,8 +876,9 @@ class _Reader:
                         and len(filled) > 1 and not _starts_lower(page.lines[filled[1]])):
                     return
                 self._drop(page, first, "number")
+                number_seen = True
             elif not header_seen and len(plain) <= 90 and not self._begins_list([page.lines[i] for i in filled]) and (
-                    self._is_header(page, line, plain, filled[1:], expected, recent, unfinished)):
+                    self._is_header(page, line, plain, filled[1:], expected, recent, unfinished, number_seen)):
                 self._drop(page, first, "header")
                 header_seen = True
             else:
@@ -902,7 +917,9 @@ class _Reader:
                 and not any(_alike(_core(plain), entry, 0.75) for entry in self.contents))
 
     def _is_header(self, page: _Page, line: str, plain: str, below: list[int], expected: set[tuple[str, int]],
-                   recent: list[tuple[int, str]], unfinished: bool) -> bool:
+                   recent: list[tuple[int, str]], unfinished: bool, number_above: bool) -> bool:
+        if _NOTES_OF_PAGES.match(plain):
+            return True
         numbered_title = self.evidence._is_numbered_title(plain)
         for values, _rest in _edge_numbers(plain):
             if values & expected and not numbered_title and len(plain.split()) <= 14:
@@ -915,7 +932,9 @@ class _Reader:
         following = next((page.lines[i] for i in below if not _as_page_numbers(_plain(page.lines[i]))), "")
         has_number = any(_as_page_numbers(_plain(page.lines[i])) & expected for i in below[:1])
         cuts_sentence = unfinished and _starts_lower(following) and not _hashes(following)
-        if not similar and (_hashes(line) or _is_caps(plain)) and not cuts_sentence and self._is_sparse(page):
+        # A title comes first, and the pages after it repeat it (EB-469). A half-title gives it before its time.
+        earlier = [(other, caps) for other, caps in similar if other < page.number and other not in self.title_pages]
+        if not earlier and (_hashes(line) or _is_caps(plain)) and not cuts_sentence and self._is_sparse(page):
             return False                                # the title page: the headers repeat its title
         if not similar and sum(h.same_as(head) for h in self.evidence.everywhere[core]) < 4:
             if numbered_title or _starts_lower(plain) or not _is_marked(line) or len(plain.split()) > 10:
@@ -923,11 +942,16 @@ class _Reader:
             if _hashes(line) and _MATTER.match(plain) and not has_number:
                 return False                            # a preface has its own title, once
             return cuts_sentence or (has_number and unfinished) or self._shortens(plain, following)
-        if cuts_sentence or (unfinished and not _is_caps(plain)):
+        given = 0 if numbered_title else sum(_alike(core, entry, 0.75) for entry in self.contents)
+        opens = (bool(_hashes(line)) and not (has_number or number_above or core in self.titled)
+                 and bool(given or _MATTER.match(plain)))
+        if cuts_sentence or (unfinished and not _is_caps(plain) and not opens):
             return True
         # The same words head other pages. Is this one the title they repeat? Only if most of them are not in capitals:
         # among headers in capitals, the one first page that prints the title in small letters is no contrast (EB-432).
-        if _is_caps(plain) and similar and sum(caps for _, caps in similar) * 2 <= len(similar):
+        # The first copy, that is: once a page has the words in small letters, those in capitals repeat them as well.
+        if (_is_caps(plain) and similar and sum(caps for _, caps in similar) * 2 <= len(similar)
+                and all(caps for _, caps in earlier)):
             return False
         if has_number and similar and not _hashes(line):
             return True                                 # a title has its text below it, not the page number
@@ -937,17 +961,20 @@ class _Reader:
         if not _is_marked(line) and len(similar) < 2 and not any(_alike(core, _core(text)) for text in headings):
             return False                                # twice the same line is not yet a header
         all_through = sum(h.same_as(head) for h in self.evidence.everywhere[core]) >= max(8, self.evidence.pages / 5)
+        so_far = sum(_core(self.evidence._without_number(_plain(text))) == core for *_, text in self.dropped)
+        headed_since = given == 1 and so_far >= 3       # that title has had its page and headed others since
         if before and (min(before) <= 2 or len(similar) >= 3 or all_through):
-            return not (_is_caps(plain) and _hashes(line))
+            return bool(earlier) or not _hashes(line)
         if before:
-            return False                                # a header stands on every page, or every other one
+            return headed_since                         # a header stands on every page, or every other one
         mine = _stems(plain)
         for heading in headings:
             theirs = _stems(heading)
-            if _alike(core, _core(_structure(_plain(heading))[2])) or (mine and len(mine & theirs) >= len(mine) / 2):
+            if _alike(core, _core(_structure(_plain(heading))[2])) or (
+                    mine and len(mine & theirs) >= len(mine) / 2 and not opens):
                 return True
         if self.contents and not numbered_title:
-            return not any(_alike(core, entry, 0.75) for entry in self.contents)
+            return headed_since or not (given or opens)
         return not (_hashes(line) or _is_caps(plain))
 
     # Notes.
@@ -1221,7 +1248,7 @@ class _Reader:
                 elif _is_caption(text):
                     blocks.append(Block("para", text, page.number))
                 elif (adjacent and previous.hashes == _hashes(line) and _structure(_plain(text))[0] == "named"
-                      and _structure(_plain(previous.text))[0] == "named"):
+                      and _structure(_plain(previous.text))[0] == "named" and not _bare_number(_plain(previous.text))):
                     previous.text = f"{previous.text} {text}"
                 else:
                     blocks.append(Block("heading", text, page.number, hashes=_hashes(line)))
@@ -1371,8 +1398,9 @@ def _read_contents(pages: list[_Page], last_page: int) -> list[Block]:
         values = _as_page_numbers(printed) if printed else set()
         wanted = "arabic" if printed.isdigit() else "roman"
         number_on_page = next((n for kind, n in values if kind == wanted), None)
-        untitled_chapter = entries and entries[-1].role in ("part", "chapter") and not entries[-1].title
-        if role == "named" and untitled_chapter:
+        untitled_chapter = entries and entries[-1].role in ("part", "chapter", "section") and not entries[-1].title
+        if untitled_chapter and (role == "named" or role == "matter" and entries[-1].role == "chapter"
+                                 and entries[-1].printed_page is None):     # Chapter One, called "Introduction"
             entries[-1].title = title
             entries[-1].text = f"{entries[-1].text}. {text}"
             if values and entries[-1].printed_page is None:
@@ -1391,14 +1419,29 @@ def _read_contents(pages: list[_Page], last_page: int) -> list[Block]:
 
     def is_entry(plain: str) -> bool:
         """Not the page's own heading, number or column title."""
+        heads = {_core(plain), *(_core(rest) for _, rest in _edge_numbers(plain))}      # "viii CONTENTS"
         return not (not plain or plain.strip(".").lower() in ("page", "pages") or re.fullmatch(r"[ivxlc\d]{1,6}", plain)
-                    or {_core(plain), _core(_Evidence._without_number(plain))} & {"contents", "tableofcontents"})
+                    or heads & {"contents", "tableofcontents"})
+
+    def begins_numbered_title(plain: str) -> int | None:
+        """The number of a line like "3. The Old Mill" or "Three The Old Mill", or of a number alone."""
+        if _is_numeral(plain):
+            return _numeral(plain.strip(" ."))
+        match = _NUMBERED.match(plain)
+        if not match or not re.match(r"\W*[A-ZÀ-Þ]", match.group(2)) or plain.startswith("I "):
+            return None
+        return _numeral(match.group(1))
+
+    def runs_over(text: str) -> bool:
+        """A number alone goes on in the next line, and a line that ends in a comma, a dash or a small word."""
+        return _is_numeral(text) or bool(re.search(r"[,—–-]$", text)) or text.split()[-1].lower() in _SMALL_WORDS
 
     texts = [_plain(line) for page in pages for line in _contents_lines(page)]
     texts = [plain for plain in texts if _core(plain) not in ("", "contents", "tableofcontents")]
     has_numbers = sum(bool(page_at_end(plain)) for plain in texts) * 3 >= len(texts)
     last, width = "", 0                                 # the printed line before this one; the longest on the page
     lists: set[str] = set()                             # lists below the contents: illustrations, maps
+    count = 0                                           # the number of the last numbered title
 
     def runs_on() -> bool:
         """A description below a chapter title goes on where its line was full."""
@@ -1420,13 +1463,22 @@ def _read_contents(pages: list[_Page], last_page: int) -> list[Block]:
                 lists.add(title)
                 entries.append(Block("heading", plain, page.number, hashes=2, role="matter"))
                 continue
-            if buffer and (role in ("part", "chapter", "section") or _structure(buffer)[0] == "matter" or not (
+            if buffer and (role in ("part", "chapter", "section") or _structure(buffer)[0] == "matter" or (
+                    role == "matter" and not runs_over(buffer)) or not (
                     has_numbers or _is_numeral(buffer) or _starts_lower(plain) or re.search(r"[,—–-]$", buffer)
                     or runs_on())):
                 add(buffer, page.number)
                 buffer = ""
             last = plain
+            number = begins_numbered_title(plain)
+            if number in (count + 1, 1):
+                if buffer and not runs_over(buffer):
+                    add(buffer, page.number)             # a part's title or an author's name above the next title
+                    buffer = ""
+                count = number
             if _is_numeral(plain):                       # a chapter number above its title
+                if buffer and not _is_numeral(buffer):
+                    add(buffer, page.number)
                 buffer = plain
                 continue
             match = page_at_end(plain)
@@ -1453,6 +1505,7 @@ def _read_contents(pages: list[_Page], last_page: int) -> list[Block]:
         in_list = in_list or entry.kind == "heading"
         if in_list and entry.kind == "contents":
             entry.role, entry.level = "sub", 1
+    _number_titles(entries)
     if any(e.role in ("chapter", "section") for e in entries):
         for above, entry in zip([None] + entries, entries):
             if entry.role != "named":
@@ -1464,6 +1517,35 @@ def _read_contents(pages: list[_Page], last_page: int) -> list[Block]:
                     above.printed_page, above.anchor = entry.printed_page, entry.anchor
                 entry.printed_page, entry.anchor = None, ""
     return entries
+
+
+def _number_titles(entries: list[Block]) -> None:
+    """Titles with a number before them ("One The Old Mill", "1. The Old Mill") get that number, where the numbers
+    count on. Where they go on counting over sections, the sections are the parts of the book and the titles its
+    chapters (EB-466); numbers that begin again in every section are details of it."""
+    found = []
+    for entry in entries:
+        match = _NUMBERED.match(entry.text) if entry.kind == "contents" and entry.role == "named" else None
+        if match and _numeral(match.group(1)) is not None:
+            found.append((entry, _numeral(match.group(1)), match.group(1), match.group(2)))
+    numbers = [number for _, number, _, _ in found]
+    steps = list(zip([0] + numbers, numbers))
+    if len(found) < 3 or sum(number in (before + 1, 1) for before, number in steps) < 0.8 * len(found):
+        return
+    for entry, number, printed, title in found:
+        entry.number, entry.title, entry.text = number, title.strip(" .,"), f"{printed}. {title}"
+    place = {id(entry): i for i, entry in enumerate(entries)}
+    first, last = place[id(found[0][0])], place[id(found[-1][0])]
+    sections = [entry for entry in entries if entry.role == "section"]
+    if (any(entry.role == "chapter" for entry in entries) or any(number <= before for before, number in steps)
+            or not any(first < place[id(section)] < last for section in sections)):
+        return
+    for entry, *_ in found:
+        entry.role = "chapter"
+    for section in sections:
+        numeral = re.match(r"§ (\w+)", section.text)
+        section.role = "part"
+        section.text = f"Section {numeral.group(1) if numeral else section.number}" + f". {section.title}" * bool(section.title)
 
 
 # ── The whole book ────────────────────────────────────────────────────────
@@ -1905,8 +1987,9 @@ def _is_display_line(text: str) -> bool:
     return len(words) <= 4 or not any(word[0].islower() for word in words if word.lower() not in _SMALL_WORDS)
 
 
-def _join_pages(pages: list[_Page], words: _Words, report: Counter) -> tuple[list[Block], list[int]]:
-    """One list of blocks; a paragraph cut by a page turn is whole, with the mark inside it.
+def _join_pages(pages: list[_Page], words: _Words, entries: list[Block], report: Counter) -> tuple[list[Block], list[int]]:
+    """One list of blocks; a paragraph cut by a page turn is whole, with the mark inside it. The number of a chapter
+    above its title belongs to no paragraph.
 
     A caption or table that stands inside a sentence follows the paragraph it interrupted, with the
     words set beside the picture: a label above the caption, an inscription below it."""
@@ -1965,8 +2048,9 @@ def _join_pages(pages: list[_Page], words: _Words, report: Counter) -> tuple[lis
             continue
         beside_picture = (last is not None and _starts_lower(block.text) and _opens_like_prose(block.text)
                           and _stops_short(last.text) and len(last.text.split()) > 12)  # lines end early there
+        numbers_title = any(_numbers_chapter(block, below, entries) for below in page.blocks[position + 1:][:1])
         if (position == 0 or goes_on_here or beside_picture) and last is not None and not is_inset(block) and (
-                last.kind == block.kind and block.kind in ("para", "quote")):
+                last.kind == block.kind and block.kind in ("para", "quote")) and not numbers_title:
             split_word = re.search(r"[^\W\d_]-\*{0,3}$", _TOKEN.sub("", last.text[-200:])) and re.match(
                 r"\*{0,3}[^\W\d_]", block.text)
             short_line = _is_display_line(last.text) and not _starts_lower(block.text)
@@ -2056,6 +2140,18 @@ def _names_chapter(above: Block, block: Block, entries: list[Block]) -> bool:
         and _alike(_core(plain), _core(entry.title)) for entry in entries)
 
 
+def _numbers_chapter(block: Block, below: Block, entries: list[Block]) -> bool:
+    """Whether a line the transcription left as text is the number of the chapter whose title stands below it. The
+    contents has to give that title that number; it may give the subtitle with it."""
+    number = _bare_number(_plain(block.text)) if block.kind == "para" and below.kind == "heading" else ""
+    if not number:
+        return False
+    title = _core(_TOKEN.sub("", below.text))
+    return len(title) >= 4 and any(
+        entry.number == _numeral(number) and entry.role in ("chapter", "named")
+        and (_alike(title, _core(entry.title)) or _core(entry.title).startswith(title)) for entry in entries)
+
+
 def _is_listed_topic(above: Block, block: Block, below: Block, topics: list[str]) -> bool:
     """Whether a short line between two paragraphs is a topic that the contents names in a chapter's
     description, set in the middle of the page as a sub-heading. An italic one may be worded a little
@@ -2074,6 +2170,7 @@ def _is_listed_topic(above: Block, block: Block, below: Block, topics: list[str]
 def _settle_headings(blocks: list[Block], words: _Words, entries: list[Block], notes: dict[int, Note],
                      dropped: list[tuple[int, str, str]], report: Counter) -> list[Block]:
     """Merge a chapter number with its title, drop a title given twice, and set the levels."""
+    parts = {entry.number for entry in entries if entry.role == "part" and entry.text.startswith("Section ")}
     topics = [topic for entry in entries if entry.role == "sub" and not entry.level
               for topic in re.split(r"\s*[—–]\s*", entry.text)]
     for above, block, below in zip([None] + blocks, blocks, blocks[1:] + [None]):
@@ -2081,6 +2178,8 @@ def _settle_headings(blocks: list[Block], words: _Words, entries: list[Block], n
             block.kind = "heading"
         elif above is not None and below is not None and _is_listed_topic(above, block, below, topics):
             block.kind, block.hashes = "heading", 3
+        elif below is not None and _numbers_chapter(block, below, entries):
+            block.kind, block.hashes = "heading", below.hashes
         if block.kind == "heading":
             # A note to a title is printed with the section; a mark in the title would show in the contents.
             for kind, key in _TOKEN.findall(block.text):
@@ -2089,21 +2188,29 @@ def _settle_headings(blocks: list[Block], words: _Words, entries: list[Block], n
                     notes[int(key)].references -= 1
             plain = _plain(_TOKEN.sub("", block.text))
             block.role, block.number, block.title = _structure(plain)
-            if _is_numeral(plain):
-                block.role, block.number, block.title = "chapter", _numeral(plain), ""
+            if _bare_number(plain):
+                block.text = _bare_number(plain)
+                block.role, block.number, block.title = "chapter", _numeral(block.text), ""
+            elif block.role == "section" and block.number in parts:
+                block.role = "part"
             block.text = _clean_title(block.text, words)
             block.title = block.title.strip(" .,")
 
     merged: list[Block] = []
     for block in blocks:
         last = merged[-1] if merged else None
-        if (block.kind == "heading" and last is not None and last.kind == "heading" and not last.title
-                and last.role in ("part", "chapter", "section") and block.role in ("named", "matter")):
+        two_headings = last is not None and block.kind == last.kind == "heading"
+        if (two_headings and not last.title and last.role in ("part", "chapter", "section")
+                and block.role in ("named", "matter")):
             last.text, last.title = f"{last.text}. {block.text}", block.title
-            last.marks += block.marks
-            last.orphans += block.orphans
+        elif two_headings and last.role == "matter" and any(
+                _alike(_core(last.text + block.text), _core(entry.title)) for entry in entries):
+            last.text = last.title = f"{last.text}: {block.text}"   # "Epilogue:" over "The Last Flood", one entry
+        else:
+            merged.append(block)
             continue
-        merged.append(block)
+        last.marks += block.marks
+        last.orphans += block.orphans
 
     result: list[Block] = []
     carried: list[int] = []
@@ -2124,8 +2231,7 @@ def _settle_headings(blocks: list[Block], words: _Words, entries: list[Block], n
     result = _drop_book_title(result, entries, dropped, report)
     headings = [b for b in result if b.kind == "heading"]
     roles = {b.role for b in headings}
-    base = {"part": 1, "chapter": 2 if "part" in roles else 1}
-    base["section"] = base["chapter"] + 1 if roles & {"part", "chapter"} else 1
+    base = _base_levels(headings, entries)
     in_contents = [e for e in entries if e.role in ("named", "matter")]
     listed = len(entries) >= 5
     inside = 0
@@ -2136,12 +2242,35 @@ def _settle_headings(blocks: list[Block], words: _Words, entries: list[Block], n
         elif block.role == "matter":
             block.level, inside = 1, 0
         elif any(_alike(_core(block.text), _core(e.title), 0.75) for e in in_contents):
-            block.level, inside = (2 if "part" in roles else 1), 0
+            block.level, inside = base["chapter"], 0
         elif block.hashes > 2 or listed or (inside and roles & {"part", "chapter", "section"}):
             block.level = 3
         else:
             block.level = 1
     return result
+
+
+def _base_levels(headings: list[Block], entries: list[Block]) -> dict[str, int]:
+    """The level of parts, chapters and sections: which of them the book has, its headings and its contents say."""
+    roles = {block.role for block in headings + entries}
+    chapter = 2 if "part" in roles else 1
+    return {"part": 1, "chapter": chapter, "section": chapter + 1 if roles & {"part", "chapter"} else 1}
+
+
+def _level_by_contents(entries: list[Block], blocks: list[Block]) -> None:
+    """A heading that an entry of the printed contents leads to has the level of that entry, also where only the
+    contents calls it a part or a chapter (EB-472)."""
+    base = _base_levels([b for b in blocks if b.kind == "heading"], entries)
+    found = {int(entry.anchor.split(":")[1]): entry for entry in entries
+             if entry.anchor.startswith("heading:") and entry.role != "sub"}
+    for i, entry in found.items():
+        blocks[i].level = min(3, 1 if entry.role == "matter" else base.get(entry.role, base["chapter"]))
+    titles = [entry for entry in entries if entry.role in ("named", "matter")]
+    for i, block in enumerate(blocks):
+        if block.kind == "heading" and block.role == "named" and i not in found:
+            alike = [entry for entry in titles if _alike(_core(block.text), _core(entry.title), 0.75)]
+            if alike and all(entry in found.values() for entry in alike):
+                block.level = 3                         # a section with the words of a title that stands elsewhere
 
 
 def _drop_book_title(blocks: list[Block], entries: list[Block], dropped: list[tuple[int, str, str]],
@@ -2184,12 +2313,15 @@ def _match_contents(entries: list[Block], blocks: list[Block], evidence: _Eviden
             if block.kind != "heading" or i in taken or i < floor:
                 continue
             same_number = entry.role == block.role and entry.number is not None and entry.number == block.number
-            same_title = bool(core) and _alike(core, _core(block.title or block.text), 0.7)
+            title = _core(block.title or block.text)
+            same_title = bool(core) and _alike(core, title, 0.7)
             near = page is None or abs(block.page - page) <= 2
+            if page is not None and len(title) >= 8 and core.startswith(title):
+                same_title = True                       # the contents gives the subtitle with it
             if entry.role in ("part", "chapter", "section"):
                 # Without a page to go by, its title tells a part from the notes to it ("Part One") at the back (EB-465).
                 fits = (same_number and (near or same_title)
-                        or same_title and near and (block.role == entry.role or page is None))
+                        or same_title and near and (block.role in (entry.role, "named", "matter") or page is None))
             else:
                 fits = same_title and near
             if fits:
@@ -2328,9 +2460,10 @@ def layout_book(text: str) -> BookLayout:
         first.blocks = [Block("heading", "Contents", first.number, hashes=2)] + listed
         for page in contents_pages[1:]:
             page.blocks = []
-    blocks, trailing = _join_pages(pages, words, report)
+    blocks, trailing = _join_pages(pages, words, entries, report)
     blocks = _settle_headings(blocks, words, entries, reader.notes, reader.dropped, report)
     missing = _match_contents(entries, blocks, reader.evidence, {p.number for p in pages}, words, report)
+    _level_by_contents(entries, blocks)
     _fix_drop_capitals(blocks, words)
     _drop_stray_bold(blocks, reader.notes, report)
     pieces = [b for b in blocks if b.kind != "table"] + list(reader.notes.values())

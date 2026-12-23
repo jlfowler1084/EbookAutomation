@@ -519,6 +519,32 @@ pages keep what the model said, so a book read before is checked the same way wi
   numbers of notes. Otherwise an entry finds its heading by title, or gets no link. `contents_matched` does not say that a
   link lands in the right place: compare the pages the links lead to. ARC31: 24 of 24 entries lead to their chapter, none
   before; A6: 9 of 9, 1 before.
+Chapter levels of a book read by OCR (EB-466, EB-472). The printed contents says what is a part and what a chapter, also
+where the page prints only the title: a heading that a contents entry leads to gets that entry's level
+(`_level_by_contents`). On the ten saved books five are unchanged. ARC14: 28 of 29 entries find their heading (3 of 4
+before), and its 25 chapters, numbered in words, stand as h2 under the three sections, now h1; they were h3, 15 of them
+with the number as a heading of its own. A6: its 8 chapters are h1, not h3. ARC31: its 3 parts are h1 and its chapters
+carry their number. Genesis: every chapter is found, and author names no longer run into the next entry.
+- Numbers before a title ("One", "1.", "Twenty-one") count only while they go on by one (`_number_titles`), and a line
+  above such a title ends there. Numbers that go on over "Section I" to "Section III" make parts of the sections and
+  chapters of the titles. A number alone above a title is the chapter's only when the contents gives that title that number
+  (`_numbers_chapter`); otherwise it may be a page number (Origen).
+- A heading with the words of a title that stands elsewhere is h3 (the note headings of B5), and a title that the contents
+  gives once is a page header after three pages with it as header; one given to every part ("Commentary") is not.
+- Open: "Notes" and "Conclusion" inside a chapter are h1 (EB-486).
+- To change a rule, add an invented book to `tests/test_ocr_page_layout_levels.py` first.
+Titles and running heads of a book read by OCR (EB-469, `_is_header`). Of several lines with the same words the first is the
+title and the later ones repeat it, whatever their letters. Before, a line in capitals was the title when most copies were
+in small letters. ARC31 prints its running heads in capitals on left pages only, so its Epilogue, Bibliography and Index
+lost their title or came again on every second page. On the ten saved books 57 running heads go, 8 titles come back and
+six books are unchanged; every changed line was read.
+- A copy on a half-title or title page (`title_pages`, a page of a few short lines) does not count as the first.
+- A marked line that the contents gives, or a word such as "Index", is a title also when the page before ends without a full
+  stop. It is not when a page number stands beside it or its title has had a page already (`titled`).
+- "NOTES TO PAGES 23–31" at the top of a page is always a running head. "Epilogue:" over a second heading is one title when
+  the contents gives both in one line.
+- Left: a head whose number the pages around do not confirm (5 of some 5,000 pages), and scans with two book pages on a
+  PDF page (Origen, EB-487). To change a rule, add an invented book to `tests/test_ocr_page_layout_running_heads.py` first.
 Endnotes of a book read by OCR (EB-468, `_link_endnotes`). Before, a mark was linked only to a note on its own page or the
 next. Now the marks left over are matched, all at once and in order, with the paragraphs that begin with a number
 (`_pair_endnotes`): equal numbers, each note after its mark, and only a pair that every best match has. A numbered list
