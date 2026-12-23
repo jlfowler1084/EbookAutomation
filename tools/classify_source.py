@@ -18,7 +18,8 @@ Output (JSON to stdout):
         "route": "text",
         "route_reason": "text_layer",
         "page_yield": {"pages": 312, "low_text_pages": 4, "low_text_share": 0.0128,
-                       "low_text_chars": 50, "mixed": false}
+                       "low_text_chars": 50, "mixed": false,
+                       "hidden_text_share": 0.0, "hidden_text_layer": false}
     }
 
 ``route`` (EB-394) is how Convert-ToKindle reads the book: "ocr" (whole-book local OCR) when at
@@ -26,6 +27,10 @@ least ``route_min_low_text_share`` of its pages carry fewer than ``route_low_tex
 of text, otherwise "text". It is counted over every page, unlike the sampled ``classification``,
 which keeps its own meaning for its other readers. A PDF that cannot be read gives "text" with
 reason "classifier_failed": a broken classifier never stops a digital book.
+
+``hidden_text_layer`` (EB-479) says that the text of a text-routed book is a scan's own OCR, drawn so
+that nobody sees it (``hidden_text_share`` of the characters on 25 sampled pages). It changes no
+route: Convert-ToKindle only names -UseOCR as the way to read such a book again.
 """
 from __future__ import annotations
 
@@ -67,6 +72,9 @@ ROUTE_DEFAULTS = {
     "route_low_text_chars": 50,         # a page with fewer characters than this is a low-text page
     "route_min_low_text_share": 0.90,   # this share of low-text pages or more: the book routes to OCR
     "route_warn_low_text_share": 0.20,  # a text-routed book at this share or more is flagged "mixed"
+    # EB-479: this share of invisible characters or more: the text is a scan's own OCR. Of 498 PDFs measured
+    # 2026-12-22, one lies between 0.50 and 0.90 (data/batch_reports/eb420-text-layer/, the census).
+    "route_hidden_text_share": 0.90,
 }
 
 
@@ -268,6 +276,17 @@ def _signal_producer(pdf_path):
     return producer or '', creator or ''
 
 
+def _hidden_text_share(doc: Any) -> float | None:
+    """EB-479: the share of a book's characters drawn invisible, or None when it cannot be told. Never raises:
+    it only decides a hint, so a failure must not touch the route."""
+    try:
+        import hidden_text
+        return hidden_text.hidden_share(doc)["s0"]
+    except Exception as exc:  # noqa: BLE001 - no hint, and nothing else changes
+        log.debug("Route: could not look for a hidden text layer (%s)", type(exc).__name__)
+        return None
+
+
 def route_pdf(pdf_path: str | Path, config: dict[str, Any] | None = None) -> dict[str, Any]:
     """Decide how Convert-ToKindle reads a PDF (EB-394), from the text on every page.
 
@@ -280,12 +299,14 @@ def route_pdf(pdf_path: str | Path, config: dict[str, Any] | None = None) -> dic
     low_chars = int(cfg["route_low_text_chars"])
     min_share = float(cfg["route_min_low_text_share"])
     warn_share = float(cfg["route_warn_low_text_share"])
+    hidden_min = float(cfg["route_hidden_text_share"])
 
     out: dict[str, Any] = {
         "route": "text",
         "route_reason": "classifier_failed",
         "page_yield": {"pages": 0, "low_text_pages": 0, "low_text_share": 0.0,
-                       "low_text_chars": low_chars, "mixed": False},
+                       "low_text_chars": low_chars, "mixed": False,
+                       "hidden_text_share": None, "hidden_text_layer": False},
     }
     try:
         import fitz  # pymupdf
@@ -302,19 +323,21 @@ def route_pdf(pdf_path: str | Path, config: dict[str, Any] | None = None) -> dic
                 log.warning("Route: the PDF has no pages, routing to text (classifier_failed)")
                 return out
             low = sum(1 for page in doc if len(page.get_text().strip()) < low_chars)
+            share = low / pages
+            # A tiny tolerance so that a share exactly on the threshold (9 of 10 pages) is never lost to rounding.
+            route = "ocr" if share >= min_share - 1e-9 else "text"
+            hidden = _hidden_text_share(doc) if route == "text" else None
     except Exception as exc:   # any unreadable file: the book still converts, as text
         log.warning("Route: could not read the PDF (%s), routing to text (classifier_failed)",
                     type(exc).__name__)
         return out
 
-    share = low / pages
-    # A tiny tolerance so that a share exactly on the threshold (9 of 10 pages) is never lost to rounding.
-    route = "ocr" if share >= min_share - 1e-9 else "text"
     out["route"] = route
     out["route_reason"] = "no_text_layer" if route == "ocr" else "text_layer"
     out["page_yield"].update(
         pages=pages, low_text_pages=low, low_text_share=round(share, 4),
         mixed=route == "text" and share >= warn_share - 1e-9,
+        hidden_text_share=hidden, hidden_text_layer=hidden is not None and hidden >= hidden_min - 1e-9,
     )
     log.info("Route: %s (%s): %d of %d pages under %d characters",
              route, out["route_reason"], low, pages, low_chars)

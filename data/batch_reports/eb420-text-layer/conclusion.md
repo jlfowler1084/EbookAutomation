@@ -61,8 +61,8 @@ routing as it is.
 
 | Ticket | Fault | State on 2026-12-23 |
 |---|---|---|
-| EB-468 | Endnotes not linked | PR #313. Notes linked in the five books: 61 before, 2,731 after |
-| EB-465 | Invented text on blank pages | PR #316. 13 pages found in ten books, all 13 confirmed on the scan |
+| EB-468 | Endnotes not linked | Fixed (PR #313). Notes linked in the five books: 61 before, 2,731 after |
+| EB-465 | Invented text on blank pages | Fixed (PR #316). 13 pages found in ten books, all 13 confirmed on the scan |
 | EB-466, EB-472 | Chapters come out as sub-headings (ARC14, A6) | open |
 | EB-469 | Running heads kept as headings, three real ones dropped (ARC31, B5, Origen) | open |
 | EB-470 | The fold of a two-page scan taken for a picture (Origen) | open |

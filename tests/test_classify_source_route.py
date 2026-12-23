@@ -167,6 +167,59 @@ def test_the_shipped_config_carries_the_route_thresholds():
     assert cfg["route_warn_low_text_share"] == 0.20
 
 
+# ── EB-479: a text layer nobody sees (a scan's own OCR) ───────────────────────
+
+def test_a_scan_with_an_invisible_ocr_layer_is_named_and_still_routes_to_text(tmp_path):
+    r = _route(_build(tmp_path, "layer.pdf", "vvvv"))
+    assert (r["route"], r["route_reason"]) == ("text", "text_layer")
+    assert r["page_yield"]["hidden_text_share"] == 1.0
+    assert r["page_yield"]["hidden_text_layer"] is True
+
+
+def test_visible_text_is_no_hidden_layer(tmp_path):
+    y = _route(_build(tmp_path, "digital.pdf", "tttt"))["page_yield"]
+    assert (y["hidden_text_share"], y["hidden_text_layer"]) == (0.0, False)
+
+
+def test_one_visible_page_among_scanned_pages_is_still_a_hidden_layer_but_half_is_not(tmp_path):
+    y = _route(_build(tmp_path, "cover.pdf", "t" + "v" * 19))["page_yield"]
+    assert y["hidden_text_share"] == pytest.approx(0.95)
+    assert y["hidden_text_layer"] is True
+    y = _route(_build(tmp_path, "half.pdf", "ttvv"))["page_yield"]
+    assert y["hidden_text_share"] == pytest.approx(0.5)
+    assert y["hidden_text_layer"] is False
+
+
+def test_a_book_routed_to_ocr_is_not_asked(tmp_path):
+    # One page of 20 has a hidden layer: the book is read whole anyway, so there is nothing to point out.
+    r = _route(_build(tmp_path, "scan.pdf", "i" * 19 + "v"))
+    assert r["route"] == "ocr"
+    assert (r["page_yield"]["hidden_text_share"], r["page_yield"]["hidden_text_layer"]) == (None, False)
+
+
+def test_a_failing_trace_changes_neither_the_route_nor_the_counts(tmp_path, monkeypatch, caplog):
+    import hidden_text
+    path = _build(tmp_path, "layer.pdf", "vvvv")
+
+    def broken(*_a, **_k):
+        raise RuntimeError("no trace")
+
+    monkeypatch.setattr(hidden_text, "hidden_share", broken)
+    r = _route(path)
+    assert (r["route"], r["route_reason"]) == ("text", "text_layer")
+    assert (r["page_yield"]["pages"], r["page_yield"]["low_text_pages"]) == (4, 0)
+    assert (r["page_yield"]["hidden_text_share"], r["page_yield"]["hidden_text_layer"]) == (None, False)
+    assert not [m for m in caplog.records if m.levelname in ("WARNING", "ERROR")]
+
+
+def test_the_hidden_layer_threshold_comes_from_the_classify_config(tmp_path):
+    path = _build(tmp_path, "half.pdf", "ttvv")
+    cfg = dict(classify_source._load_config(), route_hidden_text_share=0.5)
+    assert classify_source.route_pdf(path, cfg)["page_yield"]["hidden_text_layer"] is True
+    shipped = json.loads((REPO / "config" / "settings.json").read_text(encoding="utf-8"))["classify"]
+    assert shipped["route_hidden_text_share"] == 0.90
+
+
 # ── A PDF the classifier cannot read ─────────────────────────────────────────
 
 def _assert_failed(r):
@@ -238,6 +291,7 @@ def test_the_cli_prints_the_route_in_its_json(tmp_path):
     assert out["route"] == "ocr"
     assert out["route_reason"] == "no_text_layer"
     assert out["page_yield"]["low_text_pages"] == 4
+    assert out["page_yield"]["hidden_text_layer"] is False
     for key in ("classification", "confidence", "signals", "recommended_strategies", "flags"):
         assert key in out
 
@@ -278,6 +332,28 @@ def test_live_exactly_the_five_no_text_scans_route_to_ocr():
     bench_routed = {i for i in routed if not i.startswith("ARC")}
     assert bench_routed == {"A3", "A5", "A7"}
     assert len(routed) == 5
+
+
+@pytest.mark.skipif(not LIVE, reason="set EB394_LIVE=1 to look for hidden text layers in the real archive and bench PDFs")
+def test_live_the_hidden_layers_are_the_ones_the_census_found():
+    census = json.loads((REPO / "data" / "batch_reports" / "eb420-text-layer" /
+                         "census-20261222-112216.json").read_text(encoding="utf-8"))
+    s0 = {r["id"]: r["s0"] for r in census["bench_archive"]}
+    record = json.loads(RECORD.read_text(encoding="utf-8"))["books"]
+    manifest = json.loads((MAIN_TREE / "data" / "scan_bench" / "manifest.json").read_text(encoding="utf-8"))
+    bench = {b["id"]: Path(b["source_path"]) for b in manifest["books"]}
+    archive = {_sha12(p): p for p in (MAIN_TREE / "archive").glob("*.pdf")}
+    cfg = classify_source._load_config()
+    named = 0
+    for row in record:
+        path = bench.get(row["id"]) if row["track"] in ("A", "B") else archive.get(row.get("sha256_12"))
+        r = classify_source.route_pdf(path, cfg)
+        if r["route"] == "ocr":
+            continue
+        assert r["page_yield"]["hidden_text_share"] == s0[row["id"]], row["id"]
+        assert r["page_yield"]["hidden_text_layer"] is (s0[row["id"]] >= 0.9), row["id"]
+        named += r["page_yield"]["hidden_text_layer"]
+    assert named == 26
 
 
 @pytest.mark.skipif(not LIVE, reason="set EB394_LIVE=1 to classify the real baseline PDFs")

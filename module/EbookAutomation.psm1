@@ -753,7 +753,8 @@ function Get-EbookOcrDefaultTarget {
 
 # EB-394: whether a PDF is converted from its text layer or read whole by the local vision model. Runs
 # tools\classify_source.py, which counts the characters on every page, with a hard time limit. Returns
-# @{ Route = 'ocr'|'text'; Reason; Detail; Pages; LowTextPages; LowTextShare; Mixed }. It never throws: any failure
+# @{ Route = 'ocr'|'text'; Reason; Detail; Pages; LowTextPages; LowTextShare; Mixed; HiddenTextShare; HiddenTextLayer }
+# (the last two are EB-479's: see Get-HiddenTextHint). It never throws: any failure
 # is Route 'text', Reason 'classifier_failed', with a fixed Detail code (no_interpreter, timeout, exit_N, unparseable,
 # reported), so a broken classifier cannot stop a book that has a text layer. Convert-ToKindle is its only caller.
 function Get-EbookSourceRoute {
@@ -766,7 +767,8 @@ function Get-EbookSourceRoute {
     $failed = {
         param($detail)
         [pscustomobject]@{ Route = 'text'; Reason = 'classifier_failed'; Detail = $detail
-                           Pages = 0; LowTextPages = 0; LowTextShare = 0.0; Mixed = $false }
+                           Pages = 0; LowTextPages = 0; LowTextShare = 0.0; Mixed = $false
+                           HiddenTextShare = $null; HiddenTextLayer = $false }
     }
     $cfg = Get-EbookConfig
     $python = if ($cfg.paths.python) { [string]$cfg.paths.python } else { 'python' }
@@ -813,12 +815,40 @@ function Get-EbookSourceRoute {
             LowTextPages = [int]$py.low_text_pages
             LowTextShare = [double]$py.low_text_share
             Mixed        = [bool]$py.mixed
+            HiddenTextShare = if ($null -ne $py.hidden_text_share) { [double]$py.hidden_text_share } else { $null }
+            HiddenTextLayer = [bool]$py.hidden_text_layer
         }
     } catch {
         return (& $failed 'unparseable')
     } finally {
         if ($proc) { $proc.Dispose() }
     }
+}
+
+# EB-479: what to log for a book that converts from its text layer when that text is a scan's own OCR, drawn so that
+# nobody sees it: -UseOCR reads the book again. EB-420 counted fewer wrong words that way in all 5 books measured, but
+# not a better book in every respect, so the route stays 'text' and the reader decides. $null when there is nothing to
+# say. The time is the Spark's, 14 s a page with the text check (EB-422); the R9700's was not measured, so none is given.
+function Get-HiddenTextHint {
+    [CmdletBinding()]
+    param(
+        [AllowNull()]$Routing,
+        [string]$OcrTarget
+    )
+    if (-not $Routing -or $Routing.Route -ne 'text' -or -not $Routing.HiddenTextLayer) { return $null }
+    $machine = $OcrTarget
+    $command = 'Convert-ToKindle -UseOCR'
+    if ($OcrTarget) {
+        $command += " -OcrTarget $OcrTarget"
+    } else {
+        $default = $null
+        try { $default = Get-EbookOcrDefaultTarget } catch { }   # a wrong setting is reported where it stops a book
+        if ($default) { $machine = $default.Target } else { $command += ' -OcrTarget spark (or r9700)' }
+    }
+    $hint = "hidden_text_share=$($Routing.HiddenTextShare) -- the text of this PDF is the scan's own OCR, and the book is converted from it. $command reads all $($Routing.Pages) pages again"
+    if ($machine) { $hint += " on the $machine" }
+    if ($machine -eq 'spark') { $hint += " (about $([math]::Ceiling([int]$Routing.Pages * 14 / 60)) min)" }
+    return $hint
 }
 
 # EB-423: how long one Calibre step may run: 300 s, plus 4 s for each MB Calibre is given (the file, and the pictures
@@ -1411,6 +1441,11 @@ function Convert-ToKindle {
         }
         Write-EbookLog $routeLine -Level $routeLevel
 
+        # EB-479: said once, and nothing changes: the route, the text and the machine stay as they are.
+        if ($routing) { $failResult.HiddenTextShare = $routing.HiddenTextShare }
+        $hiddenHint = Get-HiddenTextHint -Routing $routing -OcrTarget $OcrTarget
+        if ($hiddenHint) { Write-EbookLog "Kindle: $hiddenHint" }
+
         if ($route -eq 'ocr') {
             # A paid provider is never reached by a book that did not ask for it. The child pins local as well
             # (--use-local-ocr), so a provider named only in .env cannot reach it either.
@@ -1589,7 +1624,7 @@ print(json.dumps(output))
                     Write-EbookLog "Kindle: cached output at: $($cached.output_path)"
                     Write-EbookLog "Kindle: use -NoCache to force re-conversion"
                     $cachedScore = if ($cached.score) { [int]$cached.score } else { 0 }
-                    return @{ Success = $true; OutputPath = $cached.output_path; QualityScore = $cachedScore; QualityStatus = 'UNKNOWN'; CategoryScores = $null; VqaReportPath = $null; Route = $route; RouteReason = $routeReason }
+                    return @{ Success = $true; OutputPath = $cached.output_path; QualityScore = $cachedScore; QualityStatus = 'UNKNOWN'; CategoryScores = $null; VqaReportPath = $null; Route = $route; RouteReason = $routeReason; HiddenTextShare = $failResult.HiddenTextShare }
                 } elseif ($cached.exists) {
                     if ($null -ne $cached.best_score -and $cached.best_score -gt 0) {
                         Write-EbookLog "Kindle: cache miss -- best prior score $($cached.best_score)/100 is below threshold $cacheThreshold for '$fileName'"
@@ -3149,6 +3184,7 @@ print(json.dumps(result))
             TextCheck      = if ($textCheck) { $textCheck.Result } else { $null }
             Route          = $route
             RouteReason    = $routeReason
+            HiddenTextShare = $failResult.HiddenTextShare
         }
     }
     catch {
@@ -7292,6 +7328,9 @@ function Invoke-ConvergeLoop {
         $routeDetail = if ($loopRouting.Detail) { " detail=$($loopRouting.Detail)" } else { '' }
         $routeLevel = if ($loopRouting.Reason -eq 'classifier_failed') { 'WARN' } else { 'INFO' }
         Write-EbookLog "ConvergeLoop: route=$loopRoute reason=$($loopRouting.Reason)$routeDetail$routeCounts" -Level $routeLevel
+        # EB-479: the attempts below pass -NoAutoOcr, so Convert-ToKindle asks no route and says nothing of this.
+        $hiddenHint = Get-HiddenTextHint -Routing $loopRouting
+        if ($hiddenHint) { Write-EbookLog "ConvergeLoop: $hiddenHint" }
     }
 
     # ── Step 2: Build strategy sequence from preflight recipe ─────────────

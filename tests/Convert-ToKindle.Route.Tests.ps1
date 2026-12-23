@@ -47,6 +47,7 @@ Describe 'Convert-ToKindle routing (EB-394)' {
                 ocr    = [pscustomobject]@{ Route = 'ocr'; Reason = 'no_text_layer'; Detail = $null; Pages = 4; LowTextPages = 4; LowTextShare = 1.0; Mixed = $false }
                 text   = [pscustomobject]@{ Route = 'text'; Reason = 'text_layer'; Detail = $null; Pages = 300; LowTextPages = 6; LowTextShare = 0.02; Mixed = $false }
                 mixed  = [pscustomobject]@{ Route = 'text'; Reason = 'text_layer'; Detail = $null; Pages = 20; LowTextPages = 7; LowTextShare = 0.35; Mixed = $true }
+                hidden = [pscustomobject]@{ Route = 'text'; Reason = 'text_layer'; Detail = $null; Pages = 300; LowTextPages = 6; LowTextShare = 0.02; Mixed = $false; HiddenTextShare = 0.998; HiddenTextLayer = $true }
                 failed = [pscustomobject]@{ Route = 'text'; Reason = 'classifier_failed'; Detail = 'timeout'; Pages = 0; LowTextPages = 0; LowTextShare = 0.0; Mixed = $false }
             }
             $script:OcrResultLine = '{"html_path": "x", "ocr_book": {"provider": "local", "pages": 4, "reused": 0}}'
@@ -248,6 +249,33 @@ Describe 'Convert-ToKindle routing (EB-394)' {
                 $line = @(& $script:RouteLine)
                 $line[0] | Should -BeLike '[[]WARN] Kindle: route=text reason=classifier_failed detail=timeout*'
             }
+
+            It 'names -UseOCR once for a scan with a hidden text layer, and converts it from its text all the same (EB-479)' {
+                $script:RouteAnswer = $script:Routes.hidden
+                $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir
+                $result.Success | Should -BeTrue
+                $result.Route | Should -Be 'text'
+                $result.HiddenTextShare | Should -Be 0.998
+                $script:ChildArgs[0] | Should -Not -Match '--use-local-ocr'
+                $script:CliCalls.Count | Should -Be 0
+                @(& $script:RouteLine) | Should -Be @('[INFO] Kindle: route=text reason=text_layer low_text_pages=6/300')
+                $hint = @($script:Logs | Where-Object { $_ -like '*hidden_text_share=*' })
+                $hint.Count | Should -Be 1
+                $hint[0] | Should -BeLike '[[]INFO] Kindle: hidden_text_share=0.998 *Convert-ToKindle -UseOCR*'
+            }
+
+            It 'gives no hint when <what> (EB-479)' -ForEach @(
+                @{ what = 'the text is visible'; answer = 'text'; extra = @{} }
+                @{ what = 'the caller turned routing off'; answer = 'hidden'; extra = @{ NoAutoOcr = $true } }
+                @{ what = 'the caller asked for whole-book OCR'; answer = 'hidden'; extra = @{ UseOCR = $true } }
+            ) {
+                $script:RouteAnswer = $script:Routes[$answer]
+                $script:ChildJson = $script:OcrResultLine
+                $result = Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir @extra
+                $result.Success | Should -BeTrue
+                $result.HiddenTextShare | Should -Be $null
+                @($script:Logs | Where-Object { $_ -like '*hidden_text_share=*' }).Count | Should -Be 0
+            }
         }
 
         Context 'a routed book stops with a reason, and nothing moves' {
@@ -336,6 +364,41 @@ Describe 'Convert-ToKindle routing (EB-394)' {
     }
 }
 
+Describe 'Get-HiddenTextHint (EB-479)' {
+    InModuleScope EbookAutomation {
+        BeforeAll {
+            $script:Hidden = [pscustomobject]@{ Route = 'text'; Reason = 'text_layer'; Pages = 300; HiddenTextShare = 0.998; HiddenTextLayer = $true }
+        }
+        It 'says what the text is, names -UseOCR, and gives the default machine and a rough time' {
+            Mock Get-EbookOcrDefaultTarget { [pscustomobject]@{ Target = 'spark'; Source = 'llm.ocr.default_target' } }
+            $hint = Get-HiddenTextHint -Routing $script:Hidden
+            $hint | Should -BeLike 'hidden_text_share=0.998 *own OCR*Convert-ToKindle -UseOCR*300 pages*spark*about 70 min*'
+        }
+        It 'names the machine the caller named, and gives no time for one that was not measured' {
+            Mock Get-EbookOcrDefaultTarget { [pscustomobject]@{ Target = 'spark'; Source = 'llm.ocr.default_target' } }
+            $hint = Get-HiddenTextHint -Routing $script:Hidden -OcrTarget 'r9700'
+            $hint | Should -BeLike '*-UseOCR -OcrTarget r9700*'
+            $hint | Should -Not -BeLike '*spark*'
+            $hint | Should -Not -BeLike '*min*'
+        }
+        It 'asks for a machine when there is no default (<why>)' -ForEach @(
+            @{ why = 'none is set'; answer = { $null } }
+            @{ why = 'the setting is wrong'; answer = { throw 'unsupported OCR default target' } }
+        ) {
+            Mock Get-EbookOcrDefaultTarget $answer
+            Get-HiddenTextHint -Routing $script:Hidden | Should -BeLike '*-UseOCR -OcrTarget spark (or r9700)*'
+        }
+        It 'gives nothing for <what>' -ForEach @(
+            @{ what = 'no route answer'; routing = $null }
+            @{ what = 'a visible text layer'; routing = [pscustomobject]@{ Route = 'text'; Pages = 300; HiddenTextShare = 0.0; HiddenTextLayer = $false } }
+            @{ what = 'an answer without the signal'; routing = [pscustomobject]@{ Route = 'text'; Pages = 300 } }
+            @{ what = 'a book that is read whole'; routing = [pscustomobject]@{ Route = 'ocr'; Pages = 300; HiddenTextShare = 1.0; HiddenTextLayer = $true } }
+        ) {
+            Get-HiddenTextHint -Routing $routing | Should -BeNullOrEmpty
+        }
+    }
+}
+
 Describe 'Get-EbookSourceRoute (EB-394)' {
     InModuleScope EbookAutomation {
         BeforeAll {
@@ -365,6 +428,21 @@ print(json.dumps({"classification": "scan_no_text", "route": "ocr", "route_reaso
             $r.LowTextPages | Should -Be 765
             $r.Mixed | Should -BeFalse
             $r.Detail | Should -BeNullOrEmpty
+            # EB-479: an answer without the hidden-text signal is no error, and says so with $null, not 0.
+            $r.HiddenTextShare | Should -Be $null
+            $r.HiddenTextLayer | Should -BeFalse
+        }
+
+        It 'carries the hidden-text signal (EB-479)' {
+            $tool = & $script:Tool 'hidden.py' @'
+import json
+print(json.dumps({"route": "text", "route_reason": "text_layer",
+                  "page_yield": {"pages": 300, "low_text_pages": 6, "low_text_share": 0.02, "mixed": False,
+                                 "hidden_text_share": 0.998, "hidden_text_layer": True}}, indent=2))
+'@
+            $r = Get-EbookSourceRoute -Path $script:Pdf -ToolPath $tool
+            $r.HiddenTextShare | Should -Be 0.998
+            $r.HiddenTextLayer | Should -BeTrue
         }
 
         It 'gives classifier_failed (<detail>) and never throws' -ForEach @(
