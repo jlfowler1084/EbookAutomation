@@ -50,6 +50,25 @@ function Resolve-ProjectPath {
     return Join-Path $script:ModuleRoot $RelativeOrAbsolute
 }
 
+function Get-EbookTempPath {
+    <#
+    .SYNOPSIS
+        Return a path in the temp folder that belongs to this one call (EB-477).
+    .DESCRIPTION
+        A name taken from the clock, or one fixed name, is shared by jobs that run at the same time: two conversions
+        that started in the same second had one work folder, and one Kindle file came out with the other book's text.
+        The result is no longer than the old name with date and time was, so long book names still fit in the path.
+        Nothing is created. The caller removes what it writes there.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Prefix,
+        [string]$Extension = ''
+    )
+    return Join-Path $script:TempDir ('{0}_{1}{2}' -f $Prefix, [guid]::NewGuid().ToString('N').Substring(0, 15), $Extension)
+}
+
 function Resolve-PopplerBinDir {
     <#
     .SYNOPSIS
@@ -471,8 +490,8 @@ function Convert-ToTTS {
 
     try {
         $env:PYTHONIOENCODING = 'utf-8'
-        $errFile   = Join-Path $script:TempDir 'tts_err.txt'
-        $outLog    = Join-Path $script:TempDir 'tts_out.txt'
+        $errFile   = Get-EbookTempPath -Prefix 'tts_err' -Extension '.txt'
+        $outLog    = Get-EbookTempPath -Prefix 'tts_out' -Extension '.txt'
         $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 
         # Build OCR arguments if applicable
@@ -660,6 +679,9 @@ with open(r'$rawTextFile', 'w', encoding='utf-8') as f:
     finally {
         if ($hintsJson   -and (Test-Path $hintsJson))   { Remove-Item $hintsJson   -Force }
         if ($rawTextFile -and (Test-Path $rawTextFile)) { Remove-Item $rawTextFile -Force }
+        foreach ($f in @($errFile, $outLog)) {
+            if ($f -and (Test-Path $f)) { Remove-Item $f -Force -ErrorAction SilentlyContinue }
+        }
     }
 }
 
@@ -1717,7 +1739,7 @@ print(json.dumps(output))
             Write-EbookLog "Kindle: text extractor not found at $toolPath -- falling back to raw PDF" -Level WARN
         } else {
             # Create a temp folder for the extraction output
-            $tempDir = Join-Path $script:TempDir ("ebook_kindle_{0}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+            $tempDir = Get-EbookTempPath -Prefix 'ebook_kindle'
             New-Item $tempDir -ItemType Directory -Force | Out-Null
 
             try {
@@ -2047,13 +2069,13 @@ with open(r'$rawTextFile', 'w', encoding='utf-8') as f:
         $toolPath = Join-Path $script:ModuleRoot 'tools' 'extract_tts_text.py'
 
         if (Test-Path $toolPath) {
-            $tempDir = Join-Path $script:TempDir ("ebook_kindle_{0}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+            $tempDir = Get-EbookTempPath -Prefix 'ebook_kindle'
             New-Item $tempDir -ItemType Directory -Force | Out-Null
 
             try {
                 $env:PYTHONIOENCODING = 'utf-8'
-                $pyErrFile = Join-Path $script:TempDir 'kindle_epub_err.txt'
-                $pyOutFile = Join-Path $script:TempDir 'kindle_epub_out.txt'
+                $pyErrFile = Get-EbookTempPath -Prefix 'kindle_epub_err' -Extension '.txt'
+                $pyOutFile = Get-EbookTempPath -Prefix 'kindle_epub_out' -Extension '.txt'
                 $pySw      = [System.Diagnostics.Stopwatch]::StartNew()
 
                 $pyArgs = "$toolPath --input `"$InputFile`" --mode kindle --output-dir `"$tempDir`" --epub-html"
@@ -2120,6 +2142,11 @@ with open(r'$rawTextFile', 'w', encoding='utf-8') as f:
             }
             catch {
                 Write-EbookLog "Kindle: EPUB extraction error -- $_ -- falling back to direct conversion" -Level WARN
+            }
+            finally {
+                foreach ($f in @($pyErrFile, $pyOutFile)) {
+                    if ($f -and (Test-Path $f)) { Remove-Item $f -Force -ErrorAction SilentlyContinue }
+                }
             }
         }
     }
@@ -2221,7 +2248,7 @@ with open(r'$rawTextFile', 'w', encoding='utf-8') as f:
             if ($popplerBinDir) {
                 Write-EbookLog "Kindle: using pdftoppm from $popplerBinDir"
                 # Use a temp script + sys.argv to avoid Unicode filename issues in inline Python
-                $coverScript = Join-Path $script:TempDir 'ebook_extract_cover.py'
+                $coverScript = Get-EbookTempPath -Prefix 'ebook_extract_cover' -Extension '.py'
                 @"
 from pdf2image import convert_from_path
 import sys, os
@@ -2658,8 +2685,8 @@ else:
 
     try {
         # Use Start-Process to avoid PowerShell treating Calibre's stderr as exceptions
-        $errFile   = Join-Path $script:TempDir 'calibre_err.txt'
-        $outLog    = Join-Path $script:TempDir 'calibre_out.txt'
+        $errFile   = Get-EbookTempPath -Prefix 'calibre_err' -Extension '.txt'
+        $outLog    = Get-EbookTempPath -Prefix 'calibre_out' -Extension '.txt'
 
         # Snapshot existing KFX files so we can detect an unexpected-path output later
         # (filename prediction mismatch: code computes a different name than Calibre/KFX plugin uses)
@@ -4047,7 +4074,7 @@ function Test-EbookFile {
     $calibreFormats = @('mobi', 'azw', 'azw3', 'djvu')
 
     if ($ext -eq 'pdf') {
-        $integrityScript = Join-Path $script:TempDir 'ebook_validate_pdf.py'
+        $integrityScript = Get-EbookTempPath -Prefix 'ebook_validate_pdf' -Extension '.py'
         try {
             @"
 from pypdf import PdfReader
@@ -4076,7 +4103,7 @@ except Exception as e:
             if (Test-Path $integrityScript) { Remove-Item $integrityScript -Force -ErrorAction SilentlyContinue }
         }
     } elseif ($ext -eq 'epub') {
-        $integrityScript = Join-Path $script:TempDir 'ebook_validate_epub.py'
+        $integrityScript = Get-EbookTempPath -Prefix 'ebook_validate_epub' -Extension '.py'
         try {
             @"
 from ebooklib import epub
@@ -5549,6 +5576,8 @@ function Convert-BriefToYouTube {
     }
 
     # Convert each MP3 to MP4
+    $ffErrFile   = Get-EbookTempPath -Prefix 'ffmpeg_err' -Extension '.txt'
+    $concatFile  = Get-EbookTempPath -Prefix 'ffmpeg_concat' -Extension '.txt'
     $outputFiles = @()
     $index = 1
 
@@ -5581,14 +5610,14 @@ function Convert-BriefToYouTube {
             $proc = Start-Process -FilePath $ffmpeg `
                                   -ArgumentList ($ffArgs -join ' ') `
                                   -Wait -PassThru -NoNewWindow `
-                                  -RedirectStandardError "$script:TempDir\ffmpeg_err.txt"
+                                  -RedirectStandardError $ffErrFile
 
             if ($proc.ExitCode -eq 0) {
                 $sizeMB = [math]::Round((Get-Item $outPath).Length / 1MB, 1)
                 Write-EbookLog "Created: $outName ($sizeMB MB)" -Level SUCCESS
                 $outputFiles += $outPath
             } else {
-                $errText = Get-Content "$script:TempDir\ffmpeg_err.txt" -Tail 5 -ErrorAction SilentlyContinue
+                $errText = Get-Content $ffErrFile -Tail 5 -ErrorAction SilentlyContinue
                 Write-EbookLog "FFmpeg failed on $($mp3.Name): $errText" -Level ERROR
             }
         }
@@ -5603,7 +5632,6 @@ function Convert-BriefToYouTube {
         $combinedPath = Join-Path $OutputFolder $combinedName
 
         # Build FFmpeg concat list
-        $concatFile = Join-Path $script:TempDir "ffmpeg_concat.txt"
         $outputFiles | ForEach-Object { "file '$_'" } | Set-Content $concatFile -Encoding UTF8
 
         if ($DryRun) {
@@ -5613,16 +5641,20 @@ function Convert-BriefToYouTube {
             $proc = Start-Process -FilePath $ffmpeg `
                                   -ArgumentList $concatArgs `
                                   -Wait -PassThru -NoNewWindow `
-                                  -RedirectStandardError "$script:TempDir\ffmpeg_err.txt"
+                                  -RedirectStandardError $ffErrFile
 
             if ($proc.ExitCode -eq 0) {
                 $sizeMB = [math]::Round((Get-Item $combinedPath).Length / 1MB, 1)
                 Write-EbookLog "Combined episode: $combinedName ($sizeMB MB)" -Level SUCCESS
             } else {
-                $errText = Get-Content "$script:TempDir\ffmpeg_err.txt" -Tail 5 -ErrorAction SilentlyContinue
+                $errText = Get-Content $ffErrFile -Tail 5 -ErrorAction SilentlyContinue
                 Write-EbookLog "Combine step failed: $errText" -Level ERROR
             }
         }
+    }
+
+    foreach ($f in @($ffErrFile, $concatFile)) {
+        if (Test-Path $f) { Remove-Item $f -Force -ErrorAction SilentlyContinue }
     }
 
     # Summary
@@ -5804,7 +5836,7 @@ function Invoke-Balabolka {
                         '-enc', 'utf8')
         if ($dictPath) { $balconArgs += '-d', "`"$dictPath`"" }
 
-        $errFile   = Join-Path $script:TempDir 'balcon_err.txt'
+        $errFile   = Get-EbookTempPath -Prefix 'balcon_err' -Extension '.txt'
         $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 
         # Track input size for ETA estimation
@@ -5854,7 +5886,7 @@ function Invoke-Balabolka {
         # Stage 2: WAV -> MP3 via ffmpeg
         Write-EbookLog "Balabolka: encoding MP3..."
         $ffmpegArgs = "-y -i `"$tempWav`" -b:a $Bitrate -loglevel error `"$OutputFile`""
-        $ffErrFile  = Join-Path $script:TempDir 'ffmpeg_err.txt'
+        $ffErrFile  = Get-EbookTempPath -Prefix 'ffmpeg_err' -Extension '.txt'
 
         $ffProc = Start-Process -FilePath $ffmpeg `
                                 -ArgumentList $ffmpegArgs `
@@ -5876,7 +5908,9 @@ function Invoke-Balabolka {
         Write-EbookLog "Balabolka: exception -- $_" -Level ERROR
         return $false
     } finally {
-        if (Test-Path $tempWav) { Remove-Item $tempWav -Force -ErrorAction SilentlyContinue }
+        foreach ($f in @($tempWav, $errFile, $ffErrFile)) {
+            if ($f -and (Test-Path $f)) { Remove-Item $f -Force -ErrorAction SilentlyContinue }
+        }
     }
 }
 
@@ -8432,7 +8466,7 @@ function Invoke-EbookBookDownloadFromList {
         # Write the collected results to a single temp JSON, then download from it.
         # (EB-356: removed dead scratch code that built an unused $dlArgs and wrote
         # an orphan temp file on every run.)
-        $resultFile = Join-Path $script:TempDir "bf_results_download.json"
+        $resultFile = Get-EbookTempPath -Prefix 'bf_results_download' -Extension '.json'
         $allResults | ConvertTo-Json -Depth 5 | Out-File -FilePath $resultFile -Encoding utf8
 
         # EB-356: splatted native args are passed verbatim — no manual quotes.
@@ -8449,6 +8483,8 @@ function Invoke-EbookBookDownloadFromList {
             & $python $dlScript @finalArgs
         } catch {
             Write-EbookLog "BookDownloaderFromList: download failed: $_" -Level ERROR
+        } finally {
+            Remove-Item $resultFile -Force -ErrorAction SilentlyContinue
         }
 
         # Phase 3: If not DryRun, offer to run pipeline
