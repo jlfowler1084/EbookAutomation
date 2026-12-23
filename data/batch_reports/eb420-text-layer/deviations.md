@@ -198,5 +198,32 @@ set file's digest was `47022069eac44c3a6393acc2e7075e71335ab034d71ea45d4e7a4a08b
     the true text of the passages) showed that it missed the second, so the count was made again for both.
     The frozen verdicts and E stay as measured. No verdict so far turns on it: Genesis, the closest on
     E, has none, and A6 without them is still far past the mark. F is not touched either: the step changes none of the 179
-    contents entries of the eight books of the set that have a reference. The same count is made for Phase C's books
-    before the final report.
+    contents entries of the eight books of the set that have a reference. The same count for
+    Phase C's text arms, made after they closed: Wilson 3 of 16 (page 266, EB-462), B5, ARC14 and ARC31 none.
+
+## 2026-12-23: how much of the text route's E is the scan, and how much is the extractor (a note, not a departure)
+
+21. **Words broken at a line end stay broken in the converted book.** Where the print divides a word at the end of a line,
+    the text route often leaves it in two pieces ("Founda-" at the end of one paragraph, "tion" at the start of the
+    next). The scan's text layer is right there; the extractor starts a new paragraph inside the word. A reader sees the
+    break, so the judge is right to count it, as 2 wrong words. In the sealed passages, with item 20's joins beside it:
+
+    | Book | Wrong words, text route | E as measured | From words left broken | From item 20 | E without both |
+    |---|---|---|---|---|---|
+    | A1 (smoke) | 43 of 643 | 66.9 | 4 | 0 | 60.7 |
+    | A6 | 45 of 660 | 68.2 | 2 | 8 | 53.0 |
+    | Genesis | 10 of 646 | 15.5 | 4 | 0 | 9.3 |
+    | Origen | 132 of 651 | 202.8 | 0 | 0 | 202.8 |
+    | B5 | 53 of 643 | 82.4 | 8 | 0 | 70.0 |
+    | Wilson | 16 of 644 | 24.8 | 12 | 3 | 1.6 |
+    | ARC14 | 66 of 657 | 100.5 | 6 | 0 | 91.3 |
+    | ARC31 | 19 of 649 | 29.3 | 2 | 0 | 26.2 |
+
+    - **Cause, measured on 25 pages of each of five books** (A6, B5, Wilson, ARC14, ARC31): after the step that joins
+      paragraph fragments (`rejoin_html_fragments`), 106 words were still broken, and in 97 of them the two pieces have
+      different type sizes, which that step does not join. On these layers a line's size follows the scan's letter boxes
+      (EB-434). Genesis's two words are another case: a soft hyphen and a space left inside one paragraph.
+    - **What it changes:** nothing in the frozen measures, verdicts or class. Two things are to be read with it in the
+      final report. Wilson's text layer is almost free of errors, and nearly all of its E is the extractor's. And
+      Genesis's E is above the mark of 10 only with these words in it: without them its verdict would be
+      `text_structure_only` and not `mixed`. The class rule counts both on the same side.
