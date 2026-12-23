@@ -92,6 +92,7 @@ _BETWEEN_MARKS = re.compile(rf"(?<=[\]{_CLOSE}]),\s?(?=\[\^|{_OPEN})")
 # A note printed as a paragraph of its own: "12. Smith", "12 Smith", "¹² Smith"; not "1.5 miles".
 _LISTED_NOTE = re.compile(rf"^[\s*_]*(?:(\d{{1,4}})(?:[.)](?!\d)\s*|\s+)|([{_SUPER_CHARS}]{{1,4}})\s*)(?=\S)")
 _NOTES_TITLE = re.compile(r"^(?:(?:end|foot)[ -]?)?notes(?:\s+(?:to|for|and)\b.*)?[.:]?$", re.I)
+_NOTES_OF_PAGES = re.compile(r"^notes to (?:pages?|pp?\.?) \d+\s*(?:[–—-]|to)\s*\d+\.?$", re.I)     # never a title
 _OPEN_MARK = re.compile(rf"{_OPEN}s([^{_CLOSE}]*){_CLOSE}|([{_SUPER_CHARS}]{{1,4}})")    # one that found no note yet
 # Notes marked with a sign. The asterisk gets a look-alike, since a real one is markdown.
 _SIGNS = {"*": "∗", "†": "†", "‡": "‡"}
@@ -768,6 +769,8 @@ class _Reader:
         self.dropped: list[tuple[int, str, str]] = []
         self.notes: dict[int, Note] = {}
         self.report = Counter()
+        self.titled: set[str] = set()                   # the headings so far
+        self.title_pages = {page.number for page in pages if any(map(str.strip, page.lines)) and self._is_sparse(page)}
 
     def _drop(self, page: _Page, index: int, reason: str) -> None:
         self.dropped.append((page.number, reason, page.lines[index].strip()))
@@ -798,6 +801,7 @@ class _Reader:
             open_refs = set().union(*map(_note_refs, body)) - {n.label for n in page.notes} if body else set()
             page.body = body
             page.blocks = self._read_blocks(page, body)
+            self.titled.update(_core(block.text) for block in page.blocks if block.kind == "heading")
             recent = [(n, t) for n, t in recent if page.number - n <= 3]
             recent += [(page.number, b.text) for b in page.blocks if b.kind == "heading" or (
                 _is_caps(_plain(b.text)) and len(b.text.split()) <= 15)]
@@ -854,7 +858,7 @@ class _Reader:
 
     def _strip_head(self, page: _Page, recent: list[tuple[int, str]], unfinished: bool) -> None:
         expected = self.evidence.expected(page.number)
-        header_seen = False
+        header_seen = number_seen = False
         for _ in range(3):
             filled = _filled(page.lines)
             if not filled:
@@ -872,8 +876,9 @@ class _Reader:
                         and len(filled) > 1 and not _starts_lower(page.lines[filled[1]])):
                     return
                 self._drop(page, first, "number")
+                number_seen = True
             elif not header_seen and len(plain) <= 90 and not self._begins_list([page.lines[i] for i in filled]) and (
-                    self._is_header(page, line, plain, filled[1:], expected, recent, unfinished)):
+                    self._is_header(page, line, plain, filled[1:], expected, recent, unfinished, number_seen)):
                 self._drop(page, first, "header")
                 header_seen = True
             else:
@@ -912,7 +917,9 @@ class _Reader:
                 and not any(_alike(_core(plain), entry, 0.75) for entry in self.contents))
 
     def _is_header(self, page: _Page, line: str, plain: str, below: list[int], expected: set[tuple[str, int]],
-                   recent: list[tuple[int, str]], unfinished: bool) -> bool:
+                   recent: list[tuple[int, str]], unfinished: bool, number_above: bool) -> bool:
+        if _NOTES_OF_PAGES.match(plain):
+            return True
         numbered_title = self.evidence._is_numbered_title(plain)
         for values, _rest in _edge_numbers(plain):
             if values & expected and not numbered_title and len(plain.split()) <= 14:
@@ -925,7 +932,9 @@ class _Reader:
         following = next((page.lines[i] for i in below if not _as_page_numbers(_plain(page.lines[i]))), "")
         has_number = any(_as_page_numbers(_plain(page.lines[i])) & expected for i in below[:1])
         cuts_sentence = unfinished and _starts_lower(following) and not _hashes(following)
-        if not similar and (_hashes(line) or _is_caps(plain)) and not cuts_sentence and self._is_sparse(page):
+        # A title comes first, and the pages after it repeat it (EB-469). A half-title gives it before its time.
+        earlier = [(other, caps) for other, caps in similar if other < page.number and other not in self.title_pages]
+        if not earlier and (_hashes(line) or _is_caps(plain)) and not cuts_sentence and self._is_sparse(page):
             return False                                # the title page: the headers repeat its title
         if not similar and sum(h.same_as(head) for h in self.evidence.everywhere[core]) < 4:
             if numbered_title or _starts_lower(plain) or not _is_marked(line) or len(plain.split()) > 10:
@@ -933,11 +942,16 @@ class _Reader:
             if _hashes(line) and _MATTER.match(plain) and not has_number:
                 return False                            # a preface has its own title, once
             return cuts_sentence or (has_number and unfinished) or self._shortens(plain, following)
-        if cuts_sentence or (unfinished and not _is_caps(plain)):
+        given = 0 if numbered_title else sum(_alike(core, entry, 0.75) for entry in self.contents)
+        opens = (bool(_hashes(line)) and not (has_number or number_above or core in self.titled)
+                 and bool(given or _MATTER.match(plain)))
+        if cuts_sentence or (unfinished and not _is_caps(plain) and not opens):
             return True
         # The same words head other pages. Is this one the title they repeat? Only if most of them are not in capitals:
         # among headers in capitals, the one first page that prints the title in small letters is no contrast (EB-432).
-        if _is_caps(plain) and similar and sum(caps for _, caps in similar) * 2 <= len(similar):
+        # The first copy, that is: once a page has the words in small letters, those in capitals repeat them as well.
+        if (_is_caps(plain) and similar and sum(caps for _, caps in similar) * 2 <= len(similar)
+                and all(caps for _, caps in earlier)):
             return False
         if has_number and similar and not _hashes(line):
             return True                                 # a title has its text below it, not the page number
@@ -947,19 +961,20 @@ class _Reader:
         if not _is_marked(line) and len(similar) < 2 and not any(_alike(core, _core(text)) for text in headings):
             return False                                # twice the same line is not yet a header
         all_through = sum(h.same_as(head) for h in self.evidence.everywhere[core]) >= max(8, self.evidence.pages / 5)
+        so_far = sum(_core(self.evidence._without_number(_plain(text))) == core for *_, text in self.dropped)
+        headed_since = given == 1 and so_far >= 3       # that title has had its page and headed others since
         if before and (min(before) <= 2 or len(similar) >= 3 or all_through):
-            return not (_is_caps(plain) and _hashes(line))
+            return bool(earlier) or not _hashes(line)
         if before:
-            return False                                # a header stands on every page, or every other one
+            return headed_since                         # a header stands on every page, or every other one
         mine = _stems(plain)
         for heading in headings:
             theirs = _stems(heading)
-            if _alike(core, _core(_structure(_plain(heading))[2])) or (mine and len(mine & theirs) >= len(mine) / 2):
+            if _alike(core, _core(_structure(_plain(heading))[2])) or (
+                    mine and len(mine & theirs) >= len(mine) / 2 and not opens):
                 return True
         if self.contents and not numbered_title:
-            given = sum(_alike(core, entry, 0.75) for entry in self.contents)
-            so_far = sum(_core(self.evidence._without_number(_plain(text))) == core for *_, text in self.dropped)
-            return not given or given == 1 and so_far >= 3          # that title has had its page and headed others since
+            return headed_since or not (given or opens)
         return not (_hashes(line) or _is_caps(plain))
 
     # Notes.
@@ -2184,13 +2199,18 @@ def _settle_headings(blocks: list[Block], words: _Words, entries: list[Block], n
     merged: list[Block] = []
     for block in blocks:
         last = merged[-1] if merged else None
-        if (block.kind == "heading" and last is not None and last.kind == "heading" and not last.title
-                and last.role in ("part", "chapter", "section") and block.role in ("named", "matter")):
+        two_headings = last is not None and block.kind == last.kind == "heading"
+        if (two_headings and not last.title and last.role in ("part", "chapter", "section")
+                and block.role in ("named", "matter")):
             last.text, last.title = f"{last.text}. {block.text}", block.title
-            last.marks += block.marks
-            last.orphans += block.orphans
+        elif two_headings and last.role == "matter" and any(
+                _alike(_core(last.text + block.text), _core(entry.title)) for entry in entries):
+            last.text = last.title = f"{last.text}: {block.text}"   # "Epilogue:" over "The Last Flood", one entry
+        else:
+            merged.append(block)
             continue
-        merged.append(block)
+        last.marks += block.marks
+        last.orphans += block.orphans
 
     result: list[Block] = []
     carried: list[int] = []

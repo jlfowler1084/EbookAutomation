@@ -112,19 +112,21 @@ def test_a_header_in_capitals_over_its_page_number_goes_when_the_page_goes_on_wi
     (0, 8, False), (4, 4, False), (5, 3, True), (8, 0, True)])
 def test_a_line_in_capitals_over_its_page_number_is_a_header_when_most_pages_print_it_in_capitals(
         in_capitals, in_small_letters, header):
-    """EB-432: the line is the title the other pages repeat only while at most half of them print it in capitals."""
+    """EB-432: the line is the title the other pages repeat only while at most half of them print it in capitals. It is
+    the first of them: a later one repeats it, whatever its letters (EB-469)."""
     styles = ["{n} THE OLD MILLS OF YORK."] * in_capitals + ["{n} *The Old Mills of York.*"] * in_small_letters
-    pages = [f"{style.format(n=421 + i + (i >= 4))}\n\n{BODY}" for i, style in enumerate(styles)]
-    pages.insert(4, f"THE OLD MILLS OF YORK.\n425\n\n{BODY}")
+    pages = [f"{style.format(n=422 + i)}\n\n{BODY}" for i, style in enumerate(styles)]
+    pages.insert(0, f"THE OLD MILLS OF YORK.\n421\n\n{BODY}")
     html = html_of(*pages)
     assert ("OLD MILLS" not in html) == header
 
 
-def test_a_title_in_capitals_among_headers_in_capitals_stays_a_heading():
-    pages = reprinted_paper()
-    pages[4] = f"## THE OLD MILLS OF YORK.\n\n{BODY}"
+def test_a_title_in_capitals_before_headers_in_capitals_stays_a_heading():
+    pages = reprinted_paper()[1:]
+    pages[0] = f"## THE OLD MILLS OF YORK.\n\n{BODY}"
+    pages[4] = f"## THE OLD MILLS OF YORK.\n\n{BODY}"     # a header whose number the OCR left out (EB-469)
     html = html_of(*pages)
-    assert [text for _, text in headings(html)] == ["The old mills of York (1876)", "The Old Mills of York"]
+    assert [text for _, text in headings(html)] == ["The Old Mills of York"]
 
 
 def test_misread_header_is_still_recognised():
