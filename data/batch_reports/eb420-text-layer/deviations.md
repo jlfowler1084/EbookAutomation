@@ -356,3 +356,15 @@ set file's digest was `47022069eac44c3a6393acc2e7075e71335ab034d71ea45d4e7a4a08b
     - **184 of its 290 pages are also in the book as pictures (EB-470).** Each PDF page of this scan shows two book pages, and the
       dark fold between them is taken for a picture. The Kindle file is 86.6 MB. The other five books with a finished OCR run
       have none.
+
+## 2026-12-23: A4's OCR arm and B5's second attempt are left out (a departure)
+
+29. **A4's OCR arm is not run, and B5 gets no second OCR attempt.** The pre-registration has A4 run in phase D while the class
+    is open, and it is open, so this departs from it. I recommended both to Joe for the reasons in item 27: no result of A4
+    can lead to a routing change, the run takes about 5 hours, and B5's figures are known from its saved pages. Asked four
+    questions, these two among them, Joe answered "merge all of the above and proceed with the next item"; I took that as
+    yes to all four.
+    - **The class is therefore `could_not_assess`**, and the routing stays as it is: a scan with a text layer goes the text
+      route. A4's text arm (run in phase C) stays unpaired.
+    - **The main tree has moved on.** #310, #305 and #312 are on master since 2026-12-23 (562597b), and each changes the text
+      route's output. An OCR arm for A4 run from now on would not have the `pipeline_hash` of the other records.
