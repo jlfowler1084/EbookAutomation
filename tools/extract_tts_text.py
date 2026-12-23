@@ -1867,6 +1867,76 @@ def detect_pdf_type(pdf_path, log):
                 'pages_sampled': 0, 'total_pages': 0}
 
 
+def _page_column_bounds(page, page_width=None):
+    """Whether a PyMuPDF page shows two columns: the per-page test of detect_column_layout (EB-387 made it a function
+    of its own, to run it on every page of a book read single-column).
+
+    Returns the column boundaries [(x0, x1), (x0, x1)] when the page's text blocks fall in a left and a right
+    cluster, else None. ``page_width`` sizes the histogram's bins: detect_column_layout passes the width of its first
+    sample page, for the same bins on every sample; by default the page's own.
+    """
+    if page_width is None:
+        page_width = page.rect.width
+    blocks = page.get_text("blocks")
+    # block format: (x0, y0, x1, y1, text, block_no, block_type)
+    page_height = page.rect.height
+    page_width_local = page.rect.width
+    text_blocks = [b for b in blocks
+                   if b[6] == 0                                     # text blocks only
+                   and len((b[4] or '').strip()) >= 50              # not too short
+                   and b[1] / page_height <= 0.88                   # exclude bottom 12% (footnotes)
+                   and (b[2] - b[0]) / page_width_local <= 0.70]   # exclude full-width blocks
+
+    if len(text_blocks) < 2:
+        return None  # too few blocks to classify this page
+
+    # Special case: exactly 2 blocks with one clearly left and one clearly right
+    # is direct evidence of two-column layout (each column is a single large block).
+    # Check that one block's x0 is in the left 45% and the other in the right 45%
+    # of the page, with a gap of at least 10% of page width between them.
+    if len(text_blocks) == 2:
+        b_left, b_right = sorted(text_blocks, key=lambda b: b[0])
+        left_x0 = b_left[0]
+        right_x0 = b_right[0]
+        gap_ratio = (right_x0 - left_x0) / page_width_local
+        left_in_left_half = left_x0 < page_width_local * 0.45
+        right_in_right_half = right_x0 > page_width_local * 0.45
+        if left_in_left_half and right_in_right_half and gap_ratio >= 0.10:
+            col1_start = 0
+            col1_end = right_x0 - (page_width_local * 0.02)
+            col2_start = right_x0
+            col2_end = page_width_local
+            return [(col1_start, col1_end), (col2_start, col2_end)]
+        return None  # handled the 2-block case
+
+    x0_values = [b[0] for b in text_blocks]
+
+    # Histogram approach: divide page width into 20 bins, find the gap
+    bin_width = page_width / 20
+    histogram = [0] * 20
+    for x0 in x0_values:
+        bin_idx = min(int(x0 / bin_width), 19)
+        histogram[bin_idx] += 1
+
+    # Find left cluster (bins 1-8) and right cluster (bins 9-16)
+    left_bins  = [(i, histogram[i]) for i in range(0, 9)  if histogram[i] > 0]
+    right_bins = [(i, histogram[i]) for i in range(9, 20) if histogram[i] > 0]
+
+    if left_bins and right_bins:
+        left_peak_bin  = max(left_bins,  key=lambda x: x[1])[0]
+        right_peak_bin = max(right_bins, key=lambda x: x[1])[0]
+        gap = (right_peak_bin - left_peak_bin) * bin_width
+        gap_threshold = page_width * 0.15  # gap must be >15% of page width
+
+        if gap >= gap_threshold:
+            col1_start = 0
+            col1_end   = left_peak_bin * bin_width + bin_width * 2
+            col2_start = right_peak_bin * bin_width - bin_width
+            col2_end   = page_width
+            return [(col1_start, col1_end), (col2_start, col2_end)]
+    return None
+
+
 def detect_column_layout(pdf_path, log, sample_pages=8):
     """Detect whether a PDF uses a multi-column layout by analyzing text block positions.
 
@@ -1907,76 +1977,17 @@ def detect_column_layout(pdf_path, log, sample_pages=8):
         sample_indices = list(dict.fromkeys(sample_indices))  # deduplicate
 
         # page_width: used for histogram bins only — first sample page is intentional for consistency across the loop.
-        # Per-page actual width is computed inside the loop as page_width_local (used only for the full-width filter).
+        # Per-page actual width is computed by _page_column_bounds as page_width_local (used only for the full-width
+        # filter).
         page_width = doc[sample_indices[0]].rect.width
         pages_with_two_clusters = 0
         column_boundaries_list = []
 
         for pg_idx in sample_indices:
-            page = doc[pg_idx]
-            blocks = page.get_text("blocks")
-            # block format: (x0, y0, x1, y1, text, block_no, block_type)
-            page_height = page.rect.height
-            page_width_local = page.rect.width
-            text_blocks = [b for b in blocks
-                           if b[6] == 0                                     # text blocks only
-                           and len((b[4] or '').strip()) >= 50              # not too short
-                           and b[1] / page_height <= 0.88                   # exclude bottom 12% (footnotes)
-                           and (b[2] - b[0]) / page_width_local <= 0.70]   # exclude full-width blocks
-
-            if len(text_blocks) < 2:
-                continue  # too few blocks to classify this page
-
-            # Special case: exactly 2 blocks with one clearly left and one clearly right
-            # is direct evidence of two-column layout (each column is a single large block).
-            # Check that one block's x0 is in the left 45% and the other in the right 45%
-            # of the page, with a gap of at least 10% of page width between them.
-            if len(text_blocks) == 2:
-                b_left, b_right = sorted(text_blocks, key=lambda b: b[0])
-                left_x0 = b_left[0]
-                right_x0 = b_right[0]
-                gap_ratio = (right_x0 - left_x0) / page_width_local
-                left_in_left_half = left_x0 < page_width_local * 0.45
-                right_in_right_half = right_x0 > page_width_local * 0.45
-                if left_in_left_half and right_in_right_half and gap_ratio >= 0.10:
-                    pages_with_two_clusters += 1
-                    col1_start = 0
-                    col1_end = right_x0 - (page_width_local * 0.02)
-                    col2_start = right_x0
-                    col2_end = page_width_local
-                    column_boundaries_list.append(
-                        [(col1_start, col1_end), (col2_start, col2_end)]
-                    )
-                continue  # handled the 2-block case; move to next page
-
-            x0_values = [b[0] for b in text_blocks]
-
-            # Histogram approach: divide page width into 20 bins, find the gap
-            bin_width = page_width / 20
-            histogram = [0] * 20
-            for x0 in x0_values:
-                bin_idx = min(int(x0 / bin_width), 19)
-                histogram[bin_idx] += 1
-
-            # Find left cluster (bins 1-8) and right cluster (bins 9-16)
-            left_bins  = [(i, histogram[i]) for i in range(0, 9)  if histogram[i] > 0]
-            right_bins = [(i, histogram[i]) for i in range(9, 20) if histogram[i] > 0]
-
-            if left_bins and right_bins:
-                left_peak_bin  = max(left_bins,  key=lambda x: x[1])[0]
-                right_peak_bin = max(right_bins, key=lambda x: x[1])[0]
-                gap = (right_peak_bin - left_peak_bin) * bin_width
-                gap_threshold = page_width * 0.15  # gap must be >15% of page width
-
-                if gap >= gap_threshold:
-                    pages_with_two_clusters += 1
-                    col1_start = 0
-                    col1_end   = left_peak_bin * bin_width + bin_width * 2
-                    col2_start = right_peak_bin * bin_width - bin_width
-                    col2_end   = page_width
-                    column_boundaries_list.append(
-                        [(col1_start, col1_end), (col2_start, col2_end)]
-                    )
+            bounds = _page_column_bounds(doc[pg_idx], page_width)
+            if bounds:
+                pages_with_two_clusters += 1
+                column_boundaries_list.append(bounds)
 
         doc.close()
 
@@ -6220,6 +6231,220 @@ def _pdf_page_visible_boxes(pdf_path, page_numbers=None):
     return boxes
 
 
+# EB-387: a page set in two columns, in a book read single-column, is read column by column.
+_COLUMN_MIN_LINES = 5       # lines each column has, below the head
+_COLUMN_MIN_SHARE = 0.5     # of the page's letters that the two columns hold
+_COLUMN_MIN_BALANCE = 0.5   # the narrower column's width against the wider one's
+_COLUMN_OVERHANG = 0.1      # a line that reaches across the gutter by this share of its width stays on its side
+_COLUMN_INNER_GAP = 3.0     # pt: a stretch this wide inside a column that none of its lines covers splits it
+_COLUMN_RULE_TOL = 2.0      # pt
+_COLUMN_TOP_SPREAD = 4.0    # line heights between the tops of the two columns, below the head
+# Marks a lone number inside a column in the formatter's HTML until FIX 8 has taken the page numbers out; then removed.
+_COLUMN_NUMBER_KEPT = '<!--EB-387 number inside a column-->'
+
+
+def _pages_in_two_columns(pdf_path, page_numbers=None):
+    """EB-387: the pages (0-based) that the per-page test of detect_column_layout calls two-column.
+
+    ``page_numbers`` limits the search (a chunk of a long book); None searches every page. A page PyMuPDF cannot read
+    is not one, and a file it cannot open has none: those pages keep the order by height.
+    """
+    found = set()
+    try:
+        import pymupdf
+        doc = pymupdf.open(pdf_path)
+    except Exception:  # noqa: BLE001 - without the test no page is read column by column
+        return found
+    with doc:
+        count = len(doc)
+        for index in (range(count) if page_numbers is None else sorted(page_numbers)):
+            if not 0 <= index < count:
+                continue
+            try:
+                if _page_column_bounds(doc[index]):
+                    found.add(index)
+            except Exception:  # noqa: BLE001 - this page keeps the order by height
+                continue
+    return found
+
+
+def _column_gutter(lines, lo, hi):
+    """EB-387: the x of the gutter between ``lo`` and ``hi``: the middle of the widest stretch that the fewest lines
+    cross, the one nearest the middle of [lo, hi] on a tie. None when lo >= hi."""
+    import bisect
+    starts = sorted(ln['x0'] for ln in lines)
+    ends = sorted(ln['x1'] for ln in lines)
+    points = sorted({lo, hi, *(x for ln in lines for x in (ln['x0'], ln['x1']) if lo < x < hi)})
+    centre = (lo + hi) / 2
+    runs = []  # [lines crossing, start, end]
+    for a, b in zip(points, points[1:]):
+        middle = (a + b) / 2
+        crossing = bisect.bisect_left(starts, middle) - bisect.bisect_right(ends, middle)
+        if runs and runs[-1][0] == crossing:
+            runs[-1][2] = b
+        else:
+            runs.append([crossing, a, b])
+    if not runs:
+        return None
+    crossing, a, b = min(runs, key=lambda r: (r[0], -(r[2] - r[1]), abs((r[1] + r[2]) / 2 - centre), r[1]))
+    return (a + b) / 2
+
+
+def _column_letters(lines):
+    return sum(len(re.sub(r'<[^>]+>|\s', '', ln['text'])) for ln in lines)
+
+
+def _column_type_size(lines):
+    from collections import Counter
+    sizes = Counter()
+    for ln in lines:
+        sizes[ln['size']] += len(ln['text'])
+    return sizes.most_common(1)[0][0]
+
+
+def _column_split_inside(lines):
+    """Whether a stretch of _COLUMN_INNER_GAP or more inside the width of the lines in the column's own type is covered
+    by none of them: a table's column beside another, not one column of text. A line in another type is left out: a
+    footer or a folio in the margin, or a scan's specks at the edge of the page, lies outside the column (Matthes,
+    Kolb, Sileika: every other page of the index had kept the order by height)."""
+    size = _column_type_size(lines)
+    spans = sorted((ln['x0'], ln['x1']) for ln in lines if abs(ln['size'] - size) <= 0.5)
+    reach = spans[0][1]
+    for x0, x1 in spans[1:]:
+        if x0 - reach >= _COLUMN_INNER_GAP:
+            return True
+        reach = max(reach, x1)
+    return False
+
+
+def _column_reading_order(lines, graphics=()):
+    """EB-387: the lines of a page set in two columns, in reading order; None when the page is not set so.
+
+    ``lines`` are the line dicts of one page (``x0``, ``x1``, ``y0``, ``y1`` in pdfminer's coordinates, y up; ``size``;
+    ``text``), ``graphics`` the boxes of its lines and rectangles (x0, y0, x1, y1). The gutter is the stretch in the
+    middle 40% of the text's width that the fewest lines cross. A line left of it is in the left column, right of it
+    in the right column (reaching across it by a tenth of its own width or less, it stays on its side), and a line
+    across it is set across the page: a title, an intro, a note, a page number. The head is every line wholly above
+    the top of the column that starts lower: a running head and its folio, a title, an intro; and every line of a
+    column in other type than the column's own, wholly above both columns' lines in their own type: a head printed
+    in two pieces, one above each column (Pegis's index). The foot of the page is every line of a column in other
+    type than the column's own, wholly below both columns' lines in their own type: a footer or a folio in the margin
+    (Nowlin's index: it had set the foot of the columns at the edge of the page, so a rule beside the folio crossed
+    the gutter "between" them). The page is in two columns when
+    - each column has _COLUMN_MIN_LINES lines below the head;
+    - below the head, the two columns start within _COLUMN_TOP_SPREAD line heights of each other (Monumental
+      Christianity p.290: a text runs down the right of a figure and goes on at the foot of the left, under it; a
+      folio in the corner had put the head above both);
+    - every line across the gutter is in the head or below both columns, none beside a column (ImageNet: prose
+      across the page below a narrow text and the figure beside it);
+    - both columns are set in one type, by the size most of their letters have (a caption beside a narrow text is
+      smaller);
+    - the columns hold _COLUMN_MIN_SHARE of the page's letters (a two-column table or list inside prose does not);
+    - the narrower column is _COLUMN_MIN_BALANCE as wide as the other (a contents page's page numbers are no column);
+    - no stretch inside a column is covered by none of its lines in its type (a table of three columns or more split
+      in two; a footer in the margin, in other type, does not count);
+    - no rule or box edge crosses the gutter between the top and the foot of the columns (a ruled table's rows).
+    The order is the head, the left column, the right column, then the lines across the gutter below them and the
+    foot of the page, each top to bottom and, at one height, left to right (EB-429). The first line of the right
+    column is marked ``_starts_column``: it starts a paragraph, as a block of the column extractor does. The lines of
+    the head are marked ``_column_head``, the lines of each column ``_column_side`` ('left' or 'right'), and those in
+    the column's own type ``_column_text``.
+    """
+    if len(lines) < 2 * _COLUMN_MIN_LINES:
+        return None
+    left_edge = min(ln['x0'] for ln in lines)
+    width = max(ln['x1'] for ln in lines) - left_edge
+    if width <= 0:
+        return None
+    gutter = _column_gutter(lines, left_edge + 0.3 * width, left_edge + 0.7 * width)
+    if gutter is None:
+        return None
+    left, right, across = [], [], []
+    for ln in lines:
+        into_left, into_right = gutter - ln['x0'], ln['x1'] - gutter
+        reach = _COLUMN_OVERHANG * max(ln['x1'] - ln['x0'], 1e-6)
+        if into_right <= 0 or (into_left > 0 and into_right <= reach):
+            left.append(ln)
+        elif into_left <= 0 or into_left <= reach:
+            right.append(ln)
+        else:
+            across.append(ln)
+    if len(left) < _COLUMN_MIN_LINES or len(right) < _COLUMN_MIN_LINES:
+        return None
+    top = min(max(ln['y1'] for ln in left), max(ln['y1'] for ln in right))
+    head = [ln for ln in lines if ln['y0'] >= top]
+    in_head = {id(ln) for ln in head}
+    left = [ln for ln in left if id(ln) not in in_head]
+    right = [ln for ln in right if id(ln) not in in_head]
+    if len(left) < _COLUMN_MIN_LINES or len(right) < _COLUMN_MIN_LINES:
+        return None
+    # The foot of the page: a line in other type than its column's, wholly below the lowest line of both columns in
+    # their own type (a footer or a folio in the margin), is no part of the columns. Nor is its head: such a line
+    # wholly above the highest line of both columns in their own type (a head printed in two pieces, one above each
+    # column: Pegis's index had read the right piece after the left column).
+    sides = [(side, _column_type_size(side)) for side in (left, right)]
+    own = [ln for side, size in sides for ln in side if abs(ln['size'] - size) <= 0.5]
+    bottom = min(ln['y0'] for ln in own)
+    ceiling = max(ln['y1'] for ln in own)
+    below = {id(ln) for side, size in sides for ln in side if ln['y1'] <= bottom and abs(ln['size'] - size) > 0.5}
+    above = {id(ln) for side, size in sides for ln in side if ln['y0'] >= ceiling and abs(ln['size'] - size) > 0.5}
+    furniture = [ln for ln in left + right if id(ln) in below]
+    head += [ln for ln in left + right if id(ln) in above]
+    in_head |= above
+    left = [ln for ln in left if id(ln) not in below and id(ln) not in above]
+    right = [ln for ln in right if id(ln) not in below and id(ln) not in above]
+    if len(left) < _COLUMN_MIN_LINES or len(right) < _COLUMN_MIN_LINES:
+        return None
+    heights = sorted(ln['y1'] - ln['y0'] for ln in left + right)
+    line_height = heights[len(heights) // 2]
+    if (abs(max(ln['y1'] for ln in left) - max(ln['y1'] for ln in right))
+            > _COLUMN_TOP_SPREAD * line_height):
+        return None
+    floor = min(ln['y0'] for ln in left + right)
+    foot = [ln for ln in across if id(ln) not in in_head]
+    if any(ln['y1'] > floor for ln in foot):
+        return None
+    if abs(_column_type_size(left) - _column_type_size(right)) > 0.5:
+        return None
+    if _column_letters(left) + _column_letters(right) < _COLUMN_MIN_SHARE * _column_letters(lines):
+        return None
+    widths = [max(ln['x1'] for ln in side) - min(ln['x0'] for ln in side) for side in (left, right)]
+    if min(widths) < _COLUMN_MIN_BALANCE * max(widths):
+        return None
+    if _column_split_inside(left) or _column_split_inside(right):
+        return None
+    for gx0, gy0, gx1, gy1 in graphics:
+        if (gx0 < gutter - _COLUMN_RULE_TOL and gx1 > gutter + _COLUMN_RULE_TOL
+                and any(floor + _COLUMN_RULE_TOL < y < top - _COLUMN_RULE_TOL for y in (gy0, gy1))):
+            return None
+
+    def _from_the_top(group):
+        return sorted(group, key=lambda ln: (-ln['y0'], ln['x0']))
+
+    right = _from_the_top(right)
+    right[0]['_starts_column'] = True
+    for ln in head:
+        ln['_column_head'] = True
+    for name, side in (('left', left), ('right', right)):
+        size = _column_type_size(side)
+        for ln in side:
+            ln['_column_side'] = name
+            if abs(ln['size'] - size) <= 0.5:
+                ln['_column_text'] = True
+    return _from_the_top(head) + _from_the_top(left) + right + _from_the_top(foot + furniture)
+
+
+def _page_ranges(pages):
+    """'61-100, 103' for [61, ..., 100, 103]."""
+    runs = []
+    for page in sorted(pages):
+        if runs and page == runs[-1][1] + 1:
+            runs[-1][1] = page
+        else:
+            runs.append([page, page])
+    return ', '.join(f"{a}-{b}" if a != b else f"{a}" for a, b in runs)
+
+
 def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=None,
                                use_pymupdf_tables=False):
     """
@@ -6247,6 +6472,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
     # ── PyMuPDF column detection gate ─────────────────────────────────────────
     # detect_column_layout() handles its own ImportError and returns is_multicolumn=False
     # if pymupdf is not installed — no outer ImportError guard needed here.
+    _read_single_column = False  # EB-387: only then are a page's two columns read one after the other
     try:
         col_info = detect_column_layout(pdf_path, log)
         if col_info['is_multicolumn'] or force_columns:
@@ -6270,12 +6496,13 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
         else:
             log(f"  Single-column layout (confidence {col_info['confidence']:.0%}) — using pdfminer")
             log("  [EXTRACTION_PATH] html_extraction")
+            _read_single_column = True
     except Exception as e:
         log(f"  [WARN] Column detection error: {e} — using pdfminer")
         log("  [EXTRACTION_PATH] html_extraction (column_detection_error)")
     # ── existing pdfminer extraction (UNCHANGED below) ────────────────────────
     from pdfminer.high_level import extract_pages
-    from pdfminer.layout import LAParams, LTTextBox, LTTextLine, LTChar, LTAnno
+    from pdfminer.layout import LAParams, LTTextBox, LTTextLine, LTChar, LTAnno, LTCurve
     from collections import Counter
     from html import escape as _html_escape
 
@@ -6319,6 +6546,14 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
     _offpage_chars = 0
     _offpage_pages = set()
     _book_metrics = [False, None, None]  # EB-428: [measured, body size, right edge]; sampled once, when needed
+
+    # EB-387: a book read single-column can still have pages set in two columns (an index, endnotes). The pages the
+    # per-page test of detect_column_layout calls two-column are read column by column when their lines show it too
+    # (_column_reading_order); every other page keeps the order by height.
+    _two_column_candidates = (_pages_in_two_columns(pdf_path, _pdfminer_page_numbers)
+                              if _read_single_column else set())
+    _column_pages = []
+    _column_numbers_joined = 0
 
     for page_num, page_layout in enumerate(
             extract_pages(pdf_path, laparams=laparams, page_numbers=_pdfminer_page_numbers)):
@@ -6579,6 +6814,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                     'italic': is_italic,
                     'centered': is_centered,
                     'y0': line.y0,
+                    'y1': line.y1,
                     'x0': line.x0,
                     'x1': line.x1,
                     'code_x0': code_x0,      # EB-435: left edge of the first glyph, for code lines only
@@ -6590,6 +6826,19 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
         # order pdfminer gives its text boxes in follows memory addresses (its grouping heap breaks ties by id()),
         # so it changes from run to run: read such pieces from left to right.
         page_lines.sort(key=lambda l: (-l['y0'], l['x0']))
+        if pg - 1 in _two_column_candidates:
+            _graphics = [(e.x0, e.y0, e.x1, e.y1) for e in elements if isinstance(e, LTCurve)]
+            _in_columns = _column_reading_order(page_lines, _graphics)
+            if _in_columns is not None:
+                page_lines = _in_columns
+                _column_pages.append(pg)
+                # The column extractor takes a block in the top 15% of the page, no wider than 70% of it, for a
+                # running-head candidate (format_paragraphs_as_html drops its repeats): the head of a page read
+                # column by column gets the same.
+                for ln in page_lines:
+                    if (ln.get('_column_head') and page_height - ln['y1'] < page_height * 0.15
+                            and ln['x1'] - ln['x0'] <= page_width * 0.70):
+                        ln['_head_candidate'] = True
 
         # EB-428: where a notes section sets one-line notes in a row, each note number starts a paragraph.
         # Note contexts only: the footnote zone (bottom 15% of the page), or type smaller than the book's body.
@@ -6621,6 +6870,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                     _prev_entry = (li, _starts[li])
 
         # Group consecutive lines into paragraphs by font properties
+        _page_first_para = len(all_paras)
         current_group = []
         for li, ln in enumerate(page_lines):
             _note_break = li in _note_breaks
@@ -6654,10 +6904,12 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
             crossing_into_footnotes = (
                 prev['y0'] >= footnote_threshold and
                 ln['y0'] < footnote_threshold
+                and not (prev.get('_column_text') and ln.get('_column_text'))  # EB-387: a column goes on
             )
 
             if (same_size and same_bold and same_italic and align_ok and not big_gap and not crossing_into_footnotes
-                    and not _note_break):
+                    and not _note_break
+                    and not ln.get('_starts_column')):  # EB-387: the right column starts a paragraph
                 current_group.append(ln)
             else:
                 # Flush current group as a paragraph
@@ -6666,6 +6918,8 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
 
         if current_group:
             _flush_line_group(current_group, all_paras)
+        if _column_pages and _column_pages[-1] == pg:
+            _column_numbers_joined += _join_lone_column_numbers(all_paras, _page_first_para)
 
         if pg % 50 == 0:
             log(f"  Extracted {pg}/{total_pages}+ pages...")
@@ -6677,6 +6931,11 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
     if _offpage_lines:
         log(f"  Off-page text: left out {_offpage_lines} lines ({_offpage_chars} characters) on "
             f"{len(_offpage_pages)} pages, outside the visible page (EB-382)")
+    if _column_pages:
+        log(f"  Two-column pages read column by column (EB-387): {len(_column_pages)} "
+            f"page{'s' if len(_column_pages) != 1 else ''}: {_page_ranges(_column_pages)}")
+        if _column_numbers_joined:
+            log(f"  Lone numbers inside a column joined to the entry above (EB-387): {_column_numbers_joined}")
 
     # EB-430: monospace text that is all hidden on its page is a scan's OCR layer, not code.
     _mono_pages = {p['page_number'] for p in all_paras if p.get('is_monospace')}
@@ -6811,6 +7070,11 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
         y0_max = p.get('y0_max')
         if y0_max is not None and (y0_max / ph >= 0.85 or y_ratio <= 0.15):
             p['_margin_zone'] = True
+
+        # EB-387: a column's own text, on a page read column by column, is no note, however low it stands; a note
+        # under it is set in other type.
+        if p.get('_column_text'):
+            continue
 
         # Font size ratio relative to body
         size_ratio = font_sz / body_size
@@ -7095,6 +7359,16 @@ def _flush_line_group(lines, all_paras):
                 rows.append([ln['y0'], 0, ' ' * max(0, round((ln['code_x0'] - _left) / cell)) + ln['text'].rstrip()])
             rows[-1][1] = ln['x1']
         text = '\n'.join(r[2] for r in rows)
+    # EB-387: a paragraph of a page read column by column, made of its head's lines only, or of a column's text.
+    if all(ln.get('_column_head') for ln in lines):
+        extra['_column_head'] = True
+        if all(ln.get('_head_candidate') for ln in lines):
+            extra['_is_running_header_candidate'] = True
+    if all(ln.get('_column_text') for ln in lines):
+        extra['_column_text'] = True
+    _sides = {ln.get('_column_side') for ln in lines}
+    if len(_sides) == 1 and None not in _sides:
+        extra['_column_side'] = _sides.pop()
     all_paras.append({
         'text': text,
         'font_size': first['size'],
@@ -7111,6 +7385,42 @@ def _flush_line_group(lines, all_paras):
         'y0_max': max(ln['y0'] for ln in lines),   # highest y0 in group
         **extra,
     })
+
+
+def _join_lone_column_numbers(paras, start):
+    """EB-387: join each paragraph that is only a number, in a column's own type, to the paragraph above it in the same
+    column, on the same page: the entry it belongs to (a year under the title of a work, a locator turned over). Its
+    own style breaks it off that entry; alone, it would pass for a page number. The entry above may be set in another
+    size (an index whose entries begin a point larger). A number with nothing above it in its column (the first line of
+    a column) stays a paragraph of its own. Works on ``paras[start:]``, the paragraphs of one page; returns how many
+    numbers were joined.
+
+    A code paragraph (EB-435) holds its lines in ``text`` and its prose in ``prose_text``, which a scan's hidden OCR
+    layer in a monospace face turns back to (EB-430): the number goes into both, as a line of its own in the code."""
+    def _joined(left, right):
+        return _join_broken_line(left, right) or f'{left} {right}'
+
+    joined = 0
+    i = max(start + 1, 1)
+    while i < len(paras):
+        p, prev = paras[i], paras[i - 1]
+        number = re.sub(r'<[^>]+>', '', p['text']).strip()
+        if (p.get('_column_text') and p.get('_column_side') and re.fullmatch(r'\d{1,4}', number)
+                and prev.get('_column_side') == p['_column_side']
+                and prev.get('page_number') == p.get('page_number')):
+            if prev.get('prose_text') is not None:
+                prev['prose_text'] = _joined(prev['prose_text'], p.get('prose_text') or number)
+                prev['text'] = f"{prev['text']}\n{p['text']}"
+            else:
+                prev['text'] = _joined(prev['text'], p.get('prose_text') or p['text'])
+            prev['line_count'] += p['line_count']
+            prev['char_count'] = len(prev['text'])
+            prev['y0_min'] = min(prev['y0_min'], p['y0_min'])
+            del paras[i]
+            joined += 1
+            continue
+        i += 1
+    return joined
 
 
 _NUMBER_WORDS = (r'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|'
@@ -7296,6 +7606,11 @@ def rejoin_html_fragments(para_dicts, body_size, log):
             a['text'] = joined if joined is not None else a_text + ' ' + b_text
             a['char_count'] = len(a['text'])
             a['line_count'] = a.get('line_count', 1) + b.get('line_count', 1)
+            if a.get('_column_head') and not b.get('_column_head'):
+                # EB-387: a head welded to the text below it is no longer only a head, and a repeat of it must not
+                # take that text with it.
+                a.pop('_column_head')
+                a.pop('_is_running_header_candidate', None)
             # Clear B so it's skipped later
             b['text'] = ''
             b['char_count'] = 0
@@ -7739,9 +8054,11 @@ def _strip_page_number_debris(para_dicts, log):
         if not text:
             continue
 
-        # Pattern 1: pure-digit paragraph (collapsed length 1-6, total text ≤ 8 chars)
+        # Pattern 1: pure-digit paragraph (collapsed length 1-6, total text ≤ 8 chars). A lone number inside a column
+        # of a page read column by column is no page number (EB-387: a year under a title, in Monumental Christianity's
+        # catalogue).
         collapsed = re.sub(r'\s', '', text)
-        if re.match(r'^\d{1,6}$', collapsed) and len(text) <= 8:
+        if re.match(r'^\d{1,6}$', collapsed) and len(text) <= 8 and not p.get('_column_text'):
             log(f"  [EB-212] Page-num para stripped: '{text}'")
             p['text'] = ''
             stripped += 1
@@ -8494,9 +8811,11 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         size = p.get('font_size', body_size)
 
         # Strip standalone page numbers (1-3 digit paragraphs at body/small font size)
-        # Don't strip decorative chapter numbers (large heading fonts like 42pt)
-        if re.match(r'^\d{1,3}$', text) and size <= body_size + 1:
+        # Don't strip decorative chapter numbers (large heading fonts like 42pt), nor a lone number inside a column
+        # (EB-387)
+        if re.match(r'^\d{1,3}$', text) and size <= body_size + 1 and not p.get('_column_text'):
             continue
+        column_number = bool(p.get('_column_text') and re.fullmatch(r'\d{1,4}', text))
 
         # Skip TOC page content (but keep the "Contents" heading itself as h1)
         if in_toc_region:
@@ -8518,6 +8837,11 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         text_stripped = re.sub(r'^[\dOoIl]+\s+', '', text_lower).strip()
         text_stripped = re.sub(r'\s+[\dOoIl]+$', '', text_stripped).strip()
         rh_key = _running_header_key(text)
+        if (rh_key is not None and rh_key != text_lower and p.get('_column_text')
+                and not any(c.isalpha() for c in text)):
+            # EB-387: a number inside a column ("1829-") is no chapter number before a running header ("-"); a copy of
+            # the header itself is still one
+            rh_key = None
         if rh_key is not None:
             if (rh_key in running_header_seen
                     or marked_header_first_page.get(rh_key, float('inf')) < p.get('page_number', 0)):
@@ -8708,6 +9032,10 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             # Medium text (>40 chars) with mid-sentence commas + verbs → prose
             elif len(text) > 40 and _has_mid_comma and _has_verb_pattern:
                 tag = 'p'
+            # EB-387: a lone number inside a column is the column's text (a locator turned over, a year). As a heading
+            # it would also take the page's bookmark title below, a bare number leaving nothing to compare.
+            elif column_number:
+                tag = 'p'
 
         # FIX 1+2: Detect epigraphs: italic paragraphs after a heading until
         # the first non-italic paragraph.  Attribution lines start with em-dash.
@@ -8792,6 +9120,10 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             tag = 'p'
             is_heading = False
             display_text = f'<strong>{escaped_text}</strong>'
+
+        # EB-387: a lone number inside a column is no page number, and FIX 8 below must not take it for one
+        if column_number:
+            display_text = _COLUMN_NUMBER_KEPT + display_text
 
         if tag == 'blockquote':
             # FIX: Split embedded attribution from blockquote text.
@@ -9200,6 +9532,10 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
     if _page_num_count > 0:
         html = _page_num_pattern.sub('', html)
         log(f"  FIX 8: Stripped {_page_num_count} standalone page number paragraph(s)")
+    _column_numbers = html.count(_COLUMN_NUMBER_KEPT)
+    if _column_numbers:
+        html = html.replace(_COLUMN_NUMBER_KEPT, '')
+        log(f"  Lone numbers inside a column kept (EB-387): {_column_numbers}")
 
     # FIX 5: Insert synthetic Front Matter h1 for pre-Part h2s.
     has_part_h1 = bool(re.search(
