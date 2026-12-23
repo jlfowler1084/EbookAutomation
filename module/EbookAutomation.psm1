@@ -990,9 +990,13 @@ function Write-OcrLayoutSummary {
     if (-not $Layout) { return }
     $headings = [int]$Layout.h1 + [int]$Layout.h2 + [int]$Layout.h3
     $missing  = [int]$Layout.contents_entries - [int]$Layout.contents_matched
+    # EB-468: marks whose misread number was put right, and marks that are plain figures in the book.
+    $marks = ''
+    if ([int]$Layout.repaired_note_marks -gt 0) { $marks += "; $([int]$Layout.repaired_note_marks) misread marks put right" }
+    if ([int]$Layout.references_without_note -gt 0) { $marks += "; $([int]$Layout.references_without_note) marks have no note" }
     Write-EbookLog ("Kindle: page layout: $headings headings, $([int]$Layout.contents_matched) of " +
         "$([int]$Layout.contents_entries) printed contents entries matched, $([int]$Layout.notes_linked) of " +
-        "$([int]$Layout.notes) notes linked")
+        "$([int]$Layout.notes) notes linked$marks")
     if ($missing -gt 0) {
         Write-EbookLog "Kindle: page layout: $missing printed contents entries have no heading in the book" -Level WARN
     }

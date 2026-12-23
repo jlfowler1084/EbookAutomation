@@ -16,10 +16,13 @@ from __future__ import annotations
 
 import html as html_lib
 import re
+from array import array
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from functools import cache
+from operator import add
 
 # Marks carried inside a text until it is rendered: page turn, linked note, plain superscript.
 _OPEN, _CLOSE = "", ""
@@ -79,6 +82,13 @@ _PICTURE = re.compile(r"<!--.*?-->|^\s*\[(?:image|illustration|picture|figure|ph
 _LIST_OF = re.compile(r"^(?:list of )?(?:illustrations|figures|plates|maps|engravings|tables)$", re.I)
 _LIST_ITEM = re.compile(r"^(?:\(?\d{1,4}[.)]|[•·–-])\s")
 _AFTER_UNIT = re.compile(r"\d\s?(?:[kcmd]?m|ft|yd|in)$")          # 40 m² is an area, not note 2
+# Several marks read as one ("[^82, 83, 84]"), in the text or before a note.
+_MARKS_IN_ONE = re.compile(r"\[\^(\d{1,4}(?:,\s*\d{1,4}){1,3})\](?P<note>\s*:)?")
+_BETWEEN_MARKS = re.compile(rf"(?<=[\]{_CLOSE}]),\s?(?=\[\^|{_OPEN})")
+# A note printed as a paragraph of its own: "12. Smith", "12 Smith", "¹² Smith"; not "1.5 miles".
+_LISTED_NOTE = re.compile(rf"^[\s*_]*(?:(\d{{1,4}})(?:[.)](?!\d)\s*|\s+)|([{_SUPER_CHARS}]{{1,4}})\s*)(?=\S)")
+_NOTES_TITLE = re.compile(r"^(?:(?:end|foot)[ -]?)?notes(?:\s+(?:to|for|and)\b.*)?[.:]?$", re.I)
+_OPEN_MARK = re.compile(rf"{_OPEN}s([^{_CLOSE}]*){_CLOSE}|([{_SUPER_CHARS}]{{1,4}})")    # one that found no note yet
 # Notes marked with a sign. The asterisk gets a look-alike, since a real one is markdown.
 _SIGNS = {"*": "∗", "†": "†", "‡": "‡"}
 _WORD = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
@@ -112,6 +122,7 @@ class Block:
     anchor: str = ""
     orphans: list[int] = field(default_factory=list)    # notes of this page that nothing refers to
     printed_page: int | None = None                     # contents entry: page as printed
+    note: int | None = None                             # the endnote that this paragraph is, by key
 
 
 @dataclass
@@ -121,6 +132,7 @@ class Note:
     text: str
     page: int
     references: int = 0
+    listed: bool = False                                # an endnote: printed where the book has it, as a block
 
 
 @dataclass
@@ -462,7 +474,8 @@ class _Evidence:
 
     def expected(self, page: int) -> set[tuple[str, int]]:
         """The number this page should carry, going by the pages around it."""
-        tally = Counter(vote for p in range(page - 25, page + 26) for vote in self.votes.get(p, ()))
+        # Sorted: of votes with one count the first is taken, and the order of a set changes from run to run.
+        tally = Counter(vote for p in range(page - 25, page + 26) for vote in sorted(self.votes.get(p, ())))
         best = {vote for vote, count in tally.most_common(2) if count >= 3}
         # Unnumbered plates shift the numbers every few pages; the nearest pages know the latest shift.
         beside = Counter(vote for p in range(page - 3, page + 4) if p != page for vote in self.sure.get(p, ()))
@@ -635,7 +648,7 @@ class _Words:
 
 def _bare_end(text: str) -> str:
     """The end of a text without marks, markup and closing quotes."""
-    text = _TOKEN.sub("", text[-400:])
+    text = _TOKEN.sub("", _BETWEEN_MARKS.sub("", text[-400:]))
     text = _NOTE_REF.sub("", text)
     return re.sub(r"[\s*\"'”’)\]]+$", "", text)
 
@@ -691,6 +704,19 @@ def _opens_like_prose(text: str) -> bool:
     """A word and a space or a stop; not ``print(``, ``a = 8`` or an address."""
     return bool(re.match(r"[\s*\"'“‘(\[]*[^\W\d_]+(?:[-'’][^\W\d_]+)*[*\"'”’,.;:!?)\]]*(?:$|\s+(?![=+*/%<>-]=?\s))",
                          _TOKEN.sub("", text[:400])))
+
+
+def _marks_apart(text: str) -> str:
+    """Marks read as one ("[^82, 83, 84]") are a mark for each note, if they count up by one. Before a
+    note, which cannot be a note to all of them, the first stays."""
+
+    def apart(match: re.Match) -> str:
+        numbers = [int(number) for number in match.group(1).split(",")]
+        if numbers != list(range(numbers[0], numbers[0] + len(numbers))):
+            return match.group(0)
+        return f"[^{numbers[0]}]:" if match.group("note") else ",".join(f"[^{number}]" for number in numbers)
+
+    return _MARKS_IN_ONE.sub(apart, text)
 
 
 def _sign_notes(lines: list[str]) -> list[str]:
@@ -757,7 +783,7 @@ class _Reader:
                 # The first full line of the next page; what stands above it is a header.
                 opening = next((x for x in following.lines if len(_plain(x)) >= 40), "") if following else ""
                 body, note_lines = self._separate_notes(page.lines, _starts_lower(opening))
-                last_listed = None
+                last_listed = self._last_in_list(page.lines)
             page.notes = self._read_notes(page, note_lines)
             open_refs = set().union(*map(_note_refs, body)) - {n.label for n in page.notes} if body else set()
             page.body = body
@@ -836,12 +862,31 @@ class _Reader:
                         and len(filled) > 1 and not _starts_lower(page.lines[filled[1]])):
                     return
                 self._drop(page, first, "number")
-            elif not header_seen and len(plain) <= 90 and self._is_header(page, line, plain, filled[1:], expected,
-                                                                           recent, unfinished):
+            elif not header_seen and len(plain) <= 90 and not self._begins_list([page.lines[i] for i in filled]) and (
+                    self._is_header(page, line, plain, filled[1:], expected, recent, unfinished)):
                 self._drop(page, first, "header")
                 header_seen = True
             else:
                 return
+
+    def _begins_list(self, lines: list[str]) -> bool:
+        """Whether a page opens with an entry of a numbered list: the next numbered line goes on with the count.
+
+        On pages of endnotes "10. Ibid., p. 77." is no page header, though "Ibid., p. 38." opens the next page and
+        the page number may be 10 (EB-468). A header has its number written in another way, or is in capitals."""
+        def entry(line: str) -> tuple[int, str, str] | None:
+            note, listed = self._note_start(line), _LISTED_NOTE.match(line)
+            if note and note[0].isdigit():
+                return int(note[0]), line.strip()[0] if line.strip()[0] in "[^" else ".", note[1]
+            if listed and listed.group(1):
+                return int(listed.group(1)), listed.group(0).strip(" *_")[-1:].strip("0123456789"), line[listed.end():]
+            return None
+
+        first = entry(lines[0])
+        if not first or _is_caps(_plain(first[2])) or _NOTES_TITLE.match(_plain(first[2])):
+            return False
+        following = next(filter(None, map(entry, lines[1:])), None)
+        return following is not None and following[:2] == (first[0] + 1, first[1])
 
     @staticmethod
     def _is_sparse(page: _Page) -> bool:
@@ -959,14 +1004,27 @@ class _Reader:
             if _BREAK.match(page.lines[i]) and self._note_start(page.lines[following]):
                 page.lines[i] = ""
 
+    @staticmethod
+    def _last_in_list(lines: list[str]) -> int | None:
+        """The last number on a page of endnotes that are numbered with plain figures ("63 Smith, p. 4.")."""
+        filled = [line for line in lines if line.strip()]
+        numbers = [int(match.group(1)) for match in map(_LISTED_NOTE.match, filled) if match and match.group(1)]
+        in_order = sum(after == before + 1 for before, after in zip(numbers, numbers[1:]))
+        return numbers[-1] if len(numbers) >= 3 and in_order * 2 >= len(filled) else None
+
     def _lists_notes(self, page: _Page, open_refs: set[str], last_listed: int | None) -> bool:
         """Whether the "notes" of a page are its text: endnotes, or numbered verses.
 
         Nothing on this page or left open on the last one refers to most of them, and they follow a
-        heading, carry on the numbers of the page before, or have next to no other text above them."""
+        heading, carry on the numbers of the page before, or have next to no other text above them. A page
+        that opens with the title "Notes" lists them in any case: the marks left open on the page before,
+        the last one of the text, may have the numbers of the first chapter's notes (EB-468)."""
         starts = [i for i, line in enumerate(page.lines) if self._note_start(line)]
         if not starts:
             return False
+        above = [_plain(line) for line in page.lines[:starts[0]] if line.strip()]
+        if any(map(_NOTES_TITLE.match, above)) and max(len(line.split()) for line in above) <= 15:
+            return True
         labels = [self._note_start(page.lines[i])[0] for i in starts]
         rest = [line for i, line in enumerate(page.lines) if i not in starts]
         used = set(open_refs).union(*map(_note_refs, rest))
@@ -1053,6 +1111,9 @@ class _Reader:
             paragraphs = [text for text, _ in self._paragraphs(texts, keep_lines=False)]
             if not paragraphs:                          # a bare number that the transcription gave twice
                 continue
+            if re.sub(r"\W", "", _NOTE_REF.sub("", "".join(paragraphs))) in ("", label):
+                self.report["empty_notes"] += 1         # "[^29]: 29": its note stands elsewhere (EB-468)
+                continue
             note = Note(len(self.notes) + 1, label, "\n".join(paragraphs), page.number)
             self.notes[note.key] = note
             notes.append(note)
@@ -1089,10 +1150,14 @@ class _Reader:
             if keep_lines and not wrapped and self._is_set_in_lines(run, lengths[-1]):
                 result += [(line, "line") for line in run]
                 continue
-            previous = ""
+            previous, count = "", None
             for line in run:
-                if previous and (not _is_finished(previous) or _starts_lower(line)
-                                 or (wrapped and len(previous) >= 0.85 * width)):
+                item = _LISTED_NOTE.match(line)
+                number = int(item.group(1)) if item and item.group(1) else None
+                goes_on = number is not None and count is not None and number == count + 1
+                count = number if goes_on or not previous else count    # the next in a list, not a wrapped line
+                if previous and not goes_on and (not _is_finished(previous) or _starts_lower(line)
+                                                 or (wrapped and len(previous) >= 0.85 * width)):
                     result[-1] = (self.words.join(result[-1][0], line), result[-1][1])
                 else:
                     result.append((line, "wrapped" if wrapped else "para"))
@@ -1589,6 +1654,181 @@ def _note_tokens(pages: list[_Page], notes: dict[int, Note], report: Counter) ->
             page.blocks[-1].orphans += loose
 
 
+# ── Endnotes (EB-468) ─────────────────────────────────────────────────────
+#
+# Notes printed together, at the end of a chapter or of the book, come in the order of their marks. So
+# the marks that found no note on their page are matched, all at once and in order, with the paragraphs
+# that begin with a number. The place decides which of the twelve notes 1 of a book belongs to a mark 1.
+
+_FEWEST_ENDNOTES = 5            # fewer pairs do not show that numbered paragraphs are notes, unless a title says so
+_MOST_MATCHES = 40_000_000      # marks times numbered paragraphs; more would take minutes, and no book has them
+
+
+def _match_score(number: int) -> int:
+    """Every chapter has a note 1, few have a note 74: a high number says more."""
+    return 3 if number > 9 else 2
+
+
+def _follow_score(before: int, number: int) -> int:
+    """For a pair right after another, in the text and in the notes: the count goes on, or begins again in both."""
+    return 2 if number == before + 1 else 1 if number == 1 else 0
+
+
+def _sure_pairs(marks: list[tuple[int, int]], listed: list[tuple[int, int]]) -> dict[int, int]:
+    """The marks (place, number) and the numbered paragraphs that belong together in every best match.
+
+    A match pairs equal numbers, keeps the order of both lists, and has each note after its mark. Where
+    two matches are equally good, the marks they treat differently are left out."""
+    width = len(listed)
+    if not marks or not listed or len(marks) * width > _MOST_MATCHES:
+        return {}
+    # best[i][k]: the best score of the first i marks and the first k paragraphs; ending[i]: of those
+    # that end in the pair of mark i and paragraph k. Then the same from the other end.
+    best = [array("i", [0] * (width + 1))]
+    ending: list[dict[int, int]] = []
+    for i, (place, number) in enumerate(marks):
+        above, before = best[-1], ending[-1] if ending else {}
+        follow = _follow_score(marks[i - 1][1], number) if i else 0
+        here: dict[int, int] = {}
+        row, highest = array("i", [0]), 0
+        for k, (where, given) in enumerate(listed):
+            highest = max(highest, above[k + 1])
+            if given == number and where > place:
+                here[k] = _match_score(number) + max(above[k], before[k - 1] + follow if k - 1 in before else 0)
+                highest = max(highest, here[k])
+            row.append(highest)
+        best.append(row)
+        ending.append(here)
+    total = best[-1][width]
+    below, after = array("i", [0] * (width + 1)), {}
+    sure: dict[int, int] = {}
+    for i in range(len(marks) - 1, -1, -1):
+        place, number = marks[i]
+        follow = _follow_score(number, marks[i + 1][1]) if i + 1 < len(marks) else 0
+        here = {k: _match_score(number) + max(below[k + 1], after[k + 1] + follow if k + 1 in after else 0) for k in ending[i]}
+        possible = [k for k, score in here.items() if score + ending[i][k] - _match_score(number) == total]
+        if len(possible) == 1 and max(map(add, best[i], below)) < total:
+            sure[i] = possible[0]
+        row, highest = array("i", [0] * (width + 1)), 0
+        for k in range(width - 1, -1, -1):
+            highest = max(highest, below[k], here.get(k, 0))
+            row[k] = highest
+        below, after = row, here
+    return dict(sorted(sure.items()))
+
+
+def _fill_between(marks: list[tuple[int, int]], listed: list[tuple[int, int]],
+                  sure: dict[int, int]) -> tuple[dict[int, int], dict[int, int]]:
+    """The marks between two sure ones, where the notes between count up without a gap, up to the second
+    one or to the end of their chapter, when that one is a note 1.
+
+    A mark that has the number of one of these notes is that note's (the same mark twice, or two columns
+    read one after the other). Else, with as many marks as notes, they are misread and belong together in
+    order: a figure was lost ("1" for 51), or the count began again on the page (1, 2, 3 for 13, 14, 15)."""
+    again: dict[int, int] = {}
+    misread: dict[int, int] = {}
+    pairs = list(sure.items())
+    for (i, first), (j, last) in zip(pairs, pairs[1:]):
+        between, notes = range(i + 1, j), range(first + 1, last)
+        run = [listed[k][1] for k in range(first, last)]
+        if not between or not notes or run != list(range(run[0], run[0] + len(run))) or (
+                listed[last][1] not in (run[-1] + 1, 1)):
+            continue
+        named = {listed[k][1]: k for k in notes}
+        found = {m: named[marks[m][1]] for m in between if marks[m][1] in named}
+        again.update(found)
+        if found or len(between) != len(notes):
+            continue
+        count = 0
+        for m, k in zip(between, notes):
+            read, number = marks[m][1], listed[k][1]
+            count = count + 1 if read == count + 1 else 0
+            if read >= number or not (count or read % 10 == number % 10):
+                break
+        else:
+            misread.update(zip(between, notes))
+    return again, misread
+
+
+def _pair_endnotes(marks: list[tuple[int, int]], listed: list[tuple[int, int]],
+                   titles: list[int]) -> tuple[dict[int, int], set[int], int]:
+    """Which mark belongs to which numbered paragraph, the marks that were misread, and how many of the
+    paragraphs are notes.
+
+    Numbered paragraphs with no mark between them are one list. Points of an argument are such a list
+    too: it holds notes only if most of it is paired, with most of the marks that stand between its own,
+    and it has some length or the title "Notes" (``titles``: their places)."""
+    places = [place for place, _ in marks]
+    kept = list(range(len(listed)))
+    while True:
+        chosen = [listed[k] for k in kept]
+        sure = _sure_pairs(marks, chosen)
+        again, misread = _fill_between(marks, chosen, sure)
+        pairs = {**sure, **again, **misread}
+        lists: dict[int, list[int]] = defaultdict(list)     # by the number of marks before them
+        for k, (place, _) in enumerate(chosen):
+            lists[bisect_left(places, place)].append(k)
+        count, wrong = 0, set()
+        for of_list in lists.values():
+            mine = sorted(m for m, k in pairs.items() if of_list[0] <= k <= of_list[-1])
+            if not mine:
+                continue
+            used = {pairs[m] for m in mine}
+            span = max(used) - min(used) + 1
+            last_mark = marks[bisect_left(places, chosen[of_list[0]][0]) - 1][0]
+            titled = any(last_mark <= title < chosen[max(used)][0] for title in titles)
+            if (len(used) >= _FEWEST_ENDNOTES or titled) and len(used) * 2 >= span and len(mine) * 2 > mine[-1] - mine[0]:
+                count += span
+            else:
+                wrong.update(of_list)
+        if not wrong:
+            return {m: kept[k] for m, k in pairs.items()}, set(misread), count
+        kept = [at for k, at in enumerate(kept) if k not in wrong]
+
+
+def _link_endnotes(blocks: list[Block], notes: dict[int, Note], report: Counter) -> None:
+    """Give the marks that found no note on their page the note that is printed with others further on."""
+    marks: list[tuple[int, int]] = []
+    found: list[tuple[int, int, int]] = []              # the same marks: block, start and end in its text
+    listed: list[tuple[int, int]] = []
+    titles: list[int] = []
+    other = 0                                           # marks that are no number
+    for at, block in enumerate(blocks):
+        if _NOTES_TITLE.match(_plain(_TOKEN.sub("", block.text))):
+            titles.append(at)
+        if block.kind in ("heading", "contents", "break"):
+            continue
+        first = _LISTED_NOTE.match(_TOKEN.sub("", block.text)) if block.kind in ("para", "line") else None
+        if first:
+            listed.append((at, int((first.group(1) or first.group(2)).translate(_SUPERSCRIPTS))))
+        own_number = bool(first and first.group(2))
+        for match in _OPEN_MARK.finditer(block.text):
+            if match.group(2) and own_number:
+                own_number = False
+                continue
+            if match.group(2) and _AFTER_UNIT.search(block.text[max(0, match.start() - 8):match.start()]):
+                continue
+            number = (match.group(1) or match.group(2) or "").translate(_SUPERSCRIPTS)
+            if number.isdigit():
+                marks.append((at, int(number)))
+                found.append((at, match.start(), match.end()))
+            else:
+                other += 1
+    pairs, misread, count = _pair_endnotes(marks, listed, titles)
+    for m in sorted(pairs, reverse=True):               # from the end, so that the places before stay right
+        at, start, end = found[m]
+        place, number = listed[pairs[m]]
+        entry = blocks[place]
+        if entry.note is None:
+            entry.note = max(notes, default=0) + 1
+            notes[entry.note] = Note(entry.note, str(number), "", entry.page, listed=True)
+        notes[entry.note].references += 1
+        text = blocks[at].text
+        blocks[at].text = f"{text[:start]}{_OPEN}n{entry.note}{_CLOSE}{text[end:]}"
+    report.update({"endnotes": count, "repaired_note_marks": len(misread)})
+    report["references_without_note"] = len(marks) - len(pairs) + other
+
+
 def _split_off_note_rest(reader: _Reader, note: Note, page: _Page) -> None:
     """The rest of a note set straight under the text, with no line between, was read as its last
     line. A page whose lines are whole paragraphs shows it: that text breaks off and the line ends."""
@@ -2054,7 +2294,7 @@ def _unaccounted(transcribed: list[tuple[int, list[str]]], blocks: list[Block],
 
 def layout_book(text: str) -> BookLayout:
     """Decide the layout of a whole transcribed book. See the module text."""
-    text = _latin_lookalikes(text)
+    text = _marks_apart(_latin_lookalikes(text))
     pages = _split_pages(text)
     words = _Words(text)
     pictures = _take_out_pictures(pages)
@@ -2099,6 +2339,8 @@ def layout_book(text: str) -> BookLayout:
         piece.text = words.mend(piece.text)
         if both_styles:
             piece.text = _curl_quotes(piece.text)
+    footnotes = len(reader.notes)
+    _link_endnotes(blocks, reader.notes, report)
 
     count = 0
     for block in blocks:
@@ -2112,7 +2354,7 @@ def layout_book(text: str) -> BookLayout:
     titles = sum(e.role != "sub" for e in entries)
     report.update({
         "pages": len(pages), "contents_entries": titles, "contents_matched": titles - len(missing),
-        "notes": len(reader.notes), "notes_linked": sum(1 for n in reader.notes.values() if n.references),
+        "notes": footnotes + report["endnotes"], "notes_linked": sum(1 for n in reader.notes.values() if n.references),
         **{f"h{level}": sum(1 for b in blocks if b.kind == "heading" and b.level == level) for level in (1, 2, 3)},
     })
     lost = _unaccounted(transcribed, blocks, reader)
@@ -2247,7 +2489,8 @@ def first_text_page(layout: BookLayout) -> int | None:
 
 
 def render_book_body(layout: BookLayout, page_images: dict | None = None, with_notes: bool = True) -> str:
-    """The book as HTML, without the document head. Notes stand at the end of their section."""
+    """The book as HTML, without the document head. Footnotes stand at the end of their section, endnotes
+    where the book prints them."""
     images = dict(page_images or {})
     before_caption = _pictures_before_captions(layout, images)
     out: list[str] = []
@@ -2269,7 +2512,9 @@ def render_book_body(layout: BookLayout, page_images: dict | None = None, with_n
         if kind == "s":
             return f"<sup>{html_lib.escape(value)}</sup>"
         key = int(value)
-        if key not in numbers and key not in printed:
+        if layout.notes[key].listed:
+            printed[key] = int(layout.notes[key].label)
+        elif key not in numbers and key not in printed:
             waiting.append(key)
             numbers[key] = len(waiting)
         used[key] += 1
@@ -2278,6 +2523,13 @@ def render_book_body(layout: BookLayout, page_images: dict | None = None, with_n
 
     def rendered(text: str) -> str:
         return _TOKEN.sub(mark, _inline(text))
+
+    def endnote(block: Block, text: str) -> tuple[str, str]:
+        """The id of a paragraph that is an endnote, and its text with the number leading back to the mark."""
+        if block.note is None or not with_notes:
+            return "", text
+        back = rf'\1<a href="#noteref_fn_{block.note}">\2</a>'
+        return f' id="footnote_fn_{block.note}"', re.sub(rf"^((?:<[^>]+>|\s)*)(\d+|[{_SUPER_CHARS}]+)", back, text, count=1)
 
     def flush_notes() -> None:
         if not waiting:
@@ -2322,7 +2574,8 @@ def render_book_body(layout: BookLayout, page_images: dict | None = None, with_n
         elif block.kind == "break":
             out.append('<p class="scene-break">* * *</p>\n')
         elif block.kind == "line":
-            out.append(f'<p class="line">{rendered(block.text)}</p>\n')
+            name, text = endnote(block, rendered(block.text))
+            out.append(f'<p class="line"{name}>{text}</p>\n')
         elif block.kind == "quote":
             text = rendered(block.text).replace("\n", "<br/>")
             out.append(f"<blockquote><p>{text}</p></blockquote>\n")
@@ -2331,7 +2584,8 @@ def render_book_body(layout: BookLayout, page_images: dict | None = None, with_n
             out.append(f'<p class="display">{f"<strong>{text}</strong>" if block.hashes else text}</p>\n')
         else:
             css = ' class="caption"' if _is_caption_block(block) else ""
-            out.append(f"<p{css}>{rendered(block.text)}</p>\n")
+            name, text = endnote(block, rendered(block.text))
+            out.append(f"<p{css}{name}>{text}</p>\n")
         for key in block.orphans:
             if with_notes and key not in numbers and key not in printed:
                 waiting.append(key)
