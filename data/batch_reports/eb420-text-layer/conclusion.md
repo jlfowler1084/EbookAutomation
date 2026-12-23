@@ -33,7 +33,8 @@ A1, the smoke book, is not scored: E 28.0 / 66.9, F 0.93 / 0.93, P 20 / 388, N 7
   headings, OCR / text: A6 12 / 6, Genesis 11 / 4, Wilson 6 / 0, ARC14 12 / 1, ARC31 9 / 1. Together 50 of 60 against 12
   of 60. (A1: 11 / 0.) A heading's page is taken from the last page mark before it, so one near a page turn can be looked
   for on the wrong page. Of the four answers "not on its page", three are invented text (Wilson pages 200 and 496, ARC31
-  page 282). The fourth is in A1 and was not traced.
+  page 282). The fourth is in A1: a real
+  heading with a wrong page mark.
 - **Text check, claims per 10,000 words, OCR / text:** A6 4.0 / 98.3, Wilson 2.5 / 136.5, ARC14 2.2 / 97.3, ARC31 3.2 /
   175.1, Genesis 1.1 / 32.4. Origen's text route has 193.8. B5's text route was checked apart, after a sign-out had stopped
   the first check (note 19): 3,318 claims on 708 pages, 7 pages without an answer.
