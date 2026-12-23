@@ -3390,6 +3390,13 @@ def get_book_metadata(title_hash=None, isbn=None, title=None, author=None,
 # ---------------------------------------------------------------------------
 
 
+def _write_output_json(path, output):
+    """Write a command's JSON result, and its folder if missing: a fresh checkout has no processing/ (EB-460)."""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(output, f, indent=2, ensure_ascii=False)
+
+
 def _cmd_extract_metadata(args):
     """Extract internal metadata, merge with DB, store, output JSON."""
     file_path = os.path.abspath(args.file)
@@ -3473,8 +3480,7 @@ def _cmd_extract_metadata(args):
 
     output = {k: v for k, v in merged.items()
               if v is not None and k not in ('id', 'created_at', 'updated_at')}
-    with open(args.output_file, 'w', encoding='utf-8') as f:
-        json.dump(output, f, indent=2, ensure_ascii=False)
+    _write_output_json(args.output_file, output)
 
 
 def _cmd_get_metadata(args):
@@ -3490,8 +3496,7 @@ def _cmd_get_metadata(args):
     if result:
         output = {k: v for k, v in result.items()
                   if v is not None and k not in ('id', 'created_at', 'updated_at')}
-    with open(args.output_file, 'w', encoding='utf-8') as f:
-        json.dump(output, f, indent=2, ensure_ascii=False)
+    _write_output_json(args.output_file, output)
 
 
 def _cmd_update_metadata(args):
@@ -3524,8 +3529,7 @@ def _cmd_update_metadata(args):
     if args.output_file:
         output = {k: v for k, v in merged.items()
                   if v is not None and k not in ('id', 'created_at', 'updated_at')}
-        with open(args.output_file, 'w', encoding='utf-8') as f:
-            json.dump(output, f, indent=2, ensure_ascii=False)
+        _write_output_json(args.output_file, output)
 
 
 def _cmd_store_metadata(args):

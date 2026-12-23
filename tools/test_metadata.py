@@ -1016,7 +1016,9 @@ class TestTitleAuthorFileNameEB460(unittest.TestCase):
         except ImportError:
             self.skipTest('PyMuPDF not installed')
         with tempfile.TemporaryDirectory() as folder:
-            pdf, out = os.path.join(folder, name), os.path.join(folder, 'meta.json')
+            # Convert-ToKindle asks for the file in processing/, which a fresh checkout does not have: without it every
+            # book fell back to its file name
+            pdf, out = os.path.join(folder, name), os.path.join(folder, 'processing', 'meta.json')
             doc = fitz.open()
             doc.new_page()
             doc.set_metadata(details)
