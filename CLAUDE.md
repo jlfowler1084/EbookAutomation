@@ -371,15 +371,17 @@ It prints one JSON line. `status` in place of `claim-vision` only reads the stat
   resident `image`.
 - Nothing to do afterwards: vision stays loaded and held.
 
-**The image server, for the illustration pipeline (not built yet).** Z-Image-Turbo behind the OpenAI images API:
+**The image server, for the illustration pipeline (not built yet).** Ming-Image-0.2-Design (MIT licence) behind the OpenAI images API:
 - **Endpoint:** `http://10.10.50.3:8082/v1/images/generations`, by IP address only (a DNS name gets 403).
 - **Key:** `Authorization: Bearer`, read from Bitwarden at run time. Never put it in argv, logs or manifests.
 - **Batch:** run `claim-image`, and go only on exit 0 with `"resident":"image"`. When a connection drops, make one
   `status` call and fail with `taken-away` (another model is resident), `down` (nothing is) or `held` (a new
   claim was refused). Never fall back to a paid provider silently.
-- **Seed and steps go inside the prompt text:**
-  `<sd_cpp_extra_args>{"seed":4242,"sample_params":{"sample_steps":4}}</sd_cpp_extra_args>`. As a JSON field they are
-  ignored without an error, and 20 steps run.
+- **The seed goes inside the prompt text:** `<sd_cpp_extra_args>{"seed":4242}</sd_cpp_extra_args>`. As a JSON field it
+  is ignored without an error. Send no steps, flow shift or sampler: the server already sets the ones Ming needs.
+- **Clean up each picture:** flatten the RGBA PNG onto white, and crop the nonsense caption Ming often prints in the
+  margin under an engraving. Add map and diagram labels in code. A new seed changes little; change the prompt.
+- **Time:** 13 s for 1024x1024, 28 s for a 1216x1824 page.
 - **Never resend after a client-side timeout.** The render continues, and the resend queues behind it.
 - **Provenance:** one record per image, as SecondBrain's `docs/schemas/image-manifest.v1.md` defines.
 
@@ -728,8 +730,10 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
 - A Kindle file made from a text layer before 2026-12-23 keeps both faults until the book is converted again.
 - Changed spelling changes what a later step drops as a repeated running header, so compare whole books, not only the
   joins: `docs/solutions/best-practices/review-extraction-changes-by-paragraph-not-by-totals-2026-12-22.md`, section 10.
+- The step puts a space after a dash before one to four small letters, to join the pieces of a split word behind it, and
+  takes it out again (EB-467; `_DASH_GAP` marks it). A space that was in the text stays.
 - Open: common words that make a dictionary word together ("cut off", "every day") and a small letter after capitals
-  ("VI and") are still joined (EB-464, last comments); a stray space after a dash before a short word (EB-467).
+  ("VI and") are still joined (EB-464, last comments).
 
 ## Two-column pages in a single-column book (EB-387)
 `detect_column_layout` routes a whole book. In a book it reads single-column, `_pages_in_two_columns` tests every page, and

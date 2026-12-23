@@ -14095,6 +14095,10 @@ def _link_per_page_footnotes(html, total_sups, log):
 # apostrophe, quote or bracket.
 _SPLIT_WORD_PIECE = re.compile(r'''[^A-Za-z]*[A-Za-z]+[^\w'\u2018\u2019"\u201c\u201d()\[\]{}]*''')
 
+# EB-467: marks the space STEP 1c puts after a dash, so that it can be taken out again. A Unicode noncharacter: no text
+# holds one.
+_DASH_GAP = '\ufdd0'
+
 
 def _fix_ligature_splits(para_dicts, log):
     """
@@ -14264,7 +14268,7 @@ def _fix_ligature_splits(para_dicts, log):
         # Also handles multi-fragment splits: "att en tion" → "attention"
         # Pre-split: detach ligature fragments glued to em dashes/hyphens
         # e.g., "death—fi tt ing" → "death— fi tt ing" so "fi tt ing" merges
-        text = re.sub(r'(\u2014|\u2013)([a-z]{1,4})\b', r'\1 \2', text)
+        text = re.sub(r'(\u2014|\u2013)([a-z]{1,4})\b', rf'\1{_DASH_GAP} \2', text)
         words = text.split(' ')
         j = 0
         while j < len(words) - 1:
@@ -14384,7 +14388,7 @@ def _fix_ligature_splits(para_dicts, log):
                     words.pop(j + 1)
                 continue
             j += 1
-        text = ' '.join(words)
+        text = ' '.join(words).replace(_DASH_GAP + ' ', '')     # EB-467: "one\u2014and" had no space after its dash
 
         # Phase 3e: Spaced-character collapse (EB-213, EB-214)
         sp3e_matches = list(_sp3e_pat.finditer(text))
