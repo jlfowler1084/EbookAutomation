@@ -728,8 +728,10 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
 - A Kindle file made from a text layer before 2026-12-23 keeps both faults until the book is converted again.
 - Changed spelling changes what a later step drops as a repeated running header, so compare whole books, not only the
   joins: `docs/solutions/best-practices/review-extraction-changes-by-paragraph-not-by-totals-2026-12-22.md`, section 10.
+- The step puts a space after a dash before one to four small letters, to join the pieces of a split word behind it, and
+  takes it out again (EB-467; `_DASH_GAP` marks it). A space that was in the text stays.
 - Open: common words that make a dictionary word together ("cut off", "every day") and a small letter after capitals
-  ("VI and") are still joined (EB-464, last comments); a stray space after a dash before a short word (EB-467).
+  ("VI and") are still joined (EB-464, last comments).
 
 ## Two-column pages in a single-column book (EB-387)
 `detect_column_layout` routes a whole book. In a book it reads single-column, `_pages_in_two_columns` tests every page, and
