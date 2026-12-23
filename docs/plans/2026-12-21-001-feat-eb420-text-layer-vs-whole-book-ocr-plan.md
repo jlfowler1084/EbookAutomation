@@ -1,12 +1,16 @@
 ---
 title: "feat: EB-420 measure text-layer conversion against whole-book OCR on scans that carry an OCR layer"
 type: feat
-status: active
+status: completed
 date: 2026-12-21
 ticket: EB-420
 ---
 
 # feat: EB-420 measure text-layer conversion against whole-book OCR on scans that carry an OCR layer
+
+**Closed on 2026-12-23.** Result: could not assess by the frozen rules, so automatic routing stays as it is
+(`data/batch_reports/eb420-text-layer/conclusion.md`). Departures from this plan are in `deviations.md` beside it. Lessons:
+`docs/solutions/best-practices/a-frozen-measurement-still-needs-eyes-on-what-it-does-not-count-2026-12-23.md`.
 
 ## Overview
 
@@ -427,7 +431,7 @@ flowchart LR
   U5 --> U6[U6 runs and decision]
 ```
 
-- [ ] **Unit 0: The `bench` job kind**
+- [x] **Unit 0: The `bench` job kind**
 
 **Goal:** A job kind under which saved pages are used and the call log keeps the bench's calls apart.
 
@@ -459,7 +463,7 @@ flowchart LR
 
 **Verification:** The existing call-log, pins, report and side-by-side tests pass unchanged, and the new ones pass.
 
-- [ ] **Unit 1: Bench skeleton, set file and draw (`draw`, `clean`)**
+- [x] **Unit 1: Bench skeleton, set file and draw (`draw`, `clean`)**
 
 **Goal:** Write the set file every later step reads, with the books, marks, reference contents, passages and sealed
 transcriptions, and refuse to change it once frozen.
@@ -522,7 +526,7 @@ transcriptions, and refuse to change it once frozen.
 
 **Verification:** The set file loads, holds no book text, and cannot be changed without `--force`, which is recorded.
 
-- [ ] **Unit 2: Signal census (`census`)**
+- [x] **Unit 2: Signal census (`census`)**
 
 **Goal:** Measure S0 across the bench, archive and library, and S0 to S3 on the scored and Track B books, and work out
 what a route-all rule would cost.
@@ -577,7 +581,7 @@ what a route-all rule would cost.
 **Verification:** The census reproduces the planning-time look (S0 1.0 on the seven bench scans, 0.0 on B1 to B4 and
 B6), or the difference is explained, and it names the edge books.
 
-- [ ] **Unit 3: The two routes (`run`)**
+- [x] **Unit 3: The two routes (`run`)**
 
 **Goal:** Convert each book by both routes with every check of production, record what happened, and run the text check
 on each scored output.
@@ -651,7 +655,7 @@ on each scored output.
 **Verification:** In the smoke run, A1 gives two complete records by both routes. The call-log report for each window
 shows the route's calls, and the OCR route's `reused=` explains its Spark time.
 
-- [ ] **Unit 4: Measures and the alignment (`measure`)**
+- [x] **Unit 4: Measures and the alignment (`measure`)**
 
 **Goal:** Compute the same measures for both routes from their HTML, and the wrong words of each passage by aligning
 each route's body text with the sealed transcription.
@@ -707,7 +711,7 @@ each route's body text with the sealed transcription.
 
 **Verification:** For A1, the measures match a count by hand on two pages, and its eight passages align or are listed.
 
-- [ ] **Unit 5: Report, verdicts and the recommendation (`report`)**
+- [x] **Unit 5: Report, verdicts and the recommendation (`report`)**
 
 **Goal:** Apply the frozen marks, give each book its verdict and the run its recommendation class, and write the tracked
 record.
@@ -779,7 +783,7 @@ and for each overlap the reviewers named.
 **Verification:** The report on the scored books is written, exits by its class, and names every `could_not_assess`
 with its code.
 
-- [ ] **Unit 6: The runs, the judging and the decision (operational)**
+- [x] **Unit 6: The runs, the judging and the decision (operational)**
 
 **Goal:** Run the measurement in the order that spends the least Spark time before the method is proven, and bring Joe
 the result.
