@@ -309,6 +309,162 @@ def test_a_framed_plate_on_a_page_of_few_letters_is_still_a_picture():
     assert x0 <= 92 and y0 <= 82 and x1 >= 648 and y1 >= 858
 
 
+# ── Two book pages on one scan (EB-470) ────────────────────────────────────
+
+
+FOLD = W                                                # where the two pages of a double page meet
+
+
+def double_page(left, right):
+    """Two book pages scanned side by side, the fold between them a shadow from top to bottom."""
+    page = np.hstack([left, right])
+    rows = np.arange(H)
+    for x in range(FOLD - 24, FOLD + 24):                # darkest in the middle, ragged at its sides
+        page[rows % 36 >= abs(x - FOLD), x] = 0
+    return page
+
+
+def shifted(box):
+    """The box of a picture on the right-hand page."""
+    return box[0] + FOLD, box[1], box[2] + FOLD, box[3]
+
+
+def test_the_dark_fold_between_two_pages_is_no_picture():
+    assert find_pictures(double_page(text_page(), text_page())) == []
+
+
+def test_a_fold_that_runs_into_the_dark_edge_of_the_scan_is_no_picture():
+    page = double_page(text_page(), text_page())
+    page[905:, :] = 0                                   # the next leaf below both pages
+    page[:, :28] = 0                                    # and the shadow at the left
+    assert find_pictures(page) == []
+
+
+def test_a_picture_on_one_of_two_pages_is_the_one_picture():
+    left, right = (80, 420, 330, 640), shifted((80, 420, 330, 640))
+    assert boxes_cover(find_pictures(double_page(picture_page(), text_page())), [left])
+    assert boxes_cover(find_pictures(double_page(text_page(), picture_page())), [right])
+
+
+def test_the_pictures_of_the_left_page_come_before_those_of_the_right():
+    right = blank()
+    engraving(right, 80, 80, 330, 300)                   # higher on its page than the one on the left
+    text(right, 320, 880)
+    assert boxes_cover(find_pictures(double_page(picture_page(), right)),
+                       [(80, 420, 330, 640), shifted((80, 80, 330, 300))])
+
+
+def test_a_picture_across_the_fold_is_one_picture():
+    page = np.hstack([blank(), blank()])
+    text(page, 60, 300), text(page, 60, 300, 812, 1412)
+    engraving(page, 300, 330, 1200, 620)                 # a map over both pages...
+    engraving(page, 800, 315, 1200, 640)                 # ...a little higher and lower on the right
+    text(page, 660, 880), text(page, 660, 880, 812, 1412)
+    page = double_page(page[:, :FOLD], page[:, FOLD:])
+    assert boxes_cover(find_pictures(page), [(300, 315, 1200, 640)])
+
+
+def test_pictures_at_the_fold_that_do_not_meet_stay_two():
+    left, right = blank(), blank()
+    engraving(left, 400, 80, 722, 300)
+    text(left, 320, 880)
+    text(right, 60, 600)
+    engraving(right, 20, 620, 340, 860)                  # the other page's, far below
+    assert boxes_cover(find_pictures(double_page(left, right)), [(400, 80, 722, 300), shifted((20, 620, 340, 860))])
+
+
+def test_a_small_picture_at_the_fold_beside_a_tall_one_stays_on_its_own():
+    left, right = blank(), blank()
+    text(left, 60, 600)
+    engraving(left, 400, 620, 722, 760)
+    engraving(right, 20, 60, 680, 840)
+    assert boxes_cover(find_pictures(double_page(left, right)), [(400, 620, 722, 760), shifted((20, 60, 680, 840))])
+
+
+@pytest.mark.parametrize("on_the_left, on_the_right", [(330, 20), (722, 80)])
+def test_pictures_beside_each_other_that_do_not_both_reach_the_fold_stay_two(on_the_left, on_the_right):
+    left, right = blank(), blank()
+    engraving(left, 80, 420, on_the_left, 640)
+    engraving(right, on_the_right, 420, 340, 640)
+    for page in (left, right):
+        text(page, 60, 400), text(page, 660, 880)
+    assert boxes_cover(find_pictures(double_page(left, right)),
+                       [(80, 420, on_the_left, 640), shifted((on_the_right, 420, 340, 640))],
+                       slack=10)                        # the shadow's ragged edge touches the one at the fold
+
+
+def test_a_rule_between_the_columns_of_a_wide_page_is_no_fold():
+    page = np.hstack([blank(), blank()])
+    page[180:740, 741:744] = 0                          # over 60% of the height, as a table's or a column's is
+    engraving(page, 80, 420, 400, 640), text(page, 180, 400, 80, 700), text(page, 660, 740, 80, 700)
+    engraving(page, 822, 180, 1142, 400), text(page, 420, 740, 800, 1400)
+    assert boxes_cover(find_pictures(page), [(822, 180, 1142, 400), (80, 420, 400, 640)])   # top to bottom
+
+
+def test_a_dark_line_far_from_the_middle_of_a_wide_page_is_no_fold():
+    page = np.hstack([blank(), blank()])
+    page[:, 400:404] = 0                                 # a scratch down the scan, from top to bottom
+    engraving(page, 80, 420, 330, 640), text(page, 60, 400, 70, 380), text(page, 660, 880, 70, 380)
+    engraving(page, 480, 60, 1100, 280), text(page, 300, 880, 430, 1400)
+    assert boxes_cover(find_pictures(page), [(480, 60, 1100, 280), (80, 420, 330, 640)])    # top to bottom
+
+
+def test_a_wide_plate_with_a_dark_middle_is_one_picture():
+    page = np.hstack([blank(), blank()])
+    engraving(page, 200, 150, 1300, 720)                 # a plate printed along the page, no fold...
+    page[180:700, 730:752] = 0                           # ...a dark pillar in its middle...
+    text(page, 760, 800, 500, 1000)                      # ...and its caption
+    assert boxes_cover(find_pictures(page), [(200, 150, 1300, 720)])
+
+
+def beside_the_scanners_bed(page, at_the_right=False):
+    """The same scan with a black strip of the scanner's bed at one side, 15% of its width, and the book's edge."""
+    strip = np.zeros((H, 260), np.uint8)
+    page = page.copy()
+    page[6:9, :700] = page[6:9, -700:] = 0              # the book's upper edge runs into the strip
+    return np.hstack([page, strip] if at_the_right else [strip, page])
+
+
+@pytest.mark.parametrize("at_the_right", [False, True])
+def test_a_strip_of_the_scanners_bed_beside_two_pages_is_no_picture(at_the_right):
+    pages = np.hstack([text_page(), text_page()])        # no dark fold here, only the strip
+    assert find_pictures(beside_the_scanners_bed(pages, at_the_right)) == []
+
+
+def test_a_picture_beside_the_scanners_bed_is_the_one_picture():
+    pages = np.hstack([picture_page(), text_page()])
+    assert boxes_cover(find_pictures(beside_the_scanners_bed(pages)), [(340, 420, 590, 640)])
+    assert boxes_cover(find_pictures(beside_the_scanners_bed(pages, at_the_right=True)), [(80, 420, 330, 640)])
+
+
+@pytest.mark.parametrize("at_the_right, moved", [(False, 260), (True, 0)])
+def test_the_scanners_bed_and_the_dark_fold_of_one_scan(at_the_right, moved):
+    page = beside_the_scanners_bed(double_page(picture_page(), picture_page()), at_the_right)
+    assert boxes_cover(find_pictures(page), [(moved + 80, 420, moved + 330, 640),
+                                             (moved + FOLD + 80, 420, moved + FOLD + 330, 640)])
+
+
+def test_a_dark_side_of_a_plate_on_a_single_page_stays_in_the_picture():
+    page = blank()
+    engraving(page, 0, 40, 600, 880)                    # a plate cut tight, a dark curtain at its left
+    page[40:880, :100] = 0
+    caption(page, 890, 250, 500)
+    assert boxes_cover(find_pictures(page), [(0, 40, 600, 880)])
+
+
+def test_a_wide_page_that_is_dark_all_over_has_no_picture():
+    assert find_pictures(np.zeros((H, 2 * W), np.uint8)) == []
+    assert find_pictures(np.full((H, 2 * W), 50, np.uint8)) == []
+
+
+def test_a_dark_line_down_a_single_page_is_no_fold():
+    page = blank()
+    page[:, 370:374] = 0                                 # a scratch down the scan of a page higher than wide
+    engraving(page, 80, 420, 330, 640), text(page, 60, 400, 70, 350), text(page, 660, 880, 70, 350)
+    engraving(page, 420, 60, 670, 280), text(page, 300, 880, 400, 670)
+    assert boxes_cover(find_pictures(page), [(420, 60, 670, 280), (80, 420, 330, 640)])     # top to bottom
+
+
 # ── Cutting them out of a PDF ──────────────────────────────────────────────
 
 
