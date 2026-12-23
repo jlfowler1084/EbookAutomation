@@ -672,3 +672,123 @@ def test_a_book_routed_to_the_column_extractor_is_read_by_it(tmp_path):
     assert not any("EB-387" in line for line in log)
     expected, _ = ett._extract_html_with_pymupdf_columns(str(path), _quiet, use_tables=True)
     assert [p.get("text") for p in paras] == [p.get("text") for p in expected]
+
+
+# --- EB-463: a list of entries in columns --------------------------------------------------------------------------
+
+def _set_columns(page, n: int, left: list[tuple[float, str]], right: list[tuple[float, str]], size: float = 10) -> None:
+    """A head, and two columns of (indent, text) lines, 12 pt apart."""
+    _line(page, 180, 50, f"H{n:03d}x01 Index", size)
+    for (x0, x1), column in ((LEFT, left), (RIGHT, right)):
+        for i, (indent, text) in enumerate(column):
+            _line(page, x0 + indent, 80 + i * 12, text, size, limit=x1)
+
+
+def _columns_book(tmp_path: Path, left: list[tuple[float, str]], right: list[tuple[float, str]]) -> Path:
+    """Sixteen pages of prose, then one page of these two columns, set in the prose's type."""
+    doc = fitz.open()
+    for n in range(1, 17):
+        _prose_page(doc.new_page(width=WIDTH, height=HEIGHT), n)
+    _set_columns(doc.new_page(width=WIDTH, height=HEIGHT), 17, left, right)
+    path = tmp_path / "columns.pdf"
+    doc.save(path)
+    doc.close()
+    return path
+
+
+def _column_paragraphs(path: Path) -> list[str]:
+    """The paragraphs of the two columns as the formatter gets them, after the page fragments are rejoined."""
+    paras, body = ett.extract_with_pdfminer_html(str(path), _quiet)
+    paras = ett.rejoin_html_fragments(paras, body, _quiet)
+    return [_plain(p["text"]) for p in paras
+            if p.get("page_number") == 17 and p.get("_column_side") and p.get("text", "").strip()]
+
+
+# An index: an entry begins at the column's edge, its turned-over lines are set in. The first line of an entry that
+# goes on fills the measure; a turned-over line may be as short as one number.
+ENTRIES = (("Acorns, 12",), ("Almond orchards, 3, 14-15,", "92, 107"), ("Anchor, 5",),
+           ("Anvils in the smithy, 78,", "90"), ("Aqueducts, 41",), ("Arbor, garden, 23",),
+           ("Barley harvest in May, 9,", "14, 27-31, 40, 66, 71,", "88"), ("Barns, 6",))
+
+
+def _as_lines(entries) -> list[tuple[float, str]]:
+    return [(10 if k else 0, text) for entry in entries for k, text in enumerate(entry)]
+
+
+@pytest.fixture(scope="module")
+def entries_book(tmp_path_factory):
+    left = tuple(tuple(f"L{t}" if k == 0 else t for k, t in enumerate(e)) for e in ENTRIES)
+    right = tuple(tuple(f"R{t}" if k == 0 else t for k, t in enumerate(e)) for e in ENTRIES)
+    path = _columns_book(tmp_path_factory.mktemp("eb463"), _as_lines(left), _as_lines(right))
+    return path, [" ".join(e) for e in left + right]
+
+
+def test_no_line_in_a_column_is_centred_on_the_page(entries_book):
+    """The gutter is the middle of the page, so a short line beside it passed for a centred one (Mexico p.200)."""
+    path, _ = entries_book
+    paras = _read(path)
+    assert [p["text"] for p in paras if p.get("_column_side") and p["is_centered"]] == []
+    assert any(p["is_centered"] for p in paras if not p.get("_column_side") and not p.get("is_page_marker"))
+
+
+def test_each_entry_of_a_list_in_columns_is_one_paragraph(entries_book):
+    path, entries = entries_book
+    assert _column_paragraphs(path) == entries
+
+
+def test_an_entry_that_begins_like_a_chapter_title_is_no_heading(tmp_path):
+    entries = (("Acorns, 12",), ("Book of hours, 7",), ("Part songs, 31",), ("Volume of trade, 8",)) + ENTRIES
+    out = _formatted(_columns_book(tmp_path, _as_lines(entries), _as_lines(ENTRIES)))
+    assert "Book of hours" in out and not re.search(r"<h[1-6][^>]*>(?:Book of hours|Part songs|Volume of trade)", out)
+
+
+FULL = "the quick brown fox and the"           # fills the column
+
+
+@pytest.mark.parametrize("shape", ["one entry", "indented first lines", "uneven line ends"])
+def test_running_text_in_columns_is_not_cut_into_entries(tmp_path, shape):
+    """Mexico p.198: a whole column that goes on one entry, every line of it at the same edge. And prose, whose
+    paragraphs begin with a line set in, after a line that ends short. And a caption set beside a picture (Codex p.188),
+    whose lines end where they like: most of them go on with the sentence of the line before."""
+    if shape == "one entry":
+        column = [(0, FULL)] * 24
+    elif shape == "uneven line ends":
+        column = [(0, "The old brown fox and"), (0, "ran home"), (0, "over the"), (0, "hill.")] * 6
+    else:
+        column = [(10, "The old brown fox and"), (0, FULL), (0, FULL), (0, "sleeps.")] * 6
+    left = [(x, f"L{t}" if i == 0 else t) for i, (x, t) in enumerate(column)]
+    right = [(x, f"R{t}" if i == 0 else t) for i, (x, t) in enumerate(column)]
+    paras = _read(_columns_book(tmp_path, left, right))
+    assert not any(p.get("_starts_entry") for p in paras)
+    begins = [_plain(p["text"]) for p in paras if p.get("_column_side")]
+    assert all(t.startswith((f"L{column[0][1]}", f"R{column[0][1]}", "The old brown fox and")) for t in begins), begins
+
+
+def _para(text: str, page: int, size: float = 8, **extra) -> dict:
+    return {"text": text, "font_size": size, "font_name": "Times", "is_bold": False, "is_italic": False,
+            "is_centered": False, "is_monospace": False, "is_all_caps": False, "page_number": page, "line_count": 1,
+            "char_count": len(text), "is_page_marker": False, **extra}
+
+
+def _entry(text: str, page: int, **extra) -> dict:
+    return _para(text, page, _column_side="left", _column_text=True, _starts_entry=True, **extra)
+
+
+def test_the_head_of_an_index_page_is_not_joined_to_the_folio_at_its_foot():
+    """Short paragraphs in small type between two in body type are skipped as footnote numbers when a sentence is
+    rejoined over them. Entries of an index are not that: over them "Author Index" had met "400"."""
+    paras = [_para("Author Index", 40, size=10, _column_head=True), _entry("Ache, 3", 40), _entry("Bell, 7", 40),
+             _para("400", 40, size=10)]
+    texts = [p["text"] for p in ett.rejoin_html_fragments(paras, 10.5, _quiet)]
+    assert texts == ["Author Index", "Ache, 3", "Bell, 7", "400"]
+
+
+def test_an_entry_that_begins_with_a_number_is_no_note(tmp_path):
+    """The index of a book on law: "1926 Law on ..." stood after the notes, and became the anchor of note 1926."""
+    paras = [_para("A sentence with a reference.<sup>1</sup> And one more.<sup>2</sup>", 1, size=10),
+             _para("Notes", 30, size=16, is_bold=True), _para("1. The first note.", 30), _para("2. The second note.", 30),
+             _entry("1926 Law on weights, 12", 31), _entry("1931 Law on measures, 14", 31), _entry("Bell, 7", 31)]
+    html, _ = ett.format_paragraphs_as_html(paras, 10, [], _quiet)
+    html = ett._link_endnotes(html, _quiet).replace(ett._ENTRY_NUMBER_KEPT, "")
+    assert set(re.findall(r'id="endnote_(\d+)"', html)) == {"1", "2"}
+    assert "<p>1926 Law on weights, 12</p>" in html and "<p>1931 Law on measures, 14</p>" in html

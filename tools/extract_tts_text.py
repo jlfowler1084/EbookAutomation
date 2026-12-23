@@ -6307,8 +6307,12 @@ _COLUMN_OVERHANG = 0.1      # a line that reaches across the gutter by this shar
 _COLUMN_INNER_GAP = 3.0     # pt: a stretch this wide inside a column that none of its lines covers splits it
 _COLUMN_RULE_TOL = 2.0      # pt
 _COLUMN_TOP_SPREAD = 4.0    # line heights between the tops of the two columns, below the head
+_ENTRY_INDENT = 0.6         # em: a line set in by more than this from its column's edge begins no entry (EB-463)
 # Marks a lone number inside a column in the formatter's HTML until FIX 8 has taken the page numbers out; then removed.
 _COLUMN_NUMBER_KEPT = '<!--EB-387 number inside a column-->'
+# Marks an entry of a list that begins with a number ("1926 Law on ...") until the notes are linked: the linker takes a
+# paragraph that begins so for the note of that number. Then removed.
+_ENTRY_NUMBER_KEPT = '<!--EB-463 entry that begins with a number-->'
 
 
 def _pages_in_two_columns(pdf_path, page_numbers=None):
@@ -6385,6 +6389,47 @@ def _column_split_inside(lines):
     return False
 
 
+def _mark_list_entries(column):
+    """EB-463: in a column that is a list (an index, a bibliography), mark the lines an entry begins with.
+
+    ``column`` is the lines of one column in its own type, top to bottom. A list sets the lines an entry turns over to
+    in from the column's edge, so a line at the edge begins an entry, also after a line that is full. The column is a
+    list when at least half of the lines at its edge follow a line that ended early: the next line's first word would
+    still have fitted on it. In running text next to none do, and a column that only goes on one entry (Mexico p.198)
+    looks like running text: on the 752 columns of the 50-book kit the share is under 0.2 or, for a list, mostly over
+    0.5. A fixed distance from the right edge does not tell: names and numbers break where a comma lets them. The lines
+    of a caption beside a picture end early too (Codex p.188). They go on with a sentence: a small letter, after a line
+    that ends in a letter, a comma or a hyphen. A column where most lines at the edge do so is no list; in the kit's
+    lists it is half of them at most, and under a third in all but one.
+
+    In any column, the line under a lone number at the very top begins anew: the number ends an entry of the column
+    before (EB-387).
+    """
+    if len(column) > 1 and re.fullmatch(r'\d{1,4}', re.sub(r'<[^>]+>', '', column[0]['text']).strip()):
+        column[1]['_starts_entry'] = True
+    left = min(ln['x0'] for ln in column)
+    right = max(ln['x1'] for ln in column)
+
+    def _ended_early(line, following):
+        text = re.sub(r'<[^>]+>', '', following['text']).strip()
+        letter = (following['x1'] - following['x0']) / max(len(text), 1)
+        return right - line['x1'] > (len(text.split(' ')[0]) + 1) * letter
+
+    def _goes_on(line, following):
+        before, after = (re.sub(r'<[^>]+>', '', ln['text']).strip() for ln in (line, following))
+        return after[:1].islower() and (before[-1:].isalpha() or before[-1:] in (',', '-'))
+
+    at_edge = [ln['x0'] - left <= _ENTRY_INDENT * ln['size'] for ln in column]
+    pairs = [(a, b) for a, b, edge in zip(column, column[1:], at_edge[1:]) if edge]
+    if not pairs or 2 * sum(_ended_early(*pair) for pair in pairs) < len(pairs):
+        return
+    if 2 * sum(_goes_on(*pair) for pair in pairs) > len(pairs):
+        return
+    for ln, edge in zip(column, at_edge):
+        if edge:
+            ln['_starts_entry'] = True
+
+
 def _column_reading_order(lines, graphics=()):
     """EB-387: the lines of a page set in two columns, in reading order; None when the page is not set so.
 
@@ -6416,7 +6461,9 @@ def _column_reading_order(lines, graphics=()):
     foot of the page, each top to bottom and, at one height, left to right (EB-429). The first line of the right
     column is marked ``_starts_column``: it starts a paragraph, as a block of the column extractor does. The lines of
     the head are marked ``_column_head``, the lines of each column ``_column_side`` ('left' or 'right'), and those in
-    the column's own type ``_column_text``.
+    the column's own type ``_column_text``. A line inside a column is not ``centered``: the middle of the page is the
+    gutter, and any short line beside it had passed for a centred one (EB-463). In a column that is a list, the lines
+    that begin an entry are marked ``_starts_entry`` (``_mark_list_entries``).
     """
     if len(lines) < 2 * _COLUMN_MIN_LINES:
         return None
@@ -6497,8 +6544,10 @@ def _column_reading_order(lines, graphics=()):
         size = _column_type_size(side)
         for ln in side:
             ln['_column_side'] = name
+            ln['centered'] = False
             if abs(ln['size'] - size) <= 0.5:
                 ln['_column_text'] = True
+        _mark_list_entries([ln for ln in side if ln.get('_column_text')])
     return _from_the_top(head) + _from_the_top(left) + right + _from_the_top(foot + furniture)
 
 
@@ -7000,6 +7049,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
 
             if (same_size and same_bold and same_italic and align_ok and not big_gap and not crossing_into_footnotes
                     and not _note_break
+                    and not ln.get('_starts_entry')     # EB-463: so does each entry of a list
                     and not ln.get('_starts_column')):  # EB-387: the right column starts a paragraph
                 current_group.append(ln)
             else:
@@ -7460,6 +7510,8 @@ def _flush_line_group(lines, all_paras):
             extra['_is_running_header_candidate'] = True
     if all(ln.get('_column_text') for ln in lines):
         extra['_column_text'] = True
+    if first.get('_starts_entry'):   # EB-463
+        extra['_starts_entry'] = True
     if all(ln.get('_set_apart') for ln in lines):   # EB-434
         extra['_set_apart'] = True
     elif any(ln.get('_pitch') for ln in lines):
@@ -7595,6 +7647,7 @@ def rejoin_html_fragments(para_dicts, body_size, log):
             cand_len = len(cand.get('text', '').strip())
             if (abs(cand_size - body_size) > 1.0
                     and cand_len < 80
+                    and not cand.get('_starts_entry')     # EB-463: over an index, its head had met its folio
                     and abs(a.get('font_size', 0) - body_size) <= 1.0):
                 # Non-body-sized short text between body paragraphs — likely a
                 # footnote number or running header at a page boundary
@@ -7628,6 +7681,12 @@ def rejoin_html_fragments(para_dicts, body_size, log):
 
         # ── Code is never joined to what is around it (EB-435): its lines are its own ──
         if a.get('is_monospace') or b.get('is_monospace'):
+            i = j
+            continue
+
+        # ── An entry of a list begins here (EB-463) ──
+        # The entry before it ends in a number, which looks like a sentence cut in the middle.
+        if b.get('_starts_entry'):
             i = j
             continue
 
@@ -8045,6 +8104,11 @@ _HEADER_TRAIL_NUMBERS = re.compile(r'(?:\s+' + _HEADER_NUMBER + r')+\s*$', re.IG
 _HEADER_TITLE = r"[A-Z][A-Z’'&.,:\-]*(?:\s+[A-Z][A-Z’'&.,:\-]*)*"
 _TITLE_THEN_FOLIO = re.compile(r'^(?P<title>' + _HEADER_TITLE + r')\s+(?P<folio>\d{1,4})(?=\s|$)')
 _FOLIO_THEN_TITLE = re.compile(r'^(?P<folio>\d{1,4})\s+(?P<title>' + _HEADER_TITLE + r')(?=\s|$)')
+# EB-461: the same two, a paragraph of its own, read without its spaces: a scan spaces a header out and may set a
+# stroke before the number ("I N D E X / 2 2 9").
+_HEADER_LETTERS = r"[A-Z][A-Z’'&.,:\-]*"
+_WHOLE_HEADERS = (re.compile(r'(?P<title>' + _HEADER_LETTERS + r')[/|]?(?P<folio>\d{1,4})'),
+                  re.compile(r'(?P<folio>\d{1,4})[/|]?(?P<title>' + _HEADER_LETTERS + r')'))
 # A label numbered in its own sequence can step with the page by chance (Atomic Habits: the notes of each chapter
 # fill one page, so "CHAPTER 3" stands at the top of page 198): it is never taken for a header's title.
 _HEADER_LABELS = frozenset({'CHAPTER', 'PART', 'BOOK', 'VOLUME', 'SECTION', 'ARTICLE', 'ART', 'STEP', 'LESSON',
@@ -8124,32 +8188,36 @@ def _take_off_page_numbered_headers(para_dicts, body_size, edge):
     preference", Versluis), and later to the last word of the page before ("The wellMELVILLE 93 known"). It is a
     title in capitals and a number at the start of a paragraph in the margin band, where the number is the PDF
     page less the same offset on _HEADER_RUN_PAGES pages or more: that is what a page number does, at any
-    distance apart. The header is taken off the paragraph, or the paragraph is marked when it is all of it.
-    Returns (marked, taken off).
+    distance apart. A copy that another rule has marked counts as one of those pages (EB-461: Wilsonianism's scan gives
+    one head of its index in body type, the others in small type). The header is taken off the paragraph, or the
+    paragraph is marked when it is all of it. Returns (marked, taken off).
     """
     found = {}  # (title key, offset) -> [(idx, end of the header in the text)]
     for idx in edge:
         p = para_dicts[idx]
         text = p.get('text', '').translate(_ADOBE_VIEW)
-        if (not p.get('_margin_zone') or p.get('heading_level') or p.get('_is_a2_running_header')
+        if (not p.get('_margin_zone') or p.get('heading_level')
                 or (p.get('font_size') or 0) > body_size + 0.5 or not p.get('page_number')):
             continue
-        m = _TITLE_THEN_FOLIO.match(text) or _FOLIO_THEN_TITLE.match(text)
+        closed = re.sub(r'\s+', '', text)
+        whole = next((m for m in (rx.fullmatch(closed) for rx in _WHOLE_HEADERS) if m), None)
+        m = whole or _TITLE_THEN_FOLIO.match(text) or _FOLIO_THEN_TITLE.match(text)
         if not m:
             continue
-        title = m.group('title')
-        words = title.split()
+        title = re.sub(r'\s+', '', m.group('title'))
         if (len(title) > _HEADER_MAX_CHARS or sum(c.isalpha() for c in title) < 3
-                or (len(words) == 1 and words[0].strip('.,:') in _HEADER_LABELS)):
+                or title.strip('.,:') in _HEADER_LABELS):
             continue
-        key = (re.sub(r'\s+', '', title), p['page_number'] - int(m.group('folio')))
-        found.setdefault(key, []).append((idx, m.end()))
+        key = (title, p['page_number'] - int(m.group('folio')))
+        found.setdefault(key, []).append((idx, len(p['text']) if whole else m.end()))
     marked = taken_off = 0
     for occurrences in found.values():
         if len({para_dicts[idx]['page_number'] for idx, _ in occurrences}) < _HEADER_RUN_PAGES:
             continue
         for idx, end in occurrences:
             p = para_dicts[idx]
+            if p.get('_is_a2_running_header'):
+                continue
             rest = p['text'][end:].strip()
             if not rest:
                 p['_is_a2_running_header'] = True
@@ -9130,7 +9198,9 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         # Only "Chapter X", "Part X", etc. are promoted here — they're
         # unambiguous. Numbered headings ("1. Title") are left to FIX 9
         # and FIX 6 which have better context for disambiguation.
-        if tag in ('p', 'h3') and char_count < 120 and not text.endswith('.'):
+        # An entry of an index ("Book of hours, 7") is none of them (EB-463).
+        if (tag in ('p', 'h3') and char_count < 120 and not text.endswith('.')
+                and not p.get('_starts_entry')):
             text_stripped_tags = re.sub(r'<[^>]+>', '', text).strip()
 
             # "Chapter X", "Part II", "Book Three", "Volume 1" — specific keywords
@@ -9278,6 +9348,8 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         # EB-387: a lone number inside a column is no page number, and FIX 8 below must not take it for one
         if column_number:
             display_text = _COLUMN_NUMBER_KEPT + display_text
+        elif tag == 'p' and p.get('_starts_entry') and re.match(r'(?:<[^>]+>)*\d', display_text):   # EB-463
+            display_text = _ENTRY_NUMBER_KEPT + display_text
 
         if tag == 'blockquote':
             # FIX: Split embedded attribution from blockquote text.
@@ -15219,6 +15291,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
         html = _link_endnotes(html, log)
     else:
         log("\n-- STEP 2b: Skipping endnote linking (--skip-footnotes) ---")
+    html = html.replace(_ENTRY_NUMBER_KEPT, '')
 
     # Resolve internal cross-reference links (placeholders → heading anchors)
     html = _resolve_internal_links(html, heading_registry, log)
@@ -15373,6 +15446,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                         html = _collapse_double_spaces_outside_code(html)
                         if not skip_footnotes:
                             html = _link_endnotes(html, log)
+                        html = html.replace(_ENTRY_NUMBER_KEPT, '')
                         html = _resolve_internal_links(html, heading_registry, log)
 
                         # Apply per-book corrections to remediated HTML (EB-73)

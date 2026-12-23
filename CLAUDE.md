@@ -868,8 +868,19 @@ lines. Every other book comes out byte for byte as before.
 `_column_reading_order` puts a page's lines in order: head, left column, right column, foot. A page that fails any of its
 checks keeps the order by height. The log line is `Two-column pages read column by column (EB-387)`. A number alone on a
 line inside a column joins the entry above it, and is never a heading or a page number. Schurer's index had come out
-interleaved line by line; 19 of the 50 kit books change. Open: a false h3 (EB-461), back-links without a reference
-(EB-457), running heads glued to paragraphs (EB-458).
+interleaved line by line; 19 of the 50 kit books change. Open: back-links without a reference (EB-457), running heads
+glued to paragraphs (EB-458).
+- No line of a column is "centred" (EB-463). The middle of the page is the gutter, so a short line beside it had passed for
+  a centred one: that cut entries in two and made false headings.
+- In a list set in columns (an index, a bibliography) each entry is a paragraph of its own (`_mark_list_entries`,
+  `_starts_entry`): a line at the column's left edge begins one, a line set in goes on with it. A column is a list when at
+  least half of its lines at the edge follow a line that ended early (the next word would still have fitted). It is not
+  when most of them go on with a sentence: a caption beside a picture.
+- An entry is never joined to the paragraph before it, "Book of ..." or "Part ..." in an index is no heading, and an entry
+  that begins with a year is no note (`_ENTRY_NUMBER_KEPT` marks it until the notes are linked).
+- A page head in capitals with its page number ("I N D E X / 2 2 9") is read without its spaces, with or without a stroke
+  (EB-461, `_take_off_page_numbered_headers`); three pages or more must show it at the same distance from their number.
+- To change a rule, add an invented page to `tests/test_eb387_two_column_pages.py` first.
 
 ## Titles over two columns, and titles that running headers repeat (EB-476)
 Fate of Empires had lost both essay titles where the essays start. Two rules, both in `tools/extract_tts_text.py`:
