@@ -223,6 +223,33 @@ def test_a_numbered_header_outside_the_margin_band_is_left() -> None:
     assert [line["text"] for line in lines] == texts
 
 
+# EB-461: Wilsonianism's scan spaces its heads out and sets a stroke before the number: "I N D E X / 2 2 9".
+
+@pytest.mark.parametrize("head", ["INDEX / {}", "I N D E X / {}", "{} / I N D E X", "IND EX | {}", "I N D E X {}"])
+def test_a_header_with_a_stroke_before_its_page_number_is_marked(head: str) -> None:
+    lines = _run([_line(head.format(" ".join(str(pg - 9)) if pg % 2 else pg - 9), pg, size=BODY)
+                  for pg in (217, 220, 224)])
+    assert [bool(line.get("_is_a2_running_header")) for line in lines] == [True] * 3
+
+
+def test_a_header_once_in_body_type_is_marked_by_its_copies_in_small_type() -> None:
+    # Wilsonianism p.224: the only copy the scan gives in the book's own type. It became a heading.
+    small = [_line(f"{pg - 9} / I N D E X", pg, size=7.0) for pg in (217, 219, 221)]
+    lines = _run(small + [_line("INDEX / 215", 224, size=BODY)])
+    assert [bool(line.get("_is_a2_running_header")) for line in lines] == [True] * 4
+
+
+@pytest.mark.parametrize("texts", [
+    ("I N D E X / 1 2", "I N D E X / 3", "I N D E X / 4 0"),                      # not the page's number
+    ("C H A P T E R 3", "C H A P T E R 4", "C H A P T E R 5"),                    # a label in its own sequence
+    ("I N D E X / 208 and what follows it", "I N D E X / 209 and what follows it", "I N D E X / 210 and more"),
+])
+def test_a_spaced_out_line_that_is_no_numbered_header_is_left(texts: tuple[str, ...]) -> None:
+    lines = _run([_line(t, pg, size=BODY) for t, pg in zip(texts, (217, 218, 219))])
+    assert [line["text"] for line in lines] == list(texts)
+    assert not any(line.get("_is_a2_running_header") for line in lines)
+
+
 def test_a_title_in_lower_case_is_left() -> None:
     texts = [f"Melville {pg - 7} {BODY_TEXT}" for pg in (100, 102, 104)]
     lines = _run([_line(t, pg, size=BODY) for t, pg in zip(texts, (100, 102, 104))])
