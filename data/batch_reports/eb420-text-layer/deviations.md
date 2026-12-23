@@ -299,3 +299,49 @@ set file's digest was `47022069eac44c3a6393acc2e7075e71335ab034d71ea45d4e7a4a08b
       code.
     - **Invented text (item 23): none.** All 424 saved pages were compared with the scans. The 12 pages without print were
       left empty, though the other side shows through several of them and 4 carry a printed pattern.
+
+## 2026-12-23: ARC31, the last of the controls (notes, not departures)
+
+26. **ARC31, both routes measured** (OCR record 20261223-065159, 448 pages, 5,850.2 s of its 9,560 s; text record
+    20261222-231903): `ocr_better`, tags F and P. E 9.2 against 29.3, F 0.83 against 0.29, P 134 against 479, N 3 against
+    15. Two of the three controls are now `ocr_better`; Genesis is `mixed`.
+    - **The OCR route's E is one section heading, not a misreading.** Its 6 wrong words are the heading printed between the
+      two paragraphs of the passage on page 72. The transcription leaves headings out, as its brief says, so both routes are
+      charged 6 words for it. Without them E is 0.0 against 20.0, and the verdict is the same. The sealed files and the
+      figures stay as they are.
+    - **Eye check of its extra headings** (item 18; answers digest `f9b4bce0`): of 12 drawn from each route, the OCR route
+      has 9 real headings, 1 running head, 1 line of title matter and 1 line that is not on its page. The text route has 1
+      heading and 11 lines of ordinary text.
+    - **Show-through (item 23), in two forms.** Of the 12 pages without print, 10 were read as empty. On pages 176 and 282
+      the part title of the other side was read again, so it stands twice in the book (14 words). On page 7, which has
+      print, the word "Contents" shows through from the next leaf and was read as a heading. The layout then took that page
+      for the contents page and never read the real one: 0 of 1 entries matched. With that line taken out of the saved
+      text it finds 24 entries. F did not suffer, because the chapters are headings all the same, one level too low.
+    - **Its 3 linked notes are empty.** Each holds only its own number. None of the book's endnotes is linked (item 27).
+
+## 2026-12-23: what A4 can still decide, and what the saved pages show about B5 and Origen (notes, not departures)
+
+27. **A4 can no longer lead to a routing change.** Without A4 the class is `could_not_assess`. With it, the class is `split`
+    if A4 is `ocr_better`, `ocr_structure_only` or `no_clear_difference`, and `keep_routing` if it is on the text side.
+    `candidate` is out because Genesis is `mixed`, and `bad_layers_only` because two controls are `ocr_better`. Under the
+    plan no routing change follows from any of the three. The class is still open, so by the pre-registration A4 is still
+    due. To leave it out would be a departure, and that is Joe's decision.
+    - **Estimates from the saved pages, never scored.** The pages of all eight books were laid out again without the Spark
+      and measured with the frozen code. For the six books with a recorded OCR run this gives the recorded E, F and P
+      exactly, and N for five of them (A6: 42 against the recorded 10, see below). For the two books that timed out:
+
+      | Book | E ocr / text | F ocr / text | P ocr / text | N ocr / text | The marks would give |
+      |---|---|---|---|---|---|
+      | B5 | 0.0 / 82.4 | 1.00 / 0.05 | 81 / 83 | 7 / 517 | `ocr_better`, with a structure conflict (F for OCR, N for text) |
+      | Origen | 44.5 / 202.8 | 0.89 / 0.76 | 219 / 191 | 7 / 3 | `ocr_better` |
+
+      Origen's 29 wrong words are all in one passage, where two versions are printed side by side in columns. With both
+      books counted, A4 would still give only `split` or `keep_routing`.
+    - **The OCR route links no endnotes (EB-468).** Its layout looks for a note on the reference's own page and the next. In
+      five of the eight books the notes stand at the end of the book or of each chapter, and 2,703 references have no note:
+      B5 797, Genesis 584, ARC31 444, A6 441, Origen 437. In B5 the text route links 517; whether each goes to the right
+      note was not checked. N as frozen shows this only where the text route links notes, so in the scored books it is hidden.
+    - **N 10 for A6 is not 10 notes.** 33 of the 43 notes the layout counted hold only their own number, and 32 links in the
+      finished book lead nowhere (EB-468).
+    - **Running heads kept as headings (EB-469)** add to P on the OCR route: 12 pages in ARC31, where the three real headings
+      they repeat are dropped, 21 in B5 and up to 64 in Origen.
