@@ -8,7 +8,7 @@ ticket: EB-494
 
 # feat: EB-494 ask again whether scans with a hidden text layer go to whole-book OCR by default
 
-**Waits for Joe:** decisions D1 to D4 below, each with a recommendation. No tool is changed and nothing runs on the Spark before that.
+**Joe answered "yes to all" on 2026-12-23:** decisions D1 to D4 below are taken as recommended.
 
 ## Overview
 
@@ -41,7 +41,7 @@ The nine old books were measured again on 2026-12-23: master `a32743d`, the save
 - The two kinds of layer now differ. EB-434 mends layers set in one font. A layer in several fonts still has its faults (EB-482).
   So each kind gets its own answer.
 
-## Decisions for Joe (recommendations filled in)
+## Decisions (Joe, 2026-12-23: yes to all four recommendations)
 
 | # | Decision | Recommendation | Other choices |
 |---|---|---|---|
