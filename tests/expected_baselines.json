@@ -453,11 +453,11 @@
   },
   "Atomic Habits": {
     "headings": {
-      "h1": 6,
-      "h2": 36,
+      "h1": 7,
+      "h2": 41,
       "h3": 112
     },
-    "toc_entries": 154,
+    "toc_entries": 160,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 0,
     "footnote_unlinked": 12,
@@ -497,7 +497,12 @@
       "ADVANCED TACTICS: How to Go from Being Merely Good to Being Truly Great",
       "18: The Truth About Talent (When Genes Matter and When They Don’t)",
       "19: The Goldilocks Rule: How to Stay Motivated in Life and Work",
-      "20: The Downside of Creating Good Habits"
+      "20: The Downside of Creating Good Habits",
+      "What Should You Read Next?",
+      "Little Lessons from the Four Laws",
+      "How to Apply These Ideas to Business",
+      "How to Apply These Ideas to Parenting",
+      "Acknowledgments"
     ],
     "blockquotes": 2,
     "em_tags": 574,
@@ -541,7 +546,12 @@
       "ADVANCED TACTICS: How to Go from Being Merely Good to Being Truly Great": "ANY PEOPLE ARE familiar with Michael Phelps, who is widely c",
       "18: The Truth About Talent (When Genes Matter and When They Don’t)": "ANY PEOPLE ARE familiar with Michael Phelps, who is widely c",
       "19: The Goldilocks Rule: How to Stay Motivated in Life and Work": "Within a year, he had transitioned to Disney’s magic shop, w",
-      "20: The Downside of Creating Good Habits": "ABITS CREATE THE FOUNDATION FOR MASTERY. In chess, it is onl"
+      "20: The Downside of Creating Good Habits": "ABITS CREATE THE FOUNDATION FOR MASTERY. In chess, it is onl",
+      "What Should You Read Next?": "HANK YOU SO much for taking the time to read this book. It h",
+      "Little Lessons from the Four Laws": "Problem phase Solution phase",
+      "How to Apply These Ideas to Business": "VER THE YEARS, I’ve spoken at Fortune 500 companies and grow",
+      "How to Apply These Ideas to Parenting": "O",
+      "Acknowledgments": "Second, I am grateful to my family, not only for their suppo"
     },
     "pdf_pattern": "*Atomic*Habits*",
     "captured_at": "2026-12-22T12:34:16.460885+00:00"
@@ -611,11 +621,11 @@
   },
   "Dionysius": {
     "headings": {
-      "h1": 4,
+      "h1": 5,
       "h2": 30,
       "h3": 31
     },
-    "toc_entries": 65,
+    "toc_entries": 66,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 468,
     "footnote_unlinked": 169,
@@ -692,9 +702,9 @@
   },
   "Genesis (Barton)": {
     "headings": {
-      "h1": 1,
+      "h1": 2,
       "h2": 15,
-      "h3": 27
+      "h3": 26
     },
     "toc_entries": 43,
     "toc_max_depth": 3,
@@ -718,7 +728,7 @@
       "13. The Plausibility of Creationism. A Sociological Comment"
     ],
     "blockquotes": 6,
-    "em_tags": 1228,
+    "em_tags": 1257,
     "attributions": 0,
     "ligature_splits": 0,
     "double_spaces": 0,
@@ -947,6 +957,23 @@
           "em_tags"
         ],
         "reason": "A page set in two columns in a book read single-column is read column by column (its index: Mexico pp.198-209, Genesis (Barton) pp.252-269). Its lines are grouped into paragraphs column by column, so its italic runs are wrapped in a different number of <em> elements: Mexico 934 -> 931, Genesis (Barton) 1241 -> 1228, every change on a page the EB-387 log line names. Mexico's standalone_page_numbers stays 0: an index locator turned over onto a line of its own on p.200, which master drops as a page number, joins the entry above it in its column (Joe's decision, 2026-12-22). No other field moved against master (4735eb0)."
+      },
+      {
+        "ticket": "EB-495",
+        "date": "2026-12-23",
+        "books": [
+          "Atomic Habits",
+          "Dionysius",
+          "Genesis (Barton)"
+        ],
+        "fields": [
+          "headings",
+          "toc_entries",
+          "h2_headings",
+          "chapter_openings",
+          "em_tags"
+        ],
+        "reason": "A title that stands on its own bookmark's page is a heading in the back matter too. Atomic Habits: five titles after its notes begin are h2 (36 -> 41) and one is h1 (6 -> 7), toc_entries 154 -> 160. Dionysius: \"Indexes\" is h1 (4 -> 5), toc_entries 65 -> 66. Genesis (Barton): \"Subject Index\" is h1 (1 -> 2). Genesis (Barton)'s h3 27 -> 26 and em_tags 1228 -> 1257 had moved before, with EB-463 (#337), inside the tolerance; master (507aef2) gives the same two numbers. No other field moved against master."
       }
     ]
   }

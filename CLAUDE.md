@@ -209,7 +209,8 @@ Modes: `full` (default), `headings-only`, `toc-only`, `metadata`
   `<pre>` that keeps its indentation and inner spacing, with no link markup inside. A scan's hidden OCR layer set in
   Courier is not code (EB-430). Python Crash Course: 0 code blocks, now 1,159, and 120 code lines are no longer `h3`.
   Open: a listing at a page turn (EB-446), text that is not a listing taken for code (EB-447), and the zero-heading
-  bookmark fallback, which still overwrites the first paragraph after a page anchor (EB-448).
+  bookmark fallback, which overwrites the first paragraph after a page anchor when the title is not printed on that page
+  (EB-448; see "Titles in the back matter").
 - Italic runs (`_merge_italic_runs`, EB-386): adjacent `<em>` runs merge with one space between them, except where the
   piece before is a ligature piece ("Th" alone, or a word ending in fi or fl) and the piece after starts in lower case
   and the two make a dictionary word: then the joint closes ("Th e" becomes "The"). STEP 1c mends such splits in plain
@@ -834,6 +835,9 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   in their own chapter's run (370 before, about 202 of them in another chapter's). Mexico keeps its 593. Open: the
   window's 40,000-character floor reaches past a short chapter (EB-450: block1, r06); with pairing refused, the last
   chapter's window takes in the whole block (EB-451); block1 links most of its footnotes far from their page (EB-452).
+- A numbered paragraph that no reference points to stays as printed (EB-457, `_link_endnotes_collected`). It had become
+  a note whose link back led nowhere (572 links on the 50-book kit, now 0), and it may be no note at all: an index entry
+  that begins with a year. Every reference that had a link keeps it.
 
 ## A scan's fitted OCR layer (EB-434)
 Some scanners put the hidden text down in one font and set each line at whatever size fills its letter boxes. The size
@@ -885,8 +889,7 @@ lines. Every other book comes out byte for byte as before.
 `_column_reading_order` puts a page's lines in order: head, left column, right column, foot. A page that fails any of its
 checks keeps the order by height. The log line is `Two-column pages read column by column (EB-387)`. A number alone on a
 line inside a column joins the entry above it, and is never a heading or a page number. Schurer's index had come out
-interleaved line by line; 19 of the 50 kit books change. Open: back-links without a reference (EB-457), running heads
-glued to paragraphs (EB-458).
+interleaved line by line; 19 of the 50 kit books change. Open: running heads glued to paragraphs (EB-458).
 - No line of a column is "centred" (EB-463). The middle of the page is the gutter, so a short line beside it had passed for
   a centred one: that cut entries in two and made false headings.
 - In a list set in columns (an index, a bibliography) each entry is a paragraph of its own (`_mark_list_entries`,
@@ -910,6 +913,19 @@ Fate of Empires had lost both essay titles where the essays start. Two rules, bo
   Size alone is no sign: Pegis, a scan, has 126 header copies in larger type, and none of them is the first.
 - On the 50-book kit 43 books are unchanged. Four get titles back (Fate of Empires 3, Israelology, Unholy and someAuthor
   one each); three only have lines moved. Fate of Empires' chapter alignment: 0 of 3 before, 3 of 3 now.
+
+## Titles in the back matter (EB-495)
+From the notes on, a paragraph that matches a bookmark was a heading only under a few words ("Notes", "Index"), because the
+notes repeat the chapter titles. A title that stands on its own bookmark's page is one as well ("Acknowledgments", "Subject
+Index"), unless an earlier bookmark has the same title (`back_matter_titles` in `format_paragraphs_as_html`).
+- When several lines of the page have the title's words, the largest is the title. The others are page heads, and go.
+- A title printed as a link back to the contents keeps its printed letters, without the link. Any other gets the
+  bookmark's spelling, as headings do elsewhere ("Notes" for "NOTES").
+- It does not make a book one with parts: Genesis (Barton) would have got a "Front Matter" heading from "Subject Index".
+- The zero-heading fallback makes a title that stands on the page the heading and overwrites nothing (part of EB-448).
+  Matthes: 30 paragraphs are back, and two headings stand on the page that the book's contents gives.
+- On the 50-book kit 15 titles in 7 books are headings again (Atomic Habits 6, r09 3), one false one is gone, and 30
+  books are unchanged.
 
 ## Chapter Alignment Verification
 Cross-references detected chapters against source PDF TOC/bookmarks.
