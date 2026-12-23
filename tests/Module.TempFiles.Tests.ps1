@@ -114,4 +114,12 @@ Describe 'Temp files that belong to one call' {
         }
         $shared | Should -BeNullOrEmpty
     }
+
+    It 'asks for the temp folder in one place, so the check above sees every temp name (EB-475)' {
+        # Send-ToKindle built six names with GetTempPath() itself. Four of them were fixed, and EB-477 missed them.
+        $psm1 = Join-Path $PSScriptRoot '..\module\EbookAutomation.psm1'
+        $asks = Get-Content -LiteralPath $psm1 | Where-Object { $_ -match 'GetTempPath\(\)|\$env:(TEMP|TMP)\b' }
+        @($asks).Count | Should -Be 1
+        $asks | Should -Match '^\$script:TempDir\s*='
+    }
 }
