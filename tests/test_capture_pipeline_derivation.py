@@ -184,7 +184,8 @@ def test_capture_pipeline_does_not_affect_existing_fields(monkeypatch, tmp_path)
     report_with = _call_build_report(capture_pipeline="kfx-calibre")
     report_without = _call_build_report()
 
-    shared_keys = set(report_without.keys())
+    shared_keys = set(report_without) - {"timestamp"}  # each report has its own time (EB-485)
+    assert len(shared_keys) > 5
     for key in shared_keys:
         assert report_with[key] == report_without[key], \
             f"Field '{key}' changed after adding capture_pipeline"
