@@ -43,12 +43,13 @@ SUPPORTED_FORMATS = ['pdf', 'epub', 'mobi', 'azw', 'azw3', 'djvu']
 
 
 # Pipeline version hash — computed once at import time.
-# Any code change to this file or the OCR page layout auto-invalidates the extraction cache.
+# Any code change to this file, the OCR page layout or the blank-page rule auto-invalidates the extraction cache.
 def _compute_pipeline_hash():
     """SHA-256 of the extraction code, truncated to 16 hex chars."""
     import hashlib
     h = hashlib.sha256()
-    for source in (Path(__file__).resolve(), Path(__file__).resolve().with_name('ocr_page_layout.py')):
+    here = Path(__file__).resolve()
+    for source in (here, here.with_name('ocr_page_layout.py'), here.with_name('blank_pages.py')):
         h.update(source.read_bytes())
     return h.hexdigest()[:16]
 
@@ -14524,6 +14525,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
         if vision_result and vision_result.get('text'):
             vision_text, _ = normalize_encoding(vision_result['text'], log=log)
             para_dicts, body_size, _ocr_layout = _layout_ocr_book(vision_text, log)
+            _ocr_layout.report['blank_pages'] = vision_result.get('blank_pages', [])
             tier_used = 3
             _ocr_book = _ocr_book_facts(vision_result)
             extraction_method = vision_result.get('extraction_method', 'local_vision')
@@ -14568,6 +14570,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
             if gemini_result and gemini_result.get('text'):
                 gemini_text, _ = normalize_encoding(gemini_result['text'], log=log)
                 para_dicts, body_size, _ocr_layout = _layout_ocr_book(gemini_text, log)
+                _ocr_layout.report['blank_pages'] = gemini_result.get('blank_pages', [])
                 tier_used = 2
                 _ocr_book = _ocr_book_facts(gemini_result)
                 extraction_method = gemini_result.get('extraction_method', 'local_vision')
@@ -15264,6 +15267,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
         _result['ocr_layout']['broken_off_pages'] = _ocr_layout.report['broken_off_pages']
         _result['ocr_layout']['picture_pages'] = [n for n in _ocr_layout.report['picture_pages'] if n not in page_images]
         _result['ocr_layout']['whole_page_pictures'] = _ocr_layout.report.get('whole_page_pictures', [])  # EB-424
+        _result['ocr_layout']['blank_pages'] = _ocr_layout.report['blank_pages']  # EB-465
     if _ocr_remediation is not None:
         _result['ocr_remediation'] = _ocr_remediation
     if '_escalation_info' in dir() and _escalation_info:

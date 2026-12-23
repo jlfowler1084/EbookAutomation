@@ -91,6 +91,7 @@ _CUT_WORD = re.compile(r"\d|(?:tis|twas|twere|twill|twould|em|gainst|neath|midst
 _OPENS_A_WORD = frozenset("in un im en em".split())
 _JOINS_PARTS = frozenset("and or to nor but than as und oder bis et ou".split())
 _NEARBY = 8
+_FAR = 50              # printed pages: from further off a page number says nothing about another page (EB-465)
 
 
 @dataclass
@@ -388,7 +389,7 @@ class _Evidence:
             for head in set(heads):
                 self.everywhere[head.core].append(head)
         self.chapter_numbers = self._chapters_among(marked)
-        self.located: dict[tuple[str, int], int] | None = None      # printed number -> page, when asked for
+        self.located: dict[str, list[tuple[int, int]]] | None = None        # kind: (page, its number), when asked for
         self.sheets = self._sheets(pages)
 
     @staticmethod
@@ -477,16 +478,31 @@ class _Evidence:
         return {(kind, page - offset) for kind, offset in best if page - offset > 0}
 
     def page_of(self, kind: str, number: int) -> int | None:
-        """The page that carries a printed number, going by the nearest page that shows its own."""
+        """The page that carries a printed number, going by the nearest page that shows its own.
+
+        None when no such page is near: plates in between may have moved the count (EB-465)."""
         if self.located is None:
-            self.located = {}
+            first: dict[tuple[str, int], int] = {}
             for page, votes in sorted(self.votes.items()):
                 for own_kind, offset in votes:
                     if (own_kind, page - offset) in self.expected(page):
-                        self.located.setdefault((own_kind, page - offset), page)
-        shown = [(abs(other - number), page - other) for (own_kind, other), page in self.located.items()
-                 if own_kind == kind]
-        return min(shown)[1] + number if len(shown) >= 3 else None
+                        first.setdefault((own_kind, page - offset), page)
+            self.located = {own: self._rising([(page, other) for (its, other), page in first.items() if its == own])
+                            for own in ("arabic", "roman")}
+        shown = [(abs(other - number), page - other) for page, other in self.located.get(kind, [])]
+        return min(shown)[1] + number if len(shown) >= 3 and min(shown)[0] <= _FAR else None
+
+    @staticmethod
+    def _rising(shown: list[tuple[int, int]]) -> list[tuple[int, int]]:
+        """The longest run of (page, number) in which the number grows, and never by more than the pages do.
+
+        A book's own page numbers do that, plates and all; the numbers of notes on top of a page do not."""
+        shown = sorted(shown)
+        runs: list[list[tuple[int, int]]] = []
+        for page, number in shown:
+            before = [run for run in runs if run[-1][0] < page and 0 < number - run[-1][1] <= page - run[-1][0]]
+            runs.append(max(before, key=len, default=[]) + [(page, number)])
+        return max(runs, key=len, default=[])
 
     def similar_pages(self, page: int, head: _Head) -> list[tuple[int, bool]]:
         """Nearby pages with the same header, and whether it is in capitals there."""
@@ -1204,7 +1220,7 @@ def _is_headed_contents(page: _Page) -> bool:
 
 def _find_contents(pages: list[_Page]) -> list[_Page]:
     for position, page in enumerate(pages[:40]):
-        if not _is_headed_contents(page):
+        if not _is_headed_contents(page) or _lists_nothing(page, pages[position + 1:], pages[position + 1:40]):
             continue
         found = [page]
         for following in pages[position + 1:]:
@@ -1213,6 +1229,33 @@ def _find_contents(pages: list[_Page]) -> list[_Page]:
             found.append(following)
         return found
     return []
+
+
+def _lists_nothing(page: _Page, later: list[_Page], front: list[_Page]) -> bool:
+    """A page headed Contents that is not the contents, because a page further on is (EB-465).
+
+    The word shows through from the contents page behind it and is read on a dedication. Such a page has
+    no entries with page numbers, and its lines are no titles: hardly any comes back later in the book.
+    """
+    if _looks_like_contents(_contents_lines(page)) or not any(
+            _is_headed_contents(other) and _looks_like_contents(_contents_lines(other)) for other in front):
+        return False
+    lines = {_core(_plain(line)) for line in _contents_lines(page)} - {"", "contents", "tableofcontents"}
+    return len(lines & {_core(_plain(line)) for other in later for line in other.lines}) < 2
+
+
+def _take_out_false_contents_heads(pages: list[_Page], contents: list[_Page]) -> list[tuple[int, str, str]]:
+    """The word Contents on the pages passed over for the real contents page."""
+    taken = []
+    for page in pages:
+        if not contents or page is contents[0]:
+            break
+        if _is_headed_contents(page):
+            at = next(i for i in _filled(page.lines)
+                      if _core(_Evidence._without_number(_plain(page.lines[i]))) in ("contents", "tableofcontents"))
+            taken.append((page.number, "contents_head", page.lines[at].strip()))
+            page.lines[at] = ""
+    return taken
 
 
 def _title_above_contents(page: _Page) -> _Page | None:
@@ -1904,7 +1947,9 @@ def _match_contents(entries: list[Block], blocks: list[Block], evidence: _Eviden
             same_title = bool(core) and _alike(core, _core(block.title or block.text), 0.7)
             near = page is None or abs(block.page - page) <= 2
             if entry.role in ("part", "chapter", "section"):
-                fits = same_number and (near or same_title) or (same_title and near and block.role == entry.role)
+                # Without a page to go by, its title tells a part from the notes to it ("Part One") at the back (EB-465).
+                fits = (same_number and (near or same_title)
+                        or same_title and near and (block.role == entry.role or page is None))
             else:
                 fits = same_title and near
             if fits:
@@ -2014,6 +2059,7 @@ def layout_book(text: str) -> BookLayout:
     words = _Words(text)
     pictures = _take_out_pictures(pages)
     contents_pages = _find_contents(pages)
+    false_heads = _take_out_false_contents_heads(pages, contents_pages)
     above = _title_above_contents(contents_pages[0]) if contents_pages else None
     if above:
         pages.insert(next(i for i, page in enumerate(pages) if page is contents_pages[0]), above)
@@ -2027,7 +2073,7 @@ def layout_book(text: str) -> BookLayout:
 
     reader = _Reader([p for p in pages if not any(p is page for page in contents_pages)], text, entries)
     transcribed = [(page.number, list(page.lines)) for page in reader.pages]
-    reader.dropped += pictures
+    reader.dropped += pictures + false_heads
     reader.read()
     report = reader.report
     _display_pages(reader)

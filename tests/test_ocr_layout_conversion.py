@@ -127,6 +127,25 @@ def test_the_result_names_the_pages_of_lines_that_are_not_in_the_book(scan, tmp_
     assert "wheel was mended" not in str(result["ocr_layout"])
 
 
+@pytest.mark.parametrize("route", [{"use_gemini": True}, {"use_vision": True}])
+@pytest.mark.parametrize("found, named", [({"blank_pages": [2]}, [2]), ({}, [])])
+def test_the_result_names_the_pages_without_print(scan, tmp_path, monkeypatch, route, found, named):
+    """EB-465. A paid provider's answer has no such list."""
+    monkeypatch.setattr(ocr, "extract_text_ocr", lambda *a, **k: {
+        "text": f"<<PAGE:1>>\n{PAGES[0]}\n\n<<PAGE:2>>\n\n\n<<PAGE:3>>\n{BODY}\n\n<<PAGE:4>>\n{BODY}",
+        "pages_processed": 4, "pages_reused": 0, "provider": "local", "extraction_method": "local_vision",
+        "cost_usd": 0.0, **found})
+    result, _ = convert(scan, tmp_path, **route)
+    assert result["ocr_layout"]["blank_pages"] == named
+
+
+def test_a_change_to_the_blank_page_rule_makes_cached_books_stale(monkeypatch):
+    """EB-465: the rule decides what text a book has, so the cache key covers its file."""
+    read = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda self: read(self) + (b"#" if self.name == "blank_pages.py" else b""))
+    assert pipeline._compute_pipeline_hash() != pipeline._PIPELINE_HASH
+
+
 def test_the_result_names_pages_that_need_a_look(scan, tmp_path, read_by_ocr, monkeypatch):
     """Lists of pages reach the caller, not only counts; text of the book does not."""
     monkeypatch.setitem(PAGES_READ, 3, f"*The Mill.* 3\n\n{BODY} It was sold to a man from the\n\n"

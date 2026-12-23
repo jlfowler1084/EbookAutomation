@@ -318,6 +318,55 @@ def _failed_list(sink: Mapping[str, Any]) -> str:
     return ", ".join(f"page {page} ({why})" for page, why in sink.get("failure_class", {}).items()) or "no page"
 
 
+def _listed(numbers: Sequence[int]) -> str:
+    return f"page{'' if len(numbers) == 1 else 's'} {', '.join(map(str, numbers))}"
+
+
+def _leave_out_invented_text(
+    pdf_path: str, result: dict[str, Any], log: Callable[[str], None], poppler_path: str | None,
+) -> None:
+    """EB-465: empty the pages that show no print, and name them in ``result["blank_pages"]``.
+
+    The saved pages keep what the model said, so a book read before is judged the same way. A page is
+    emptied only when two PDF readers agree: the first look is quick, the second is at the picture the
+    model was given. When something cannot be checked, the text stays.
+    """
+    result["blank_pages"] = []
+    try:
+        import numpy  # noqa: F401
+        import scipy.ndimage  # noqa: F401
+    except ImportError:
+        log("  Local OCR: numpy or scipy not installed; pages without print are not looked for")
+        return
+    import blank_pages
+
+    pages = result["pages"]
+    log("  Local OCR: looking for pages without print (up to a few minutes for a long book)")
+    try:
+        suspects = blank_pages.pages_without_print(str(pdf_path), pages)
+        if not suspects:
+            return
+        safe_pdf, temporary_dir = _ensure_safe_path(str(pdf_path))
+        try:
+            drawn = dict(_render_pages(safe_pdf, suspects, dpi=result["provider_resolved"]["dpi_effective"],
+                                       poppler_path=poppler_path))
+        finally:
+            _cleanup_safe_path(temporary_dir)
+        blank = [n for n in suspects if n in drawn and blank_pages.is_without_print(
+            blank_pages.gray_of_png(drawn[n]), blank_pages.letters_in(pages[n]))]
+    except Exception as exc:
+        log(f"  [WARN] Local OCR: could not check for pages without print, all text stays: {type(exc).__name__}: {exc}")
+        return
+    kept = [n for n in suspects if n not in blank]
+    if kept:
+        log(f"  [WARN] Local OCR: {_listed(kept)} may have no print, but a second look did not confirm it; the text stays")
+    if blank:
+        words = sum(len(pages[n].split()) for n in blank)
+        log(f"  Local OCR: no print on {_listed(blank)}; the text the model gave there ({words} words) is left out")
+        pages.update(dict.fromkeys(blank, ""))
+        result["blank_pages"] = blank
+
+
 def extract_text_ocr(
     pdf_path: str,
     log: Callable[[str], None],
@@ -376,6 +425,7 @@ def extract_text_ocr(
             "pages read and kept for the next run")
     if result is not None:
         result["total_pages"] = total_pages
+        _leave_out_invented_text(pdf_path, result, log, poppler_path)
         result["text"] = "\n\n".join(
             f"<<PAGE:{page}>>\n{text}" for page, text in result["pages"].items()
         )
