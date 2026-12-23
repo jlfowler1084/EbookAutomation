@@ -91,6 +91,18 @@ def test_a_heading_over_the_right_column_stays_in_it(tmp_path):
     assert _order(_extract(tmp_path, draw)) == ["L", "Causes", "R"]
 
 
+@pytest.mark.parametrize("edge", [302, 290])
+def test_the_short_last_line_of_a_paragraph_at_the_top_of_the_right_column_stays_in_it(tmp_path, edge):
+    """A commentary's columns: the right one opens with the end of a paragraph, "43:18-27.", a hair higher than the
+    left one's first line. The line starts where the column starts, so its middle is near the page's. On a scan set off
+    the middle the column can start on the other side of it (290)."""
+    def draw(page, _n):
+        _column(page, LEFT - 20, 120, "L")
+        page.insert_text((edge, 117), "43:18-27.", fontsize=BODY, fontname="helv")
+        _column(page, edge, 150, "R")
+    assert _order(_extract(tmp_path, draw)) == ["L", "43:18-27.", "R"]
+
+
 def test_a_centred_line_lower_on_the_page_keeps_its_old_place(tmp_path):
     """Only what stands above the columns moves: a line set between them further down is not looked at."""
     def draw(page, _n):

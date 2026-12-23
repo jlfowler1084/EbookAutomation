@@ -5739,13 +5739,21 @@ def _extract_html_with_pymupdf_columns(pdf_path, log, page_range=None, use_table
 
             # EB-476: a line centred on the page above both columns (a title, a running head) belongs to neither; by
             # its middle it went into one of them, and a title could come out after the left column's text.
+            # A short line that starts where the right column starts has its middle near the page's too: the end of a
+            # paragraph at the top of that column. It stays there; a line over both columns crosses the page's middle.
             def _centred_on_page(b):
                 return abs((b["bbox"][0] + b["bbox"][2]) / 2.0 - page_mid) < page_w * 0.05
 
-            columns_top = min((b["bbox"][1] for b in col_blocks if not _centred_on_page(b)), default=None)
-            over_columns = [] if columns_top is None else [
-                b for b in col_blocks
-                if "_table_html" not in b and _centred_on_page(b) and b["bbox"][1] < columns_top]
+            in_columns = [b for b in col_blocks if not _centred_on_page(b)]
+            columns_top = min((b["bbox"][1] for b in in_columns), default=float("-inf"))
+            right_edges = [b["bbox"][0] for b in in_columns if (b["bbox"][0] + b["bbox"][2]) / 2.0 >= page_mid]
+
+            def _over_both_columns(b):
+                x0, y0, x1, _y1 = b["bbox"]
+                return ("_table_html" not in b and _centred_on_page(b) and y0 < columns_top and x0 < page_mid < x1
+                        and not any(abs(x0 - edge) < 3 for edge in right_edges))
+
+            over_columns = [b for b in col_blocks if _over_both_columns(b)]
             over_ids = {id(b) for b in over_columns}
             col_blocks = [b for b in col_blocks if id(b) not in over_ids]
             left_col_body = [b for b in left_col_body if id(b) not in over_ids]
