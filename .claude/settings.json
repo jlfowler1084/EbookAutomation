@@ -42,41 +42,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -File \"F:\\Projects\\ClaudeInfra\\tools\\Invoke-SessionContextLoader.ps1\"",
-            "timeout": 10,
-            "statusMessage": "Loading prior session context..."
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
             "command": "pwsh -NoProfile -ExecutionPolicy Bypass -File \"C:\\Users\\Joe\\.claude\\hooks\\session-start-state-check.ps1\"",
             "timeout": 8,
             "statusMessage": "Checking project state (Jira / git / PRs)..."
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -File \"F:\\Projects\\ClaudeInfra\\tools\\Invoke-SessionDistiller.ps1\"",
-            "timeout": 60,
-            "statusMessage": "Qwen distilling session..."
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "pwsh -NoProfile -ExecutionPolicy Bypass -File \"F:\\Projects\\ClaudeInfra\\tools\\Invoke-SessionMemoryWriter.ps1\"",
-            "timeout": 15,
-            "statusMessage": "Writing session facts to memory..."
           }
         ]
       }

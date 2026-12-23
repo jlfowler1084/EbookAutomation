@@ -75,7 +75,7 @@
       "Conclusion"
     ],
     "blockquotes": 1,
-    "em_tags": 934,
+    "em_tags": 931,
     "attributions": 0,
     "ligature_splits": 1,
     "double_spaces": 0,
@@ -718,7 +718,7 @@
       "13. The Plausibility of Creationism. A Sociological Comment"
     ],
     "blockquotes": 6,
-    "em_tags": 1241,
+    "em_tags": 1228,
     "attributions": 0,
     "ligature_splits": 0,
     "double_spaces": 0,
@@ -935,6 +935,18 @@
           "double_spaces"
         ],
         "reason": "The double-space counter counts a run only inside one text node of the body, outside <pre> (test_pipeline.count_double_spaces): not a space on each side of an inline tag, not the <head>, not the indentation after a line break in the HTML source. 119 -> 4: 115 pairs were that indentation (34 runs, all in the Project Gutenberg header and licence); the 4 left are double spaces between words that the EPUB has. The ligature counter now joins inline tags (Th<em>e is one word); no baseline book moves on it. No other field moved against master (5a71be1)."
+      },
+      {
+        "ticket": "EB-387",
+        "date": "2026-12-22",
+        "books": [
+          "Mexico",
+          "Genesis (Barton)"
+        ],
+        "fields": [
+          "em_tags"
+        ],
+        "reason": "A page set in two columns in a book read single-column is read column by column (its index: Mexico pp.198-209, Genesis (Barton) pp.252-269). Its lines are grouped into paragraphs column by column, so its italic runs are wrapped in a different number of <em> elements: Mexico 934 -> 931, Genesis (Barton) 1241 -> 1228, every change on a page the EB-387 log line names. Mexico's standalone_page_numbers stays 0: an index locator turned over onto a line of its own on p.200, which master drops as a page number, joins the entry above it in its column (Joe's decision, 2026-12-22). No other field moved against master (4735eb0)."
       }
     ]
   }
