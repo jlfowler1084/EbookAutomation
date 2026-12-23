@@ -3440,6 +3440,51 @@ function Merge-ToKindle {
 
 #region -- Send to Kindle Device ---------------------------------------------
 
+# Have Calibre's ebook-meta write a book's details to an OPF file. Called with &, not Start-Process: the output files
+# of Start-Process are released a moment after the program ends, so they could not be deleted (24 of 80, EB-475).
+function Export-EbookOpf {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$OpfPath)
+    $calibreDir = Split-Path (Resolve-ProjectPath (Get-EbookConfig).paths.calibre) -Parent
+    $reader = Join-Path $calibreDir $(if ($IsLinux -or $IsMacOS) { 'ebook-meta' } else { 'ebook-meta.exe' })
+    & $reader $Path "--to-opf=$OpfPath" *> $null
+}
+
+# EB-475: the title and author a book file holds itself. $null when the file cannot be read or does not name its title.
+# Two authors come as "A & B", which is how Calibre takes them back.
+function Get-EbookOwnDetails {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path)
+
+    # Calibre fills a missing title and author from the file name, so it gets a copy whose name says nothing.
+    $copy = Get-EbookTempPath -Prefix 'own_details' -Extension ([System.IO.Path]::GetExtension($Path))
+    $opf = [System.IO.Path]::ChangeExtension($copy, '.opf')
+    try {
+        Copy-Item -LiteralPath $Path -Destination $copy -ErrorAction Stop
+        # From an OPF file, not from the lines it prints: those come in the console's code page.
+        Export-EbookOpf -Path $copy -OpfPath $opf
+        if (-not (Test-Path -LiteralPath $opf)) { return $null }
+
+        $xml = [System.Xml.XmlDocument]::new()
+        $xml.Load($opf)
+        $held = @{}
+        # "Unknown" is Calibre's word for a missing one, "Untitled" our extractor's.
+        $none = 'Unknown', 'Untitled', ([System.IO.Path]::GetFileNameWithoutExtension($copy) -replace '_', ' ')
+        foreach ($name in 'title', 'creator') {
+            $held[$name] = @($xml.GetElementsByTagName($name, 'http://purl.org/dc/elements/1.1/') |
+                             ForEach-Object { $_.InnerText.Trim() } | Where-Object { $_ -and $_ -notin $none })
+        }
+        if (-not $held.title.Count) { return $null }
+        return @{ Title = $held.title[0]; Authors = ($held.creator -join ' & ') }
+    }
+    catch {
+        Write-EbookLog "SendToKindle: could not read the book's own title and author -- $_" -Level WARN
+        return $null
+    }
+    finally {
+        Remove-Item -LiteralPath $copy, $opf -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Send-ToKindle {
     <#
     .SYNOPSIS
@@ -3648,7 +3693,16 @@ function Send-ToKindle {
 
             # Determine the file to email
             $emailFile = $InputFile
+            $ownDetails = $null
             if ($EmailFormat -eq 'EPUB' -and $fileExt -eq 'KFX') {
+                # The KFX's own title and author, for an EPUB made from it here (EB-475): the kept HTML names no author,
+                # and Calibre turns the KFX's into "Last, First".
+                $ownDetails = Get-EbookOwnDetails -Path $InputFile
+                $detailArgs = ''
+                if ($ownDetails) {
+                    $detailArgs = " --title `"$($ownDetails.Title -replace '"', "'")`""
+                    if ($ownDetails.Authors) { $detailArgs += " --authors `"$($ownDetails.Authors -replace '"', "'")`"" }
+                }
                 $stem = [System.IO.Path]::GetFileNameWithoutExtension($InputFile)
                 $dir = Split-Path $InputFile -Parent
                 $epubCandidate = Get-ChildItem -Path $dir -Filter "$stem*.epub" -File -ErrorAction SilentlyContinue |
@@ -3665,6 +3719,7 @@ function Send-ToKindle {
                         $epubFile = Join-Path $dir "$stem.epub"
                         $calibreExe = Resolve-ProjectPath $cfg.paths.calibre
                         $epubArgs = "`"$($htmlCandidate.FullName)`" `"$epubFile`" --input-encoding utf-8"
+                        $epubArgs += $detailArgs
                         Start-Process -FilePath $calibreExe -ArgumentList $epubArgs -NoNewWindow -Wait
                         if (Test-Path $epubFile) {
                             $emailFile = $epubFile
@@ -3677,7 +3732,7 @@ function Send-ToKindle {
                         Write-EbookLog "SendToKindle: for best quality, re-run pipeline with -EmailToKindle" -Level WARN
                         $calibreExe = Resolve-ProjectPath $cfg.paths.calibre
                         $epubFile = [System.IO.Path]::ChangeExtension($InputFile, '.epub')
-                        $lossyArgs = "`"$InputFile`" `"$epubFile`""
+                        $lossyArgs = "`"$InputFile`" `"$epubFile`"$detailArgs"
                         Start-Process -FilePath $calibreExe -ArgumentList $lossyArgs -NoNewWindow -Wait
                         if (Test-Path $epubFile) { $emailFile = $epubFile }
                     }
@@ -3696,8 +3751,12 @@ function Send-ToKindle {
                 return
             }
 
-            # Build clean title from filename metadata (handles libgen/Anna's Archive patterns)
-            $emailMeta = Get-EbookMetadataFromFilename ([System.IO.Path]::GetFileName($emailFile))
+            # The book's own title and author, else those of the file name (libgen/Anna's Archive patterns). The file
+            # name alone was wrong for every converted book: Convert-ToKindle writes "Title - Author", and one dash is
+            # read as "Author - Title" (EB-475). A PDF's own details are often junk, so a PDF goes by its name.
+            if (-not $ownDetails -and $emailExt -eq 'EPUB') { $ownDetails = Get-EbookOwnDetails -Path $emailFile }
+            $emailMeta = if ($ownDetails) { $ownDetails }
+                         else { Get-EbookMetadataFromFilename ([System.IO.Path]::GetFileName($emailFile)) }
             $bookTitle = if ($emailMeta.Title -and $emailMeta.Authors) {
                              "$($emailMeta.Title) - $($emailMeta.Authors)"
                          } elseif ($emailMeta.Title) {
@@ -3705,6 +3764,7 @@ function Send-ToKindle {
                          } else {
                              [System.IO.Path]::GetFileNameWithoutExtension($emailFile)
                          }
+            $bookTitle = $bookTitle -replace '"', "'"   # it goes into a quoted argument
             $pyArgs = "`"$emailScript`" --file `"$emailFile`" --kindle-address `"$($emailCfg.kindle_address)`""
             $pyArgs += " --smtp-server `"$($emailCfg.smtp_server)`" --smtp-port $($emailCfg.smtp_port)"
             $pyArgs += " --smtp-user `"$($emailCfg.smtp_user)`" --book-title `"$bookTitle`""
@@ -3755,8 +3815,8 @@ function Send-ToKindle {
 
             Write-EbookLog "SendToKindle: emailing '$emailFileName' to $($emailCfg.kindle_address)..."
             $python = $cfg.paths.python
-            $outFile = Join-Path ([System.IO.Path]::GetTempPath()) "kindle_email_out_$(Get-Random).txt"
-            $errFile = Join-Path ([System.IO.Path]::GetTempPath()) "kindle_email_err_$(Get-Random).txt"
+            $outFile = Get-EbookTempPath -Prefix 'kindle_email_out' -Extension '.txt'
+            $errFile = Get-EbookTempPath -Prefix 'kindle_email_err' -Extension '.txt'
 
             $proc = Start-Process -FilePath $python -ArgumentList $pyArgs `
                                   -PassThru -NoNewWindow `
@@ -3789,7 +3849,7 @@ function Send-ToKindle {
                     }
                 }
                 # Throw so the pipeline's try/catch can detect the failure
-                foreach ($f in @($outFile, $errFile)) {
+                foreach ($f in @($outFile, $errFile, $metaTempFile)) {
                     if (Test-Path $f) { Remove-Item $f -Force -ErrorAction SilentlyContinue }
                 }
                 throw "Email delivery failed (exit code $($proc.ExitCode))"
@@ -3812,8 +3872,8 @@ function Send-ToKindle {
 
         # --- Step 1: Add book to Calibre library ---
         Write-EbookLog "SendToKindle: adding to Calibre library..."
-        $addErrFile = Join-Path ([System.IO.Path]::GetTempPath()) 'calibredb_add_err.txt'
-        $addOutFile = Join-Path ([System.IO.Path]::GetTempPath()) 'calibredb_add_out.txt'
+        $addErrFile = Get-EbookTempPath -Prefix 'calibredb_add_err' -Extension '.txt'
+        $addOutFile = Get-EbookTempPath -Prefix 'calibredb_add_out' -Extension '.txt'
 
         $addArgs = "add `"$InputFile`" --library-path `"$libraryPath`""
 
@@ -3857,8 +3917,8 @@ function Send-ToKindle {
         # --- Step 2: Send to device via calibre-debug ---
         Write-EbookLog "SendToKindle: sending to Kindle device (timeout: ${DeviceTimeout}s)..."
 
-        $sendErrFile = Join-Path ([System.IO.Path]::GetTempPath()) 'kindle_send_err.txt'
-        $sendOutFile = Join-Path ([System.IO.Path]::GetTempPath()) 'kindle_send_out.txt'
+        $sendErrFile = Get-EbookTempPath -Prefix 'kindle_send_err' -Extension '.txt'
+        $sendOutFile = Get-EbookTempPath -Prefix 'kindle_send_out' -Extension '.txt'
 
         $sendArgs = "-e `"$sendScript`" -- --library-path `"$libraryPath`" --book-id $bookId --timeout $DeviceTimeout"
         if ($deleteAfter) {
