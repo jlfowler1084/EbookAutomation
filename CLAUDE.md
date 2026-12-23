@@ -490,12 +490,17 @@ caption. Every size is measured in the page's letter height. Page 1 (the cover) 
 left alone; before the text begins only a plate (a quarter of the page or more) counts. A thin ruled frame round most of a
 page's letters (an older page reprinted inside a rule) is left out like the scan's dark edge, and the pictures inside it are
 found on their own (EB-424: the Pivot had 23 whole pages cut, now its 5 maps); on a page of under 300 letters the frame is a
-plate's and stays. When the pictures cut from most of a book's pages cover most of their page, `ocr_layout.whole_page_pictures`
-names those pages and the log warns: look at them. To change a rule, add an invented
+plate's and stays. A scan of two book pages side by side (wider than high) is searched one page at a time (`_fold`,
+EB-470): the dark fold between them had been cut as a picture on 223 of Origen's 290 pages, 184 of them page-sized (83.8 MB
+of pictures, now 1.8). A fold is a column in the middle fifth of the scan that is ink on 70% of the rows or more; a picture
+that crosses it is one picture. The same measure takes off a strip of the scanner's bed beside the book (EB-490: 337
+pictures in a book of 654 double pages, now 8). When the pictures cut from most of a book's pages cover most of their
+page, `ocr_layout.whole_page_pictures` names those pages and the log warns: look at them. To change a rule, add an invented
 page to `tests/test_scan_pictures.py` first, then cut again: no OCR is needed. It needs numpy and scipy (optional; without
-them no picture is cut and the log says so). Known limits: a ruled table could be taken for a picture, and a crop can
-carry the top of its caption. A contents page that the model loses in a long run of dots, or that times out over
-them, is asked once more without them and with a frequency penalty (`local_vlm_ocr.lost_in_dots`); the first request never
+them no picture is cut and the log says so). Known limits: a ruled table could be taken for a picture, a crop can
+carry the top of its caption, a reader's pencil lines tie lines of print into a picture (EB-489), and an empty page of
+unevenly lit grey paper can be cut as one (EB-491). A contents page that the model loses in a long run of dots, or that
+times out over them, is asked once more without them and with a frequency penalty (`local_vlm_ocr.lost_in_dots`); the first request never
 changes. `Convert-ToKindle -Title -Author -Year` override the file's own details.
 Pages without print (EB-465). Paper lets its other side show through, and on a blank page the model reads that print or
 makes up a text from it (a page of 36 invented notes, the contents a second time). Once the pages are read,

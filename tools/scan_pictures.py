@@ -12,6 +12,9 @@ Every size is counted in the page's own letter height, so the rules hold at any 
 - pictures on a page with hardly any text are one plate;
 - two pictures whose corners meet are two pictures when one box round both would take in the text
   beside them; text a picture encloses (an inscription in its frame) stays in it;
+- a scan of two book pages side by side is searched one page at a time: the dark fold between them is
+  then the dark edge of each (EB-470), a picture that crosses the fold is one picture, and a strip of
+  the scanner's bed beside the book, however wide, is no part of the page (EB-490);
 - left out: drop capitals, rules, braces, the dark edge of the scan (a band along its border; a
   plate cut tight reaches the border too but lies mostly inside), the ruled frame round a page of
   text (an older page reprinted inside a rule: the pictures inside it are found on their own; on a
@@ -41,6 +44,7 @@ EDGE_BAND = 0.08                                        # the scan's dark edge l
 TAKEN_IN = 40                                           # open letters a picture's box may hold: labels
 FRAME_RULE = 0.5                                        # a frame's rule is at most this many letters thick
 PAGE_FRAME_HOLDS = 0.5                                  # a frame round this share of a page's letters is the page's
+DARK_COLUMN = 0.7                                       # a fold or a strip of the scanner's bed is ink on this share of rows
 PAGE_SIZED = 0.5                                        # a picture this share of its page covers most of it
 
 
@@ -109,8 +113,65 @@ def _area(box: Box) -> int:
     return (box[2] - box[0]) * (box[3] - box[1])
 
 
+def _dark_columns(gray):
+    """The share of each column's rows that is ink."""
+    return (gray <= _threshold(gray)).mean(axis=0)
+
+
+def _between_the_dark_sides(gray) -> tuple[int, int]:
+    """The columns of a wide scan without the strip of the scanner's bed that shows beside the book (EB-490)."""
+    paper = (_dark_columns(gray) < DARK_COLUMN).nonzero()[0]   # never empty: ink is darker than the median
+    return int(paper[0]), int(paper[-1]) + 1
+
+
+def _fold(gray) -> tuple[int, int] | None:
+    """The dark fold where the two pages of a double page meet, as its first column and the one after it.
+
+    The fold runs from top to bottom near the middle of a wide scan. On the 223 pages of a real book
+    whose fold had been cut as a picture, its darkest column was ink on 81% of the rows or more; on the
+    wide plates and tables of two others, on 51% or less.
+    """
+    dark = _dark_columns(gray)
+    start, stop = int(0.4 * len(dark)), int(0.6 * len(dark))
+    first = last = start + int(dark[start:stop].argmax())
+    if dark[first] < DARK_COLUMN:
+        return None
+    while first > start and dark[first - 1] >= 0.5:     # its shadow, to where most rows are paper
+        first -= 1
+    while last < stop and dark[last + 1] >= 0.5:
+        last += 1
+    return first, last + 1
+
+
 def find_pictures(gray) -> list[Box]:
     """The pictures on a page scan (a 2-D array of grey values), in reading order."""
+    page_height, page_width = gray.shape
+    if page_width <= page_height:
+        return _pictures_of_a_page(gray)
+    begin, end = _between_the_dark_sides(gray)          # wider than high: perhaps two pages of the book
+    fold = _fold(gray[:, begin:end])
+    if fold is None:
+        return _moved(_pictures_of_a_page(gray[:, begin:end]), begin)
+    first, after = begin + fold[0], begin + fold[1]
+    left = _moved(_pictures_of_a_page(gray[:, begin:first]), begin)
+    right = _moved(_pictures_of_a_page(gray[:, after:end]), after)
+    reach = page_height / 110                           # a letter: how near the fold a picture across it comes
+    for i, a in enumerate(left):
+        for b in right:
+            beside = min(a[3], b[3]) - max(a[1], b[1]) > 0.5 * max(a[3] - a[1], b[3] - b[1])
+            if beside and first - a[2] <= reach and b[0] - after <= reach:
+                left[i] = (a[0], min(a[1], b[1]), b[2], max(a[3], b[3]))
+                right.remove(b)
+                break
+    return left + right
+
+
+def _moved(boxes: list[Box], by: int) -> list[Box]:
+    return [(x0 + by, y0, x1 + by, y1) for x0, y0, x1, y1 in boxes]
+
+
+def _pictures_of_a_page(gray) -> list[Box]:
+    """The pictures on the scan of one page, in reading order."""
     import numpy as np
     from scipy import ndimage
 
