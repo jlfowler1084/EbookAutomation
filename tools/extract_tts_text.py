@@ -2503,8 +2503,11 @@ def _layout_ocr_book(text, log):
     log(f"  OCR layout: {facts['h1']} h1, {facts['h2']} h2, {facts['h3']} h3; "
         f"{facts.get('dropped_header', 0)} page headers, {facts.get('dropped_number', 0)} page numbers and "
         f"{facts.get('dropped_printers_mark', 0)} printer's marks left out")
+    repaired, open_marks = facts.get('repaired_note_marks', 0), facts.get('references_without_note', 0)     # EB-468
     log(f"  OCR layout: {facts.get('joined_words', 0)} words and {facts.get('joined_sentences', 0)} sentences "
-        f"joined across page turns; {facts['notes_linked']} of {facts['notes']} notes linked")
+        f"joined across page turns; {facts['notes_linked']} of {facts['notes']} notes linked"
+        + (f"; {repaired} misread marks put right" if repaired else "")
+        + (f"; {open_marks} marks have no note" if open_marks else ""))
     if facts['contents_entries']:
         log(f"  OCR layout: {facts['contents_matched']} of {facts['contents_entries']} entries of the printed "
             f"contents have their heading")
@@ -15027,8 +15030,8 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
     # Belt-and-suspenders: collapse double spaces in text content between tags
     html = _collapse_double_spaces_outside_code(html)
 
-    if _ocr_layout is not None and _ocr_layout.report['notes_linked']:
-        log("\n-- STEP 2b: Notes already linked by the OCR page layout -")
+    if _ocr_layout is not None:     # also with no note linked (EB-468): the linker below would only guess
+        log("\n-- STEP 2b: Notes are linked by the OCR page layout -")
     elif not skip_footnotes:
         log("\n-- STEP 2b: Linking footnote references to endnotes ---")
         html = _link_endnotes(html, log)
