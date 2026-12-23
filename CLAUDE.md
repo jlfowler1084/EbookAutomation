@@ -801,6 +801,18 @@ line inside a column joins the entry above it, and is never a heading or a page 
 interleaved line by line; 19 of the 50 kit books change. Open: a false h3 (EB-461), back-links without a reference
 (EB-457), running heads glued to paragraphs (EB-458).
 
+## Titles over two columns, and titles that running headers repeat (EB-476)
+Fate of Empires had lost both essay titles where the essays start. Two rules, both in `tools/extract_tts_text.py`:
+- In a book laid out in two columns (`_extract_html_with_pymupdf_columns`), a line that stands above both columns comes
+  out before them. It must be centred on the page (its middle within 5% of the page's), cross the page's middle, and not
+  start where the right column starts: a short last line at the top of the right column also has its middle near the
+  page's ("43:18-27.", three places in one kit book with the first version).
+- The first copy of a line that a book repeats as its running header is the title, and is kept as a heading, when its
+  type is at least 1.2 times (`_TITLE_OVER_HEADER`) both the body's and every other copy's (`_title_of_running_header`).
+  Size alone is no sign: Pegis, a scan, has 126 header copies in larger type, and none of them is the first.
+- On the 50-book kit 43 books are unchanged. Four get titles back (Fate of Empires 3, Israelology, Unholy and someAuthor
+  one each); three only have lines moved. Fate of Empires' chapter alignment: 0 of 3 before, 3 of 3 now.
+
 ## Chapter Alignment Verification
 Cross-references detected chapters against source PDF TOC/bookmarks.
 Flags: missed chapters, phantom chapters, misnumbered sequences.
@@ -808,8 +820,8 @@ Flags: missed chapters, phantom chapters, misnumbered sequences.
 every PDF 0%. A chapter whose heading is found and whose PDF page has under 50 characters beside the title (a picture or
 part title page) is `not_compared`: named, but left out of the score (EB-473). A heading followed at once by a second one
 takes that one and the text after it. With nothing to compare the score is None, not 0. Scores on 2026-12-23: Python 86%,
-Oil Kings 76%, Return of the Gods 73%, Atomic Habits 71%, Mexico 64%, Genesis (Barton) 55%, Decline 38%, Dionysius 24%,
-Fate of Empires 0% (a fault of the converted book: EB-476).
+Oil Kings 76%, Fate of Empires 75% (0% before EB-476), Return of the Gods 73%, Atomic Habits 71%, Mexico 64%, Genesis
+(Barton) 55%, Decline 38%, Dionysius 24%.
 
 ## Claude API Integration
 Used for: heading classification, chapter boundary detection, content type identification.
@@ -837,8 +849,13 @@ A file name with one ` - ` is read as Author - Title (EB-167, EB-351: `_parse_me
 `tools/pattern_db.py`, and Pattern 2 of `Get-EbookMetadataFromFilename`). A name in the other order, Title - Author
 (Year), is read in that order only when the PDF's own title and author confirm it (EB-460, Joe's decision 2026-12-23:
 `_own_details_swap_the_filename`, called by `extract-metadata`); the file name's year stays. Without such details it still
-comes out swapped, and so it does in `Send-ToKindle`, which reads the name only (EB-475). The filer calls neither
-function. For one book, pass `Convert-ToKindle -Title -Author -Year`.
+comes out swapped. The filer calls neither function. For one book, pass `Convert-ToKindle -Title -Author -Year`.
+
+`Send-ToKindle -Email` mails an EPUB or a KFX under the title and author the file itself holds (EB-475:
+`Get-EbookOwnDetails`, by Calibre's `ebook-meta --to-opf`). `Convert-ToKindle` names its files Title - Author, so read by
+name 62 of 93 converted files would have been mailed swapped. Without a title of its own the file goes by its name, and a
+PDF always does. Give `ebook-meta` a copy under a neutral name: it fills missing details from the file name. Tests mock
+the mail step; never send a real mail to check this. The pipeline's USB step has a fault of its own (EB-481).
 
 ## Book intake decisions (EB-402)
 `tools/book_intake.py decide` and `approve` write Joe's decisions on the review sheet to the decision record and move
