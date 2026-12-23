@@ -1,0 +1,273 @@
+---
+date: 2026-12-23
+topic: eb496-cover-replacement
+ticket: EB-496
+---
+
+# EB-496: Replace poor covers on converted books
+
+> **Revised by the document review (2026-12-23).** Six reviewers read the first version and checked it
+> against the code and the files. Several of its facts were wrong and are corrected below. Six questions
+> are now open for Joe under *Resolve Before Planning*. Planning waits for them.
+
+## Problem Frame
+
+`Convert-ToKindle` takes page 1 of a PDF as the book's cover, and an EPUB's own cover (EB-180). It never
+looks at what page 1 shows. On some scans page 1 is a library slip or a blank page, and that page becomes
+the book's cover.
+
+Since SB-301 the R9700 serves an image model (`sb-image`, Ming-Image-0.2-Design) at no cost per picture.
+Joe wants to use it for two things: covers for books that lack a good one, and later pictures inside
+books he compiles from several sources (the Monte Cristo Spanish course was the first such book). He
+chose covers as the first target. This document is about covers only.
+
+**What the brainstorm and its review checked (2026-12-23):**
+- **The converted books are the 92 Kindle files in `output/kindle`.** `data/covers/` is not a list of
+  them. It holds 114 pictures, one from every conversion wherever its output went, bench and test runs
+  included. 81 share a name with a Kindle file, 33 have no Kindle file, and 11 Kindle files have no
+  saved picture.
+- **The fault is real, but its example is a bench run.** The saved cover of The Hindu Pantheon is a
+  Delhi library's accession slip. That book exists only as a scan-bench run, so it shows the kind of
+  fault and is not one of the 92.
+- **How many of the 92 have a poor cover is not known.** Nobody has looked at them all. File size does
+  not tell: the smallest saved picture (31 KB) is a good publisher's cover.
+- **Stored titles and authors are often not the book's.** Of the 92 file names, 14 have no
+  "Title - Author" form, and about a dozen end in a placeholder or an account name (Unknown, moocow,
+  Dads Computer).
+- **Almost no book carries a usable ISBN.** The pattern database has one on 25 of 163 metadata rows,
+  and 1 of the 25 passes the checksum. 20 are 12 digits long, because the file-name pattern reads only
+  12 digits of a 13-digit ISBN.
+- **Calibre can find published covers.** Its `fetch-ebook-metadata` is installed and saves a cover by
+  ISBN or by title and author. No new service or key is needed. By default it asks Google, Google
+  Images, Amazon, Edelweiss and Open Library. Google Images returns any picture that fits the words.
+- **Mail does not carry a replaced cover.** A conversion with `-EmailToKindle` makes an EPUB with the
+  cover of that moment. `Send-ToKindle -Email` on a Kindle file with no EPUB beside it builds one from
+  the saved HTML, with no cover at all.
+- **A book cannot be converted again from its saved HTML.** The pictures of all books are pooled in one
+  folder there, and the HTML's links to them lead nowhere. 46 of the 85 saved HTML files link pictures.
+- **The image model cannot letter.** It prints a nonsense caption under most engravings and puts labels
+  in the wrong place. Its PNGs are slightly see-through. A new seed changes little, so the prompt
+  decides the picture. A cover-sized picture takes about 28 s.
+- **The R9700 holds one model at a time, and rests with one loaded.** Taking it for pictures stops the
+  model that is there at once. The node's status names that model. It does not say whether a job is
+  using it.
+- **Saved covers are not tracked.** `data/covers/` is in `.gitignore`.
+
+```mermaid
+flowchart TB
+    A[Joe ticks the books with a poor cover] --> B{Joe named a look, a page or a picture?}
+    B -- yes --> F[Use Joe's choice]
+    B -- no --> C{Calibre's lookup}
+    C -- found --> D[Use the published cover]
+    C -- answered, none found --> N{R9700 free, or Joe says take it?}
+    C -- could not ask --> X[Leave the book unchanged, with the reason]
+    N -- yes --> E[Generate a cover]
+    N -- no --> X
+    D --> K[Check the picture file]
+    E --> K
+    F --> K
+    K --> G[Apply at once and keep the old files]
+    G --> H[Result sheet: old, new, where it came from]
+    X --> H
+    H --> I[Joe puts a book back where he wants to]
+```
+
+## Requirements
+
+**Choosing the books**
+- R1. One pass over the converted books starts from a contact sheet: for every Kindle file in
+  `output/kindle`, the cover the file itself carries, with the title and author as they are stored. A
+  first guess at the poor covers is already ticked. Joe corrects the ticks. Only ticked books change.
+- R21. The first guess is made once, by eye, in the session that makes the sheet. It is a suggestion on
+  a sheet Joe corrects. No software that judges covers is built.
+- R22. The sheet shows the title and author exactly as the lookup and the cover's type will use them.
+  Joe can correct them on the sheet, and the command takes a title and author as `Convert-ToKindle`
+  does. A placeholder or missing title or author (the rule of `tools/junk_metadata.py`) is never looked
+  up and never set in type: the book is left unchanged with that reason.
+- R2. After the pass, a command replaces the cover of one named book, or of several. Conversion itself
+  does not judge covers.
+
+**Finding a cover**
+- R3. For a marked book the published cover is looked for first, through Calibre's lookup: by ISBN when
+  the book has one that passes its checksum, otherwise by title and author. An ISBN that finds nothing
+  falls through to title and author.
+- R4. The way the match was made (ISBN, or title and author only) is recorded with the cover.
+- R5. A cover is generated only when the lookup answered and found none. A lookup that could not be
+  made (no connection, a refusal, a timeout) leaves the book unchanged with that reason.
+- R6. The command also takes Joe's own choice in place of the search: a look by name, a page of the
+  book's own source, or a picture file of his.
+- R23. Any cover is checked before it is applied, whether fetched, generated or Joe's own file. It
+  decodes fully as a JPEG or PNG, it is neither too small to serve as a cover nor beyond a stated size,
+  and it is written out again by this project's code. A fetched file that fails is treated as a lookup
+  that could not be made (R5).
+
+**Generated covers**
+- R7. The look fits the book's subject and era. It comes from a small named set of looks (an engraving
+  or a woodcut for an old book, something modern for a recent one). A rule picks the look, and Joe can
+  name another.
+- R8. Title and author are set in real type by code, never drawn by the model. They read at the size of
+  a Kindle library thumbnail, also in grey.
+- R9. A generated picture is cleaned before use: flattened onto white, and any caption or lettering the
+  model drew is removed.
+- R10. Each look in the set is tried on real books before the pass. Joe sees one sample sheet and may
+  strike a look. Nothing else about the looks needs his approval.
+- R11. Each generated picture gets one provenance record, as SecondBrain's `image-manifest` v1 schema
+  defines. The record describes the picture as the server returned it, before R9's cleanup.
+
+**Applying and undoing**
+- R12. A new cover is applied to the book's Kindle file at once, with no approval step.
+- R13. Before the first change to a book, its Kindle file and its cover picture are kept as they were,
+  in a place no conversion writes to. One command puts them back, byte for byte.
+- R14. A chosen cover stays when the book is converted again. Page 1 does not come back.
+- R15. After the pass a result sheet shows, for every ticked book, the old cover, the new one and where
+  it came from: published by ISBN, published by title and author, generated (with its look), or Joe's
+  own choice. Matches by title and author only are marked. A book that was not changed is listed with
+  the reason.
+- R16. This work sends nothing to the Kindle. The result sheet lists the changed books, and sending them
+  stays Joe's.
+
+**Limits**
+- R17. The cover job follows the R9700 rules of SB-301. Generation is attended: Joe starts it and is
+  there to answer. When another model is loaded on the node, the job asks him before it takes the node.
+  Without his yes, and when the node is held or busy, books that need a generated cover are left
+  unchanged with the reason. Published covers do not need the node and are applied all the same. The
+  job never sends a request again after a timeout.
+- R24. The image server's key is read from Bitwarden when the job runs, with Joe there to unlock the
+  vault. No vault password, session token or copy of the key is stored for this job.
+- R18. No paid service draws a picture or chooses a look, ever. Local models and fixed rules only.
+- R19. Calibre's lookup is the only request that leaves the home network. It sends the title, author
+  and ISBN of each marked book to the sites the lookup is set to ask. Generation requests, with the
+  key, go only to the R9700 over its cable address. Fetched and generated covers stay on this machine
+  and out of the repository.
+- R20. The part that talks to the image server (taking the node, the request, the cleanup, the record)
+  can be used without the cover logic, so the later work on pictures inside books starts from it. The
+  rules on taking the node, on never sending again and on the key live inside that part, so a later
+  caller cannot skip them.
+
+## Success Criteria
+
+- Every book Joe ticked ends with the published cover or a generated one whose title reads as a Kindle
+  thumbnail, or is listed on the result sheet as not changed, with the reason.
+- At least one changed book, sent again, shows its new cover in the Kindle library, by each route Joe
+  uses (see *Resolve Before Planning*, question 1).
+- One command replaces one book's cover and touches no other book.
+- Putting a book back gives the same Kindle file as before, byte for byte.
+- A book converted again keeps its chosen cover.
+- The result sheet accounts for every ticked book: changed, with its source, or not changed, with the
+  reason.
+- While the R9700 is held or busy, or Joe says no, books that need a generated cover are left unchanged
+  and the sheet says why. Published covers are still applied.
+
+## Scope Boundaries
+
+- No software judges covers, in conversion or anywhere else. The first guess on R1's sheet is made by
+  eye, once (R21).
+- No pictures inside books. The Monte Cristo course and later compiled books get a brainstorm of their
+  own.
+- No covers for the leafbind.io web service.
+- No sending to the Kindle.
+- No visible "generated" mark on a cover. The record beside it says where it came from.
+- Only the Kindle files in `output/kindle` are in the pass. A book that has only a saved cover picture
+  or a bench run, like The Hindu Pantheon, is out until it is converted for real. The command covers it
+  then. The wider book library is not touched.
+- Files of bench and test runs are never changed.
+- Generation never runs unattended.
+- The book's own pages are not searched for a better cover automatically. R6 lets Joe name a page
+  (open again: question 3).
+
+## Key Decisions
+
+- **Published cover first, generated otherwise (Joe).** The published cover is closest to the real book.
+  Generation fills the gap for old and obscure books. The review found that nearly every match will be
+  by title and author alone, and that for a book printed before ISBNs such a match may be a modern
+  reprint's cover. Open again: question 2.
+- **Joe's eye judges, not software (Joe).** An automatic judge would have to be measured before it could
+  be trusted. Joe chose a sheet with a first guess already ticked. Known risk: a wrong tick he does not
+  catch replaces a good cover without a look. R13 puts it back.
+- **Apply all, undo later (Joe).** The recommendation was to show each new cover first. Joe chose speed,
+  before the review showed how rare a usable ISBN is. R15's mark was meant to single out the risky
+  matches, and it will sit on nearly all of them. Open again: question 2.
+- **The look fits each book (Joe), from a named set (added in the brainstorm; Joe did not object).** Each
+  look needs its own cleanup, and a new seed changes little, so a look is a piece of prompt text. A
+  named set lets each one be tried and fixed once, and makes "try another look" a real option.
+- **Calibre does the lookup.** It is installed and needs no key.
+- **Generation is attended (review).** The node rests with a model loaded, a claim stops it at once, and
+  its status cannot tell a resting model from a working one. So R17 can only be kept by asking Joe.
+  With Joe there, no secret has to be stored (R24).
+- **Undo keeps whole files (review).** A cover written back into a Kindle file does not give the same
+  file. Only a kept copy does, and "apply all, undo later" is safe only with an exact undo.
+
+## Dependencies / Assumptions
+
+- The R9700 image server and its rules, as in `CLAUDE.md` under "R9700 node: on demand" and in
+  SecondBrain's runbook.
+- R11's record needs the hash of the server's stack descriptor. Today only SecondBrain's operator
+  wrapper reads it. The key that takes the node cannot.
+- Two defects found by the review are not part of this work and need tickets of their own: the
+  file-name pattern that reads 12 digits of a 13-digit ISBN, and the pooled pictures folder beside the
+  saved HTML (a book mailed from its saved HTML loses its pictures).
+- EB-494's report refuses when the converter's code changes between its scored runs. Cover work that
+  touches the extractor (for R6's page option, say) waits for its last run.
+- Not verified: that Calibre's lookup finds a cover for a useful share of these books.
+- Not verified: that a cover can be changed inside an existing Kindle file. Calibre's `ebook-meta` lists
+  KFX as writable on this machine. Nobody has tried it.
+- Not verified: that a replaced cover shows in the Kindle library once the book is sent again.
+- Not verified: whether the image model can keep one figure looking the same from picture to picture.
+  Covers do not need it. The later work on pictures inside books does.
+
+## Outstanding Questions
+
+### Resolve Before Planning
+
+1. [Affects R12, R16, Success Criteria][User decision] **Does a replaced cover reach the Kindle?** How do
+   the converted books get there: USB, mail, or both? A check on the device settles the rest: one book,
+   its cover changed by hand, sent by each route Joe uses, looked at in the library. If he sends by
+   mail, the mail copy must carry the chosen cover too, which R12 does not cover yet. Also to settle:
+   what becomes of the copy already on the Kindle when a changed book is sent again.
+2. [Affects R3, R4, R12, R15][User decision] **Are published matches still applied without a look?**
+   Nearly all will be by title and author. The choices: keep "apply all"; show published matches first
+   while generated covers apply at once; or use a match by title and author only when a second detail
+   (year, author) agrees, and otherwise treat it as none found.
+3. [Affects R6, Scope Boundaries][User decision] **Should the sheet offer each ticked book's own first
+   pages?** A scan's real title page is usually within a few pages of the slip, and it is the one source
+   sure to be this book. Choosing it would cost one tick. Today R6 makes Joe find the page number.
+4. [Affects R1, R2][User decision] **Can the sheet be made again for books converted since the last
+   one?** Without it, the next library slip is first seen on the Kindle, after the book is sent. This
+   needs no judge.
+5. [Affects R2, R3][User decision] **Does the command take a book Joe compiled himself?** The SecondBrain
+   books in `output/kindle` and the Monte Cristo course have no published cover, so the lookup would be
+   skipped for them. This is the nearest step towards the later work.
+6. [Affects R3 to R11][User decision] **Does the sheet run first, alone?** Its counts (ticked, with a
+   valid ISBN, found by a trial lookup) would decide how much of the lookup and how many looks are worth
+   building. If Joe ticks eight books, a page picker and one look may be enough.
+
+### Deferred to Planning
+
+- [Affects R12, R13][Technical] How a new cover gets into an existing Kindle file: a change to the
+  file's cover alone (to be tried first), or a full conversion from the source. A new conversion from
+  the saved HTML is not possible (see the Problem Frame).
+- [Affects R14][Technical] What identifies a book from one conversion to the next. Its output name
+  changes when the title or author is corrected: one book has three saved covers under three names. The
+  source file's hash does not change. Also: whether bench and test conversions take a chosen cover or
+  ignore it.
+- [Affects R3, R4][Needs research] Which sites the lookup asks (Google Images is no book-data site), how
+  often a match by title and author is wrong on a sample of these books, and what a throttled or blocked
+  lookup looks like.
+- [Affects R7][Technical] How a book's subject and era are read, and how the rule turns them into a
+  look. Only 11 of 163 metadata rows record a subject, and 134 a year. Local only.
+- [Affects R7, R9, R10][Needs research] Which looks the image model draws well, and the prompt and
+  cleanup for each. A fixed crop removes a caption below an engraving. Lettering inside a picture needs
+  another answer.
+- [Affects R8][Technical] The type: which fonts, where the title stands on the picture, long titles,
+  titles not in Latin script.
+- [Affects R1, R15][Technical] What form the two sheets take so that Joe can tick one and read the
+  other easily.
+- [Affects R11, R20][Technical] How the stack descriptor is read for the record: SecondBrain's wrapper
+  under Joe's operator identity, or a SecondBrain change that lets a restricted key read it.
+- [Affects R20][User decision] Where the image-server part lives: this project, SecondBrain, or a place
+  StoryForge can use too. SecondBrain's runbook names StoryForge as another user of the server.
+- [Affects R17][Technical] Whether the job hands the node back to vision when it ends.
+
+## Next Steps
+
+-> Resume `/ce:brainstorm` to answer the six questions under *Resolve Before Planning*. Then `/ce:plan`.
