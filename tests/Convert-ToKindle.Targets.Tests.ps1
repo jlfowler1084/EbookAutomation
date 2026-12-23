@@ -308,6 +308,12 @@ Describe 'Convert-ToKindle -OcrTarget' {
             ($script:Logs | Where-Object { $_ -like '*[[]WARN]*page layout*' }).Count | Should -Be 0
         }
 
+        It 'logs how many note marks were put right and how many have no note (EB-468)' {
+            $script:ChildJson = '{"html_path": "x", "ocr_book": {"provider": "local", "pages": 9, "reused": 9}, "ocr_layout": {"h1": 1, "contents_entries": 0, "contents_matched": 0, "notes": 820, "notes_linked": 794, "endnotes": 819, "repaired_note_marks": 46, "references_without_note": 10, "unaccounted_lines": 0, "broken_off_pages": [], "picture_pages": []}}'
+            Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -UseGemini | Out-Null
+            ($script:Logs | Where-Object { $_ -like '*[[]INFO]*page layout: *794 of 820 notes linked; 46 misread marks put right; 10 marks have no note' }).Count | Should -Be 1
+        }
+
         It 'warns about contents entries without a heading and lines that are not in the book (EB-412)' {
             $script:ChildJson = '{"html_path": "x", "ocr_book": {"provider": "local", "pages": 9, "reused": 0}, "ocr_layout": {"h1": 2, "contents_entries": 5, "contents_matched": 4, "notes": 0, "notes_linked": 0, "unaccounted_lines": 3, "unaccounted_pages": [4, 7], "broken_off_pages": [5, 6], "picture_pages": [2, 8, 9]}}'
             Convert-ToKindle -InputFile $script:InputPdf -OutputDir $script:OutDir -UseGemini | Out-Null

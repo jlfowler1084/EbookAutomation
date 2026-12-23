@@ -207,6 +207,34 @@ def test_a_small_picture_in_a_paper_followed_by_the_next_papers_part_heading_is_
     assert result["ocr_layout"]["picture_pages"] == []
 
 
+def test_marks_the_layout_left_without_a_note_are_not_linked_by_guess(scan, tmp_path, monkeypatch):
+    """EB-468: with no note linked at all, the book went on to the linker for books with a text layer."""
+    pages = [f"## CHAPTER I.\n\n## THE MILL.\n\n{BODY}[^1] {BODY}[^2]", f"{BODY}\n\n## THE RULES.\n\n1. The gate is shut at dusk.\n\n"
+             f"2. The wheel is stopped on Sundays.\n\n{BODY}"]
+    monkeypatch.setattr(ocr, "extract_text_ocr", lambda *a, **k: {
+        "text": "\n\n".join(f"<<PAGE:{n}>>\n{page}" for n, page in enumerate(pages, 1)), "pages_processed": 2, "pages_reused": 0,
+        "provider": "local", "extraction_method": "local_vision", "cost_usd": 0.0})
+    monkeypatch.setattr(pipeline, "_link_endnotes", lambda html, log: pytest.fail("linked by guess"))
+    lines = []
+    result, html = convert(scan, tmp_path, lines.append, use_gemini=True)
+    assert result["ocr_layout"]["references_without_note"] == 2 and "footnote_" not in html
+    assert any("0 of 0 notes linked; 2 marks have no note" in line for line in lines)
+
+
+def test_the_log_says_how_many_misread_marks_were_put_right(monkeypatch):
+    import ocr_page_layout
+    real = ocr_page_layout.layout_book
+
+    def puts_two_right(text):
+        layout = real(text)
+        layout.report.update(notes=9, notes_linked=9, repaired_note_marks=2)
+        return layout
+    monkeypatch.setattr(ocr_page_layout, "layout_book", puts_two_right)
+    lines: list[str] = []
+    pipeline._layout_ocr_book(f"<<PAGE:1>>\n{BODY}", lines.append)
+    assert any(line.endswith("9 of 9 notes linked; 2 misread marks put right") for line in lines)
+
+
 def test_skipping_footnotes_leaves_them_out(scan, tmp_path, read_by_ocr):
     _, html = convert(scan, tmp_path, use_gemini=True, skip_footnotes=True)
     assert "See the parish book" not in html and "noteref" not in html

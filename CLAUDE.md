@@ -462,7 +462,7 @@ notes both ways. It never asks a model. The text begins (the Kindle opens there,
 picture) at the first part, chapter, section or introduction heading with at least half of the book's text after it
 (`_start_of_reading`, EB-431): the next paper's heading on the last page of a paper reprinted alone starts nothing.
 To change a rule, add an invented page to `tests/test_ocr_page_layout.py` (or
-`_shapes.py`, for other shapes of book: endnotes, index, verse, contents without page numbers) first, then lay the saved
+`_shapes.py`, for other shapes of book: index, verse, contents without page numbers; or `_endnotes.py`) first, then lay the saved
 pages out again: no new OCR is needed. Do not change the OCR prompt for a layout fault; it was measured (EB-406), and a
 new prompt makes every saved page unusable. The result's `ocr_layout` block holds counts and page numbers only, and the
 log repeats them; read it first when a book looks wrong: `contents_entries` against `contents_matched`, `notes` against
@@ -490,6 +490,22 @@ them no picture is cut and the log says so). Known limits: a ruled table could b
 carry the top of its caption. A contents page that the model loses in a long run of dots, or that times out over
 them, is asked once more without them and with a frequency penalty (`local_vlm_ocr.lost_in_dots`); the first request never
 changes. `Convert-ToKindle -Title -Author -Year` override the file's own details.
+Endnotes of a book read by OCR (EB-468, `_link_endnotes`). Before, a mark was linked only to a note on its own page or the
+next. Now the marks left over are matched, all at once and in order, with the paragraphs that begin with a number
+(`_pair_endnotes`): equal numbers, each note after its mark, and only a pair that every best match has. A numbered list
+counts as notes only when most of it, and most of the marks between, find their partner. Endnotes stay where the book prints
+them. On the saved pages of the five EB-420 books with endnotes, 61 notes were linked before and 2,731 now; marks without a
+note fell from 2,703 to 26. A1, Wilson and ARC14 came out byte for byte the same.
+- A misread mark (18 for 48, or 1, 2, 3 for 71, 72, 73) gets the number of its place, only between two sure marks of one
+  unbroken count with as many marks as notes (`_fill_between`; counted as `repaired_note_marks`). Of 58, 55 were found on
+  the scan and all 55 were right.
+- `references_without_note` counts the marks that stay plain figures, `empty_notes` the notes that held only their own
+  number (left out). The log says "N of M notes linked; K misread marks put right; J marks have no note"; the bench reads
+  the words "N of M notes linked", so keep them.
+- `_link_endnotes` in `extract_tts_text.py` (the text-layer linker) no longer runs on such a book even when no note was
+  linked: it would only guess.
+- A line that opens a page of notes ("10. Ibid., p. 77.") is no page header when the next numbered line goes on with the
+  count (`_begins_list`); ARC31 had lost two notes. The layout no longer depends on Python's hash seed.
 The Spark is the default OCR machine (EB-416, Joe's decision 2026-12-19 on the quality evidence: on the same scan it
 linked 740 of 769 notes, the R9700 337 of 747, and on degraded pages the R9700 refused 13 of 32, the Spark none). With no
 `-OcrTarget`, a PDF read whole by the local vision model (`-UseGemini`, `-UseVision`, or routed to OCR because it
