@@ -1,6 +1,7 @@
 ---
 title: Cut the pictures of a scanned book out of its page scans by fixed rules, and break every rule on purpose
 date: 2026-12-18
+last_updated: 2026-12-23
 category: best-practices
 module: scan-pictures
 problem_type: best_practice
@@ -13,7 +14,7 @@ applies_when:
   - A test of the pipeline uses a synthetic "scan" and starts finding pictures in it
 tags: [ocr, scan, pictures, images, otsu, numpy, scipy, kindle, mutation-testing, regression]
 related_decisions:
-  - EB-414 (pictures of a scan), EB-412 (layout of books read by OCR), EB-413 (saved pages)
+  - EB-414 (pictures of a scan), EB-470 and EB-490 (two book pages on one scan), EB-412 (layout of books read by OCR), EB-413 (saved pages)
   - docs/solutions/best-practices/layout-of-a-scanned-book-is-decided-from-the-whole-book-2026-12-17.md
 ---
 
@@ -76,6 +77,25 @@ A rule whose test passes the first time may be untested. Here it happened four t
 The practice: after a test passes, switch the rule off (or replace the argument) in the file, run the
 tests, see one fail, restore the file and compare it byte for byte with the saved copy.
 
+## A scan of two book pages is two pages (EB-470, EB-490)
+
+A scan can show two book pages side by side. The dark fold between them runs from top to bottom, and it was cut as a
+picture on 223 of the 290 pages of one book. In another, a black strip of the scanner's bed beside the book was cut on
+half of 653 pages.
+
+No new rule for "a fold" was needed inside the search. A fold is the dark edge of two pages, and the edge rule already
+handles that once each page is searched alone. So a scan wider than high is taken apart first: dark columns at the sides
+go, the fold in the middle fifth goes, and each page is searched with the rules above.
+
+- **The limit sits in a measured gap.** The darkest column of a cut fold was ink on 81% of the rows or more, of wide plates
+  and tables on 51% or less. The limit is 70%.
+- **The rule stops where it did harm.** Tried on single pages too, it trimmed plates whose own side is dark: 29 pages in
+  four books. It is for wide scans only.
+- **An invented page must be dark where the scan is.** The first invented fold was drawn in grey. Beside pure black letters
+  the threshold falls below that grey, so the page had no fold, and the test passed without testing anything.
+- **Breaking the rules showed dead code.** Two guards for a page that is dark all over could be removed without a test
+  failing. They can never act: ink is darker than the median grey, so some column is always paper.
+
 ## Ink is darker than the paper
 
 Otsu's threshold splits a page's greys where the two halves differ most. On a nearly empty page of
@@ -110,4 +130,6 @@ no pictures, and none were cut from it.
 
 - A ruled table could be taken for a picture (not seen in the two books).
 - A crop can carry the top of its caption, or a few pixels of the next hatching.
+- A reader's pencil lines tie lines of print into one large mark, which is cut as a picture (EB-489).
+- An empty page of unevenly lit grey paper can be cut as a picture (EB-491).
 - numpy and scipy are optional: without them the conversion runs, cuts nothing and the log says so.
