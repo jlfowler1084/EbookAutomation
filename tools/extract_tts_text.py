@@ -49,7 +49,8 @@ def _compute_pipeline_hash():
     import hashlib
     h = hashlib.sha256()
     here = Path(__file__).resolve()
-    for source in (here, here.with_name('ocr_page_layout.py'), here.with_name('blank_pages.py')):
+    for source in (here, here.with_name('ocr_page_layout.py'), here.with_name('blank_pages.py'),
+                   here.with_name('fitted_ocr_layer.py'), here.with_name('hidden_text.py')):
         h.update(source.read_bytes())
     return h.hexdigest()[:16]
 
@@ -6156,6 +6157,42 @@ def _book_text_metrics(pdf_path, laparams, sample=_NOTE_SAMPLE_PAGES):
         return None, None
 
 
+def _fitted_layer_type(pdf_path, laparams, sample=_NOTE_SAMPLE_PAGES):
+    """EB-434: (line distance, size) of the running text when the book's text is a scan's hidden OCR layer fitted to
+    the letter boxes (``fitted_ocr_layer``), else None: all hidden, and set in one font over the sampled pages. Both
+    numbers are the book's, from up to ``sample`` pages spread evenly: a chunk of notes pages has neither."""
+    from collections import Counter
+    import fitted_ocr_layer
+    import hidden_text
+    import pymupdf
+    from pdfminer.high_level import extract_pages
+    from pdfminer.layout import LTChar, LTTextBox, LTTextLine
+    with pymupdf.open(pdf_path) as doc:
+        share = hidden_text.hidden_share(doc)['s0']
+        n_pages = doc.page_count
+    if share is None or share < fitted_ocr_layer.HIDDEN_SHARE:
+        return None
+    fonts = set()
+    pages = []
+    for page_layout in extract_pages(pdf_path, laparams=laparams,
+                                     page_numbers=set(hidden_text.pick_pages(n_pages, sample))):
+        lines = []
+        for element in page_layout:
+            if not isinstance(element, LTTextBox):
+                continue
+            for line in element:
+                chars = [ch for ch in line if isinstance(ch, LTChar)] if isinstance(line, LTTextLine) else []
+                if not chars or not line.get_text().strip():
+                    continue
+                fonts.update(ch.fontname for ch in chars)
+                size = Counter(round(ch.size * 2) / 2 for ch in chars).most_common(1)[0][0]
+                lines.append({'x0': line.x0, 'x1': line.x1, 'y0': line.y0, 'size': size,
+                              'text': line.get_text().strip()})
+        lines.sort(key=lambda l: (-l['y0'], l['x0']))
+        pages.append(lines)
+    return fitted_ocr_layer.book_type(pages) if len(fonts) == 1 else None
+
+
 def _note_number_at_start(text):
     """The note number a line begins with ("12. Text", "12 Text", "<em>12.</em> Text"), or None."""
     m = _NOTE_START_RE.match(re.sub(r'<[^>]+>', '', text).lstrip())
@@ -6569,6 +6606,16 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
     except Exception as e:  # noqa: BLE001 - without boxes nothing is filtered
         log(f"  [WARN] Could not read the page boxes ({type(e).__name__}) - off-page text is kept")
         _visible_boxes = []
+    # EB-434: a scan's OCR layer fitted to the letter boxes has no line sizes of its own worth trusting.
+    import fitted_ocr_layer
+    try:
+        _fitted_type = _fitted_layer_type(pdf_path, laparams)
+    except Exception as e:  # noqa: BLE001 - without it the sizes stay as the layer has them
+        log(f"  [WARN] Could not look for a fitted OCR layer ({type(e).__name__}) - line sizes kept")
+        _fitted_type = None
+    _fitted_lines = 0
+    _fitted_changed = 0
+
     _offpage_lines = 0
     _offpage_chars = 0
     _offpage_pages = set()
@@ -6867,6 +6914,11 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                             and ln['x1'] - ln['x0'] <= page_width * 0.70):
                         ln['_head_candidate'] = True
 
+        if _fitted_type:
+            page_lines = fitted_ocr_layer.pieces_in_order(page_lines, _fitted_type[0])
+            _fitted_lines += len(page_lines)
+            _fitted_changed += fitted_ocr_layer.even_out_sizes(page_lines, *_fitted_type)
+
         # EB-428: where a notes section sets one-line notes in a row, each note number starts a paragraph.
         # Note contexts only: the footnote zone (bottom 15% of the page), or type smaller than the book's body.
         # A line breaks off when it begins with the next note number at the notes' left edge (the number after
@@ -6917,6 +6969,8 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
             vert_gap = prev['y0'] - ln['y0']  # positive = ln is below prev
             line_height = max(prev['size'], ln['size'])
             big_gap = vert_gap > line_height * 1.8
+            if big_gap and prev.get('_pitch') and ln.get('_pitch'):   # EB-434: the size says nothing about the gap
+                big_gap = vert_gap > fitted_ocr_layer.RUN_GAP * max(prev['_pitch'], ln['_pitch'])
 
             # For heading-sized bold text, ignore centering differences
             # (decorative chapter titles often mix centered/left-aligned lines)
@@ -6933,6 +6987,12 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                 ln['y0'] < footnote_threshold
                 and not (prev.get('_column_text') and ln.get('_column_text'))  # EB-387: a column goes on
             )
+
+            if prev.get('_pitch') and ln.get('_pitch'):   # EB-434: running text; its edges say where a paragraph begins
+                align_ok = True
+                crossing_into_footnotes = False
+            if ln.get('_starts_paragraph'):
+                align_ok = False
 
             if (same_size and same_bold and same_italic and align_ok and not big_gap and not crossing_into_footnotes
                     and not _note_break
@@ -6955,6 +7015,9 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
         log(f"  [WARN] Extraction completed with {pages_skipped} page(s) skipped due to timeout")
     if budget_exhausted:
         log(f"  [WARN] Extracted {total_pages} of unknown total pages before budget exhaustion")
+    if _fitted_type:
+        log(f"  Hidden OCR layer fitted to the scan: {_fitted_changed} of {_fitted_lines} lines given the size of the "
+            f"text they stand in (running text {_fitted_type[1]}pt, lines {_fitted_type[0]:.1f}pt apart; EB-434)")
     if _offpage_lines:
         log(f"  Off-page text: left out {_offpage_lines} lines ({_offpage_chars} characters) on "
             f"{len(_offpage_pages)} pages, outside the visible page (EB-382)")
@@ -7393,6 +7456,12 @@ def _flush_line_group(lines, all_paras):
             extra['_is_running_header_candidate'] = True
     if all(ln.get('_column_text') for ln in lines):
         extra['_column_text'] = True
+    if all(ln.get('_set_apart') for ln in lines):   # EB-434
+        extra['_set_apart'] = True
+    elif any(ln.get('_pitch') for ln in lines):
+        extra['_running_text'] = True
+    if any(ln.get('_inside') for ln in lines):
+        extra['_inside_page'] = True
     _sides = {ln.get('_column_side') for ln in lines}
     if len(_sides) == 1 and None not in _sides:
         extra['_column_side'] = _sides.pop()
@@ -7507,9 +7576,15 @@ def rejoin_html_fragments(para_dicts, body_size, log):
         # body paragraphs. These small-font interruptions at page boundaries
         # should not prevent merging of split body text.
         j = i + 1
+        crossed = False
         while j < len(para_dicts):
             cand = para_dicts[j]
             if cand.get('is_page_marker') or not cand.get('text', '').strip():
+                j += 1
+                continue
+            # EB-434: a running head or a page number at the turn of the page
+            if cand.get('_set_apart') and a.get('_running_text'):
+                crossed = True
                 j += 1
                 continue
             cand_size = cand.get('font_size', 0)
@@ -7616,6 +7691,14 @@ def rejoin_html_fragments(para_dicts, body_size, log):
             should_merge = True
 
         # ── Safety checks ──
+        # EB-434: a short line with white space round it (a title, a chapter number) begins no sentence of the text.
+        # In a fitted OCR layer its size may be near the body's, so the size test above does not tell.
+        if a.get('_set_apart') and b.get('_running_text'):
+            should_merge = False
+        # Over such a line, only a sentence that goes on on another page is joined.
+        if crossed and not (b_starts_lower and a.get('page_number') != b.get('page_number')):
+            should_merge = False
+
         # Don't merge if result would be absurdly long
         if len(a_text) + len(b_text) > 5000:
             should_merge = False
@@ -8468,12 +8551,18 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
     # Running headers can be bold OR non-bold (e.g. "Introduction" repeated on every
     # page of a chapter). Count by distinct pages to avoid false positives from
     # paragraphs that just happen to repeat on the same page.
+    def _is_repeated_sentence(p):
+        """EB-434: a sentence of the text can come back on many pages ("We proceed thus to the First Article")."""
+        return p.get('_inside_page') and len(p.get('text', '').split()) >= 4
+
     header_page_counts = {}  # text_lower → set of page numbers
     for p in para_dicts:
         if p.get('is_page_marker'):
             continue
         # Skip raw-HTML dicts (table markup) — their placeholder text is not a heading
         if p.get('is_raw_html'):
+            continue
+        if _is_repeated_sentence(p):
             continue
         text = p.get('text', '').strip()
         if text and len(text) < 80:
@@ -8898,6 +8987,8 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
                 and not any(c.isalpha() for c in text)):
             # EB-387: a number inside a column ("1829-") is no chapter number before a running header ("-"); a copy of
             # the header itself is still one
+            rh_key = None
+        if _is_repeated_sentence(p):
             rh_key = None
         if rh_key is not None:
             if not header_title and (
