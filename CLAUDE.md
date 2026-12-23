@@ -29,6 +29,10 @@ not bash/Unix syntax. Claude Code's default bash shell does NOT apply here.
 - Single book: `python tools/test_pipeline.py "Oil Kings"`
 - Quick (HTML only): `python tools/test_pipeline.py --quick`
 - Columns: `pwsh -File tools/test_columns.ps1` (it imports the module, which Windows PowerShell 5.1 cannot load)
+- `python -m pytest tests/` also runs every `tools/test_*.py` except `test_pipeline.py`, each in its own process
+  (`tests/test_tools_test_files.py`, EB-471). Before, nothing ran them, and one had been failing unnoticed.
+- `kfx_produced` in `test_pipeline.py` passes only on a `done -> <path>.kfx` line that names an existing file (EB-455).
+  `Convert-ToKindle` creates its output folder just before Calibre, so a run from a fresh worktree makes its KFX.
 - A harness that puts a path in a `pwsh -Command` string quotes it with `tools/ps_quote.py` (`ps_quote`, a
   single-quoted literal), so `$`, a backtick or a curly quote in a book's name reaches PowerShell as it is. In a
   double-quoted path, `$(...)` in a file name ran as code (EB-392, EB-421: scan_bench, test_pipeline, batch_qa).
@@ -763,6 +767,10 @@ interleaved line by line; 19 of the 50 kit books change. Open: a false h3 (EB-46
 ## Chapter Alignment Verification
 Cross-references detected chapters against source PDF TOC/bookmarks.
 Flags: missed chapters, phantom chapters, misnumbered sequences.
+`tools/chapter_alignment.py` reads headings with an `id` and over line breaks (EB-456); before, it read none and gave
+every PDF 0%. Scores on 2026-12-23: Python 85%, Oil Kings 76%, Mexico 64%, Return of the Gods 63%, Atomic Habits 54%,
+Genesis (Barton) 50%, Decline 36%, Dionysius 17%, Fate of Empires 0%. A chapter whose heading is found but which has no
+text on one side (a picture or part title page) counts against the score, so read the counts, not only the percentage.
 
 ## Claude API Integration
 Used for: heading classification, chapter boundary detection, content type identification.
