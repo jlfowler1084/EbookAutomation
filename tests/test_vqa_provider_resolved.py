@@ -151,7 +151,8 @@ def test_build_report_explicit_none_omits_provider_resolved():
 def test_build_report_provider_resolved_does_not_affect_other_fields():
     with_block = _call_build_report(provider_resolved={"provider": "local"})
     without_block = _call_build_report()
-    shared_keys = set(without_block.keys())
+    shared_keys = set(without_block) - {"timestamp"}  # each report has its own time (EB-480)
+    assert len(shared_keys) > 5
     for key in shared_keys:
         assert with_block[key] == without_block[key], (
             f"Field '{key}' changed after adding provider_resolved"
