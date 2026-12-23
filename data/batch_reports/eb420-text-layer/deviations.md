@@ -227,3 +227,32 @@ set file's digest was `47022069eac44c3a6393acc2e7075e71335ab034d71ea45d4e7a4a08b
       final report. Wilson's text layer is almost free of errors, and nearly all of its E is the extractor's. And
       Genesis's E is above the mark of 10 only with these words in it: without them its verdict would be
       `text_structure_only` and not `mixed`. The class rule counts both on the same side.
+
+## 2026-12-23: Wilson, and text the OCR route invents (notes, not departures)
+
+22. **Wilson, both routes measured** (OCR record 20261222-233857, text record 20261222-214124): `ocr_better`, tags P and N.
+    E 0.0 against 24.8, F 0.94 against 0.88, P 29 against 535, N 1,422 against 0.
+    - **Eye check of its extra headings** (item 18; answers digest `935eee68`): of 12 drawn from each route, the OCR route
+      has 6 real headings, 1 line of title matter, 3 other lines and 2 that are not on their page (item 23). The text
+      route has 12 lines of ordinary text and no heading.
+    - **With item 21's figure for E (1.6) the verdict would be `ocr_structure_only`, not `ocr_better`.** Its text layer
+      is nearly right; what whole-book OCR adds is headings and notes. This matters for the class: `bad_layers_only` and
+      `candidate` each ask for three problem books that are `ocr_better`. A6 stays `ocr_better` with its own corrected E
+      (53.0). The frozen verdicts stay as measured.
+23. **Whole-book OCR invents text on some blank pages (EB-465).** Where the other side of the leaf shows through a blank
+    page, the model sometimes writes a page of plausible text that is not in the book. All saved pages of Wilson, A6,
+    Genesis, Origen and A1, and the first 18 of B5, were compared with the scans, and every page named here was looked at:
+
+    | Book | Blank pages | With invented text | Words | Extra headings from it |
+    |---|---|---|---|---|
+    | Wilson | 14 | 7 (pages 12, 14, 16, 116, 200, 222, 496) | 1,245 | 5 of 29 |
+    | A6 | 9 | 3 (pages 4, 8, 378) | 708 | 2 of 88 |
+    | Genesis | 15 | 0 | 0 | 0 |
+
+    Origen and A1 have none.
+    - **None of the frozen measures sees it.** E is taken on printed passages, F on printed contents entries, and no linked
+      note points to or from such text. P counts its headings, and they change no verdict. The text check made no claim
+      that quotes it. So E 0.0 means that no word of the sealed passages is wrong. It does not mean that the book holds
+      nothing that is not in the print.
+    - The final report is to say this beside the OCR route's figures, and to give the same count for B5, ARC14 and ARC31
+      (and A4, if it is read).
