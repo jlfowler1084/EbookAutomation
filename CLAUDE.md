@@ -590,8 +590,8 @@ and 0.96. `EB394_LIVE=1 python -m pytest tests/test_classify_source_route.py` ch
 - Such a layer's font and line sizes come from the scan, not the type.
   Text in a monospace font that is all hidden on its page is not taken for code (`_hidden_monospace_pages`, EB-430): a
   layer set in Courier had come out as one `<pre>` a page (Phoenix 461, Wilson 517; now none, and Phoenix links 516
-  notes, not 1). Courier that is drawn on the page stays code (Codex). The sizes still split paragraphs and make
-  headings of their first lines on every such scan (csapp 855, Wilson 294): EB-434.
+  notes, not 1). Courier that is drawn on the page stays code (Codex). For the line sizes see "A scan's fitted OCR
+  layer" (EB-434).
 - The scheduled pipeline task (`Install-EbookScheduledTask`) stops a run after `scheduler.time_limit_hours`, 8 by
   default (`Get-EbookTaskTimeLimit`; a value not above zero is ignored, never above 72), not the 1 hour it had (EB-422).
   A whole-book OCR takes about 14 s a page on the Spark (OCR and text check), so 8 hours is about 2,000 pages. A run
@@ -758,7 +758,7 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   one 30 pt line no longer makes its 15 chapter titles h3. On the 45-book kit it finds chapters in Versluis (h1 0, now
   15), Israelology, Return of the Gods, Genesis (Barton), the Dead Sea calendar book, Codex Magica and Sarker. Known
   cost: on scans with an OCR layer, many lines that were already false h3 headings become h1 (h1 count: Kass 1 to 28,
-  Phoenix 1 to 8, Pegis 1 to 9, Wilson 1 to 3; EB-434). The inline note linker (`_link_inline_note_paragraphs`) stops
+  Phoenix 1 to 8, now 5, Pegis 1 to 9, Wilson 1 to 3; EB-434). The inline note linker (`_link_inline_note_paragraphs`) stops
   at the next `h1`/`h2`, so the notes the new chapters cut off are paired run by run (see "Note entries").
 
 ## Note entries (EB-428, EB-427)
@@ -777,6 +777,31 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   in their own chapter's run (370 before, about 202 of them in another chapter's). Mexico keeps its 593. Open: the
   window's 40,000-character floor reaches past a short chapter (EB-450: block1, r06); with pairing refused, the last
   chapter's window takes in the whole block (EB-451); block1 links most of its footnotes far from their page (EB-452).
+
+## A scan's fitted OCR layer (EB-434)
+Some scanners put the hidden text down in one font and set each line at whatever size fills its letter boxes. The size
+then changes from line to line, and the extractor started a paragraph at each change and took the pieces for headings.
+`_fitted_layer_type` finds such a book: 90% or more of its text hidden and one font on up to 30 sampled pages (55 of 435
+library PDFs; 8 of the 51 kit books, folio apart, which goes by the column route). `tools/fitted_ocr_layer.py` then goes
+by what the printer set, the line distance and the two ends of a line, before `extract_with_pdfminer_html` groups the
+lines. Every other book comes out byte for byte as before.
+- A run of lines at one distance is text: it gets the book's size (`even_out_sizes`), or, set closer in smaller type
+  (notes), the middle size of its own lines. A short line amid the text (verse, a speech in a play) gets the size of the
+  text next to it. A line much larger than its neighbours keeps its size: a heading.
+- A paragraph begins after a line that ends short, or at a line set in or out where the page sets its paragraphs so.
+- Short lines with white space round them (a title, a running head, a page number) are `_set_apart`:
+  `rejoin_html_fragments` joins a sentence over them at a page turn, and never joins them to the text.
+- A sentence of four words or more amid the text (`_inside_page`) is never dropped as a repeated running head: Pegis
+  kept 138 of about 480 "We proceed thus to the ... Article" and now keeps all.
+- Master against this change: false headings (EB-420's P) ARC14 940 to 68, Wilson 535 to 171, ARC31 479 to 109, Phoenix
+  83 to 17; sentences cut in two ARC14 2,774 to 23, Phoenix 5,452 to 84; wrong words in 1,000 ARC14 100.5 to 0, A6 56.1
+  to 4.5, Wilson 21.7 to 3.1, Phoenix 82.4 to 45.1, ARC31 29.3 to 32.4 (its page 41: a running head now stands after the
+  sentence). Six library books the rule was not made on: sentences cut in two 3,327 to 504, no real title lost.
+- Phoenix links 581 notes (517 before), but most lead to the first chapter's note of that number, as before: EB-439.
+- Not covered: hidden layers in several fonts (csapp, Kass, Origen: EB-482), headings that repeat ("Second Article") and are
+  dropped as running heads (EB-483), sentences cut in notes, and a list of plates, whose entries run together (EB-484).
+- To change a rule, add invented lines to `tests/test_fitted_ocr_layer.py` first, or a page to
+  `tests/test_eb434_fitted_ocr_layer.py`, then compare the eight books.
 
 ## Joining split words (EB-462, EB-464, EB-474)
 `_fix_ligature_splits` (STEP 1c, `tools/extract_tts_text.py`) puts the pieces of split words back together ("fi gures",
