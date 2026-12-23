@@ -41,6 +41,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = SCRIPT_DIR.parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
+from kindle_output import PRINT_PATH, exact_path  # noqa: E402
 from llm_targets.pins import pinned_env  # noqa: E402
 from proc_tree import ProcessJob, kill_process_tree as _kill_process_tree  # noqa: E402
 from ps_quote import ps_quote  # noqa: E402
@@ -565,9 +566,7 @@ def capture_corpus_baseline(book_path, quick=False):
     kfx_path = None
     if not quick and ext == '.pdf':
         ps_stdout, ps_stderr = run_kfx_conversion(str(book_path))
-        kfx_match = re.search(r'done -> (.+\.kfx)', ps_stdout + ps_stderr)
-        if kfx_match:
-            kfx_path = kfx_match.group(1)
+        kfx_path = kfx_path_of(ps_stdout + ps_stderr)
 
     baseline = extract_baseline_from_html(html, kfx_path)
     extraction_path = detect_extraction_path(stdout, stderr)
@@ -623,9 +622,7 @@ def run_corpus_test(book_path, quick=False):
     kfx_path = None
     if not quick and ext == '.pdf':
         ps_stdout, ps_stderr = run_kfx_conversion(str(book_path))
-        kfx_match = re.search(r'done -> (.+\.kfx)', ps_stdout + ps_stderr)
-        if kfx_match:
-            kfx_path = kfx_match.group(1)
+        kfx_path = kfx_path_of(ps_stdout + ps_stderr)
 
     all_passes = []
     all_failures = []
@@ -733,7 +730,7 @@ def run_kfx_conversion(pdf_path):
     # EB-421: single-quoted literals (ps_quote), so $, a backtick or a curly quote in a path reaches PowerShell as is.
     ps_cmd = (
         f'Import-Module {ps_quote(PROJECT_ROOT / "module" / "EbookAutomation.psd1")} -Force; '
-        f'Convert-ToKindle -InputFile {ps_quote(pdf_path)} -UsePdfminer'
+        f'Convert-ToKindle -InputFile {ps_quote(pdf_path)} -UsePdfminer{PRINT_PATH}'
     )
     # Scale timeout based on file size (matches batch_qa.py pattern from EB-83)
     file_size_mb = os.path.getsize(pdf_path) / (1024 * 1024)
@@ -971,16 +968,21 @@ def run_alignment_check(pdf_path, html_path, passes, failures):
 # Test runner
 # ═══════════════════════════════════════════════════════════════════════════
 
+def kfx_path_of(pipeline_output):
+    """The KFX that a line "done -> <path>.kfx" names, or None. The path itself comes without loss (EB-478)."""
+    logged = re.search(r'done -> (.+\.kfx)', pipeline_output)
+    return exact_path(logged.group(1), pipeline_output) if logged else None
+
+
 def check_kfx_produced(pipeline_output):
     """Whether the conversion made a KFX. Returns (produced, message).
 
     EB-455: only "done -> <path>.kfx" says so, and only when the file is there. "SUCCESS" and ".kfx" also stand in lines
     written before Calibre runs.
     """
-    kfx_match = re.search(r'done -> (.+\.kfx)', pipeline_output)
-    if not kfx_match:
+    kfx_path = kfx_path_of(pipeline_output)
+    if not kfx_path:
         return False, "kfx_produced -- no KFX was made (no 'done -> ....kfx' line in the pipeline output)"
-    kfx_path = kfx_match.group(1)
     if not os.path.isfile(kfx_path):
         return False, f"kfx_produced -- the pipeline logged a KFX that is not there: {kfx_path}"
     return True, f"kfx_produced ({os.path.getsize(kfx_path) / (1024 * 1024):.1f} MB)"
@@ -1054,9 +1056,7 @@ def run_baseline_test(name, captured_case, quick=False):
     kfx_path = None
     if not quick:
         ps_stdout, ps_stderr = run_kfx_conversion(pdf_path)
-        kfx_match = re.search(r'done -> (.+\.kfx)', ps_stdout + ps_stderr)
-        if kfx_match:
-            kfx_path = kfx_match.group(1)
+        kfx_path = kfx_path_of(ps_stdout + ps_stderr)
 
     passes, failures = validate_against_baseline(html, captured_case["baseline"], kfx_path)
 
@@ -1087,9 +1087,7 @@ def do_capture(name, pdf_pattern, quick=False):
     kfx_path = None
     if not quick:
         ps_stdout, ps_stderr = run_kfx_conversion(pdf_path)
-        kfx_match = re.search(r'done -> (.+\.kfx)', ps_stdout + ps_stderr)
-        if kfx_match:
-            kfx_path = kfx_match.group(1)
+        kfx_path = kfx_path_of(ps_stdout + ps_stderr)
 
     print(f"\r  Capturing baseline for {name}...")
     baseline = capture_baseline(name, pdf_pattern, html, kfx_path,
