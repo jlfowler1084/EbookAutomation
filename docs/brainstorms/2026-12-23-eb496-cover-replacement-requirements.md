@@ -116,6 +116,8 @@ flowchart TB
 
 **Applying and undoing**
 - R12. A new cover is applied to the book's Kindle file at once, with no approval step.
+- R25. A book mailed after its cover was changed arrives with the new cover. Joe sends by mail, and the
+  mailed copy is an EPUB made apart from the Kindle file, so the cover has to reach that copy too.
 - R13. Before the first change to a book, its Kindle file and its cover picture are kept as they were,
   in a place no conversion writes to. One command puts them back, byte for byte.
 - R14. A chosen cover stays when the book is converted again. Page 1 does not come back.
@@ -148,8 +150,8 @@ flowchart TB
 
 - Every book Joe ticked ends with the published cover or a generated one whose title reads as a Kindle
   thumbnail, or is listed on the result sheet as not changed, with the reason.
-- At least one changed book, sent again, shows its new cover in the Kindle library, by each route Joe
-  uses (see *Resolve Before Planning*, question 1).
+- At least one changed book, mailed again, shows its new cover in the Kindle library (see *Resolve
+  Before Planning*, question 1).
 - One command replaces one book's cover and touches no other book.
 - Putting a book back gives the same Kindle file as before, byte for byte.
 - A book converted again keeps its chosen cover.
@@ -190,6 +192,9 @@ flowchart TB
 - **The look fits each book (Joe), from a named set (added in the brainstorm; Joe did not object).** Each
   look needs its own cleanup, and a new seed changes little, so a look is a piece of prompt text. A
   named set lets each one be tried and fixed once, and makes "try another look" a real option.
+- **Mail is the route (Joe, after the review).** His converted books reach the Kindle by mail. The copy
+  that matters is therefore the mailed EPUB: a cover put into the Kindle file alone would change nothing
+  he sees (R25).
 - **Calibre does the lookup.** It is installed and needs no key.
 - **Generation is attended (review).** The node rests with a model loaded, a claim stops it at once, and
   its status cannot tell a resting model from a working one. So R17 can only be kept by asking Joe.
@@ -205,7 +210,8 @@ flowchart TB
   wrapper reads it. The key that takes the node cannot.
 - Two defects found by the review are not part of this work and need tickets of their own: the
   file-name pattern that reads 12 digits of a 13-digit ISBN, and the pooled pictures folder beside the
-  saved HTML (a book mailed from its saved HTML loses its pictures).
+  saved HTML (a book mailed from its saved HTML loses its pictures). The second one is on Joe's own
+  route, mail, and R25 has to work with or after its fix.
 - EB-494's report refuses when the converter's code changes between its scored runs. Cover work that
   touches the extractor (for R6's page option, say) waits for its last run.
 - Not verified: that Calibre's lookup finds a cover for a useful share of these books.
@@ -220,11 +226,10 @@ flowchart TB
 
 ### Resolve Before Planning
 
-1. [Affects R12, R16, Success Criteria][User decision] **Does a replaced cover reach the Kindle?** How do
-   the converted books get there: USB, mail, or both? A check on the device settles the rest: one book,
-   its cover changed by hand, sent by each route Joe uses, looked at in the library. If he sends by
-   mail, the mail copy must carry the chosen cover too, which R12 does not cover yet. Also to settle:
-   what becomes of the copy already on the Kindle when a changed book is sent again.
+1. [Affects R25, Success Criteria][Needs Joe] **Does a mailed cover show on the Kindle?** Joe sends by
+   mail (answered 2026-12-23), so R25 was added. Still to do before planning: one small test book with a
+   cover, mailed, looked at in the Kindle library. Also to settle: what becomes of the copy already on
+   the Kindle when a changed book is mailed again (a second copy, and the old copy's place and notes).
 2. [Affects R3, R4, R12, R15][User decision] **Are published matches still applied without a look?**
    Nearly all will be by title and author. The choices: keep "apply all"; show published matches first
    while generated covers apply at once; or use a match by title and author only when a second detail
