@@ -141,6 +141,29 @@ class TestCompareBodySnippets(unittest.TestCase):
         results = _compare_body_snippets(matches, source_snippets, output_headings, 0.6, LOG)
         self.assertIn("Insufficient text", results[0]['detail'])
 
+    def _status(self, title_score, source, output):
+        results = _compare_body_snippets([(0, 0, title_score)], {0: source}, [{"body_snippet": output}], 0.6, LOG)
+        return results[0]['status']
+
+    def test_a_pdf_page_without_text_is_not_compared(self):
+        """EB-473: a part title page drawn as a picture says nothing about the text in the book."""
+        self.assertEqual(self._status(1.0, "", "the first part of the story starts here"), 'not_compared')
+        self.assertEqual(self._status(1.0, "", ""), 'not_compared')
+
+    def test_a_pdf_page_with_the_end_of_the_title_only_is_not_compared(self):
+        self.assertEqual(self._status(1.0, "to being truly great", "the first part of the story starts here"), 'not_compared')
+
+    def test_a_short_pdf_text_that_matches_is_aligned(self):
+        self.assertEqual(self._status(1.0, "for my mother and father", "for my mother and father"), 'aligned')
+
+    def test_text_missing_from_the_book_only_is_a_failure(self):
+        """The PDF has a page of text and the book has none after the heading: that can be a real loss."""
+        self.assertEqual(self._status(1.0, "the story begins in the year eighteen fifty on a hill", ""), 'title_only')
+
+    def test_a_loose_title_without_text_stays_a_failure(self):
+        """'Dedication' was matched to 'Abbreviations': nothing says that it is the right heading."""
+        self.assertEqual(self._status(0.61, "", "afi agencia federal de investigacion"), 'misaligned')
+
 
 class TestScoreCalculation(unittest.TestCase):
     """Test overall alignment score calculation."""
@@ -277,13 +300,20 @@ class TestExtractOutputHeadings(unittest.TestCase):
 
     def test_text_stops_at_the_next_heading_with_an_id(self):
         headings = self._headings(
-            '<h2 id="a">One</h2><h2 id="b">Two</h2><p>Text of two.</p><h3 id="c">Three</h3><p>Text of three.</p>')
-        self.assertEqual([h['body_snippet'] for h in headings], ['', 'Text of two.', 'Text of three.'])
+            '<h2 id="a">One</h2><p>Text of one.</p><h2 id="b">Two</h2><p>Text of two.</p><h3 id="c">Three</h3><p>Text of three.</p>')
+        self.assertEqual([h['body_snippet'] for h in headings], ['Text of one.', 'Text of two.', 'Text of three.'])
 
     def test_paragraph_with_an_attribute_or_over_two_lines(self):
         headings = self._headings(
             '<h2 id="a">One</h2><p class="attribution">A first\nline.</p><pre>not a paragraph</pre><p>More.</p>')
         self.assertEqual(headings[0]['body_snippet'], 'A first line. More.')
+
+    def test_a_second_heading_right_after_the_first_does_not_end_the_text(self):
+        """EB-473: 'Introduction: My Story' and then 'My Story' as a heading of its own, with the text after that."""
+        got = self._headings('<h1 id="a">Introduction: My Story</h1><h2 id="b">My Story</h2><p>It was the last day.</p>'
+                             '<h1 id="c">The End</h1>')
+        self.assertEqual([h['body_snippet'] for h in got],
+                         ['My Story It was the last day.', 'It was the last day.', ''])
 
     def test_only_h1_to_h3_and_whole_tag_names(self):
         headings = self._headings('<header>Top</header><hr/><h4 id="d">Four</h4><h3 id="c">Three</h3><p>x</p>')
@@ -345,6 +375,34 @@ class TestVerifyChapterAlignmentIntegration(unittest.TestCase):
                 report = verify_chapter_alignment(pdf, page, log=LOG)
         self.assertEqual(report['total_output_headings'], 2)
         self.assertEqual(report['alignment_score'], 100)
+
+    def _report(self, body, marks, text):
+        import chapter_alignment
+        with tempfile.TemporaryDirectory() as folder:
+            pdf, page = Path(folder) / 'book.pdf', Path(folder) / 'book_kindle.html'
+            pdf.write_bytes(b'%PDF-1.4 stand-in')
+            page.write_text(f'<html><body>{body}</body></html>', encoding='utf-8')
+            marks = [{'title': t, 'page': i, 'level': 0} for i, t in enumerate(marks)]
+            with patch.object(chapter_alignment, '_extract_bookmarks', lambda *_: (marks, None)), \
+                    patch.object(chapter_alignment, '_extract_source_snippets', lambda *_: dict(enumerate(text))):
+                lines = []
+                return verify_chapter_alignment(pdf, page, log=lines.append), lines
+
+    def test_not_compared_chapters_are_left_out_of_the_score(self):
+        """EB-473: one chapter in place, one missing, one whose PDF page is a picture: 1 of 2, not 1 of 3."""
+        text = 'It was a cold day on the hill and the wind blew hard from the north.'
+        report, lines = self._report(f'<h1>The Hill</h1><p>{text}</p><h1>Part Two</h1><p>Another day came at last.</p>',
+                                     ['The Hill', 'Part Two', 'Glossary of Terms'], [text, '', 'words and what they mean'])
+        self.assertEqual(report['summary'], {'aligned': 1, 'title_only': 0, 'misaligned': 0, 'unmatched': 1, 'not_compared': 1})
+        self.assertEqual(report['alignment_score'], 50)
+        self.assertEqual(report['total_bookmarks'], 3)
+        self.assertIn('1 not compared', lines[-1])
+        self.assertIn('1 without a heading', lines[-1])
+
+    def test_nothing_to_compare_gives_no_score(self):
+        report, _ = self._report('<h1>Part One</h1><p>Text.</p>', ['Part One'], [''])
+        self.assertIsNone(report['alignment_score'])
+        self.assertEqual(report['summary']['not_compared'], 1)
 
     def test_no_bookmarks_graceful(self):
         """PDF without bookmarks returns null alignment score."""

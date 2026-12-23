@@ -942,22 +942,26 @@ def run_alignment_check(pdf_path, html_path, passes, failures):
             return
         score = alignment.get('alignment_score')
         if score is None:
-            passes.append(f"chapter_alignment: skipped (no bookmarks)")
+            passes.append("chapter_alignment: skipped (no bookmarks, or no text to compare)")
             return
         summary = alignment.get('summary', {})
         aligned = summary.get('aligned', 0)
-        total = alignment.get('total_bookmarks', 0)
+        left_out = summary.get('not_compared', 0)       # EB-473: not in the score
+        total = alignment.get('total_bookmarks', 0) - left_out
+        note = f"; {left_out} not compared" if left_out else ""
         if score >= 70:
-            passes.append(f"chapter_alignment: {score}% ({aligned}/{total} aligned)")
+            passes.append(f"chapter_alignment: {score}% ({aligned}/{total} aligned{note})")
         else:
             detail_parts = []
+            if summary.get('title_only'):
+                detail_parts.append(f"{summary['title_only']} title_only")
             if summary.get('misaligned'):
                 detail_parts.append(f"{summary['misaligned']} misaligned")
             if summary.get('unmatched'):
                 detail_parts.append(f"{summary['unmatched']} unmatched")
             # Warn-only: low alignment is informational, not a test failure
             passes.append(
-                f"chapter_alignment: {score}% ({aligned}/{total}) — "
+                f"chapter_alignment: {score}% ({aligned}/{total}{note}) — "
                 f"warn: {', '.join(detail_parts)}"
             )
     except Exception as e:

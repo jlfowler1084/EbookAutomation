@@ -124,7 +124,7 @@ def _extract_source_snippets(reader, bookmarks, log):
             if title_pos >= 0:
                 before, after = clean[:title_pos].strip(), clean[title_pos + len(title_norm):].strip()
                 # EB-456: a PDF can paint the title after the page's text; at most the page's foot follows it then
-                text = before if len(after) < 50 and len(before) > 50 else after
+                text = before if len(after) < _MIN_SOURCE_TEXT < len(before) else after
             else:
                 text = clean[min(50, len(clean)):]
             snippets[i] = text[:200].strip()
@@ -141,6 +141,9 @@ def _extract_source_snippets(reader, bookmarks, log):
 _HEADING_RE = re.compile(r'<(h[123])(?:\s[^>]*)?>(.+?)</\1>', re.DOTALL)
 _PARAGRAPH_RE = re.compile(r'<p(?:\s[^>]*)?>(.*?)</p>', re.DOTALL)
 
+# Fewer characters than this beside the title are no text to compare: a part title page, the page's foot (EB-456, EB-473)
+_MIN_SOURCE_TEXT = 50
+
 
 def _plain_text(fragment):
     """The text of an HTML fragment on one line; a <br> counts as a space."""
@@ -151,7 +154,8 @@ def _plain_text(fragment):
 def _extract_output_headings(html_path, log):
     """Parse output HTML and extract headings with following body text.
 
-    A heading without text (only an anchor) is left out.
+    A heading without text (only an anchor) is left out. One that another heading follows at once ("Introduction: My
+    Story", then "My Story") gets that heading and the text after it, as the PDF's page has them (EB-473).
 
     Returns list of dicts:
     [
@@ -186,6 +190,10 @@ def _extract_output_headings(html_path, log):
             "body_snippet": ' '.join(body_parts)[:200],
             "position": m.start(),
         })
+
+    for heading, following in zip(headings[-2::-1], headings[:0:-1]):
+        if not heading['body_snippet'] and following['body_snippet']:
+            heading['body_snippet'] = f"{following['title']} {following['body_snippet']}"[:200]
 
     log(f"  Found {len(headings)} headings in output HTML")
     return headings
@@ -238,7 +246,8 @@ def _match_bookmarks_to_headings(bookmarks, output_headings, log):
 def _compare_body_snippets(matches, source_snippets, output_headings, threshold, log):
     """Compare body text after each matched heading.
 
-    Returns per-chapter alignment results.
+    Text missing from the book alone stays a failure, and so does a loosely matched title without text in the PDF:
+    nothing confirms that it is the right heading. Returns per-chapter alignment results.
     """
     results = []
     for bm_idx, h_idx, title_score in matches:
@@ -270,6 +279,9 @@ def _compare_body_snippets(matches, source_snippets, output_headings, threshold,
 
         if combined >= threshold:
             status = "aligned"
+        elif title_score >= 0.7 and len(source_snippet) < _MIN_SOURCE_TEXT:
+            status = "not_compared"  # EB-473: the PDF's page is a picture or a bare title; no fault of the book is known
+            detail = "Insufficient text on the PDF page for body comparison"
         elif title_score >= 0.7:
             status = "title_only"  # heading found but body text doesn't match
             detail = detail or "Heading present but body text may be from wrong section"
@@ -304,7 +316,8 @@ def verify_chapter_alignment(source_pdf_path: str | Path, output_html_path: str 
         log: Logging callback. Defaults to printing to stderr.
 
     Returns:
-        dict with alignment report including per-chapter results.
+        dict with alignment report including per-chapter results. The score is the aligned share of the bookmarks, those
+        without a heading included and those not compared left out; None when that leaves none.
     """
     if log is None:
         log = lambda msg: print(msg, file=sys.stderr)
@@ -350,7 +363,7 @@ def verify_chapter_alignment(source_pdf_path: str | Path, output_html_path: str 
                 "total_output_headings": 0,
                 "alignment_score": None,
                 "note": "No bookmarks found in source PDF — alignment verification not possible",
-                "summary": {"aligned": 0, "title_only": 0, "misaligned": 0, "unmatched": 0},
+                "summary": {"aligned": 0, "title_only": 0, "misaligned": 0, "unmatched": 0, "not_compared": 0},
                 "threshold": threshold,
                 "chapters": [],
             }
@@ -373,6 +386,7 @@ def verify_chapter_alignment(source_pdf_path: str | Path, output_html_path: str 
                     "title_only": 0,
                     "misaligned": 0,
                     "unmatched": len(bookmarks),
+                    "not_compared": 0,
                 },
                 "threshold": threshold,
                 "chapters": [
@@ -403,9 +417,10 @@ def verify_chapter_alignment(source_pdf_path: str | Path, output_html_path: str 
         title_only = sum(1 for r in results if r['status'] == 'title_only')
         misaligned = sum(1 for r in results if r['status'] == 'misaligned')
         unmatched = sum(1 for r in results if r['status'] == 'unmatched')
-        total = len(results)
+        not_compared = sum(1 for r in results if r['status'] == 'not_compared')
+        counted = len(results) - not_compared
 
-        alignment_score = round(aligned / max(total, 1) * 100)
+        alignment_score = round(aligned / counted * 100) if counted else None
 
         report = {
             "source_file": str(source_pdf_path),
@@ -418,6 +433,7 @@ def verify_chapter_alignment(source_pdf_path: str | Path, output_html_path: str 
                 "title_only": title_only,
                 "misaligned": misaligned,
                 "unmatched": unmatched,
+                "not_compared": not_compared,
             },
             "threshold": threshold,
             "chapters": [],
@@ -434,9 +450,10 @@ def verify_chapter_alignment(source_pdf_path: str | Path, output_html_path: str 
                 chapter_detail["output_heading"] = output_headings[result['heading_idx']]['title']
             report["chapters"].append(chapter_detail)
 
-        log(f"  Alignment score: {alignment_score}% "
-            f"({aligned} aligned, {title_only} title_only, "
-            f"{misaligned} misaligned, {unmatched} unmatched)")
+        score_text = f"{alignment_score}%" if counted else "none, nothing to compare"
+        log(f"  Alignment score: {score_text} "
+            f"({aligned} of {counted} aligned, {title_only} title_only, {misaligned} misaligned, "
+            f"{unmatched} without a heading; {not_compared} not compared)")
 
         return report
 
