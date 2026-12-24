@@ -1,20 +1,25 @@
 """EB-496 stage 1: a contact sheet of the converted books' covers.
 
 ``build`` reads the Kindle folder and writes a sheet folder: the rows (``rows.json``), the cover each
-Kindle file itself holds, and proof pages of those covers. The Kindle folder is only read. Nothing is
-sent anywhere, and no book is changed.
+Kindle file itself holds, proof pages of those covers, and ``sheet.html``, the page Joe opens. The Kindle
+folder is only read. Nothing is sent anywhere, and no book is changed.
+
+``guess`` records what the session saw on the proof pages (``guess.json``) and writes the page again.
+:func:`check_answers` is the strict check of an answers file saved from the page.
 
 The sheets hold titles, file names and covers, so they stay outside the repository:
 ``%LOCALAPPDATA%\\EbookAutomation\\cover-sheet\\`` (``EBOOK_COVER_SHEET_DIR`` or ``--work-dir`` moves them).
 A work folder inside a git work tree or inside the Kindle folder is refused.
 
-Stdout is one JSON line (``cover_sheet_built`` or ``cover_sheet_refused``) of counts and fixed codes.
+Stdout is one JSON line (``cover_sheet_built``, ``cover_sheet_guessed`` or ``cover_sheet_refused``) of
+counts, sheet ids and fixed codes.
 Progress is logged by row id. Neither holds a file name, a title, an author or the text of an exception.
 
 Exit codes:
   0  done
   1  done, and something needs a look: a file that could not be read, or one left out
-  2  refused, nothing written (``nothing_readable``)
+  2  refused, nothing written (``nothing_readable``; of ``guess``: ``no_sheet``, ``unknown_sheet``,
+     ``unknown_id``, ``not_on_proofs``, ``bad_word``, ``duplicate_id``, ``answers_taken``)
   3  usage, config or infrastructure error (``usage``, ``no_kindle_folder``, ``work_dir_refused``,
      ``no_calibre``, ``error``)
 """
@@ -42,11 +47,16 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 import cover_sheet_page  # noqa: E402
 import llm_calllog  # noqa: E402
 from book_filer.cli_common import ExitCodeParser  # noqa: E402
-from book_own_cover import PROJECT_ROOT, OwnDetails, find_ebook_meta, read_own  # noqa: E402
+from book_own_cover import (PROJECT_ROOT, OwnDetails, clean_detail, find_ebook_meta,  # noqa: E402
+                            read_own)
 
 logger = logging.getLogger("cover_sheet")
 
 SCHEMA = "cover-sheet-rows/1"
+GUESS_SCHEMA = "cover-sheet-guess/1"
+PAGE_FILE, GUESS_FILE, ANSWERS_FILE = "sheet.html", "guess.json", "answers.json"
+_HEX_ID = re.compile(r"[0-9a-fA-F]{16,64}")
+_ISO_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?(Z|[+-]\d\d:\d\d)?")
 ENV_DIR = "EBOOK_COVER_SHEET_DIR"
 EXIT_OK, EXIT_LOOK, EXIT_REFUSED, EXIT_ERROR = 0, 1, 2, 3
 BOOK_SUFFIXES = (".kfx", ".azw3")
@@ -93,9 +103,9 @@ def kindle_folder(cli: str | None, config_path: Path | None) -> Path:
     return folder.resolve()
 
 
-def _check_work_folder(work: Path, kindle: Path) -> None:
+def _check_work_folder(work: Path, kindle: Path | None) -> None:
     """Refuse a place where a sheet could be committed, or would be written among the books."""
-    if work == kindle or work.is_relative_to(kindle):
+    if kindle is not None and (work == kindle or work.is_relative_to(kindle)):
         raise Refused("work_dir_refused")
     if any((folder / ".git").exists() for folder in (work, *work.parents)):
         raise Refused("work_dir_refused")
@@ -191,6 +201,7 @@ def _write_sheet(work: Path, sheet: str, record: dict, pictures: dict[str, bytes
             (building / name).write_bytes(data)
         record["proofs"] = cover_sheet_page.render_proofs(record["rows"], building)
         (building / "rows.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
+        (building / PAGE_FILE).write_bytes(page_bytes(record))
         _rename(building, work / sheet)
     finally:
         _remove(building)
@@ -218,6 +229,166 @@ def _remove(folder: Path) -> None:
             time.sleep(0.2 * (attempt + 1))
     if folder.exists():
         logger.warning("a half-built sheet folder could not be removed")
+
+
+def page_bytes(record: dict, guess: dict | None = None, answers: dict | None = None) -> bytes:
+    """``sheet.html`` as it is written. A file name can hold half a surrogate pair, which UTF-8 cannot."""
+    return cover_sheet_page.render_page(record, guess, answers).encode("utf-8", "replace")
+
+
+def replace_files(folder: Path, contents: dict[str, bytes]) -> None:
+    """Write each file beside its place and rename it over the old one. A failure leaves the old files."""
+    mark = secrets.token_hex(4)
+    written = {name: folder / f"{name}.writing-{mark}" for name in contents}
+    before: dict[str, bytes | None] = {}
+    try:
+        for name, data in contents.items():
+            written[name].write_bytes(data)
+        for name in contents:
+            target = folder / name
+            old = target.read_bytes() if target.is_file() else None
+            _replace(written[name], target)
+            before[name] = old
+    except BaseException:
+        for name, old in before.items():       # a later file failed: put the earlier ones back
+            if old is None:
+                (folder / name).unlink(missing_ok=True)
+            else:
+                (folder / name).write_bytes(old)
+        raise
+    finally:
+        for path in written.values():
+            path.unlink(missing_ok=True)
+
+
+def _replace(source: Path, target: Path) -> None:
+    for attempt in range(_ATTEMPTS):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == _ATTEMPTS - 1:
+                raise
+            time.sleep(0.2 * (attempt + 1))
+
+
+# =========================================================================== guess
+def find_sheet(work: Path, sheet: str | None) -> Path:
+    """The folder of the named sheet, or of the newest one."""
+    sheets = _sheets(work)
+    if not sheets:
+        raise Refused("no_sheet", EXIT_REFUSED)
+    if sheet is None:
+        return max(sheets)[2]
+    for _, _, folder in sheets:            # only a folder that is there: the argument is never a path
+        if folder.name == sheet:
+            return folder
+    raise Refused("unknown_sheet", EXIT_REFUSED)
+
+
+def _words(arguments: Sequence[str], allowed: dict[str, str]) -> list[tuple[str, str]]:
+    pairs = []
+    for argument in arguments:
+        row_id, separator, word = argument.partition("=")
+        if not row_id or not separator or word not in allowed:
+            raise Refused("bad_word", EXIT_REFUSED)
+        pairs.append((row_id, word))
+    return pairs
+
+
+def record_guess(*, work_dir: Path, sheet: str | None, poor: Sequence[str], look: Sequence[str]) -> dict[str, Any]:
+    """Replace the sheet's guess, write its page again and return the ``cover_sheet_guessed`` line."""
+    folder = find_sheet(work_dir, sheet)
+    record = json.loads((folder / "rows.json").read_text(encoding="utf-8"))
+    if (folder / ANSWERS_FILE).exists():
+        raise Refused("answers_taken", EXIT_REFUSED)
+    poor_pairs = _words(poor, cover_sheet_page.REASON_WORDS)
+    look_pairs = _words(look, cover_sheet_page.MARK_WORDS)
+    ids = [row_id for row_id, _ in poor_pairs + look_pairs]
+    if len(set(ids)) != len(ids):
+        raise Refused("duplicate_id", EXIT_REFUSED)
+    if set(ids) - {row["id"] for row in record["rows"]}:
+        raise Refused("unknown_id", EXIT_REFUSED)
+    # The session saw only what is on a proof page.
+    if set(ids) - {row_id for page in record["proofs"] for row_id in page["ids"]}:
+        raise Refused("not_on_proofs", EXIT_REFUSED)
+
+    guess = {"schema": GUESS_SCHEMA, "sheet": record["sheet"], "poor": dict(poor_pairs), "look": dict(look_pairs)}
+    replace_files(folder, {GUESS_FILE: json.dumps(guess, indent=1).encode("utf-8"),
+                           PAGE_FILE: page_bytes(record, guess)})
+    by_reason = Counter(word for _, word in poor_pairs)
+    by_mark = Counter(word for _, word in look_pairs)
+    logger.info("guess recorded: poor=%d look=%d", len(poor_pairs), len(look_pairs))
+    return {
+        "event": "cover_sheet_guessed", "sheet": record["sheet"], "poor": len(poor_pairs), "look": len(look_pairs),
+        "by_reason": {word: by_reason[word] for word in cover_sheet_page.REASON_WORDS},
+        "by_mark": {word: by_mark[word] for word in cover_sheet_page.MARK_WORDS},
+        "exit_code": EXIT_OK,
+    }
+
+
+# =========================================================================== the check of an answers file
+def _is_tick(value: object) -> bool:
+    return type(value) is bool
+
+
+def _is_detail(value: object) -> bool:
+    return isinstance(value, str) and not clean_detail(value)[1]
+
+
+def _is_id(value: object) -> bool:
+    return isinstance(value, str) and _HEX_ID.fullmatch(value) is not None
+
+
+def _is_time(value: object) -> bool:
+    if not isinstance(value, str) or len(value) > 40 or not _ISO_TIME.fullmatch(value):
+        return False
+    try:
+        datetime.datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+_ANSWER_VALUES = {
+    "saved": _is_time, "save_id": _is_id, "page_id": _is_id,
+    "based_on": lambda value: value is None or _is_id(value), "looked_at_all": _is_tick,
+}
+_ROW_VALUES = {"replace": _is_tick, "title": _is_detail, "author": _is_detail, "own": _is_tick}
+
+
+def check_answers(data: object, record: dict) -> None:
+    """Refuse an answers file that is not wholly right for this sheet. ``record`` is its ``rows.json``.
+
+    Raises :class:`Refused` (exit 2) with a fixed code. No code repeats anything from the file.
+    """
+    def refuse(reason: str) -> None:
+        raise Refused(reason, EXIT_REFUSED)
+
+    if not isinstance(data, dict) or data.get("schema") != cover_sheet_page.ANSWERS_SCHEMA:
+        refuse("bad_file")
+    if data.get("sheet") != record["sheet"]:
+        refuse("unknown_sheet")
+    if data.get("rows_digest") != record["rows_digest"]:
+        refuse("changed:rows")
+    if set(data) - set(cover_sheet_page.ANSWER_KEYS):
+        refuse("bad_value:unknown_key")       # the key's own name is not repeated
+    for key, good in _ANSWER_VALUES.items():
+        if key not in data or not good(data[key]):
+            refuse(f"bad_value:{key}")
+    if "rows" not in data:
+        refuse("incomplete")
+    rows = data["rows"]
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        refuse("bad_value:rows")
+    if [row.get("id") for row in rows] != [row["id"] for row in record["rows"]]:
+        refuse("incomplete")
+    for row in rows:
+        if set(row) - set(cover_sheet_page.ANSWER_ROW_KEYS):
+            refuse("bad_value:unknown_key")
+        for key, good in _ROW_VALUES.items():
+            if key not in row or not good(row[key]):
+                refuse(f"bad_value:{key}")
 
 
 # =========================================================================== build
@@ -300,6 +471,14 @@ def build_parser() -> _Parser:
     build.add_argument("--work-dir", help=f"where the sheets go (default: {ENV_DIR}, else "
                                           "%%LOCALAPPDATA%%\\EbookAutomation\\cover-sheet)")
     build.add_argument("--config", type=Path, help="settings.json to read the paths from")
+
+    guess = commands.add_parser("guess", allow_abbrev=False, help="record the first guess and write the page again")
+    guess.add_argument("--sheet", help="the sheet id (default: the newest sheet)")
+    guess.add_argument("--work-dir", help="where the sheets are (as for build)")
+    guess.add_argument("--poor", action="extend", nargs="+", default=[], metavar="ID=REASON",
+                       help=f"a cover to tick; reasons: {', '.join(cover_sheet_page.REASON_WORDS)}")
+    guess.add_argument("--look", action="extend", nargs="+", default=[], metavar="ID=MARK",
+                       help=f"a cover to mark without a tick; marks: {', '.join(cover_sheet_page.MARK_WORDS)}")
     return parser
 
 
@@ -317,6 +496,10 @@ def main(argv: list[str] | None = None, *, reader: Callable | None = None, now: 
          find_meta: Callable | None = None) -> int:
     try:
         args = build_parser().parse_args(argv)
+        if args.command == "guess":
+            work = work_folder(args.work_dir).resolve()
+            _check_work_folder(work, None)
+            return _emit(record_guess(work_dir=work, sheet=args.sheet, poor=args.poor, look=args.look))
         kindle = kindle_folder(args.kindle_dir, args.config)
         work = work_folder(args.work_dir).resolve()
         _check_work_folder(work, kindle)

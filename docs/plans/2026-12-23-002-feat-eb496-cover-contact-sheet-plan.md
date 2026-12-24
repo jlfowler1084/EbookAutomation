@@ -513,7 +513,7 @@ covers and the proof pages.
 **Verification:** All scenarios pass. A `build` on three small books made with Calibre in a temporary
 folder writes three pictures that open and one proof page.
 
-- [ ] **Unit 3: The page and the guess**
+- [x] **Unit 3: The page and the guess**
 
 **Goal:** The page Joe opens, and `guess` to record what the session saw.
 
@@ -589,6 +589,23 @@ every cell; do not lose what Joe typed);
 **Verification:** All scenarios pass, the Node cases among them and not skipped. The page from Unit 2's
 three small books opens in a browser, shows three covers in a grid, and a click on one shows it large.
 
+**Browser check (2026-12-23).** A sheet of eight invented rows, driven in headless Edge over its DevTools
+port (the Playwright plugin refuses `file:` pages):
+- The page's script runs under its own policy with no error or warning, and 6 of 6 covers are drawn.
+- A click shows a cover large, Escape closes it, and the focus is back on the cover.
+- A tick changes the count and the card; the three views show 8, 4 and 2 rows.
+- "Save my answers" downloads `cover-sheet-<sheet id>-answers.json`, and `check_answers` accepts it. A
+  title typed with spaces at its ends and curly quotes is saved trimmed, the quotes as typed.
+- "Load my saved answers" puts the saved ticks, title and "I looked at every cover" back. It refuses
+  another sheet's file and a file that is not JSON, in words, and changes nothing. Over unsaved changes
+  it asks first; "no" keeps them.
+- A save made after a load names the loaded save as what it started from, under a new page mark.
+- Leaving with unsaved changes asks; leaving after a save does not.
+- Found: a browser window numbers a second download (`... -answers (1).json`; Firefox writes
+  `... -answers(1).json`). `take` must find such a file too (Unit 4).
+- Not checked: Firefox, and the file picker that "Load my saved answers" opens (the file was given to
+  its field directly).
+
 - [ ] **Unit 4: `take`: Joe's answers, read back and counted**
 
 **Goal:** `take` checks the saved answers against the sheet, records them, writes the page again from
@@ -606,7 +623,8 @@ them, and prints the counts the later stages are sized by.
 
 **Approach:**
 - `take` reads the file `--file` names, or the newest `cover-sheet-*-answers.json` in the user's
-  Downloads folder. The file names its sheet. `take` does not read the Kindle folder.
+  Downloads folder, a copy the browser numbered included (`... -answers (1).json`, `... -answers(1).json`).
+  The file names its sheet. `take` does not read the Kindle folder.
 - The file is checked strictly before anything is written: its size, the schema name, the sheet id, the
   digest of the rows, one entry for every row and no other, a true or false for each tick, and titles and
   authors that the one cleaning rule leaves as they are. Any fault refuses the whole file with a fixed
