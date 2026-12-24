@@ -237,8 +237,9 @@ are under *Stage 1 result*.
   cover is generated; and what "agrees" means for a reprint is settled in planning.
 - **No first pages on the sheet (Joe, 2026-12-24).** Question 3, answered on the recommendation: by his
   rule a title page is no cover, and no cover was a library slip.
-- **Later sheets go by the rule (Joe, 2026-12-24).** He does not tick a later sheet either. `take` gets
-  a way to record the session's reading as the answer, so that no script has to press Save on the page.
+- **Later sheets go by the rule (Joe, 2026-12-24).** He does not tick a later sheet either.
+  `take --by-rule` records the session's reading as the answer, so that no script has to press Save on
+  the page.
 - **The look fits each book (Joe), from a named set (added in the brainstorm; Joe did not object).** Each
   look needs its own cleanup, and a new seed changes little, so a look is a piece of prompt text. A
   named set lets each one be tried and fixed once, and makes "try another look" a real option.
@@ -323,8 +324,8 @@ The 43, by what their cover shows:
 - `c052` looks like a test conversion of the book of `c051`.
 - Joe ticked nothing himself. The answers are the session's guess by his rule, saved from the sheet's
   page by a script with "I looked at every cover" not set, so `take` reported exit 1. The jackets were
-  ticked the same way the next day (a second save, loaded from the first). No command makes such a
-  save yet: the script is not in the repository.
+  ticked the same way the next day (a second save, loaded from the first). No command made such a
+  save then (the script is not in the repository); `take --by-rule` does since.
 
 ## Outstanding Questions
 
@@ -397,4 +398,4 @@ For stage 1, the contact sheet: none.
 
 Stage 1 is done, and questions 2 and 3 are answered. -> Joe looks at the Kindle library and says what
 the test book of question 1 shows: once or twice, and with which cover. Then `/ce:plan` for the next
-stage. `take` gets its way to record a sheet by the rule in the meantime.
+stage. A later sheet is recorded by the rule with `take --by-rule`.

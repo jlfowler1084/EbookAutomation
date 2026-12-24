@@ -780,7 +780,8 @@ taken and the counts written down.
 - 2026-12-24: Joe had the three whole jackets replaced too. The same script ticked them on the page
   that `take` had written from the first answers, and the second save was taken: 43 ticked, exit 1,
   the three counted as ticked by Joe alone. The Kindle folder was the same once more. He also said
-  that later sheets go by his rule, so `take` gets a way to record a sheet without the page.
+  that later sheets go by his rule. `take --by-rule` records a sheet without the page (built the same
+  day): what the page would save untouched, with the rows he names set as he says.
 
 ## System-Wide Impact
 

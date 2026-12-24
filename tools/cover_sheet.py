@@ -9,7 +9,14 @@ folder is only read. Nothing is sent anywhere, and no book is changed.
 ``take`` reads an answers file saved from the page (``--file``, else the newest one in Downloads), checks
 it (:func:`check_answers`), records it (``answers.json``), writes the page again from it and draws proof
 pages of the ticked rows alone (``ticked/``, without Joe's own books). A save replaces earlier answers
-only when it goes back to them; ``--replace`` with ``--file`` overrides that.
+only when it goes back to them; ``--replace`` with ``--file`` overrides that. The saves it recorded are
+listed in ``saves.json`` (ids and times alone), so the way back still leads through answers that were
+written over since.
+
+``take --by-rule`` records a sheet without its page (Joe's decision of 2026-12-24: a sheet goes by his
+rule unless he asks to look). The answers are what the page would save untouched: the guess, or the
+answers taken before, with the rows of ``--tick`` and ``--untick`` set as Joe said. It never says that he
+looked at every cover.
 
 The sheets hold titles, file names and covers, so they stay outside the repository:
 ``%LOCALAPPDATA%\\EbookAutomation\\cover-sheet\\`` (``EBOOK_COVER_SHEET_DIR`` or ``--work-dir`` moves them).
@@ -23,11 +30,13 @@ exception.
 Exit codes:
   0  done
   1  done, and something needs a look: of ``build`` a file that could not be read, or one left out; of
-     ``take`` answers that do not say every cover was looked at (they are recorded)
+     ``take`` a save from the page that does not say every cover was looked at (it is recorded). Answers
+     by rule are done as asked (0), and their line says ``looked_at_all`` as it is
   2  refused, nothing written (``nothing_readable``; of ``guess``: ``no_sheet``, ``unknown_sheet``,
      ``unknown_id``, ``not_on_proofs``, ``no_picture``, ``bad_word``, ``duplicate_id``, ``answers_taken``;
      of ``take``: ``no_file``, ``bad_file``, ``unknown_sheet``, ``changed:rows``, ``incomplete``,
-     ``bad_value:<field>``, ``not_based_on_last``)
+     ``bad_value:<field>``, ``not_based_on_last``; of ``take --by-rule`` also ``no_sheet``, ``no_guess``,
+     ``unknown_id``, ``duplicate_id``)
   3  usage, config or infrastructure error (``usage``, ``no_kindle_folder``, ``work_dir_refused``,
      ``no_calibre``, ``interrupted``, ``error``; of ``take`` also ``ticked_pages_failed``: the answers are
      recorded, the pages of the ticked rows are not written, and taking the same file again writes them)
@@ -46,7 +55,7 @@ import shutil
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +73,7 @@ logger = logging.getLogger("cover_sheet")
 SCHEMA = "cover-sheet-rows/1"
 GUESS_SCHEMA = "cover-sheet-guess/1"
 PAGE_FILE, GUESS_FILE, ANSWERS_FILE = "sheet.html", "guess.json", "answers.json"
+SAVES_FILE, SAVES_SCHEMA = "saves.json", "cover-sheet-saves/1"     # the saves that take recorded
 _HEX_ID = re.compile(r"[0-9a-fA-F]{16,64}")
 _ISO_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?(Z|[+-]\d\d:\d\d)?")
 ENV_DIR = "EBOOK_COVER_SHEET_DIR"
@@ -446,10 +456,33 @@ def _read_answers(path: Path) -> dict:
     return data
 
 
+_LINK_KEYS = ("save_id", "based_on", "page_id", "saved")     # what makes a save a step on the way back
+
+
+def _link_of(save: Mapping) -> dict:
+    return {key: save[key] for key in _LINK_KEYS}
+
+
+def _recorded_saves(sheet_dir: Path) -> list[dict]:
+    """The saves that ``take`` recorded for the sheet, oldest first: of each its id, what it started from,
+    its page and its time, and nothing of a book.
+
+    Answers by rule are in no folder, and the taken answers are written over by the next ones. This list
+    keeps the way back through them (:func:`_goes_back_to_all`). A list that cannot be read is no list.
+    """
+    try:
+        saves = [_link_of(save) for save in json.loads((sheet_dir / SAVES_FILE).read_bytes())["saves"]]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return []
+    if not all(_ANSWER_VALUES[key](save[key]) for save in saves for key in _LINK_KEYS):
+        return []
+    return saves
+
+
 def _earlier_saves(sheet_dir: Path, record: dict, beside: Path) -> list[dict]:
     """The sheet's taken answers, and every right answers file of this sheet in the folder ``beside``."""
     saves = []
-    for path in sorted(beside.iterdir()):
+    for path in sorted(beside.iterdir()) if beside.is_dir() else ():
         match = _ANSWERS_NAME.fullmatch(path.name)
         if not match or match[1] != record["sheet"] or not path.is_file():
             continue
@@ -475,14 +508,17 @@ def _saved_at(answers: dict) -> datetime.datetime:
     return saved if saved.tzinfo else saved.replace(tzinfo=datetime.timezone.utc)
 
 
-def _goes_back_to_all(new: dict, saves: Sequence[dict]) -> bool:
+def _goes_back_to_all(new: dict, saves: Sequence[dict], links: Sequence[dict] = ()) -> bool:
     """True when every save is ``new`` or one it goes back to, directly or through the others.
 
     A save goes back to the one it started from, and to an earlier one (or one of the same time) of the
-    same open page.
+    same open page. ``links`` are saves that ``take`` recorded and that may be in no folder any more
+    (:func:`_recorded_saves`): the way back leads through them, and none of them has to be reached. So a
+    save that was overruled, and is in no such list, stands in the way as before.
     """
     not_reached = {save["save_id"]: save for save in saves}
     not_reached.pop(new["save_id"], None)
+    ways = {link["save_id"]: link for link in links}
     reached = [new]
     while reached and not_reached:
         later = reached.pop()
@@ -490,6 +526,8 @@ def _goes_back_to_all(new: dict, saves: Sequence[dict]) -> bool:
             if later["based_on"] == save_id or (later["page_id"] == save["page_id"]
                                                 and _saved_at(save) <= _saved_at(later)):
                 reached.append(not_reached.pop(save_id))
+        if later["based_on"] in ways:      # each link once, so links that name each other end the walk
+            reached.append(ways.pop(later["based_on"]))
     return not not_reached
 
 
@@ -542,12 +580,74 @@ def take_answers(*, work_dir: Path, file: Path | None, downloads: Path, replace:
         raise Refused("unknown_sheet", EXIT_REFUSED) from None
     record = json.loads((folder / "rows.json").read_text(encoding="utf-8"))
     check_answers(answers, record)
-    if not replace and not _goes_back_to_all(answers, _earlier_saves(folder, record, file.parent)):
+    if not replace and not _goes_back_to_all(answers, _earlier_saves(folder, record, file.parent),
+                                             _recorded_saves(folder)):
         raise Refused("not_based_on_last", EXIT_REFUSED)
+    return _record_answers(folder, record, _guess_of(folder), answers, source)
 
+
+def _guess_of(folder: Path) -> dict:
     guess_file = folder / GUESS_FILE
-    guess = json.loads(guess_file.read_text(encoding="utf-8")) if guess_file.is_file() else {}
+    return json.loads(guess_file.read_text(encoding="utf-8")) if guess_file.is_file() else {}
+
+
+def _taken(folder: Path, record: dict) -> dict | None:
+    """The sheet's taken answers, or None: there are none, or they cannot be read. Nothing goes on from
+    answers that cannot be read, and :func:`_earlier_saves` refuses them unless they are to be replaced."""
+    taken = folder / ANSWERS_FILE
+    if not taken.is_file():
+        return None
+    try:
+        answers = _read_answers(taken)
+        check_answers(answers, record)
+    except Refused:
+        return None
+    return answers
+
+
+def take_by_rule(*, work_dir: Path, sheet: str | None, downloads: Path, tick: Sequence[str] = (),
+                 untick: Sequence[str] = (), replace: bool = False,
+                 now: Callable[[], datetime.datetime] | None = None) -> dict[str, Any]:
+    """Record a sheet's answers without its page and return the ``cover_sheet_taken`` line.
+
+    The answers are what the page would save untouched (the guess, or the answers taken before), with the
+    rows of ``tick`` and ``untick`` set as Joe said. A save of his own that these answers do not go back to
+    is not overruled without ``replace``. Raises :class:`Refused`.
+    """
+    folder = find_sheet(work_dir, sheet)
+    record = json.loads((folder / "rows.json").read_text(encoding="utf-8"))
+    named = [*tick, *untick]
+    if len(set(named)) != len(named):
+        raise Refused("duplicate_id", EXIT_REFUSED)
+    if set(named) - {row["id"] for row in record["rows"]}:
+        raise Refused("unknown_id", EXIT_REFUSED)
+    taken = _taken(folder, record)
+    if taken is None and not (folder / GUESS_FILE).is_file():
+        raise Refused("no_guess", EXIT_REFUSED)       # no reading of the covers to go by
+    guess = _guess_of(folder)
+
+    saved = (now or (lambda: datetime.datetime.now(datetime.timezone.utc)))().astimezone(datetime.timezone.utc)
+    answers = cover_sheet_page.untouched_answers(
+        record, guess, taken, saved=saved.isoformat(timespec="milliseconds").replace("+00:00", "Z"),   # as the page
+        save_id=secrets.token_hex(16), page_id=secrets.token_hex(16))
+    for row in answers["rows"]:
+        if row["id"] in named:
+            row["replace"] = row["id"] in tick
+    check_answers(answers, record)
+    if not replace and not _goes_back_to_all(answers, _earlier_saves(folder, record, downloads),
+                                             _recorded_saves(folder)):
+        raise Refused("not_based_on_last", EXIT_REFUSED)
+    return _record_answers(folder, record, guess, answers, "rule")
+
+
+def _record_answers(folder: Path, record: dict, guess: dict, answers: dict, source: str) -> dict[str, Any]:
+    """Write checked answers, the page from them and the pages of the ticked rows; return the line."""
     counts = _taken_counts(record, guess, answers)
+    # The answers that are written over go on the list too: a sheet from before the list has them only here.
+    links = _recorded_saves(folder)
+    for save in (_taken(folder, record), answers):
+        if save is not None and all(link["save_id"] != save["save_id"] for link in links):
+            links.append(_link_of(save))
     # A hosted session opens these pages: no book that Joe calls his own here, and render_proofs leaves off
     # those the build marked own.
     shown = [row for row, answer in zip(record["rows"], answers["rows"])
@@ -566,6 +666,7 @@ def take_answers(*, work_dir: Path, file: Path | None, downloads: Path, replace:
             replace_files(folder, {
                 ANSWERS_FILE: json.dumps(answers, indent=1, ensure_ascii=False).encode("utf-8"),
                 PAGE_FILE: page_bytes(record, guess, answers),
+                SAVES_FILE: json.dumps({"schema": SAVES_SCHEMA, "saves": links}, indent=1).encode("utf-8"),
             })
         except BaseException:
             if aside.exists():
@@ -582,8 +683,11 @@ def take_answers(*, work_dir: Path, file: Path | None, downloads: Path, replace:
         _remove(building)
         _remove(aside)
     logger.info("answers taken: rows=%d ticked=%d proof_pages=%d", counts["rows"], counts["ticked"], len(pages))
+    # A save from the page that does not say "I looked at every cover" still needs that look. Answers by
+    # rule were asked for without it.
+    done = counts["looked_at_all"] or source == "rule"
     return {"event": "cover_sheet_taken", "sheet": record["sheet"], "source": source, **counts,
-            "ticked_proof_pages": len(pages), "exit_code": EXIT_OK if counts["looked_at_all"] else EXIT_LOOK}
+            "ticked_proof_pages": len(pages), "exit_code": EXIT_OK if done else EXIT_LOOK}
 
 
 # =========================================================================== build
@@ -680,10 +784,23 @@ def build_parser() -> _Parser:
     guess.add_argument("--look", action="extend", nargs="+", default=[], metavar="ID=MARK",
                        help=f"a cover to mark without a tick; marks: {', '.join(cover_sheet_page.MARK_WORDS)}")
 
-    take = commands.add_parser("take", allow_abbrev=False, help="check and record a saved answers file")
+    take = commands.add_parser(
+        "take", allow_abbrev=False, help="check and record a saved answers file, or the answers by rule",
+        description="Check and record an answers file saved from the page. With --by-rule no file is read: "
+                    "the sheet's guess (or the answers taken before) is recorded as the answer, with the rows "
+                    "of --tick and --untick set as Joe said, e.g. take --by-rule --tick c018 c031.")
     take.add_argument("--file", help="the answers file (default: the newest one in the Downloads folder)")
+    take.add_argument("--by-rule", action="store_true",
+                      help="record the sheet without its page: what the page would save untouched. It never "
+                           "says that every cover was looked at")
+    take.add_argument("--sheet", help="with --by-rule: the sheet id (default: the newest sheet)")
+    take.add_argument("--tick", action="extend", nargs="+", default=[], metavar="ID",
+                      help="with --by-rule: a row to replace, on Joe's word")
+    take.add_argument("--untick", action="extend", nargs="+", default=[], metavar="ID",
+                      help="with --by-rule: a row to keep, on Joe's word")
     take.add_argument("--replace", action="store_true",
-                      help="with --file: take it even when it did not start from the earlier answers")
+                      help="with --file or --by-rule: take the answers even when they do not go back to the "
+                           "earlier ones")
     take.add_argument("--downloads", help="where the browser saves (default: Downloads in your user folder)")
     take.add_argument("--work-dir", help="where the sheets are (as for build)")
     return parser
@@ -708,14 +825,18 @@ def main(argv: list[str] | None = None, *, reader: Callable | None = None, now: 
             _check_work_folder(work, None)
             return _emit(record_guess(work_dir=work, sheet=args.sheet, poor=args.poor, look=args.look))
         if args.command == "take":
-            if args.replace and args.file is None:
+            for_rule = args.sheet is not None or args.tick or args.untick
+            if (args.by_rule and args.file is not None) or (for_rule and not args.by_rule) \
+                    or (args.replace and args.file is None and not args.by_rule):
                 raise Refused("usage")
             work = work_folder(args.work_dir).resolve()
             _check_work_folder(work, None)
-            return _emit(take_answers(
-                work_dir=work, file=None if args.file is None else Path(args.file),
-                downloads=Path(args.downloads) if args.downloads else Path.home() / "Downloads",
-                replace=args.replace))
+            downloads = Path(args.downloads) if args.downloads else Path.home() / "Downloads"
+            if args.by_rule:
+                return _emit(take_by_rule(work_dir=work, sheet=args.sheet, downloads=downloads, tick=args.tick,
+                                          untick=args.untick, replace=args.replace))
+            return _emit(take_answers(work_dir=work, file=None if args.file is None else Path(args.file),
+                                      downloads=downloads, replace=args.replace))
         kindle = kindle_folder(args.kindle_dir, args.config)
         work = work_folder(args.work_dir).resolve()
         _check_work_folder(work, kindle)
