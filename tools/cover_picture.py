@@ -122,6 +122,24 @@ def same_picture(first: bytes, second: bytes) -> bool:
     return sum(means) / len(means) < SAME_MEAN_DIFFERENCE
 
 
+def plain(data: bytes) -> bytes | None:
+    """Any picture that can be decoded, as a JPEG of this project's own, whatever its shape or size.
+
+    For looking at a picture that :func:`check` refused: a file from elsewhere is never opened by a
+    viewer as it came.
+    """
+    image, _ = _decode(data)
+    if image is None:
+        return None
+    try:
+        image.thumbnail((MAX_LONG_SIDE, MAX_LONG_SIDE), Image.Resampling.LANCZOS)
+        out = io.BytesIO()
+        image.save(out, "JPEG", quality=JPEG_QUALITY)
+    except Exception:  # noqa: BLE001 - a picture that cannot be written is not shown
+        return None
+    return out.getvalue()
+
+
 def ruled(data: bytes) -> bytes | None:
     """The picture under a numbered grid of tenths, as a JPEG, for choosing a cut; None if unreadable.
 

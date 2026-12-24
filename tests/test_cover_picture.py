@@ -319,6 +319,21 @@ def test_what_cannot_be_read_is_never_the_same_picture(first: object, second: ob
     assert not same_picture(as_bytes(drawn()), second)  # type: ignore[arg-type]
 
 
+# --- a refused picture, to look at -------------------------------------------------------------------
+
+def test_a_refused_picture_can_still_be_shown_as_a_plain_jpeg() -> None:
+    exif = Image.Exif()
+    exif[0x013B] = "Invented Artist ZEBRAQUARTZ"
+    small_and_wide = as_bytes(drawn((300, 200)), exif=exif)
+    assert check(small_and_wide).code == "landscape"
+    shown = cover_picture.plain(small_and_wide)
+    picture = opened(shown)
+    assert picture.format == "JPEG" and picture.size == (300, 200) and b"ZEBRAQUARTZ" not in shown
+    assert opened(cover_picture.plain(as_bytes(drawn((3000, 4500))))).size == (1707, 2560)
+    assert cover_picture.plain(b"not a picture") is None and cover_picture.plain(b"") is None
+    assert cover_picture.plain(png_with_header(7000, 7000)) is None
+
+
 # --- the ruled proof --------------------------------------------------------------------------------
 
 def test_the_ruled_proof_is_a_jpeg_of_the_whole_picture_with_lines_on_it() -> None:
