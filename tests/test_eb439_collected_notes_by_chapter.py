@@ -152,11 +152,11 @@ ONCE = ("<h1>One</h1>\n<p>A point.<sup>1</sup> A second.<sup>2</sup> The first a
 
 
 def test_notes_numbered_once_are_linked_by_their_number_as_before() -> None:
-    """A list of sources that the text cites again and again: every mark 2 leads to source 2. The numbered list inside
-    a source is no second chapter."""
+    """A list of sources that the text cites again and again: every mark 2 leads to source 2, and each has its own id
+    (EB-502). The numbered list inside a source is no second chapter."""
     out = ett._link_endnotes(ONCE, _quiet)
-    assert re.findall(r'<sup><a id="noteref_(\d+)" href="#endnote_(\d+)">(\d+)</a></sup>', out) == [
-        ("1", "1", "1"), ("2", "2", "2"), ("1", "1", "1"), ("3", "3", "3"), ("2", "2", "2")]
+    assert re.findall(r'<sup><a id="noteref_(\w+)" href="#endnote_(\d+)">(\d+)</a></sup>', out) == [
+        ("1", "1", "1"), ("2", "2", "2"), ("1_2", "1", "1"), ("3", "3", "3"), ("2_2", "2", "2")]
 
 
 def test_a_note_keeps_the_space_after_its_number() -> None:

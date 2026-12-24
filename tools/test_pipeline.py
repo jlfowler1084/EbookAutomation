@@ -30,6 +30,7 @@ import re
 import subprocess
 import sys
 import time
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -284,6 +285,13 @@ def count_double_spaces(html):
     return sum(len(re.findall(r'  ', re.sub(r'\n[ \t]+', '\n', node)))
                for node in re.split(r'<[^>]+>', body))
 
+
+
+def note_link_faults(html):
+    """(targets of note links that are not there, ids that stand twice), both sorted and once each (EB-502)."""
+    ids = Counter(re.findall(r'\sid="([^"]+)"', html))
+    targets = set(re.findall(r'href="#((?:noteref|endnote|footnote)_[^"]+)"', html))
+    return sorted(targets - set(ids)), sorted(i for i, times in ids.items() if times > 1)
 
 
 def extract_baseline_from_html(html, kfx_path=None):
@@ -903,6 +911,14 @@ def validate_html(html, expected, pipeline_stdout=""):
         else:
             failures.append(
                 f"min_linked_footnotes >= {expected['min_linked_footnotes']} -- got {linked}")
+
+    # ── Every note link has its target, and no id stands twice (EB-502) ──
+    dead, doubled = note_link_faults(html)
+    if dead or doubled:
+        failures.append(f"note_links_sound -- {len(dead)} lead nowhere: {dead[:3]}; "
+                        f"{len(doubled)} ids stand twice: {doubled[:3]}")
+    else:
+        passes.append("note_links_sound")
 
     # ── No standalone page numbers ──
     if expected.get("no_standalone_page_numbers"):

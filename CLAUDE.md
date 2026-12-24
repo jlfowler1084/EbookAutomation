@@ -819,7 +819,7 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   Phoenix 1 to 8, now 5, Pegis 1 to 9, Wilson 1 to 3; EB-434). Where the headings stand no longer matters to the notes
   (EB-450; see "Note entries").
 
-## Note entries (EB-428, EB-440, EB-450, EB-497, EB-439, EB-501)
+## Note entries (EB-428, EB-440, EB-450, EB-497, EB-439, EB-501, EB-502)
 - One-line note entries in a row (EB-428): in note contexts only (the footnote zone, or type more than 0.75 pt smaller
   than the body, from `_book_text_metrics`), a line that starts with the next note number followed by a letter, quote
   or bracket, at the notes' left edge, after a line that ends short, starts a new paragraph
@@ -871,6 +871,16 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
 - A numbered paragraph that no reference points to stays as printed (EB-457, `_link_endnotes_collected`). It had become
   a note whose link back led nowhere (572 links on the 50-book kit, now 0), and it may be no note at all: an index entry
   that begins with a year. Every reference that had a link keeps it.
+- Notes after each chapter (Strategy 2, `_link_notes_by_chapter`, EB-502) is now the last route tried, for what the others do
+  not know: "12 Text" without a full stop, or few notes. It pairs like them (`_pairs_in_order`, and at least a tenth of the
+  references). Before, every raised figure of a chapter got the one note with its number: of its 60 links on the 50-book kit
+  54 were wrong (dates, a second list, and Decline's 44: the numbers printed before the notes themselves). sarker has 18
+  links, not 9; the 3 of its authors' own marks are wrong.
+- No note link leads nowhere, and no id stands twice (EB-502): `note_link_faults` in `tools/test_pipeline.py`, checked by
+  `validate_html` and `tests/validate_against_baseline.py`. Footnote blocks (Strategy 4) set the anchor also in a note in
+  italics or bold (kass had 2 dead links). Notes numbered once: a note cited again gets the id `noteref_N_2`.
+- Open (EB-503): Decline of the West has none of its some 1,200 notes linked. They stand by chapter under "Notes - Volume 1"
+  and "Notes - Volume 2", begin with a raised number and end in "[Return]"; the PDF's own links name each one's note.
 
 ## Links of a PDF (EB-498)
 A PDF's links to the web are links in the Kindle file; its links to its own pages are not (Joe's decision 2026-12-23: the

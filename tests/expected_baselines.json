@@ -564,8 +564,8 @@
     },
     "toc_entries": 66,
     "toc_max_depth": 3,
-    "footnote_linked_pairs": 44,
-    "footnote_unlinked": 2338,
+    "footnote_linked_pairs": 0,
+    "footnote_unlinked": 2382,
     "h2_headings": [
       "Decline of the West",
       "Volume 1\n",
@@ -1012,6 +1012,18 @@
           "footnote_unlinked"
         ],
         "reason": "References and notes are matched all together and in order, not each with the next free note of its number (EB-440, EB-450). Mexico: 593 -> 713 linked, 121 -> 1 unlinked. Before, 41 links led back into the notes of an earlier chapter and the references at the end of each chapter found no free note."
+      },
+      {
+        "ticket": "EB-502",
+        "date": "2026-12-23",
+        "books": [
+          "Decline of the West"
+        ],
+        "fields": [
+          "footnote_linked_pairs",
+          "footnote_unlinked"
+        ],
+        "reason": "44 -> 0 linked, 2,338 -> 2,382 unlinked. All 44 links were wrong: the raised numbers printed before the notes themselves were taken for references and linked to another chapter's notes. Its own notes (each ends in \"[Return]\") are not linked yet."
       }
     ]
   }

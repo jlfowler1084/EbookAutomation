@@ -179,6 +179,13 @@ def run_and_compare(book_name: str, entry: dict) -> Tuple[List[str], List[str]]:
             f"footnote_linked_pairs regression: expected >= {expected_linked}, got {actual_linked}"
         )
 
+    # -- Every note link has its target, and no id stands twice (EB-502) --
+    dead, doubled = _tp.note_link_faults(html)
+    if dead or doubled:
+        failures.append(f"note links: {len(dead)} lead nowhere {dead[:3]}, {len(doubled)} ids stand twice {doubled[:3]}")
+    else:
+        passes.append("note links: each has its target, no id stands twice")
+
     # -- Unlinked footnotes (must not increase by more than 5) --
     expected_unlinked = entry["footnote_unlinked"]
     actual_unlinked = current["unlinked_footnotes"]
