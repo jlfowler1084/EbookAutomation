@@ -1,6 +1,7 @@
 ---
 title: "A page that hands a file back to a tool: test the page's own script, and let no save name a download"
 date: 2026-12-23
+last_updated: 2026-12-24
 category: best-practices
 module: cover_sheet, cover_sheet_page, the cover contact sheet (EB-496)
 problem_type: best_practice
@@ -13,7 +14,8 @@ applies_when:
   - a fault of the page shows only after several clicks in a row
   - a file: page has to be checked in a real browser from a session
   - a review asks whether a test would notice the fault it is named after
-tags: [generated-page, node, stand-in-page, downloads, unicode, headless-edge, guard-breaking, eb-496]
+  - a check works out a history from the files it finds, and a new command writes a save that is in no file
+tags: [generated-page, node, stand-in-page, downloads, unicode, headless-edge, guard-breaking, save-chain, eb-496]
 ---
 
 # A page that hands a file back to a tool: test the page's own script, and let no save name a download
@@ -26,7 +28,8 @@ and the Python reader have to agree on the file with nothing to check them at ru
 
 The first build tested the script that makes the answers file, and tested `take` on files written by hand. The review
 found the faults in what lay between: the page's own code, which had no test, and three places where the page assumed
-something about the world outside it. This document keeps the six practices that came out of it.
+something about the world outside it. This document keeps the six practices that came out of it, and a seventh from
+the day after.
 
 ## Guidance
 
@@ -150,6 +153,37 @@ for label, rel, old, new, files, select in CASES:
 
 All 18 failed their test. A test that passes for the wrong reason (see the first of the two below) shows up here as a
 break that does not bite.
+
+### 7. A check that walks files forgets a save that is in no file
+
+Added 2026-12-24, with `take --by-rule`, which records a sheet without its page.
+
+`take` accepts a save only when it goes back to every other save of the sheet. It found those saves as files: the
+answers files in Downloads and the sheet's own `answers.json`. That held while every save was a download.
+`take --by-rule` made the first save that is in no folder. It exists only as `answers.json`, and the next take writes
+over it. After that the way back had a hole:
+
+```text
+S0  saved from the page, stays in Downloads
+R1  by rule, started from S0      answers.json
+R2  by rule, started from R1      answers.json, and R1 is gone
+R3  by rule, started from R2  ->  refused: R2 names R1, nobody has R1, so S0 is never reached
+```
+
+The fix keeps the rule and adds memory. `take` lists every save it records in `saves.json`: its id, what it started
+from, its page and its time. The walk may step through a listed save, and never has to reach one. So nothing that was
+refused before is accepted now: a save that was overruled is on no list and still stands in the way.
+
+- When a check works out a history from the files it finds, ask of each new writer where its output lives, and for
+  how long.
+- Give the memory the weakest part that mends the hole: a step on the way, not one more save that must be reached.
+- Write the list in the same all-or-nothing step as the file it describes. A list that cannot be read is no list.
+
+The first version passed its tests, and its guards failed a test when broken (practice 6). The one break that did not
+bite found a dead branch, not the hole. Breaking guards shows that the tests hold the code that is there. It cannot
+show a case nobody wrote down, here the command run three times after a save from the page. A reviewer who was given
+the change and what it must do, and not the author's reasoning, traced that case at once. Ask for that read before
+the pull request, and ask it for sequences: the same command twice, then the other one.
 
 ### Two smaller ones
 

@@ -1080,7 +1080,9 @@ recorded conversions it found the right file for 5, none for 77 and a QA report 
 ## Cover contact sheet (EB-496, stage 1)
 `tools/cover_sheet.py` shows the cover each converted book itself holds, so that Joe can tick the poor ones. It changes
 no book and sends nothing anywhere: the Kindle folder is only read. Finding a published cover, generating one and putting
-a cover into a book are later stages, not built, and sized by the counts `take` prints.
+a cover into a book are later stages, not built, and sized by the counts `take` prints. Joe's decisions for them
+(2026-12-24: a published match needs the year, no first pages on the sheet) are in
+`docs/brainstorms/2026-12-23-eb496-cover-replacement-requirements.md`.
 - `build [--new] [--own PATTERN] [--kindle-dir DIR]` reads every `.kfx` and `.azw3` file (`tools/book_own_cover.py`:
   Calibre's `ebook-meta` on a copy under a neutral name, by the rule of `Get-EbookOwnDetails`) and writes a sheet folder
   `<work>\<sheet>\`: `rows.json`, `covers\`, `proofs\proof-NN.png` and `sheet.html`. A file with a title or an author and
@@ -1097,31 +1099,44 @@ a cover into a book are later stages, not built, and sized by the counts `take` 
   picture and takes no word (`no_picture`). Each call replaces the whole guess: give every pair in one call, before Joe
   opens the page, with the `sheet` of the build line. A `--new` build with nothing new says `"sheet": null`: stop there.
 - Joe's rule for the ticks (2026-12-23): everything that is not an actual cover image is replaced. That is a page of
-  text, a title page (ticked as `text_page`; the mark `title_page` is no longer used), a bare binding (`blank`) and a
-  placeholder cover that a tool made (`other`). A jacket spread and a document's own front page stay, marked `unsure`.
-  On the first sheet (`20261223-1`: 92 books, 6 his own, 40 ticked) he gave the rule in place of his own ticks. The
-  session recorded its guess by it, the page was saved as it stood in headless Chrome, with "I looked at every cover"
-  not set, and `take` gave exit 1. No command does that save yet: ask Joe before a later sheet is taken that way.
+  text, a title page (ticked as `text_page`; the mark `title_page` is no longer used), a bare binding (`blank`), a
+  placeholder cover that a tool made and, since 2026-12-24, a whole jacket, back and front in one picture (both
+  `other`). A document's own front page stays, marked `unsure`. On the first sheet (`20261223-1`: 92 books, 6 his
+  own) he gave the rule in place of his own ticks: 43 are ticked, the 3 jackets among them.
+- A sheet is answered by that rule unless Joe asks to look at it (his decision, 2026-12-24). `take --by-rule
+  [--sheet ID] [--tick ID ...] [--untick ID ...] [--replace]` records it without the page: the answers are what the
+  page would save untouched (the guess, or the answers taken before), with the rows he named set as he said. Record
+  the guess first (`no_guess` otherwise), and give `--tick` and `--untick` only on his word. It never sets "I looked
+  at every cover": the line says `source` `rule` and `looked_at_all` as it is, with exit 0. A save of his own in
+  Downloads that these answers do not go back to is not overruled without `--replace` (`not_based_on_last`). The
+  first sheet was saved from its page by a script, before this command; its `take` gave exit 1.
 - The session is a hosted model (Joe's decision 2026-12-23), so on a real sheet it opens `proofs\` and `ticked\` only,
   never `rows.json`, `guess.json`, `sheet.html`, `answers.json` or an answers file in Downloads, and speaks of rows by
   id. When a file is refused, go by the code, not by the file.
 - Joe opens `sheet.html`, ticks, and saves `cover-sheet-<sheet>-answers.json`. `take [--file F [--replace]]` reads the
   newest such file in Downloads (a copy the browser numbered, `... (1).json`, included), checks it strictly
-  (`check_answers`), writes `answers.json`, the page again and `ticked\ticked-NN.png` (proof pages of the ticked rows),
-  and prints the counts. Exit 1: recorded, but "I looked at every cover" was not set. `ticked_pages_failed` (exit 3):
-  recorded, but the ticked pages are not written; take the same file again.
+  (`check_answers`), writes `answers.json`, `saves.json`, the page again and `ticked\ticked-NN.png` (proof pages of
+  the ticked rows), and prints the counts. Exit 1: a save from the page is recorded, but "I looked at every cover"
+  was not set. `ticked_pages_failed` (exit 3): recorded, but the ticked pages are not written; take the same file
+  again.
 - A save is taken only when it goes back to every other save of the sheet (the taken one, and those beside it in the
   folder): it was loaded from it, came later from the same open page, or reaches it through such steps. Otherwise
   `not_based_on_last`, and nothing is written; `take --file F --replace` is for when Joe means it. The overruled save
   makes every later plain `take` refuse again while it stays in Downloads: Joe deletes it, or `--replace` is given
-  again. Deleting a save that a later one was loaded from breaks the chain too.
+  again. Deleting a save that a later one was loaded from breaks the chain too, unless `take` had recorded it.
+- `take` lists every save it records in `saves.json` (its id, what it started from, its page and time; nothing of a
+  book). Answers by rule are in no folder, and the next take writes over them, so the way back to a save in
+  Downloads leads through that list. A listed save is only a step on the way: it never has to be reached, and it
+  lets no overruled save through. A list that cannot be read is no list; the next take writes it again.
 - Every save of one open page names what the page started from (`based_on`), never the save before it: the page cannot
   know whether a download was written, and a save that named a cancelled one went back to nothing.
 - Refusals (exit 2, nothing written) are fixed codes. `build`: `nothing_readable`. `guess`: `no_sheet`, `unknown_sheet`,
   `unknown_id`, `not_on_proofs` (an own book), `no_picture`, `bad_word`, `duplicate_id`, `answers_taken`. `take`:
   `no_file`, `bad_file`, `unknown_sheet`, `changed:rows` (answers given on other rows than this sheet's), `incomplete`,
-  `bad_value:<field>`, `not_based_on_last`. Exit 3 is usage, config or infrastructure: `usage`, `no_kindle_folder`,
-  `work_dir_refused`, `no_calibre`, `interrupted`, `error`.
+  `bad_value:<field>`, `not_based_on_last`; `take --by-rule` also `no_sheet`, `no_guess`, `unknown_id`,
+  `duplicate_id`. Exit 3 is usage, config or infrastructure: `usage` (also `--by-rule` with `--file`, and `--sheet`,
+  `--tick` or `--untick` without `--by-rule`), `no_kindle_folder`, `work_dir_refused`, `no_calibre`, `interrupted`,
+  `error`.
 - The sheets hold titles, file names and covers, so they stay in `%LOCALAPPDATA%\EbookAutomation\cover-sheet\`
   (`EBOOK_COVER_SHEET_DIR`, `--work-dir`). A work folder inside a git work tree or inside the Kindle folder is refused.
   Stdout is one JSON line of counts, ids and fixed codes. No line and no log entry holds a title, an author or a file

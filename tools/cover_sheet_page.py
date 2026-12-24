@@ -18,7 +18,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from book_own_cover import MAX_DETAIL_CHARS
+from book_own_cover import MAX_DETAIL_CHARS, clean_detail
 
 ANSWERS_SCHEMA = "cover-sheet-answers/1"
 ANSWER_KEYS = ("schema", "sheet", "rows_digest", "saved", "save_id", "page_id", "based_on", "looked_at_all",
@@ -430,6 +430,29 @@ def _start_state(record: Mapping, guess: Mapping, answers: Mapping | None) -> di
         "looked_at_all": bool(answers and answers["looked_at_all"]),
         "rows": rows,
     }
+
+
+def untouched_answers(record: Mapping, guess: Mapping, answers: Mapping | None, *, saved: str, save_id: str,
+                      page_id: str) -> dict:
+    """The answers file the page would save as it first stands, with no field touched.
+
+    It is ``buildAnswers`` of ``ANSWERS_JS`` on the page's own first values (:func:`_start_state`), for a
+    sheet that is answered without the page. ``tests/test_cover_sheet_answers.py`` holds the two together
+    under Node. "I looked at every cover" is what the taken ``answers`` say, and is never set here.
+    """
+    state = _start_state(record, guess, answers)
+
+    def cleaned(value: str) -> str:
+        return clean_detail(value)[0].strip()
+
+    values = {
+        "schema": state["schema"], "sheet": state["sheet"], "rows_digest": state["rows_digest"],
+        "saved": saved, "save_id": save_id, "page_id": page_id, "based_on": state["based_on"],
+        "looked_at_all": state["looked_at_all"],
+        "rows": [{"id": row["id"], "replace": row["replace"] is True, "title": cleaned(row["title"]),
+                  "author": cleaned(row["author"]), "own": row["own"] is True} for row in state["rows"]],
+    }
+    return {key: values[key] for key in ANSWER_KEYS}
 
 
 def _marks(row: Mapping, guess: Mapping) -> list[str]:

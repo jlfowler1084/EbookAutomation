@@ -1,8 +1,8 @@
 """EB-496 Unit 4: ``take``, Joe's answers read back and counted.
 
 The sheets are built by ``cover_sheet.py build`` with a stand-in reader, in temporary folders, and the
-Downloads folder is a temporary one too. The last test builds the answers with the page's own script under
-Node, and fails without ``node``. All titles, names and pictures here are invented.
+Downloads folder is a temporary one too. Two tests build the answers with the page's own script under
+Node, and fail without ``node``. All titles, names and pictures here are invented.
 """
 from __future__ import annotations
 
@@ -19,9 +19,10 @@ from test_cover_sheet_page import (CANARY, DAY_NS, EBOOK_META, FOUR, META, Page,
 
 import cover_sheet  # noqa: E402
 import cover_sheet_page  # noqa: E402
+from book_own_cover import MAX_DETAIL_CHARS  # noqa: E402
 
-PAGE_A, PAGE_B, PAGE_C = "a" * 32, "b" * 32, "c" * 32
-SAVE_A, SAVE_B, SAVE_C = "1" * 32, "2" * 32, "3" * 32
+PAGE_A, PAGE_B, PAGE_C, PAGE_D = "a" * 32, "b" * 32, "c" * 32, "d" * 32
+SAVE_A, SAVE_B, SAVE_C, SAVE_D = "1" * 32, "2" * 32, "3" * 32, "4" * 32
 
 # FOUR, with the canary in a file name as well as in a title and an author.
 BOOKS = {f"A {CANARY} - Ann Smith.kfx": details(f"{CANARY} Slip", f"{CANARY} Writer", year=1969),
@@ -138,7 +139,7 @@ def test_two_ticked_of_three_rows_are_recorded_and_counted(capfd, kindle, work, 
     assert taken(folder) == data
     assert (folder / "ticked" / "ticked-01.png").is_file()
     assert sorted(path.name for path in folder.iterdir()) == [
-        "answers.json", "covers", "proofs", "rows.json", "sheet.html", "ticked"]
+        "answers.json", "covers", "proofs", "rows.json", "saves.json", "sheet.html", "ticked"]
 
 
 def test_the_page_is_written_again_from_the_taken_answers(capfd, work, downloads, folder):
@@ -526,7 +527,7 @@ def test_times_compare_across_zones_and_without_one():
 
 # --------------------------------------------------------------------------- nothing is said, nothing half done
 
-@pytest.mark.parametrize("failing", ["answers.json", "sheet.html", "pages"])
+@pytest.mark.parametrize("failing", ["answers.json", "sheet.html", "saves.json", "pages"])
 def test_a_take_that_cannot_be_written_leaves_everything_as_it_was(
         capfd, caplog, work, downloads, folder, monkeypatch, failing):
     caplog.set_level(logging.DEBUG)
@@ -682,3 +683,309 @@ def test_build_guess_the_pages_script_take_and_build_new(capfd, node, kindle, wo
                             find_meta=lambda config: EBOOK_META) == 0
     assert json.loads(capfd.readouterr().out)["rows"] == 1
     assert contents(folder)["answers.json"]
+
+
+# --------------------------------------------------------------------------- answers by rule, without the page
+
+def by_rule(capfd, work: Path, downloads: Path, *options: str) -> tuple[int, dict, str]:
+    return take(capfd, work, downloads, "--by-rule", *options)
+
+
+def test_by_rule_records_the_guess_as_the_answers(capfd, kindle, work, downloads):
+    folder = build(kindle, work, BOOKS)
+    guess(capfd, work, "--poor", "c001=slip", "--look", "c002=unsure")
+
+    code, line, _ = by_rule(capfd, work, downloads)
+
+    assert code == 0                                       # done as asked, though nobody looked
+    assert line == {
+        "event": "cover_sheet_taken", "sheet": folder.name, "source": "rule", "rows": 4,
+        "looked_at_all": False, "ticked": 2, "ticked_no_cover": 1, "ticked_unreadable": 0,
+        "ticked_by_reason": {"slip": 1, "blank": 0, "text_page": 0, "other": 0}, "ticked_by_joe_alone": 0,
+        "guess_kept": 1, "guess_removed": 0, "marked_ticked": 0, "marked_left": 1, "own": 0, "ticked_own": 0,
+        "usable_details": 1, "details_corrected": 0, "ticked_with_year": 1, "ticked_before_1970": 1,
+        "ticked_proof_pages": 1, "exit_code": 0}
+    recorded = taken(folder)
+    assert [row["replace"] for row in recorded["rows"]] == [True, False, True, False]
+    assert (recorded["based_on"], recorded["looked_at_all"]) == (None, False)
+    cover_sheet.check_answers(recorded, record_of(folder))
+    page = page_of(folder)
+    assert "from-answers" in page.ids and page.state()["based_on"] == recorded["save_id"]
+    assert (folder / "ticked" / "ticked-01.png").is_file()
+
+
+def test_by_rule_sets_the_rows_joe_named(capfd, kindle, work, downloads):
+    folder = build(kindle, work, BOOKS)
+    guess(capfd, work, "--poor", "c001=slip", "--look", "c002=unsure")
+    code, line, _ = by_rule(capfd, work, downloads, "--tick", "c002", "c004", "--untick", "c001")
+    assert code == 0
+    assert [row["replace"] for row in taken(folder)["rows"]] == [False, True, True, True]
+    assert (line["ticked"], line["ticked_by_joe_alone"], line["guess_removed"], line["marked_ticked"]) == (3, 2, 1, 1)
+
+
+def test_by_rule_goes_on_from_the_taken_answers_and_keeps_what_joe_saved(capfd, work, downloads, folder):
+    put(downloads / name_of(folder),
+        answers(folder, ticks=("c004",), c002={"title": "Typed by Joe"}, c001={"own": True}))
+    take(capfd, work, downloads)
+
+    code, line, _ = by_rule(capfd, work, downloads, "--tick", "c001")     # the save is still in Downloads
+
+    recorded = taken(folder)
+    assert (code, line["source"], line["looked_at_all"]) == (0, "rule", True)
+    assert [row["replace"] for row in recorded["rows"]] == [True, False, False, True]
+    assert recorded["rows"][1]["title"] == "Typed by Joe" and recorded["rows"][0]["own"] is True
+    # His word that he looked at every cover stays; this command never gives it.
+    assert (recorded["based_on"], recorded["looked_at_all"]) == (SAVE_A, True)
+
+
+def test_a_save_from_the_page_goes_on_from_answers_by_rule(capfd, work, downloads, folder):
+    guess(capfd, work, "--poor", "c001=slip")
+    by_rule(capfd, work, downloads)
+    first = taken(folder)["save_id"]
+    put(downloads / name_of(folder), answers(folder, save=SAVE_B, page=PAGE_B, based_on=first, ticks=("c002",)))
+    code, _, _ = take(capfd, work, downloads)
+    assert code == 0 and taken(folder)["save_id"] == SAVE_B
+
+
+def test_by_rule_does_not_overrule_a_save_of_joes_own(capfd, work, downloads, folder):
+    guess(capfd, work, "--poor", "c001=slip")
+    put(downloads / name_of(folder), answers(folder, ticks=("c002",)))     # saved from the page, not taken
+    assert_refused(capfd, work, downloads, folder, "not_based_on_last", "--by-rule")
+    code, line, _ = by_rule(capfd, work, downloads, "--replace")
+    assert (code, line["source"], line["ticked"]) == (0, "rule", 2)
+
+
+def test_by_rule_does_not_go_on_from_taken_answers_it_cannot_read(capfd, work, downloads, folder):
+    guess(capfd, work, "--poor", "c001=slip")
+    (folder / "answers.json").write_text("{}", encoding="utf-8")
+    assert_refused(capfd, work, downloads, folder, "not_based_on_last", "--by-rule")
+    code, _, _ = by_rule(capfd, work, downloads, "--replace")
+    assert code == 0 and taken(folder)["based_on"] is None
+
+
+def test_by_rule_needs_no_downloads_folder(capfd, work, folder, tmp_path):
+    guess(capfd, work, "--poor", "c001=slip")
+    code, line, _ = by_rule(capfd, work, tmp_path / "not there")
+    assert (code, line["ticked"]) == (0, 2)
+
+
+def test_by_rule_goes_to_the_newest_sheet_unless_one_is_named(capfd, kindle, work, downloads):
+    older = build(kindle, work, BOOKS)
+    guess(capfd, work, "--poor", "c001=slip")
+    newer = build(kindle, work, BOOKS, now=DAY_NS + 10**12)
+    guess(capfd, work, "--poor", "c002=blank")
+
+    untouched = everything(older)
+    _, line, _ = by_rule(capfd, work, downloads)
+    assert line["sheet"] == newer.name and everything(older) == untouched
+
+    untouched = everything(newer)
+    _, line, _ = by_rule(capfd, work, downloads, "--sheet", older.name)
+    assert line["sheet"] == older.name and everything(newer) == untouched
+
+
+@pytest.mark.parametrize("options, reason", [
+    (("--tick", "c009"), "unknown_id"),
+    (("--untick", "c0010"), "unknown_id"),
+    (("--tick", "c001", "--untick", "c001"), "duplicate_id"),
+    (("--tick", "c002", "c002"), "duplicate_id"),
+    (("--sheet", "20200101-1"), "unknown_sheet"),
+    (("--sheet", "../20260305-1"), "unknown_sheet"),
+], ids=["tick_unknown", "untick_unknown", "ticked_and_unticked", "ticked_twice", "other_sheet", "a_path"])
+def test_a_by_rule_refusal_changes_nothing(capfd, work, downloads, folder, options, reason):
+    guess(capfd, work, "--poor", "c001=slip")
+    assert_refused(capfd, work, downloads, folder, reason, "--by-rule", *options)
+
+
+def test_by_rule_without_a_guess_is_refused(capfd, work, downloads, folder):
+    assert_refused(capfd, work, downloads, folder, "no_guess", "--by-rule")
+
+
+def test_by_rule_in_a_work_folder_without_a_sheet_is_no_sheet(capfd, work, downloads):
+    work.mkdir()
+    code, line, _ = by_rule(capfd, work, downloads)
+    assert (code, line) == (2, {"event": "cover_sheet_refused", "reason": "no_sheet", "exit_code": 2})
+
+
+@pytest.mark.parametrize("options", [
+    ("--by-rule", "--file", "answers.json"), ("--tick", "c001"), ("--untick", "c001"), ("--sheet", "20260305-1"),
+    ("--by-rule", "--tick"),
+], ids=["with_a_file", "tick_alone", "untick_alone", "sheet_alone", "tick_without_a_row"])
+def test_by_rule_options_that_do_not_go_together_are_a_usage_error(capfd, work, downloads, folder, options):
+    guess(capfd, work, "--poor", "c001=slip")
+    assert_refused(capfd, work, downloads, folder, "usage", *options, code=3)
+
+
+def test_by_rule_says_no_name_title_or_author(capfd, caplog, work, downloads, folder):
+    caplog.set_level(logging.DEBUG)
+    guess(capfd, work, "--poor", "c001=slip")
+    _, _, said = by_rule(capfd, work, downloads, "--tick", "c002")
+    said += "".join(record.getMessage() + str(record.exc_info or "") for record in caplog.records)
+    for secret in (CANARY, "Ann Smith", "Bo Li", "Dry Rivers", ".kfx", "downloads "):
+        assert secret not in said
+
+
+# --------------------------------------------------------------------------- a recorded save stays a link
+
+def recorded(folder: Path) -> list[dict]:
+    return json.loads((folder / "saves.json").read_text(encoding="utf-8"))["saves"]
+
+
+def test_the_way_back_leads_through_answers_by_rule_that_were_written_over(capfd, work, downloads, folder):
+    put(downloads / name_of(folder), answers(folder, ticks=("c004",)))     # Joe's save stays in Downloads
+    take(capfd, work, downloads)
+    assert by_rule(capfd, work, downloads)[0] == 0
+    assert by_rule(capfd, work, downloads, "--tick", "c002")[0] == 0
+    # The first answers by rule are in no folder any more, and the save in Downloads is reached through them.
+    code, line, _ = by_rule(capfd, work, downloads, "--untick", "c002")
+    assert (code, line["ticked"]) == (0, 1)
+
+
+def test_a_save_from_the_page_goes_back_through_answers_by_rule(capfd, work, downloads, folder):
+    put(downloads / name_of(folder), answers(folder), age=60)
+    take(capfd, work, downloads)
+    by_rule(capfd, work, downloads)
+    by_rule(capfd, work, downloads, "--tick", "c001")
+    put(downloads / name_of(folder, " (1)"), answers(
+        folder, save=SAVE_B, page=PAGE_B, based_on=taken(folder)["save_id"], ticks=("c001", "c002")))
+    code, _, _ = take(capfd, work, downloads)
+    assert code == 0 and taken(folder)["save_id"] == SAVE_B
+    assert take(capfd, work, downloads)[0] == 0            # and the same file again, as after ticked_pages_failed
+
+
+def test_a_taken_save_that_is_gone_from_downloads_is_still_a_link(capfd, work, downloads, folder):
+    put(downloads / name_of(folder), answers(folder), age=90)
+    take(capfd, work, downloads)
+    b = put(downloads / name_of(folder, " (1)"),
+            answers(folder, save=SAVE_B, page=PAGE_B, based_on=SAVE_A, minute=1), age=60)
+    take(capfd, work, downloads)
+    b.unlink()                                             # taken, then deleted; the first save stays
+    put(downloads / name_of(folder, " (2)"),
+        answers(folder, save=SAVE_C, page=PAGE_C, based_on=SAVE_B, minute=2), age=30)
+    take(capfd, work, downloads)
+    put(downloads / name_of(folder, " (3)"),
+        answers(folder, save=SAVE_D, page=PAGE_D, based_on=SAVE_C, minute=3, ticks=("c001",)))
+    code, _, _ = take(capfd, work, downloads)
+    assert code == 0 and taken(folder)["save_id"] == SAVE_D
+
+
+def test_an_older_save_is_not_taken_again_over_answers_by_rule(capfd, work, downloads, folder):
+    put(downloads / name_of(folder), answers(folder, ticks=("c004",)))
+    take(capfd, work, downloads)
+    by_rule(capfd, work, downloads, "--tick", "c002")
+    by_rule(capfd, work, downloads, "--tick", "c001")
+    # The newest file in Downloads is the old save. It is on the list, and it does not go on from the answers.
+    assert_refused(capfd, work, downloads, folder, "not_based_on_last")
+
+
+def test_a_save_overruled_by_rule_still_stands_in_the_way(capfd, work, downloads, folder):
+    guess(capfd, work, "--poor", "c001=slip")
+    put(downloads / name_of(folder), answers(folder, ticks=("c002",)))     # Joe's, never taken
+    assert by_rule(capfd, work, downloads, "--replace")[0] == 0
+    # A recorded save is a link on the way back, never a way round a save that was not gone back to.
+    assert_refused(capfd, work, downloads, folder, "not_based_on_last", "--by-rule")
+
+
+def test_the_recorded_saves_are_written_down_once_each_and_without_a_title(capfd, work, downloads, folder):
+    put(downloads / name_of(folder), answers(folder, ticks=("c001",), c002={"title": f"Typed {CANARY}"}))
+    take(capfd, work, downloads)
+    take(capfd, work, downloads)                           # the same file again is no second save
+    by_rule(capfd, work, downloads)
+
+    saves = recorded(folder)
+    assert [save["save_id"] for save in saves] == [SAVE_A, taken(folder)["save_id"]]
+    assert all(list(save) == ["save_id", "based_on", "page_id", "saved"] for save in saves)
+    assert (saves[0]["page_id"], saves[1]["based_on"]) == (PAGE_A, SAVE_A)
+    assert CANARY not in (folder / "saves.json").read_text(encoding="utf-8")
+
+
+def test_the_answers_that_are_written_over_are_written_down_first(capfd, work, downloads, folder):
+    put(downloads / name_of(folder), answers(folder))
+    take(capfd, work, downloads)
+    by_rule(capfd, work, downloads)
+    (folder / "saves.json").unlink()                       # a sheet from before the list was kept
+    first = taken(folder)["save_id"]
+    assert by_rule(capfd, work, downloads)[0] == 0
+    assert [save["save_id"] for save in recorded(folder)] == [first, taken(folder)["save_id"]]
+    assert by_rule(capfd, work, downloads)[0] == 0         # through the first, to the save in Downloads
+
+
+@pytest.mark.parametrize("damaged", [
+    b"not json", b"[]", b'{"saves": 7}', b'{"saves": [{"save_id": 7}]}', b"[" * 100_000, b"\xff\xfe\xfd",
+    json.dumps({"saves": [{"save_id": "5" * 32, "based_on": None, "page_id": "e" * 32,
+                           "saved": "yesterday"}]}).encode()],
+    ids=["not_json", "a_list", "saves_is_no_list", "a_wrong_id", "nested_too_deep", "not_utf8", "a_wrong_time"])
+def test_recorded_saves_that_cannot_be_read_are_no_links(capfd, work, downloads, folder, damaged):
+    put(downloads / name_of(folder), answers(folder))
+    take(capfd, work, downloads)
+    by_rule(capfd, work, downloads)
+    by_rule(capfd, work, downloads)                        # the first answers by rule are only in the list now
+    (folder / "saves.json").write_bytes(damaged)
+    assert_refused(capfd, work, downloads, folder, "not_based_on_last", "--by-rule")
+    assert by_rule(capfd, work, downloads, "--replace")[0] == 0
+    assert len(recorded(folder)) == 2                      # the list is written again: the head and the new save
+
+
+def test_a_link_is_a_way_back_and_need_not_be_reached():
+    def save(save_id: str, based_on: str | None, page: str = PAGE_A, saved: str = "2026-03-05T12:00:00Z") -> dict:
+        return {"save_id": save_id, "page_id": page, "based_on": based_on, "saved": saved}
+
+    first, gone = save(SAVE_A, None), save(SAVE_B, SAVE_A, PAGE_B)
+    new = save(SAVE_C, SAVE_B, PAGE_C)
+    assert not cover_sheet._goes_back_to_all(new, [first])
+    assert cover_sheet._goes_back_to_all(new, [first], [gone])
+    assert cover_sheet._goes_back_to_all(save(SAVE_D, None, PAGE_D), [], [gone])           # nothing to reach
+    assert not cover_sheet._goes_back_to_all(save(SAVE_D, None, PAGE_D), [first], [gone])  # no way to the link
+    # A link reaches an earlier save of its own page, as a save does, and no later one.
+    earlier, later = save(SAVE_D, None, PAGE_B, "2026-03-05T11:00:00Z"), save(SAVE_D, None, PAGE_B, "2026-03-05T13:00:00Z")
+    assert cover_sheet._goes_back_to_all(new, [earlier], [gone])
+    assert not cover_sheet._goes_back_to_all(new, [later], [gone])
+    # Links that name each other end the walk; they do not turn it for ever.
+    round_and_round = [save(SAVE_B, SAVE_C, PAGE_B), save(SAVE_C, SAVE_B, PAGE_C)]
+    assert not cover_sheet._goes_back_to_all(save(SAVE_D, SAVE_B, PAGE_D), [first], round_and_round)
+
+
+# Details the page's script cleans: a control character, a byte-order mark, no-break spaces at the ends,
+# and a title over the limit.
+AWKWARD = {"A.kfx": details("  Water\u0007 Wells \ufeff ", "\ufeffAnn\u00a0Smith\u00a0"),
+           "B.kfx": details("x" * (MAX_DETAIL_CHARS + 20), None),
+           "C.kfx": details(None, "moocow", state="no_cover"),
+           "SB_own.kfx": details("Notes", "Me")}
+
+
+def test_by_rule_gives_the_answers_the_untouched_page_would_save(capfd, node, kindle, work, downloads):
+    def as_the_page_saves(page: Page) -> dict:
+        state = page.state()
+        built, = node(("buildAnswers", state, page.rows(),
+                       {**META, "based_on": state["based_on"], "looked_at_all": state["looked_at_all"]}))
+        return built["value"]
+
+    def same(recorded: dict, built: dict) -> None:
+        assert list(recorded) == list(built) == list(cover_sheet_page.ANSWER_KEYS)
+        assert recorded["rows"] == built["rows"]
+        for key in ("schema", "sheet", "rows_digest", "based_on", "looked_at_all"):
+            assert recorded[key] == built[key]
+
+    folder = build(kindle, work, AWKWARD)
+    guess(capfd, work, "--poor", "c001=text_page", "--look", "c002=unsure")
+    built = as_the_page_saves(page_of(folder))             # the page as the guess left it
+    assert by_rule(capfd, work, downloads)[0] == 0
+    first = taken(folder)
+    same(first, built)
+    assert [(row["replace"], row["own"]) for row in first["rows"]] == [
+        (True, False), (False, False), (True, False), (False, True)]
+    assert (first["rows"][0]["title"], first["rows"][0]["author"]) == ("Water Wells", "Ann\u00a0Smith")
+    assert len(first["rows"][1]["title"]) == MAX_DETAIL_CHARS
+
+    # Then from answers Joe saved on the page: a typed title, and his word that he looked.
+    saved = {**first, "save_id": SAVE_B, "page_id": PAGE_B, "based_on": first["save_id"], "looked_at_all": True,
+             "rows": [dict(row) for row in first["rows"]]}
+    saved["rows"][0]["title"] = "Typed by Joe"
+    saved["rows"][1]["replace"] = True
+    put(downloads / name_of(folder), saved)
+    assert take(capfd, work, downloads)[0] == 0
+    built = as_the_page_saves(page_of(folder))             # the page as that take wrote it
+    assert by_rule(capfd, work, downloads)[0] == 0
+    same(taken(folder), built)
+    assert (taken(folder)["based_on"], taken(folder)["looked_at_all"]) == (SAVE_B, True)
+
