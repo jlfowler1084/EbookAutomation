@@ -1177,9 +1177,10 @@ def resolve_bookmarks_by_coordinates(pdf_path, bookmarks, log):
 def extract_pdf_links(pdf_path, log):
     """Extract hyperlinks from PDF with bounding boxes per page.
 
-    Uses PyMuPDF to read /Link annotations: external URI links (kind==2) and
-    internal GoTo links (kind==1), which get placeholder URIs like
-    '#__goto_page_N'. Only a link to the web reaches the book (EB-498).
+    Uses PyMuPDF to read /Link annotations: external URI links (kind==2).
+    Internal GoTo links (kind==1) are only counted: they do not reach the
+    book (EB-498), and written into the text their markup misled the line
+    joining and the heading step (EB-499).
 
     Coordinates are converted from PyMuPDF's top-left origin to pdfminer's
     bottom-left origin (y increases upward).
@@ -1198,6 +1199,7 @@ def extract_pdf_links(pdf_path, log):
     links_by_page = {}
     total_links = 0
     total_internal = 0
+    pages_with_links = set()
 
     try:
         doc = pymupdf.open(pdf_path)
@@ -1231,18 +1233,15 @@ def extract_pdf_links(pdf_path, log):
                             continue
                         page_links.append({'uri': uri, 'rect': pdfminer_rect})
                         total_links += 1
+                        pages_with_links.add(page_idx)
 
                     elif kind == 1:
                         # Internal GoTo link (LINK_GOTO) — target page jump
                         target_page = link.get('page', -1)
                         if target_page < 0:
                             continue
-                        # Placeholder URI: the link is taken out again (EB-498)
-                        page_links.append({
-                            'uri': f'#__goto_page_{target_page + 1}',
-                            'rect': pdfminer_rect,
-                        })
                         total_internal += 1
+                        pages_with_links.add(page_idx)
 
                 if page_links:
                     links_by_page[page_idx + 1] = page_links  # 1-based
@@ -1257,8 +1256,8 @@ def extract_pdf_links(pdf_path, log):
         if total_links > 0:
             parts.append(f"{total_links} external")
         if total_internal > 0:
-            parts.append(f"{total_internal} internal")
-        log(f"  Hyperlinks: found {', '.join(parts)} across {len(links_by_page)} pages")
+            parts.append(f"{total_internal} internal (left out)")
+        log(f"  Hyperlinks: found {', '.join(parts)} across {len(pages_with_links)} pages")
 
     return links_by_page
 
@@ -1773,8 +1772,9 @@ def _take_out_escaped_links(html, log, web_links=None):
 
     The markup is the extractor's own: extract_with_pdfminer_html writes a PDF's links into the text, and
     _html_escape, which keeps only <sup>, <em> and <strong>, escapes them. Left in, a reader sees the markup.
-    Run it before the notes are linked (EB-497): in a PDF whose note numbers are links back to the text, a note
-    begins with the markup and not with its number, and the note linker does not see it.
+    Run it before the notes are linked (EB-497): a note whose number is a link begins with the markup and not with
+    its number, and the note linker does not see it. Links to the PDF's own pages, as note numbers often are, no
+    longer reach the text at all (EB-499).
 
     ``web_links`` (EB-498): a list that gets [first, end, address, text] for each web link, its place counted in
     characters of the text (see _counted). _put_in_web_links makes links of them once the notes are linked. The HTML
@@ -8581,6 +8581,34 @@ code {{ font-family: monospace; font-size: 0.9em; }}
 _CONTENTS_ENTRY_NUMBERS = re.compile(r'^\d{1,3}\s.*\s\d{1,4}$')
 
 
+# EB-499: a bookmark that names a part of the book: "PART I: ...", "Section 2 ...", "Book Three"
+_PART_BOOKMARK = re.compile(r'(part|section|book|volume)\s+([ivxlc]+|\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b',
+                            re.IGNORECASE)
+
+
+def _sections_over_chapters(bookmarks):
+    """The places in the outline of the numbered sections that are the book's parts, else an empty set.
+
+    extract_bookmarks takes "Part I" for a part, but "Section I" for a chapter like any other: most sections stand
+    inside a chapter. They are parts when there are two or more, no number comes twice, each has an entry under it,
+    and no numbered chapter stands before the first (genesis6: 8 sections over 98 chapters).
+    """
+    entries = [(n, bm['title'].strip()) for n, bm in enumerate(bookmarks)
+               if not bm.get('front_matter') and not bm.get('back_matter')]
+    found = []           # (place among the entries, place in the outline, number as printed)
+    for k, (n, title) in enumerate(entries):
+        part = _PART_BOOKMARK.match(title)
+        if part and part[1].lower() == 'section' and bookmarks[n]['level'] == 2:
+            found.append((k, n, part[2].lower()))
+    if len(found) < 2 or len({number for _, _, number in found}) < len(found):
+        return set()
+    if any(re.match(r'chapter\b|\d+\b', title, re.IGNORECASE) for _, title in entries[:found[0][0]]):
+        return set()
+    if any(k + 1 == len(entries) or _PART_BOOKMARK.match(entries[k + 1][1]) for k, _, _ in found):
+        return set()
+    return {n for _, n, _ in found}
+
+
 def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Untitled',
                               skip_footnotes=False, page_images=None):
     """
@@ -8601,6 +8629,12 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         text = text.replace('\u201c', '"').replace('\u201d', '"')
         text = text.replace('\u2014', '--').replace('\u2013', '-')
         return text
+
+    # EB-499: an outline that numbers its chapters on through "Section I", "Section II" has the sections as parts
+    _sections = _sections_over_chapters(bookmarks or [])
+    if _sections:
+        bookmarks = [dict(bm, level=1) if n in _sections else bm for n, bm in enumerate(bookmarks)]
+        log(f"  {len(_sections)} numbered sections stand over the chapters of the outline")
 
     # Build bookmark title → level mapping for cross-reference
     bm_map = {}
@@ -9000,7 +9034,14 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             bm_matches = (sum(1 for p in page_paras
                               if _match_bookmark(p['text'].strip()) is not None)
                           if bookmarks else 0)
-            if (toc_like >= len(page_paras) * 0.3 and toc_like >= 2) or bm_matches >= 2:
+            # EB-499: the list's last page may hold one entry. It is one when the page has nothing else, the entries
+            # before it have the same type, and no bookmark leads to the page: a chapter's title may open there.
+            entry_sizes = {p.get('font_size') for p in para_dicts
+                           if toc_start_page <= p.get('page_number', 0) < scan_page and not p.get('is_page_marker')
+                           and p.get('text', '').strip() and not toc_heading_pattern.match(p['text'].strip())}
+            only_entries = (bm_matches == len(page_paras) and scan_page not in bm_page_level
+                            and all(p.get('font_size') in entry_sizes for p in page_paras))
+            if (toc_like >= len(page_paras) * 0.3 and toc_like >= 2) or bm_matches >= 2 or only_entries:
                 end = scan_page + 1  # include this page
             else:
                 break  # no longer TOC-like
@@ -9143,6 +9184,14 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
     for bm in bookmarks or []:
         pg = bm.get('page')
         if bm.get('title_is_picture') and pg:
+            picture_title_pages.setdefault(pg, bm['title'])
+
+    # EB-499: a part's page may be nothing but a picture of its title, which no text can match
+    _pages_with_text = {p.get('page_number') for p in para_dicts
+                        if not p.get('is_page_marker') and p.get('text', '').strip()}
+    for bm in bookmarks or []:
+        pg = bm.get('page')
+        if (page_images or {}).get(pg) and pg not in _pages_with_text and _PART_BOOKMARK.match(bm['title'].strip()):
             picture_title_pages.setdefault(pg, bm['title'])
 
     def _title_letters(s):
@@ -9579,8 +9628,12 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
                 r'\b(is|are|was|were|has|have|had|do|does|did|will|would|could|should|may|might|can|shall|that|which|who|use|uses|used|buy|sell|make|take|give)\b',
                 text, re.IGNORECASE
             ))
+            # EB-499: a chapter's number in words, alone in a heading's type and often letter by letter ("o n e"), is
+            # no piece of a sentence
+            if size > body_size + 0.5 and re.sub(r'\s', '', text) in _word_to_num:
+                text = re.sub(r'\s', '', text)
             # Lowercase-start is never a real heading
-            if _starts_lower:
+            elif _starts_lower:
                 tag = 'p'
             # Long text (>80 chars) with sentence markers → prose
             elif len(text) > 80 and (_ends_sentence or _has_verb_pattern):
@@ -9595,8 +9648,13 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
 
         # FIX 1+2: Detect epigraphs: italic paragraphs after a heading until
         # the first non-italic paragraph.  Attribution lines start with em-dash.
+        # EB-499: not the chapter's own title in italics under its label ("Chapter 3"), unless a bookmark names the
+        # label too: then the label stands for the chapter, and the italics give its subject (Dionysius).
         is_attribution = False
-        if italic and (after_heading or in_blockquote):
+        is_page_title = (tag in ('h1', 'h2') and current_page in bm_page_title and len(_title_letters(text)) >= 3
+                         and _title_letters(text) == _title_letters(bm_page_title[current_page])
+                         and _match_bookmark(last_heading_text) is None)
+        if italic and (after_heading or in_blockquote) and not is_page_title:
             if text.startswith('\u2014') or text.startswith('--') or text.startswith('\u2013'):
                 tag = 'attribution'
                 is_attribution = True

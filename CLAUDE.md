@@ -885,8 +885,8 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
 ## Links of a PDF (EB-498)
 A PDF's links to the web are links in the Kindle file; its links to its own pages are not (Joe's decision 2026-12-23: the
 converter makes its own contents and note links). News and mail addresses are text too: a Kindle cannot open them.
-- The line builder writes every link into the text, and `_take_out_escaped_links` takes the markup out before the notes are
-  linked. It now writes down where each web link stood, counted in characters of the text without white space and full
+- The line builder writes every web link into the text, and `_take_out_escaped_links` takes the markup out before the notes
+  are linked. It now writes down where each web link stood, counted in characters of the text without white space and full
   stops, and `_put_in_web_links` puts the links back once the notes are linked. So the note linker works on the same HTML as
   without them. The first version left invisible marks in the text instead: a note that began with a web address was then
   no note (4 note links lost).
@@ -896,8 +896,30 @@ converter makes its own contents and note links). News and mail addresses are te
   book changed. Dionysius has 128 of 357: the others have no text under them, but for one in a heading. `-NoHyperlinks`
   takes the links out, and the note links with them.
 - Not covered: books laid out by the column route (Sarker 28 addresses), which reads no links, and pages read by OCR.
-- Page links still pass through the text as markup until that step, and heading detection and line joining see it (EB-499).
 - To change a rule, add a case to `tests/test_eb498_web_links.py` first, then compare whole books with the links taken out.
+
+## Page links and the headings under them (EB-499)
+A PDF's links to its own pages (a contents list, note numbers, "[Return]") are only counted; they never enter the text
+(`extract_pdf_links`). Before, their markup went through the line joining and the heading step and came out only then: a
+short line looked long, a title did not match its bookmark, and one line became two paragraphs. Some right headings had come
+from that markup by chance, so five rules came with the change, all in `format_paragraphs_as_html`:
+- Numbered "Section" bookmarks are the book's parts when there are two or more, no number comes twice, each has a chapter
+  under it, and no numbered chapter stands before the first (`_sections_over_chapters`; genesis6: 8 sections over 98 chapters).
+- The last page of the contents may hold entries only, even a single one: every line is a bookmark's title in the type of
+  the entries before, and no bookmark leads to the page.
+- A part whose page is nothing but a picture gets its bookmark's title as heading (Return of the Gods: 10 parts).
+- A number in words alone in a heading's type ("o n e") is a chapter's number, written "one" (Versluis: 15 chapters).
+- A chapter's own title in italics under its label ("Chapter 3") is the title and no epigraph, unless a bookmark names the
+  label too (Dionysius: "CHAPTER XII", and its subject in italics under it).
+- 50-book kit: the 11 PDFs that have page links change (24,355 links), the other 39 books are byte for byte the same. Note
+  links: none lost, r09 3 more. Bookmarks that stand as a chapter heading: r09 14 (4), Return of the Gods 66 (55). Return of
+  the Gods' contents list has 66 entries (115: number and title apart), r09's gives its chapters by name, not by number
+  alone. r09 has some 360 words of its introduction back.
+- Known cost: a number alone in a paragraph is dropped by an older rule (EB-212, `_strip_page_number_debris`). The markup had
+  shielded two such numbers, a note mark that no note answers and a page reference. Two words are joined that were apart in
+  2 places ("oil fields").
+- To change a rule, add an invented book to `tests/test_eb499_page_links_and_headings.py` first. Its first test makes a PDF
+  with page links and asks for the same HTML as without them.
 
 ## A scan's fitted OCR layer (EB-434)
 Some scanners put the hidden text down in one font and set each line at whatever size fills its letter boxes. The size
