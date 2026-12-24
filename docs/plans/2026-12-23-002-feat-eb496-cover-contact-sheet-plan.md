@@ -718,7 +718,7 @@ run, not skipped; `tools/verify-manifest.ps1` passes with the new entries.
 - Left for Joe: whether own marks and `--own` carry over to a later sheet, whether an overruled save is
   remembered, and whether the page asks him to confirm that the file was written.
 
-- [ ] **Unit 5: The first sheet**
+- [x] **Unit 5: The first sheet**
 
 **Goal:** The real sheet of the converted books, with the first guess, in Joe's hands; then his answers
 taken and the counts written down.
@@ -763,6 +763,20 @@ taken and the counts written down.
 - The files that were in `output/kindle` before the build have the same sizes and times after it.
 - Nothing under `%LOCALAPPDATA%\EbookAutomation\cover-sheet\` is in the repository.
 - EB-496 holds the counts, and the origin document says what was decided on them.
+
+**What happened (2026-12-23):**
+- The rehearsal passed in a Chrome window: each answer came back on its own row, and the second save
+  kept the first's answers. Chrome numbers a second save when it handles the download itself, and writes
+  over the first under the DevTools download setting.
+- The real sheet `20261223-1`: 92 files, 92 rows, every one with a cover, none left out, 6 of Joe's own
+  (`SB_`), 5 proof pages. The Kindle folder held the same 194 files with the same sizes and times before
+  the build and after `take`.
+- Joe did not tick the sheet. He read the handover on a phone and gave a rule in its place: replace
+  everything that is not an actual cover image. The session recorded its guess again by that rule,
+  saved the page as it stood with a script in headless Chrome (counts only; "I looked at every cover"
+  not set), and took that file: 40 ticked, exit 1. This departs from the unit: nobody but the session
+  looked at the covers, and Joe's six own books were not judged at all.
+- The counts and the kinds are in the origin document under *Stage 1 result*, and in EB-496.
 
 ## System-Wide Impact
 

@@ -116,8 +116,9 @@ What to know:
 - Send clicks as mouse events, not as `element.click()` in the page. The browser asks before leaving a page only after
   the user has acted on it.
 - The question on leaving arrives as a dialog of type `beforeunload`; `confirm` arrives as its own type.
-- Headless Edge writes a second download of the same name over the first. A browser window numbers it (`name (1).json`).
-  A tool that reads Downloads has to accept both.
+- Under `Browser.setDownloadBehavior`, a second download of the same name is written over the first, in a headless
+  browser and in a window alike. A browser left to its own download handling numbers it (`name (1).json`; seen in a
+  Chrome window whose profile was given a download folder). A tool that reads Downloads has to accept both.
 - `DOM.setFileInputFiles` hands a file to the page without the file picker. The picker itself stays unchecked.
 - Record `Runtime.exceptionThrown` and `Log.entryAdded`. A page that draws its pictures under a strict content policy
   fails there and nowhere else.

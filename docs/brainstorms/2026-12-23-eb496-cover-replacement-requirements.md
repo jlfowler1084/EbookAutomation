@@ -11,6 +11,10 @@ ticket: EB-496
 > answered three of the six questions it raised: he sends by mail, the contact sheet comes first as a
 > stage of its own, and the rest is sized by his ticks. Three questions wait for those counts.
 
+> **Stage 1 is done (2026-12-23).** The sheet was made, and Joe answered it with a rule in place of
+> ticks: everything that is not an actual cover image is replaced. 40 of the 86 books the session could
+> look at fall under it. The counts are under *Stage 1 result*. Questions 2 and 3 can now be answered.
+
 ## Problem Frame
 
 `Convert-ToKindle` takes page 1 of a PDF as the book's cover, and an EPUB's own cover (EB-180). It never
@@ -30,8 +34,9 @@ chose covers as the first target. This document is about covers only.
 - **The fault is real, but its example is a bench run.** The saved cover of The Hindu Pantheon is a
   Delhi library's accession slip. That book exists only as a scan-bench run, so it shows the kind of
   fault and is not one of the 92.
-- **How many of the 92 have a poor cover is not known.** Nobody has looked at them all. File size does
-  not tell: the smallest saved picture (31 KB) is a good publisher's cover.
+- **How many of the 92 have a poor cover was not known.** Nobody had looked at them all. File size does
+  not tell: the smallest saved picture (31 KB) is a good publisher's cover. The sheet has since answered
+  it: 40 of the 86 that were looked at (*Stage 1 result*).
 - **Stored titles and authors are often not the book's.** Of the 92 file names, 14 have no
   "Title - Author" form, and about a dozen end in a placeholder or an account name (Unknown, moocow,
   Dads Computer).
@@ -78,7 +83,8 @@ flowchart TB
 **Stage 1 is the contact sheet alone: R1, R21, R22, R26, and of R27 the mark on the sheet.** It changes
 no book and needs no lookup and
 no image model. The other requirements stand as written, but how much of them is built is decided on the
-sheet's counts: how many books Joe ticks, and of what kind.
+sheet's counts: how many books Joe ticks, and of what kind. Stage 1 was done on 2026-12-23; the counts
+are under *Stage 1 result*.
 
 **Choosing the books**
 - R1. One pass over the converted books starts from a contact sheet: for every Kindle file in
@@ -88,6 +94,11 @@ sheet's counts: how many books Joe ticks, and of what kind.
   a sheet Joe corrects. No software that judges covers is built. The session is a hosted model, so the
   covers it looks at leave this machine. Joe's decision (2026-12-23): it looks at every cover but those
   of the books he compiled himself (R27), which come to him without a guess.
+  Joe's rule (2026-12-23), given on the first sheet in place of his own ticks: everything that is not an
+  actual cover image is replaced. That is a page of text, a title page, a bare binding, and a
+  placeholder cover that a tool made. The session applies the rule to the covers it sees, and the result
+  is recorded as the sheet's answers, marked as not looked at by Joe. He can still correct it on the
+  sheet.
 - R22. The sheet shows the title and author exactly as the lookup and the cover's type will use them.
   Joe can correct them on the sheet, and the command takes a title and author as `Convert-ToKindle`
   does. A placeholder or missing title or author (the rule of `tools/junk_metadata.py`) is never looked
@@ -153,7 +164,8 @@ sheet's counts: how many books Joe ticks, and of what kind.
   title, author and ISBN of each marked book to the sites the lookup is set to ask. Generation requests,
   with the key, go only to the R9700 over its cable address. Fetched and generated covers stay on this
   machine and out of the repository. One thing besides the lookup leaves this machine: the covers the
-  session looks at for the first guess (R21).
+  session looks at for the first guess (R21), and again on the pages of the ticked rows. Joe's own books
+  are on neither.
 - R20. The part that talks to the image server (taking the node, the request, the cleanup, the record)
   can be used without the cover logic, so the later work on pictures inside books starts from it. The
   rules on taking the node, on never sending again and on the key live inside that part, so a later
@@ -199,6 +211,11 @@ sheet's counts: how many books Joe ticks, and of what kind.
 - **Joe's eye judges, not software (Joe).** An automatic judge would have to be measured before it could
   be trusted. Joe chose a sheet with a first guess already ticked. Known risk: a wrong tick he does not
   catch replaces a good cover without a look. R13 puts it back.
+- **A rule in place of the ticks (Joe, 2026-12-23).** Looking at 92 covers one by one was awkward on a
+  phone. Joe said: replace everything that is not an actual cover image. The session's reading of the
+  covers is therefore the answer on the first sheet, and nobody else has looked. The known risk above
+  is larger for it: a cover the session misjudged is replaced without a look, and R13 puts it back. The
+  seven close calls are listed under *Stage 1 result*.
 - **Apply all, undo later (Joe).** The recommendation was to show each new cover first. Joe chose speed,
   before the review showed how rare a usable ISBN is. R15's mark was meant to single out the risky
   matches, and it will sit on nearly all of them. Open again: question 2.
@@ -244,6 +261,44 @@ sheet's counts: how many books Joe ticks, and of what kind.
 - Not verified: whether the image model can keep one figure looking the same from picture to picture.
   Covers do not need it. The later work on pictures inside books does.
 
+## Stage 1 result (2026-12-23)
+
+Sheet `20261223-1`, made from the 92 Kindle files in `output/kindle`. Every file was read, and every one
+carries a cover of some kind. 2 have no title of their own and 19 no author. The folder held the same
+files, with the same sizes and times, before the build and after the answers were taken.
+
+| | Books |
+|---|---|
+| In the folder | 92 |
+| Joe's own (`SB_`): not shown to the session, not judged | 6 |
+| Looked at | 86 |
+| Replace, by Joe's rule | 40 |
+| Keep: an actual cover image | 46 |
+
+The 40, by what their cover shows:
+
+| Kind | Books |
+|---|---|
+| A page of text (the first page of a paper, a blurb, a contents list) | 15 |
+| A plain title page or half-title | 11 |
+| A placeholder cover that a tool made (title and author on a plain ground) | 6 |
+| A bare binding, no words | 5 |
+| Other: a publisher's stand-in cover, a dark binding with only an emblem, a small cover picture on a white page | 3 |
+| A library slip | 0 |
+
+- Of the 40, 30 have a usable title and author of their own and 10 do not (R22). 36 carry a year, 4 of
+  them before 1970.
+- About 10 of the 40 are papers, a leaflet, a workbook and a text from the web, which never had a
+  published cover. This is the session's estimate from the first pages, not a count by the tool.
+- Close calls, by row, for Joe to overrule. Replaced: `c045` (a dark binding, only an emblem to be
+  seen), `c072` (a publisher's stand-in cover), `c032` (a real cover, small on a white page). Kept:
+  `c018`, `c031`, `c047` (a whole jacket, back and front, in one picture) and `c090` (a vendor paper's
+  own front page).
+- `c052` looks like a test conversion of the book of `c051`.
+- Joe ticked nothing himself. The answers are the session's guess by his rule, saved from the sheet's
+  page by a script with "I looked at every cover" not set, so `take` reported exit 1. No command makes
+  that save: the script is not in the repository.
+
 ## Outstanding Questions
 
 ### Resolve Before Planning
@@ -260,10 +315,15 @@ For stage 1, the contact sheet: none.
    Nearly all will be by title and author. The choices: keep "apply all"; show published matches first
    while generated covers apply at once; or use a match by title and author only when a second detail
    (year, author) agrees, and otherwise treat it as none found. Decided on the sheet's counts.
+   **What the sheet says:** at most 30 of the 40 can be looked up as they stand, and 36 carry a year
+   that a match could be checked against. About 10 have no published cover to find.
 3. [Affects R6, Scope Boundaries][User decision] **Should the sheet offer each ticked book's own first
    pages?** A scan's real title page is usually within a few pages of the slip, and it is the one source
    sure to be this book. Choosing it would cost one tick. Today R6 makes Joe find the page number.
    Decided on the sheet's counts.
+   **What the sheet says:** no cover was a library slip, the case this was meant for. By Joe's rule a
+   title page is no cover, so a book's own first pages help only where a real cover picture stands a few
+   pages in. The sheet cannot show that. The likeliest are the 6 bindings.
 
 ### Deferred to Planning
 
@@ -294,5 +354,5 @@ For stage 1, the contact sheet: none.
 
 ## Next Steps
 
--> `/ce:plan` for stage 1, the contact sheet. After Joe has ticked it, the three questions above are
-answered on its counts and the later stages are planned.
+Stage 1 is done. -> Joe answers the three questions above, 2 and 3 on the counts under *Stage 1 result*,
+and says how much of the later stages is built. Then `/ce:plan` for the next stage.

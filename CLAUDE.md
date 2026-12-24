@@ -1072,6 +1072,12 @@ a cover into a book are later stages, not built, and sized by the counts `take` 
   `title_page` (a plain title page, Joe's call) and `unsure`; such a row is not ticked. A grey tile is a row without a
   picture and takes no word (`no_picture`). Each call replaces the whole guess: give every pair in one call, before Joe
   opens the page, with the `sheet` of the build line. A `--new` build with nothing new says `"sheet": null`: stop there.
+- Joe's rule for the ticks (2026-12-23): everything that is not an actual cover image is replaced. That is a page of
+  text, a title page (ticked as `text_page`; the mark `title_page` is no longer used), a bare binding (`blank`) and a
+  placeholder cover that a tool made (`other`). A jacket spread and a document's own front page stay, marked `unsure`.
+  On the first sheet (`20261223-1`: 92 books, 6 his own, 40 ticked) he gave the rule in place of his own ticks. The
+  session recorded its guess by it, the page was saved as it stood in headless Chrome, with "I looked at every cover"
+  not set, and `take` gave exit 1. No command does that save yet: ask Joe before a later sheet is taken that way.
 - The session is a hosted model (Joe's decision 2026-12-23), so on a real sheet it opens `proofs\` and `ticked\` only,
   never `rows.json`, `guess.json`, `sheet.html`, `answers.json` or an answers file in Downloads, and speaks of rows by
   id. When a file is refused, go by the code, not by the file.
@@ -1101,8 +1107,9 @@ a cover into a book are later stages, not built, and sized by the counts `take` 
   `check_answers` and `tests/test_cover_sheet_page.py` together. The page's own code (`_PAGE_JS`) is run under Node
   against a stand-in page by `tests/test_cover_sheet_page_script.py`: add a step there before changing what a button does.
 - The Playwright plugin refuses `file:` pages. The page was checked in headless Edge over its DevTools port: the
-  download, the load and its refusals, and the question on leaving all work. Headless Edge writes a second download over
-  the first; a browser window numbers it.
+  download, the load and its refusals, and the question on leaving all work. A browser driven with the DevTools download
+  setting (`Browser.setDownloadBehavior`), headless or in a window, writes a second download over the first; Chrome's own
+  download handling numbers it (checked in a Chrome window, 2026-12-23).
 - Plan: `docs/plans/2026-12-23-002-feat-eb496-cover-contact-sheet-plan.md`.
 
 ## Book intake decisions (EB-402)
