@@ -33,8 +33,10 @@ import re
 import statistics
 import os
 from dotenv import load_dotenv
+from html import escape, unescape
 from pathlib import Path
 from collections.abc import Callable
+from urllib.parse import urlsplit
 from llm_providers.text_provider import request_text, text_llm_enabled
 
 load_dotenv(Path(__file__).resolve().parent.parent / '.env')
@@ -1175,10 +1177,9 @@ def resolve_bookmarks_by_coordinates(pdf_path, bookmarks, log):
 def extract_pdf_links(pdf_path, log):
     """Extract hyperlinks from PDF with bounding boxes per page.
 
-    Uses PyMuPDF to read /Link annotations.  Handles both external URI links
-    (kind==2) and internal GoTo links (kind==1).  Internal links get placeholder
-    URIs like '#__goto_page_N' that are resolved to heading anchor IDs after
-    format_paragraphs_as_html() generates the heading registry.
+    Uses PyMuPDF to read /Link annotations: external URI links (kind==2) and
+    internal GoTo links (kind==1), which get placeholder URIs like
+    '#__goto_page_N'. Only a link to the web reaches the book (EB-498).
 
     Coordinates are converted from PyMuPDF's top-left origin to pdfminer's
     bottom-left origin (y increases upward).
@@ -1236,7 +1237,7 @@ def extract_pdf_links(pdf_path, log):
                         target_page = link.get('page', -1)
                         if target_page < 0:
                             continue
-                        # Placeholder URI — resolved after heading IDs are generated
+                        # Placeholder URI: the link is taken out again (EB-498)
                         page_links.append({
                             'uri': f'#__goto_page_{target_page + 1}',
                             'rect': pdfminer_rect,
@@ -1735,23 +1736,66 @@ def _inject_heading_ids(html, log=None):
     return html, registry
 
 
-def _take_out_escaped_links(html, log):
+# EB-498: the beginning and the end of a web link, only inside _take_out_escaped_links. Unicode keeps these two for a
+# program's own use: no text has them.
+_WEB_LINK_BEGINS, _WEB_LINK_ENDS = '\ufdd1', '\ufdd2'
+_TAG_PAT = re.compile(r'(<[^>]*>)')
+_INLINE_TAGS = frozenset(('a', 'em', 'strong', 'sup', 'sub', 'span'))
+
+
+def _tag_name(tag):
+    """'p' for ``<p class="x">`` and for ``</p>``, '' for a comment."""
+    m = re.match(r'</?([a-z]+[1-6]?)', tag)
+    return m.group(1) if m else ''
+
+
+def _counted(char):
+    """Whether a character of the text counts for the place of a web link: any but white space and full stops, which
+    the note linker may put after a note's number."""
+    return char != '.' and not char.isspace()
+
+
+def _web_address(written):
+    """The address of a link as the text holds it (escaped twice: by the line builder and by _html_escape), ready for
+    an ``href``; '' when it is not on the web. A reader on a Kindle can open nothing else: not a page of the PDF,
+    a news group or a mail address."""
+    address = unescape(unescape(written)).strip()
+    try:
+        parts = urlsplit(address)               # gives the scheme in small letters, also of "HTTPS://..."
+        on_the_web = parts.scheme in ('http', 'https') and '.' in (parts.hostname or '')
+    except ValueError:                          # "http://[lodge"
+        return ''
+    return escape(re.sub(r'\s+', '%20', address), quote=True) if on_the_web else ''
+
+
+def _take_out_escaped_links(html, log, web_links=None):
     """Take escaped ``<a href="...">text</a>`` markup out of the book's text and keep the text (SCRUM-301).
 
     The markup is the extractor's own: extract_with_pdfminer_html writes a PDF's links into the text, and
     _html_escape, which keeps only <sup>, <em> and <strong>, escapes them. Left in, a reader sees the markup.
     Run it before the notes are linked (EB-497): in a PDF whose note numbers are links back to the text, a note
     begins with the markup and not with its number, and the note linker does not see it.
+
+    ``web_links`` (EB-498): a list that gets [first, end, address, text] for each web link, its place counted in
+    characters of the text (see _counted). _put_in_web_links makes links of them once the notes are linked. The HTML
+    that comes back is the same with and without the list, so the note linker never meets a web link.
     """
     taken = 0
+    addresses = []
 
     def _text_only(m):
         nonlocal taken
         taken += 1
-        return m.group(1)
+        address = _web_address(m.group(1)) if web_links is not None else ''
+        if not address:
+            return m.group(2)
+        addresses.append(address)
+        return f'{_WEB_LINK_BEGINS}{m.group(2)}{_WEB_LINK_ENDS}'
     # Not inside <pre>: a code listing may show link markup, and it stays as printed (EB-363).
     html = _apply_outside_code(html, lambda chunk: re.sub(
-        r'&lt;a href="[^"]*"&gt;(.*?)&lt;/a&gt;', _text_only, chunk, flags=re.DOTALL))
+        r'&lt;a href="([^"]*)"&gt;(.*?)&lt;/a&gt;', _text_only, chunk, flags=re.DOTALL))
+    if addresses:
+        html = _note_web_links(html, addresses, web_links)
     if taken:
         # Collapse double spaces left by stripped tag boundaries
         html = _apply_outside_code(html, lambda chunk: re.sub(r'  +', ' ', chunk))   # not in <pre> (EB-363)
@@ -1759,53 +1803,85 @@ def _take_out_escaped_links(html, log):
     return html
 
 
-def _resolve_internal_links(html, heading_registry, log):
-    """Replace internal link placeholders with resolved heading anchor IDs.
+def _note_web_links(html, addresses, web_links):
+    """Write down where the marked links stand, and take the marks out. A link ends with its paragraph: its end may
+    be lost with a line that is left out. One that goes on over the next printed line is one link."""
+    count = begun = 0
+    text = None                                 # the counted characters of the link that is open
+    out = []
 
-    Placeholders look like href="#__goto_page_N".  Uses heading_registry
-    (page_number → [heading_id, ...]) to resolve each to the first heading
-    anchor on the target page.  Unresolvable links are stripped (tag removed,
-    text preserved).
-
-    No link reaches it today: the text's links are escaped, and _take_out_escaped_links has taken them out.
-    """
-    if '#__goto_page_' not in html:
-        return html
-
-    resolved = 0
-    unresolved = 0
-
-    def _resolve(match):
-        nonlocal resolved, unresolved
-        target_page = int(match.group(1))
-        headings_on_page = heading_registry.get(target_page, [])
-        if headings_on_page:
-            resolved += 1
-            return f'href="#{headings_on_page[0]}"'
+    def _end():
+        nonlocal text
+        if text:
+            first, address = count - len(text), addresses[begun - 1]
+            if web_links and web_links[-1][1:3] == [first, address]:
+                web_links[-1][1] = count
+                web_links[-1][3] += text
+            else:
+                web_links.append([first, count, address, text])
+        text = None
+    for piece in re.split(f'(<[^>]*>|[{_WEB_LINK_BEGINS}{_WEB_LINK_ENDS}])', html):
+        if piece == _WEB_LINK_BEGINS:
+            text, begun = '', begun + 1
+        elif piece == _WEB_LINK_ENDS:
+            _end()
         else:
-            unresolved += 1
-            return 'href=""'  # will be cleaned up below
+            if not piece.startswith('<'):
+                counted = ''.join(filter(_counted, piece))
+                count += len(counted)
+                if text is not None:
+                    text += counted
+            elif piece.startswith('</') and _tag_name(piece) not in _INLINE_TAGS:
+                _end()
+            out.append(piece)
+    return ''.join(out)
 
-    html = re.sub(r'href="#__goto_page_(\d+)"', _resolve, html)
 
-    # Remove <a> tags with empty href (unresolvable internal links from the
-    # resolver above) — keep the text. Escaped variants are already gone
-    # (_take_out_escaped_links).
-    html = re.sub(r'<a href="">(.*?)</a>', r'\1', html, flags=re.DOTALL)
+def _put_in_web_links(html, web_links, log):
+    """Make links again of the web links that _take_out_escaped_links wrote down (EB-498).
 
-    # Strip <a> tags from inside heading elements — Calibre's TOC XPath
-    # picks up <a> text content and shows raw HTML in the TOC sidebar.
-    # Keep the heading text, remove the wrapping <a> tag.
-    html = re.sub(
-        r'(<h[123][^>]*>)\s*<a [^>]*>(.*?)</a>\s*(</h[123]>)',
-        r'\1\2\3', html, flags=re.DOTALL)
-
-    if resolved > 0 or unresolved > 0:
-        log(f"  Internal links: resolved {resolved} to heading anchors"
-            f" ({unresolved} unresolvable)" if unresolved else
-            f"  Internal links: resolved all {resolved} to heading anchors")
-
-    return html
+    Each piece of text between two tags that a link covers becomes a link of its own: so a link never crosses the end
+    of an italic run and never holds a note link or a page anchor. A heading holds none, because Calibre builds the
+    contents list from the headings. A link whose text does not stand in its place any more is left out.
+    """
+    if not web_links:
+        return html
+    text = ''.join(filter(_counted, _TAG_PAT.sub('', html)))
+    found = [link for link in web_links if text[link[0]:link[1]] == link[3]]
+    if len(found) < len(web_links):
+        log(f"  [WARN] {len(web_links) - len(found)} web links left out: the text has changed since they were read "
+            f"(EB-498)")
+    web_links = found
+    count = at = written = 0
+    addresses = set()
+    in_link = in_heading = False
+    out = []
+    for piece in _TAG_PAT.split(html):
+        if piece.startswith('<'):
+            name = _tag_name(piece)
+            if name == 'a':
+                in_link = not piece.startswith('</')
+            elif re.fullmatch(r'h[1-6]', name):
+                in_heading = not piece.startswith('</')
+            out.append(piece)
+            continue
+        places = [i for i, char in enumerate(piece) if _counted(char)]
+        done = 0
+        while places and at < len(web_links) and web_links[at][0] < count + len(places):
+            first, end, address, _ = web_links[at]
+            covered = places[max(first - count, 0):max(end - count, 0)]
+            if covered and not in_link and not in_heading:
+                out += [piece[done:covered[0]], f'<a href="{address}">', piece[covered[0]:covered[-1] + 1], '</a>']
+                done = covered[-1] + 1
+                written += 1
+                addresses.add(address)
+            if end > count + len(places):
+                break                           # it goes on behind the next tag
+            at += 1
+        out.append(piece[done:])
+        count += len(places)
+    log(f"  Web links: {written} in the text, to {len(addresses)} addresses (EB-498)")
+    return ''.join(out)
 
 
 def detect_pdf_type(pdf_path, log):
@@ -15607,14 +15683,9 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
         html = (_kindle_html_head(title).replace('</style>', f'{BOOK_CSS}</style>', 1)
                 + render_book_body(_ocr_layout, page_images, with_notes=not skip_footnotes)
                 + '</body></html>\n')
-        heading_registry = {}
-        for _block in _ocr_layout.blocks:
-            if _block.kind == 'heading':
-                heading_registry.setdefault(_block.page, []).append(_block.anchor)
     else:
-        html, heading_registry = format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title=title,
-                                                           skip_footnotes=skip_footnotes,
-                                                           page_images=page_images)
+        html, _ = format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title=title,
+                                            skip_footnotes=skip_footnotes, page_images=page_images)
 
     # ── Fix double spaces from inline tag boundaries ──────────────
     # pdfminer wraps individual italic/bold words in separate <em>/<strong>
@@ -15630,7 +15701,8 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
     html = re.sub(r'\s+(</strong>)\s*', r'\1 ', html)
     # Belt-and-suspenders: collapse double spaces in text content between tags
     html = _collapse_double_spaces_outside_code(html)
-    html = _take_out_escaped_links(html, log)       # before the notes are linked (EB-497)
+    web_links = []
+    html = _take_out_escaped_links(html, log, web_links)    # before the notes are linked (EB-497)
 
     if _ocr_layout is not None:     # also with no note linked (EB-468): the linker below would only guess
         log("\n-- STEP 2b: Notes are linked by the OCR page layout -")
@@ -15641,8 +15713,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
         log("\n-- STEP 2b: Skipping endnote linking (--skip-footnotes) ---")
     html = html.replace(_ENTRY_NUMBER_KEPT, '')
 
-    # Resolve internal cross-reference links (placeholders → heading anchors)
-    html = _resolve_internal_links(html, heading_registry, log)
+    html = _put_in_web_links(html, web_links, log)          # EB-498
 
     # Detect scripts for routing intelligence
     _detected_scripts = {}
@@ -15784,7 +15855,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                             f"cost: ${_rem_cost:.4f}")
 
                         # Re-format HTML with remediated content
-                        html, heading_registry = format_paragraphs_as_html(
+                        html, _ = format_paragraphs_as_html(
                             para_dicts, body_size, bookmarks, log, title=title,
                             skip_footnotes=skip_footnotes, page_images=page_images)
                         html = _merge_italic_runs(html)  # EB-386, as in STEP 2
@@ -15792,11 +15863,12 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                         html = re.sub(r'\s+(</em>)\s*', r'\1 ', html)
                         html = re.sub(r'\s+(</strong>)\s*', r'\1 ', html)
                         html = _collapse_double_spaces_outside_code(html)
-                        html = _take_out_escaped_links(html, log)       # EB-497, as in STEP 2
+                        web_links = []
+                        html = _take_out_escaped_links(html, log, web_links)    # EB-497, as in STEP 2
                         if not skip_footnotes:
                             html = _link_endnotes(html, log)
                         html = html.replace(_ENTRY_NUMBER_KEPT, '')
-                        html = _resolve_internal_links(html, heading_registry, log)
+                        html = _put_in_web_links(html, web_links, log)
 
                         # Apply per-book corrections to remediated HTML (EB-73)
                         if _pending_corrections:

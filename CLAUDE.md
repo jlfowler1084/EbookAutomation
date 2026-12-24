@@ -837,8 +837,7 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
 - Notes whose numbers are links in the PDF (EB-497). The line builder writes a PDF's links into the text and `_html_escape`
   escapes them, so such a note began with link markup and not with "12.". `_take_out_escaped_links` takes the markup out
   before the notes are linked (it ran after): genesis6 links 4,060 of 4,062 references (0 before), each in its own chapter's
-  run. A note that opens in italics keeps its `<em>`, after the number. No link of a PDF reaches the Kindle file (EB-498:
-  2,132 web links and 24,355 page links in 20 of the 50 kit books).
+  run. A note that opens in italics keeps its `<em>`, after the number.
 - Notes under one "Notes" heading, numbered again for each chapter (EB-439, `_pair_collected_notes`). One anchor for each
   number led every chapter's reference 3 to the first chapter's note 3. Now references and entries are matched all at once
   and in order (`ocr_page_layout._sure_pairs`, as in a book read by OCR), and only a pair that every best match has is
@@ -857,6 +856,23 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
 - A numbered paragraph that no reference points to stays as printed (EB-457, `_link_endnotes_collected`). It had become
   a note whose link back led nowhere (572 links on the 50-book kit, now 0), and it may be no note at all: an index entry
   that begins with a year. Every reference that had a link keeps it.
+
+## Links of a PDF (EB-498)
+A PDF's links to the web are links in the Kindle file; its links to its own pages are not (Joe's decision 2026-12-23: the
+converter makes its own contents and note links). News and mail addresses are text too: a Kindle cannot open them.
+- The line builder writes every link into the text, and `_take_out_escaped_links` takes the markup out before the notes are
+  linked. It now writes down where each web link stood, counted in characters of the text without white space and full
+  stops, and `_put_in_web_links` puts the links back once the notes are linked. So the note linker works on the same HTML as
+  without them. The first version left invisible marks in the text instead: a note that began with a web address was then
+  no note (4 note links lost).
+- A link whose words are not in their place any more is left out, with a warning (none on the kit). No link stands in a
+  heading, because Calibre builds the contents list from them, or inside a note link.
+- 50-book kit: 1,628 links in 17 PDFs, each to an address the PDF gives, and every address of 15 of them; nothing else in any
+  book changed. Dionysius has 128 of 357: the others have no text under them, but for one in a heading. `-NoHyperlinks`
+  takes the links out, and the note links with them.
+- Not covered: books laid out by the column route (Sarker 28 addresses), which reads no links, and pages read by OCR.
+- Page links still pass through the text as markup until that step, and heading detection and line joining see it (EB-499).
+- To change a rule, add a case to `tests/test_eb498_web_links.py` first, then compare whole books with the links taken out.
 
 ## A scan's fitted OCR layer (EB-434)
 Some scanners put the hidden text down in one font and set each line at whatever size fills its letter boxes. The size
