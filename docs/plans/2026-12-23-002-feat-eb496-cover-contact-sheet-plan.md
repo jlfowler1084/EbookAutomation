@@ -777,6 +777,10 @@ taken and the counts written down.
   not set), and took that file: 40 ticked, exit 1. This departs from the unit: nobody but the session
   looked at the covers, and Joe's six own books were not judged at all.
 - The counts and the kinds are in the origin document under *Stage 1 result*, and in EB-496.
+- 2026-12-24: Joe had the three whole jackets replaced too. The same script ticked them on the page
+  that `take` had written from the first answers, and the second save was taken: 43 ticked, exit 1,
+  the three counted as ticked by Joe alone. The Kindle folder was the same once more. He also said
+  that later sheets go by his rule, so `take` gets a way to record a sheet without the page.
 
 ## System-Wide Impact
 

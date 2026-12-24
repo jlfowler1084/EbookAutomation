@@ -15,6 +15,12 @@ ticket: EB-496
 > ticks: everything that is not an actual cover image is replaced. 40 of the 86 books the session could
 > look at fall under it. The counts are under *Stage 1 result*. Questions 2 and 3 can now be answered.
 
+> **Joe's answers (2026-12-24).** The three whole jackets are replaced too, which makes 43. A published
+> match by title and author is used only when the year agrees as well, and is then applied without a
+> look; otherwise the cover is generated. The sheet does not offer a book's own first pages. Later
+> sheets are answered by his rule. The test book of question 1 was mailed, twice; what the Kindle shows
+> is the one answer still missing before the later stages are planned.
+
 ## Problem Frame
 
 `Convert-ToKindle` takes page 1 of a PDF as the book's cover, and an EPUB's own cover (EB-180). It never
@@ -36,7 +42,7 @@ chose covers as the first target. This document is about covers only.
   fault and is not one of the 92.
 - **How many of the 92 have a poor cover was not known.** Nobody had looked at them all. File size does
   not tell: the smallest saved picture (31 KB) is a good publisher's cover. The sheet has since answered
-  it: 40 of the 86 that were looked at (*Stage 1 result*).
+  it: 43 of the 86 that were looked at (*Stage 1 result*).
 - **Stored titles and authors are often not the book's.** Of the 92 file names, 14 have no
   "Title - Author" form, and about a dozen end in a placeholder or an account name (Unknown, moocow,
   Dads Computer).
@@ -90,6 +96,8 @@ are under *Stage 1 result*.
 - R1. One pass over the converted books starts from a contact sheet: for every Kindle file in
   `output/kindle`, the cover the file itself carries, with the title and author as they are stored. A
   first guess at the poor covers is already ticked. Joe corrects the ticks. Only ticked books change.
+  Since 2026-12-24 (Joe): a sheet is answered by his rule (R21) unless he asks to look at it. The
+  session's reading is recorded as the answer, he changes a tick by saying so, and no browser is needed.
 - R21. The first guess is made once, by eye, in the session that makes the sheet. It is a suggestion on
   a sheet Joe corrects. No software that judges covers is built. The session is a hosted model, so the
   covers it looks at leave this machine. Joe's decision (2026-12-23): it looks at every cover but those
@@ -98,7 +106,8 @@ are under *Stage 1 result*.
   actual cover image is replaced. That is a page of text, a title page, a bare binding, and a
   placeholder cover that a tool made. The session applies the rule to the covers it sees, and the result
   is recorded as the sheet's answers, marked as not looked at by Joe. He can still correct it on the
-  sheet.
+  sheet. On 2026-12-24 he added the whole jacket, back and front in one picture: it is replaced too. A
+  document's own front page stays.
 - R22. The sheet shows the title and author exactly as the lookup and the cover's type will use them.
   Joe can correct them on the sheet, and the command takes a title and author as `Convert-ToKindle`
   does. A placeholder or missing title or author (the rule of `tools/junk_metadata.py`) is never looked
@@ -113,7 +122,9 @@ are under *Stage 1 result*.
 **Finding a cover**
 - R3. For a marked book the published cover is looked for first, through Calibre's lookup: by ISBN when
   the book has one that passes its checksum, otherwise by title and author. An ISBN that finds nothing
-  falls through to title and author.
+  falls through to title and author. A match by title and author counts only when its year agrees with
+  the book's own (Joe, 2026-12-24). One that does not agree is treated as none found (R5), so the
+  cover is generated.
 - R4. The way the match was made (ISBN, or title and author only) is recorded with the cover.
 - R5. A cover is generated only when the lookup answered and found none. A lookup that could not be
   made (no connection, a refusal, a timeout) leaves the book unchanged with that reason.
@@ -199,8 +210,8 @@ are under *Stage 1 result*.
   then. The wider book library is not touched.
 - Files of bench and test runs are never changed.
 - Generation never runs unattended.
-- The book's own pages are not searched for a better cover automatically. R6 lets Joe name a page
-  (open again: question 3).
+- The book's own pages are not searched for a better cover automatically, and the sheet does not
+  offer them (Joe, 2026-12-24: question 3). R6 lets Joe name a page.
 
 ## Key Decisions
 
@@ -219,6 +230,15 @@ are under *Stage 1 result*.
 - **Apply all, undo later (Joe).** The recommendation was to show each new cover first. Joe chose speed,
   before the review showed how rare a usable ISBN is. R15's mark was meant to single out the risky
   matches, and it will sit on nearly all of them. Open again: question 2.
+- **A match needs the year (Joe, 2026-12-24).** Question 2, answered on the recommendation: a match by
+  title and author is used only when the year agrees too, and is then applied without a look. Any
+  other book gets a generated cover. The check stands in for Joe's eye, so no match is shown first. The
+  session's reading, not his words: a book that carries no year (4 of the 43) cannot agree, so its
+  cover is generated; and what "agrees" means for a reprint is settled in planning.
+- **No first pages on the sheet (Joe, 2026-12-24).** Question 3, answered on the recommendation: by his
+  rule a title page is no cover, and no cover was a library slip.
+- **Later sheets go by the rule (Joe, 2026-12-24).** He does not tick a later sheet either. `take` gets
+  a way to record the session's reading as the answer, so that no script has to press Save on the page.
 - **The look fits each book (Joe), from a named set (added in the brainstorm; Joe did not object).** Each
   look needs its own cleanup, and a new seed changes little, so a look is a piece of prompt text. A
   named set lets each one be tried and fixed once, and makes "try another look" a real option.
@@ -257,6 +277,9 @@ are under *Stage 1 result*.
 - Tried once (2026-12-23): Calibre's `ebook-meta --cover` changed the cover inside a copy of one small
   Kindle file, and the cover read back from the file was the new picture, byte for byte. Not checked: a
   large book, a book that came out by the AZW3 fallback, and the book's text after the change.
+- Tried once (2026-12-24): `ebook-meta --cover` changed the cover inside a copy of a small EPUB made as
+  the pipeline makes its mail copies. The cover read back was the new picture, byte for byte; the
+  book's identifier and its text files were the same as before.
 - Not verified: that a replaced cover shows in the Kindle library once the book is sent again.
 - Not verified: whether the image model can keep one figure looking the same from picture to picture.
   Covers do not need it. The later work on pictures inside books does.
@@ -272,10 +295,10 @@ files, with the same sizes and times, before the build and after the answers wer
 | In the folder | 92 |
 | Joe's own (`SB_`): not shown to the session, not judged | 6 |
 | Looked at | 86 |
-| Replace, by Joe's rule | 40 |
-| Keep: an actual cover image | 46 |
+| Replace: 40 by Joe's rule, and the 3 jackets on his word (2026-12-24) | 43 |
+| Keep: an actual cover image | 43 |
 
-The 40, by what their cover shows:
+The 43, by what their cover shows:
 
 | Kind | Books |
 |---|---|
@@ -284,20 +307,24 @@ The 40, by what their cover shows:
 | A placeholder cover that a tool made (title and author on a plain ground) | 6 |
 | A bare binding, no words | 5 |
 | Other: a publisher's stand-in cover, a dark binding with only an emblem, a small cover picture on a white page | 3 |
+| A whole jacket, back and front in one picture | 3 |
 | A library slip | 0 |
 
-- Of the 40, 30 have a usable title and author of their own and 10 do not (R22). 36 carry a year, 4 of
+- Of the 43, 33 have a usable title and author of their own and 10 do not (R22). 39 carry a year, 4 of
   them before 1970.
-- About 10 of the 40 are papers, a leaflet, a workbook and a text from the web, which never had a
+- About 10 of the 43 are papers, a leaflet, a workbook and a text from the web, which never had a
   published cover. This is the session's estimate from the first pages, not a count by the tool.
-- Close calls, by row, for Joe to overrule. Replaced: `c045` (a dark binding, only an emblem to be
-  seen), `c072` (a publisher's stand-in cover), `c032` (a real cover, small on a white page). Kept:
-  `c018`, `c031`, `c047` (a whole jacket, back and front, in one picture) and `c090` (a vendor paper's
-  own front page).
+- Close calls, by row. Replaced by the session's reading of the rule: `c045` (a dark binding, only an
+  emblem to be seen), `c072` (a publisher's stand-in cover), `c032` (a real cover, small on a white
+  page). Replaced on Joe's word (2026-12-24, "replace the jacket"): `c018`, `c031`, `c047` (a whole
+  jacket, back and front, in one picture). Kept: `c090` (a vendor paper's own front page).
+- The three jackets and `c032` hold the book's real front cover inside the picture. Cutting it out is
+  a source that needs no lookup (see *Deferred to Planning*).
 - `c052` looks like a test conversion of the book of `c051`.
 - Joe ticked nothing himself. The answers are the session's guess by his rule, saved from the sheet's
-  page by a script with "I looked at every cover" not set, so `take` reported exit 1. No command makes
-  that save: the script is not in the repository.
+  page by a script with "I looked at every cover" not set, so `take` reported exit 1. The jackets were
+  ticked the same way the next day (a second save, loaded from the first). No command makes such a
+  save yet: the script is not in the repository.
 
 ## Outstanding Questions
 
@@ -311,12 +338,19 @@ For stage 1, the contact sheet: none.
    book with a cover, mailed, looked at in the Kindle library. It needs Joe's yes to send and his eye on
    the device. Also to settle: what becomes of the copy already on the Kindle when a changed book is
    mailed again (a second copy, and the old copy's place and notes).
+   **Sent (2026-12-24, on Joe's yes):** an invented two-page book, "Cover Test EB-496", mailed twice
+   with `Send-ToKindle -Email`, at 08:58 and at 09:07. The first copy has a dark cover with a large 1.
+   The second is the same EPUB (same identifier, same text) with its cover alone changed by
+   `ebook-meta --cover` to a white one with a large 2. **Waiting for Joe:** whether the library shows
+   the book once or twice, and with which cover.
 2. [Affects R3, R4, R12, R15][User decision] **Are published matches still applied without a look?**
    Nearly all will be by title and author. The choices: keep "apply all"; show published matches first
    while generated covers apply at once; or use a match by title and author only when a second detail
    (year, author) agrees, and otherwise treat it as none found. Decided on the sheet's counts.
-   **What the sheet says:** at most 30 of the 40 can be looked up as they stand, and 36 carry a year
+   **What the sheet says:** at most 33 of the 43 can be looked up as they stand, and 39 carry a year
    that a match could be checked against. About 10 have no published cover to find.
+   **Answered (Joe, 2026-12-24):** the third choice, with the year as the second detail. A match that
+   passes is applied without a look; any other book gets a generated cover (R3).
 3. [Affects R6, Scope Boundaries][User decision] **Should the sheet offer each ticked book's own first
    pages?** A scan's real title page is usually within a few pages of the slip, and it is the one source
    sure to be this book. Choosing it would cost one tick. Today R6 makes Joe find the page number.
@@ -324,6 +358,7 @@ For stage 1, the contact sheet: none.
    **What the sheet says:** no cover was a library slip, the case this was meant for. By Joe's rule a
    title page is no cover, so a book's own first pages help only where a real cover picture stands a few
    pages in. The sheet cannot show that. The likeliest are the 6 bindings.
+   **Answered (Joe, 2026-12-24):** no. R6 stays as it is.
 
 ### Deferred to Planning
 
@@ -351,8 +386,15 @@ For stage 1, the contact sheet: none.
 - [Affects R20][User decision] Where the image-server part lives: this project, SecondBrain, or a place
   StoryForge can use too. SecondBrain's runbook names StoryForge as another user of the server.
 - [Affects R17][Technical] Whether the job hands the node back to vision when it ends.
+- [Affects R3, R4][Technical] What "the year agrees" means: the same year only, or a year either side;
+  which of a book's years the Kindle file carries (39 of the 43 have one, and for a scan it can be the
+  year of the scan); and a reprint, whose year is not the first edition's.
+- [Affects R3, R6][Technical] A cover picture that holds the real front cover (the three jackets, and
+  one small cover on a white page): cutting the front out by a fixed rule, before any lookup. For a
+  jacket that is the part right of the spine.
 
 ## Next Steps
 
-Stage 1 is done. -> Joe answers the three questions above, 2 and 3 on the counts under *Stage 1 result*,
-and says how much of the later stages is built. Then `/ce:plan` for the next stage.
+Stage 1 is done, and questions 2 and 3 are answered. -> Joe looks at the Kindle library and says what
+the test book of question 1 shows: once or twice, and with which cover. Then `/ce:plan` for the next
+stage. `take` gets its way to record a sheet by the rule in the meantime.
