@@ -13,6 +13,7 @@ import random
 import re
 import socket
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -115,6 +116,13 @@ def test_another_title(book: str, title: str, subtitle: str | None) -> None:
     ("van der Bergh, Jan", ("Jan van der Bergh",)),
     ("Thessaly Vornackle-Prewitt", ("Thessaly Vornackle-Prewitt",)),
     ("Uppendrake", ("Uppendrake",)),                                          # one name
+    ("Thessaly Vornackle Ph.D.", ("Thessaly Vornackle",)),                    # a title behind the name
+    ("Thessaly Vornackle, M.D.", ("Thessaly Vornackle",)),
+    ("Thessaly Vornackle, Ph. D.", ("Vornackle, Thessaly",)),
+    ("Vornackle, Thessaly, M.D.", ("Thessaly Vornackle",)),
+    ("Thessaly Vornackle", ("Thessaly Vornackle, Ph.D.",)),
+    ("Thessaly Vornackle", ("Thessaly Vornackle Jr., M.D.",)),
+    ("M. D. Vornackle", ("Maud Dorcas Vornackle",)),                          # initials are no title
 ])
 def test_the_same_author(book: str, authors: tuple[str, ...]) -> None:
     assert same_author(book, edition(authors=authors))
@@ -130,6 +138,9 @@ def test_the_same_author(book: str, authors: tuple[str, ...]) -> None:
     ("", ("Thessaly Vornackle",)),
     ("&", ("Thessaly Vornackle",)),
     ("Jr.", ("Thessaly Vornackle",)),
+    ("Thessaly Vornackle Ph.D.", ("Orrin D.",)),                              # "D." is no family name
+    ("Thessaly Vornackle, M.D.", ("Thessaly M. D.",)),
+    ("Ph.D.", ("Thessaly Vornackle",)),
 ])
 def test_another_author(book: str, authors: tuple[str, ...]) -> None:
     assert not same_author(book, edition(authors=authors))
@@ -144,6 +155,8 @@ def test_another_author(book: str, authors: tuple[str, ...]) -> None:
     (None, "de", True), ("", "de", True), ("und", "de", True),      # a book whose language is not known
     ("xx", "xx", True), ("xx", "yy", False),
     ("en", "eng", True), ("en", "ger", False), ("de", "ger", True),         # as Open Library writes them
+    ("ko", "kor", True), ("fi", "fin", True), ("uk", "ukr", True), ("fa", "per", True), ("ko", "fin", False),
+    ("en", "kor", False),
 ])
 def test_the_language(book: str | None, site: str | None, same: bool) -> None:
     assert same_language(book, edition(language=site)) is same
@@ -164,6 +177,41 @@ def test_the_question_is_the_main_titles_words_and_the_first_authors_family_name
         ["quelmire's", "sixteenth-century", "lanterns"], ["van", "der", "bergh"])
     assert question_of(Book("!!!", "Thessaly Vornackle", 1987)) == ([], ["vornackle"])
     assert question_of(Book("Main Title", "", 1987)) == (["main", "title"], [])
+
+
+@pytest.mark.parametrize(("title", "author", "asked"), [
+    ("Either/Or: A Fragment", "Thessaly Vornackle", (["either", "or"], ["vornackle"])),   # a sign between two words
+    ("Brass—Lanterns (Steel) [1987]", "Thessaly Vornackle", (["brass", "lanterns", "steel", "1987"], ["vornackle"])),
+    ("J.R.R. Uppendrake's Lanterns", "T.Q. Vornackle", (["jrr", "uppendrake's", "lanterns"], ["vornackle"])),
+    ("Main Title", "Thessaly Vornackle Ph.D.", (["main", "title"], ["vornackle"])),
+    ("Main Title", "Thessaly Vornackle, M.D.", (["main", "title"], ["vornackle"])),
+    ("Main Title", "Thessaly Vornackle Ph. D.", (["main", "title"], ["vornackle"])),
+    ("Main Title", "van der Bergh Jr., Jan", (["main", "title"], ["van", "der", "bergh"])),
+    ("İstanbul Lanterns", "Thessaly İ", (["istanbul", "lanterns"], ["i"])),     # small letters leave a mark
+    ("Café Zolá", "Thessaly Öztürk", (["café", "zolá"], ["öztürk"])),
+    ("Main_Title", "Thessaly Vornackle", (["main", "title"], ["vornackle"])),
+    ("-- ' --", "Thessaly Vornackle", ([], ["vornackle"])),
+])
+def test_the_words_of_a_question(title: str, author: str, asked: tuple) -> None:
+    assert question_of(Book(title, author, 1987)) == asked
+    assert all(ask.askable(word) for words in asked for word in words), "what is counted here is what is sent"
+
+
+def test_a_name_that_small_letters_change_is_asked_about_like_any_other() -> None:
+    sites = Sites([])
+    assert run(sites, Book("İstanbul Lanterns", "Thessaly İ", 1987)).code == "none_found"
+    assert len(sites.asked) == 1 and "title=istanbul+lanterns&author=i&" in sites.asked[0]
+
+
+def test_a_title_of_any_length_is_read_at_once() -> None:
+    spaces = " " * 30_000
+    started = time.perf_counter()
+    assert question_of(Book(f"Main{spaces}Title", f"Thessaly{spaces}Vornackle", 1987)) == (["main", "title"],
+                                                                                      ["vornackle"])
+    assert same_title(f"Main{spaces}Title", edition(f"Main{spaces}Title", f"A{spaces}Long Subtitle"))
+    assert same_author(f"Thessaly{spaces}Vornackle", edition())
+    assert not same_title("x" * 100_000, edition("Main Title"))
+    assert time.perf_counter() - started < 2.0, "the breaks of a title are looked for in one line of single spaces"
 
 
 # === the lookup, against a stand-in for the two sites ===============================================
@@ -193,11 +241,12 @@ class Sites:
     """
 
     def __init__(self, editions: list[Edition] | object, covers: dict[str, object] | None = None, *,
-                 editions_reply: object = None, named: object = None) -> None:
+                 editions_reply: object = None, named: object = None, found: int | None = None) -> None:
         self.editions = editions
         self.covers = dict(covers or {})
         self.editions_reply = editions_reply
         self.named = named
+        self.found = found                  # how many works the search says it found, when not the ones it lists
         self.asked: list[str] = []
 
     def __call__(self, address: str, timeout: float, max_bytes: int) -> Reply:
@@ -207,7 +256,8 @@ class Sites:
                 return self._given(self.editions)
             docs = [{"key": f"/works/OL{number}W", "title": editions[0].title, "author_name": list(authors),
                      "edition_count": len(editions)} for number, (authors, editions) in enumerate(self._works(), 1)]
-            return Reply(200, body=json.dumps({"numFound": len(docs), "docs": docs}).encode("utf-8"))
+            total = len(docs) if self.found is None else self.found
+            return Reply(200, body=json.dumps({"numFound": total, "docs": docs}).encode("utf-8"))
         if address.startswith(WORKS):
             if self.editions_reply is not None:
                 return self._given(self.editions_reply)
@@ -368,6 +418,31 @@ def test_a_work_with_more_editions_than_were_listed_makes_the_outcome_say_so() -
     assert outcome.code == "year_differs" and outcome.list_full and outcome.listed == 1 and outcome.total == 240
 
 
+def test_a_search_that_found_more_works_than_it_listed_makes_the_outcome_say_so() -> None:
+    assert run(Sites([edition(year=1990)], found=73)).list_full
+    assert not run(Sites([edition(year=1990)], found=1)).list_full
+
+
+def test_the_editions_of_two_works_are_counted_together() -> None:
+    sites = Sites([edition(year=1990, number=1), edition(year=1991, number=2),
+                   edition(authors=(AUTHOR, "Orrin Dastwick"), year=1992, number=3)])
+    outcome = run(sites)
+    assert outcome.code == "year_differs" and outcome.works == 2 and len(sites.lists_asked) == 2
+    assert (outcome.listed, outcome.total, outcome.matched) == (3, 3, 3)
+
+
+def test_an_answer_without_its_list_is_could_not_ask_and_never_none_found() -> None:
+    assert run(Sites(Reply(200, body=b'{"error": "busy"}'))).code == "could_not_ask:unreadable"
+    assert run(Sites([edition()], editions_reply=Reply(200, body=b"{}"))).code == "could_not_ask:unreadable"
+
+
+def test_an_edition_with_a_cover_is_tried_before_three_with_nothing_to_ask_by() -> None:
+    bare = [Edition(id=f"OL{number}M", title=TITLE, authors=(AUTHOR,), year=1987) for number in (1, 2, 3)]
+    cover_only = Edition(id="OL4M", title=TITLE, authors=(AUTHOR,), year=1987, covers=(4004,))
+    outcome = run(Sites([*bare, cover_only], {original(4): GOOD}))
+    assert outcome.code == "found" and outcome.edition.id == "OL4M", "it would have been the fourth, and not tried"
+
+
 def test_an_edition_with_an_isbn_is_tried_before_one_without() -> None:
     bare = Edition(id="OL1M", title=TITLE, authors=(AUTHOR,), year=1987)
     cover_only = Edition(id="OL2M", title=TITLE, authors=(AUTHOR,), year=1987, covers=(4002,))
@@ -398,6 +473,8 @@ def test_a_cover_under_the_floor_is_too_small_with_its_size() -> None:
 
 def test_a_broken_picture_file_is_could_not_ask_picture() -> None:
     assert run(Sites([edition()], {original(1): BROKEN})).code == "could_not_ask:picture"
+    assert run(Sites([edition()], {original(1): BROKEN, large(1): SMALL})).code == "could_not_ask:picture", \
+        "a file that cannot be read may have been the cover: not too_small"
     assert run(Sites([edition()], {google(1): b"<html>a page, not a picture</html>"})).code == "could_not_ask:picture"
 
 
@@ -476,6 +553,17 @@ def test_past_the_books_deadline_the_answer_is_could_not_ask() -> None:
     assert during_the_lists.code == "could_not_ask:timeout" and len(listing.asked) == 1
     slow = Asker(Sites([edition()]), clock=clock, sleep=clock.sleep)
     assert look_up(BOOK, slow, clock=clock, deadline_s=3.0).code == "could_not_ask:partial"
+
+
+def test_each_book_gets_its_own_time_and_asks_what_the_last_one_could_not() -> None:
+    clock = Clock()
+    sites = Sites([edition()], {original(1): GOOD})
+    asker = Asker(sites, clock=clock, sleep=clock.sleep)
+    assert look_up(BOOK, asker, clock=clock, deadline_s=0.0).code == "could_not_ask:timeout"
+    clock.now += 500.0                                          # long past the first book's time
+    again = look_up(BOOK, asker, clock=clock)
+    assert again.code == "found", "the same questions, asked now: a time limit is one book's"
+    assert asker.deadline == pytest.approx(clock.now + cover_lookup.BOOK_DEADLINE_S, abs=30.0)
 
 
 def test_every_outcome_is_one_of_the_fixed_codes() -> None:

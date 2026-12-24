@@ -31,20 +31,35 @@ cover id.
 
 **The rehearsal** (``rehearse``, then ``verdict``) runs a tracked set of invented queries against the
 real sites before any real title is sent. The set and its pass marks are committed before the first
-run; a run from an uncommitted set is refused. Its pictures stay in the work folder
-(``%LOCALAPPDATA%\\EbookAutomation\\cover-change\\rehearsal\\``); the tracked record holds codes,
-counts, sizes and hosts.
+run; a run from an uncommitted set is refused.
+
+* ``rehearse`` writes the run's record, ``rehearsal-N.json``, into the tracked records folder: codes,
+  counts, sizes and hosts. Its pictures stay in the work folder, under ``rehearsal\\run-N\\``
+  (``%LOCALAPPDATA%\\EbookAutomation\\cover-change\\``): ``pictures\\<tile>.jpg`` for each picture that
+  came, and ``pages\\page-NN.png``, contact pages of them all. A tile is a query's id, the number of
+  the edition tried and the route's letter (``r07.1G``); a found query's ``chosen`` names its tile.
+* The session looks at the chosen tiles on the pages and writes ``rehearsal-N-judged.json`` beside
+  the record: ``{"schema": "cover-lookup-rehearsal-judged/1", "run": N, "judged": {"<id>":
+  {"right_book": true, "actual_cover": false}, ...}}``, one entry for each query that ended ``found``.
+* ``verdict --run N`` holds the run against the set's pass marks and writes ``rehearsal-N.md``. It
+  judges a run only with the code that made it: after a change to this file, to
+  ``cover_lookup_ask.py`` or to ``cover_picture.py`` the answer is ``changed:code``, and the tables
+  written before stand.
 
 Stdout is one JSON line of counts, ids and fixed codes. Nothing printed or logged holds a title or an
 author.
 
 Exit codes: 0 done (``verdict``: pass); 1 look (``rehearse``: a query could not be asked; ``verdict``:
 fail); 2 refused or could not assess (``set_not_committed``, ``unknown_id``, ``no_run``,
-``not_a_full_run``, ``changed:set``); 3 usage, config or infrastructure (``usage``, ``no_set``,
-``bad_set``, ``bad_judgments``, ``work_dir_refused``, ``interrupted``, ``error``).
+``not_a_full_run``, ``changed:set``, ``changed:code``; ``verdict``: could not assess); 3 usage,
+config or infrastructure (``usage``, ``no_set``, ``bad_set``, ``no_git``, ``bad_run``,
+``bad_judgments``, ``work_dir_refused``, ``pages_failed``, ``interrupted``, ``error``). A run that
+stopped (``interrupted``, ``error``, ``pages_failed``) has written its record, and its line says
+which ``run`` it was.
 """
 from __future__ import annotations
 
+import argparse
 import datetime
 import hashlib
 import json
@@ -95,29 +110,42 @@ KINDS = ("recent", "old", "trap", "variant", "nonsense")
 MARKS = ("recent_found_right_and_actual_at_least", "wrong_accepts_at_most", "hosts_off_the_list_at_most")
 ROUTE_LETTER = {ask.OPEN_LIBRARY_LARGE: "L", ask.OPEN_LIBRARY_ORIGINAL: "O", ask.GOOGLE: "G"}
 
+TOOLS = ("cover_lookup.py", "cover_lookup_ask.py", "cover_picture.py")
+"""The files whose digests a run records: what asks, what matches, and what judges a picture."""
+
 _ARTICLES = ("the", "a", "an")
 _SUFFIXES = frozenset({"jr", "sr", "ii", "iii", "iv", "phd", "md"})
+_SUFFIX_PAIRS = frozenset({("ph", "d"), ("m", "d")})    # "Ph.D." and "M.D.", as their words come out
 _APOSTROPHES = "'\u2019\u2018\u02bc`"
 _TITLE_BREAK = re.compile(r"\s*[:;]\s+|\s+[-\u2013\u2014]\s+")
 _AUTHOR_BREAK = re.compile(r"\s*(?:&|;|\band\b)\s*", re.IGNORECASE)
 _LETTERS = re.compile(r"[^\W_]+")
-_NOT_IN_A_WORD = re.compile(r"[^\w'\-]|_")
+_BETWEEN_WORDS = re.compile(r"[^\w'\-]|_")
 _QUERY_ID = re.compile(r"[a-z]\d{2}")
 _RUN_FILE = re.compile(r"rehearsal-(\d+)\.json")
+_RUN_FOLDER = re.compile(r"run-(\d+)")
 _THREE_LETTERS = {"eng": "en", "deu": "de", "ger": "de", "fra": "fr", "fre": "fr", "spa": "es", "ita": "it",
                   "lat": "la", "nld": "nl", "dut": "nl", "por": "pt", "rus": "ru", "ell": "el", "gre": "el",
                   "heb": "he", "ara": "ar", "zho": "zh", "chi": "zh", "jpn": "ja", "pol": "pl", "swe": "sv",
-                  "dan": "da", "nor": "no", "ces": "cs", "cze": "cs", "hun": "hu", "tur": "tr"}
+                  "dan": "da", "nor": "no", "ces": "cs", "cze": "cs", "hun": "hu", "tur": "tr", "kor": "ko",
+                  "fin": "fi", "ukr": "uk", "cat": "ca", "ron": "ro", "rum": "ro", "bul": "bg", "hrv": "hr",
+                  "srp": "sr", "slk": "sk", "slo": "sk", "slv": "sl", "lit": "lt", "lav": "lv", "est": "et",
+                  "isl": "is", "ice": "is", "gle": "ga", "cym": "cy", "wel": "cy", "eus": "eu", "baq": "eu",
+                  "glg": "gl", "afr": "af", "yid": "yi", "hye": "hy", "arm": "hy", "kat": "ka", "geo": "ka",
+                  "fas": "fa", "per": "fa", "hin": "hi", "ben": "bn", "tam": "ta", "urd": "ur", "tha": "th",
+                  "vie": "vi", "ind": "id", "msa": "ms", "may": "ms", "swa": "sw", "san": "sa"}
+"""The three-letter codes Open Library writes, as the two letters a book's own language has."""
 _NO_LANGUAGE = frozenset({"", "und", "zxx", "mul"})
 
 
 class Refused(Exception):
-    """The command stops. ``reason`` is a fixed code."""
+    """The command stops. ``reason`` is a fixed code; ``fields`` go into its line (the run it was)."""
 
-    def __init__(self, reason: str, code: int = EXIT_ERROR) -> None:
+    def __init__(self, reason: str, code: int = EXIT_ERROR, **fields: Any) -> None:
         super().__init__(reason)
         self.reason = reason
         self.code = code
+        self.fields = fields
 
 
 @dataclass(frozen=True)
@@ -164,6 +192,11 @@ class Outcome:
 
 
 # ============================================================================== the match
+def _one_line(text: str) -> str:
+    """A text as single spaces and no longer than a title is: the breaks below are then cheap to find."""
+    return " ".join(text.split())[:ask.MAX_TEXT]
+
+
 def fold(text: str) -> tuple[str, ...]:
     """The words of a text without case, accents or punctuation; "&" is "and"."""
     plain = "".join(sign for sign in unicodedata.normalize("NFKD", text) if not unicodedata.combining(sign))
@@ -179,7 +212,7 @@ def _without_article(words: tuple[str, ...]) -> tuple[str, ...]:
 
 def _title_parts(title: str, subtitle: str | None = None) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """The words of the main title, without a leading article, and those of the subtitle."""
-    pieces = _TITLE_BREAK.split(title.strip(), maxsplit=1)
+    pieces = _TITLE_BREAK.split(_one_line(title), maxsplit=1)
     after = fold(pieces[1]) if len(pieces) > 1 else ()
     return _without_article(fold(pieces[0])), after + (fold(subtitle) if subtitle else ())
 
@@ -201,31 +234,40 @@ def same_title(book_title: str, edition: Edition) -> bool:
     return main + sub == its_main + its_sub          # the same words, the break elsewhere or missing
 
 
+def _without_suffixes(words: Sequence[str]) -> list[str]:
+    """A name's words without what stands behind the name: Jr, III, PhD, and "Ph.D." as two words."""
+    kept = list(words)
+    while kept:
+        if kept[-1] in _SUFFIXES:
+            kept.pop()
+        elif tuple(kept[-2:]) in _SUFFIX_PAIRS:
+            del kept[-2:]
+        else:
+            break
+    return kept
+
+
+def _family_first(name: str) -> tuple[str, str] | None:
+    """The two sides of "Family, Given"; None for a name written the other way ("Given Family, Jr.")."""
+    before, comma, after = name.partition(",")
+    return (before, after) if comma and _without_suffixes(fold(after)) else None
+
+
 def _name_words(name: str) -> tuple[str, ...]:
     """A person's name as words with the family name last, whichever way round it was written."""
-    before, comma, after = name.partition(",")
-    if comma and not set(fold(after)) <= _SUFFIXES:
-        words = [*fold(after), *fold(before)]
-    else:
-        words = list(fold(before))
-    while words and words[-1] in _SUFFIXES:
-        words.pop()
-    return tuple(words)
+    sides = _family_first(name)
+    words = [*fold(sides[1]), *fold(sides[0])] if sides else fold(name.partition(",")[0])
+    return tuple(_without_suffixes(words))
 
 
 def _family(name: str) -> tuple[str, ...]:
     """The family name of one author: the last word, or all that stands before a comma."""
-    before, comma, after = name.partition(",")
-    if comma and not set(fold(after)) <= _SUFFIXES:
-        words = list(fold(before))
-        while words and words[-1] in _SUFFIXES:
-            words.pop()
-        return tuple(words)
-    return _name_words(name)[-1:]
+    sides = _family_first(name)
+    return tuple(_without_suffixes(fold(sides[0]))) if sides else _name_words(name)[-1:]
 
 
 def _authors(field_text: str) -> list[str]:
-    return [name for name in _AUTHOR_BREAK.split(field_text) if fold(name)]
+    return [name for name in _AUTHOR_BREAK.split(_one_line(field_text)) if fold(name)]
 
 
 def same_author(book_author: str, listed: Work | Edition) -> bool:
@@ -256,33 +298,31 @@ def year_band(distance: int | None) -> str:
 
 
 def _question_words(text: str) -> list[str]:
-    words = []
-    for token in text.split():
-        for sign in _APOSTROPHES:
-            token = token.replace(sign, "'")
-        word = _NOT_IN_A_WORD.sub("", token).strip("'-").casefold()
-        if word:
-            words.append(word)
-    return words
+    """The words of a text as they are asked: small letters, with ' and - inside, and nothing else.
+
+    A point goes ("J.R.R." is one word); any other sign stands between two words ("Either/Or" is
+    two). Only a word the asking module takes is kept, so what is counted here is what is sent.
+    """
+    for sign in _APOSTROPHES:
+        text = text.replace(sign, "'")
+    text = unicodedata.normalize("NFC", text.replace(".", "").casefold())
+    text = "".join(sign for sign in text if not unicodedata.combining(sign))     # "İ" in small letters leaves one
+    words = (word.strip("'-") for word in _BETWEEN_WORDS.sub(" ", text).split())
+    return [word for word in words if ask.askable(word)]
 
 
 def question_of(book: Book) -> tuple[list[str], list[str]]:
     """What is asked: the words of the main title, and the first author's family name."""
-    title = _question_words(_TITLE_BREAK.split(book.title.strip(), maxsplit=1)[0])
+    title = _question_words(_TITLE_BREAK.split(_one_line(book.title), maxsplit=1)[0])
     if len(title) > 1 and title[0] in _ARTICLES:
         title = title[1:]
-    family: list[str] = []
     for name in _authors(book.author):
-        before, comma, after = name.partition(",")
-        words = _question_words(before)
-        if not (comma and not set(fold(after)) <= _SUFFIXES):
-            while words and fold(words[-1]) and fold(words[-1])[0] in _SUFFIXES:
-                words.pop()
-            words = words[-1:]
-        if words:
-            family = words
-            break
-    return title, family
+        sides = _family_first(name)
+        words = _without_suffixes(_question_words(sides[0] if sides else name.partition(",")[0]))
+        family = words if sides else words[-1:]
+        if family:
+            return title, family
+    return title, []
 
 
 # ============================================================================== the lookup
@@ -423,7 +463,7 @@ def committed(path: Path) -> str | None:
             return None
         commit = git("log", "-1", "--format=%H", "--", path.name).stdout.strip()
     except (OSError, subprocess.SubprocessError):
-        return None
+        raise Refused("no_git") from None       # git did not run: whether the set is committed is not known
     return commit if re.fullmatch(r"[0-9a-f]{40,64}", commit) else None
 
 
@@ -441,9 +481,17 @@ def _write(path: Path, data: bytes) -> None:
     part.replace(path)
 
 
-def _next_run(records: Path) -> int:
-    numbers = [int(match.group(1)) for match in map(_RUN_FILE.fullmatch, (p.name for p in records.glob("*.json")))
-               if match]
+def _code_digests() -> dict[str, str]:
+    tools = Path(__file__).resolve().parent
+    return {name: _sha256(tools / name) for name in TOOLS}
+
+
+def _next_run(records: Path, work: Path) -> int:
+    """One more than the last run that left a record or a folder. A run that was killed left only its folder."""
+    names = [(_RUN_FILE, path.name) for path in records.glob("*.json")]
+    if (work / "rehearsal").is_dir():
+        names += [(_RUN_FOLDER, path.name) for path in (work / "rehearsal").iterdir()]
+    numbers = [int(match.group(1)) for match in (shape.fullmatch(name) for shape, name in names) if match]
     return max(numbers, default=0) + 1
 
 
@@ -479,19 +527,17 @@ def rehearse(*, set_path: Path, records: Path, work_dir: Path, only: Sequence[st
     _check_work_folder(work_dir)
     queries = [query for query in data["queries"] if not only or query["id"] in only]
     records.mkdir(parents=True, exist_ok=True)
-    run = _next_run(records)
+    run = _next_run(records, work_dir)
     folder = work_dir / "rehearsal" / f"run-{run}"
     (folder / "pictures").mkdir(parents=True, exist_ok=False)
     asker = asker or Asker()
-    tools = Path(__file__).resolve().parent
     record: dict[str, Any] = {
         "schema": RECORD_SCHEMA, "run": run, "partial": bool(only), "complete": False, "started": now(),
-        "finished": None, "set_sha256": _sha256(set_path), "set_commit": commit,
-        "code_sha256": {name: _sha256(tools / name) for name in
-                        ("cover_lookup.py", "cover_lookup_ask.py", "cover_picture.py")},
+        "finished": None, "set_sha256": _sha256(set_path), "set_commit": commit, "code_sha256": _code_digests(),
         "client": ask.CLIENT_NAME, "floor": cover_picture.MIN_LONG_SIDE, "pace_s": ask.PACE_S, "queries": [],
     }
     rows: list[dict] = []
+    stopped: str | None = None
     try:
         for query in queries:
             outcome = look_up(Book(query["title"], query["author"], query["year"], query["language"]), asker,
@@ -505,11 +551,23 @@ def rehearse(*, set_path: Path, records: Path, work_dir: Path, only: Sequence[st
             record["queries"].append(entry)
             logger.info("cover lookup rehearsal: %s ended %s", query["id"], outcome.code)
         record["complete"] = True
-    finally:
+    except KeyboardInterrupt:               # stopped by hand: what was asked is still written down
+        logger.error("cover lookup rehearsal stopped: interrupted")
+        stopped = "interrupted"
+    except Exception as exc:  # noqa: BLE001 - the class only: a message can hold a title or an address
+        logger.error("cover lookup rehearsal stopped: %s", type(exc).__name__)
+        stopped = "error"
+    pages: list[dict] = []
+    try:
         pages = cover_sheet_page.render_proofs(rows, folder, stem="pages/page") if rows else []
-        record.update(finished=now(), requests=asker.requests, hosts=list(asker.hosts),
-                      hosts_refused=list(asker.hosts_refused), pictures=len(rows), pages=len(pages))
-        _write(records / f"rehearsal-{run}.json", (json.dumps(record, indent=1) + "\n").encode("utf-8"))
+    except Exception as exc:  # noqa: BLE001 - the record is written whatever became of its pages
+        logger.error("cover lookup rehearsal: the pages were not written: %s", type(exc).__name__)
+        stopped = stopped or "pages_failed"
+    record.update(finished=now(), requests=asker.requests, hosts=list(asker.hosts),
+                  hosts_refused=list(asker.hosts_refused), pictures=len(rows), pages=len(pages))
+    _write(records / f"rehearsal-{run}.json", (json.dumps(record, indent=1) + "\n").encode("utf-8"))
+    if stopped:
+        raise Refused(stopped, EXIT_ERROR, run=run)
     codes = Counter(entry["code"] for entry in record["queries"])
     could_not = sum(count for code, count in codes.items() if code.startswith("could_not_ask"))
     return {"event": "cover_lookup_rehearsed", "run": run, "partial": bool(only), "queries": len(queries),
@@ -519,16 +577,35 @@ def rehearse(*, set_path: Path, records: Path, work_dir: Path, only: Sequence[st
 
 
 # ============================================================================== the verdict
-def _read_json(path: Path, missing: str, bad: str, code: int) -> dict:
+def _read_json(path: Path, missing: Refused, bad: Refused) -> dict:
+    """A JSON object from a file, with or without a byte order mark: ``missing`` or ``bad`` otherwise."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except OSError:
-        raise Refused(missing, EXIT_REFUSED) from None
-    except ValueError:
-        raise Refused(bad, code) from None
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        raise missing from None
+    except (OSError, ValueError, RecursionError):       # cannot be opened, is not UTF-8, is not JSON
+        raise bad from None
     if not isinstance(data, dict):
-        raise Refused(bad, code)
+        raise bad
     return data
+
+
+def _is_a_record(record: Mapping) -> bool:
+    """Whether a run's record holds what the verdict reads, in the shape it reads it."""
+    def a_try(one: object) -> bool:
+        return (isinstance(one, dict) and one.get("route") in ask.ROUTES and isinstance(one.get("status"), str)
+                and isinstance(one.get("picture"), (str, type(None)))
+                and (one.get("size") is None or (isinstance(one["size"], list) and len(one["size"]) == 2
+                                                 and all(isinstance(side, int) for side in one["size"]))))
+
+    queries = record.get("queries")
+    return (record.get("schema") == RECORD_SCHEMA and isinstance(record.get("run"), int)
+            and isinstance(queries, list)
+            and all(isinstance(query, dict) and isinstance(query.get("id"), str) and query.get("kind") in KINDS
+                    and isinstance(query.get("code"), str) and isinstance(query.get("tries"), list)
+                    and all(map(a_try, query["tries"])) for query in queries)
+            and all(isinstance(record.get(key, []), list) for key in ("hosts", "hosts_refused"))
+            and all(isinstance(host, str) for host in record.get("hosts", [])))
 
 
 def _is_yes_no(value: object) -> bool:
@@ -610,16 +687,22 @@ def _tables(record: Mapping, judged: Mapping[str, Mapping], result: Mapping) -> 
 
 def give_verdict(*, run: int, records: Path, set_path: Path) -> dict[str, Any]:
     """Read a run's record and the session's judgments, and say whether the pass marks hold."""
-    record = _read_json(records / f"rehearsal-{run}.json", "no_run", "no_run", EXIT_REFUSED)
-    if record.get("schema") != RECORD_SCHEMA or record.get("partial") or not record.get("complete"):
+    record = _read_json(records / f"rehearsal-{run}.json", Refused("no_run", EXIT_REFUSED), Refused("bad_run"))
+    if not _is_a_record(record):
+        raise Refused("bad_run")
+    if record.get("partial") or not record.get("complete"):
         raise Refused("not_a_full_run", EXIT_REFUSED)
+    if sum(query["kind"] == "nonsense" for query in record["queries"]) != 1:
+        raise Refused("bad_run")            # a full run has asked the set's one nonsense title
     data = load_set(set_path)
     if _sha256(set_path) != record.get("set_sha256"):
         raise Refused("changed:set", EXIT_REFUSED)
+    if _code_digests() != record.get("code_sha256"):
+        raise Refused("changed:code", EXIT_REFUSED)         # judged only by the code that made the run
     path = records / f"rehearsal-{run}-judged.json"
     judged: Mapping[str, Mapping] = {}
     if path.exists():
-        answers = _read_json(path, "bad_judgments", "bad_judgments", EXIT_ERROR)
+        answers = _read_json(path, Refused("bad_judgments"), Refused("bad_judgments"))
         judged = answers.get("judged")  # type: ignore[assignment]
         if answers.get("schema") != JUDGED_SCHEMA or answers.get("run") != run or not isinstance(judged, dict) \
                 or not all(_is_yes_no(value) for value in judged.values()):
@@ -637,8 +720,20 @@ class _Parser(ExitCodeParser):
 
 
 def build_parser() -> _Parser:
-    parser = _Parser(prog="cover_lookup.py", allow_abbrev=False,
-                     description="Rehearse the published-cover lookup on invented queries (EB-496).")
+    parser = _Parser(
+        prog="cover_lookup.py", allow_abbrev=False, formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Rehearse the published-cover lookup on invented queries (EB-496).",
+        epilog="rehearse writes rehearsal-N.json into the records folder, and into the work folder\n"
+               "rehearsal\\run-N\\pictures\\<tile>.jpg and rehearsal\\run-N\\pages\\page-NN.png. A tile is\n"
+               "the query's id, the edition tried and the route's letter (r07.1G); \"chosen\" in the record\n"
+               "names the tile of a found query.\n\n"
+               "Before verdict, write rehearsal-N-judged.json beside the record:\n"
+               '  {"schema": "cover-lookup-rehearsal-judged/1", "run": N,\n'
+               '   "judged": {"r07": {"right_book": true, "actual_cover": true}, ...}}\n'
+               "with one entry for each query that ended found. verdict writes rehearsal-N.md.\n\n"
+               "Stdout is one JSON line of counts, ids and fixed codes. Exit codes: 0 done (verdict: pass);\n"
+               "1 look (a query could not be asked; verdict: fail); 2 refused or could not assess;\n"
+               "3 usage, config or infrastructure. Every request of rehearse goes to the real book sites.")
     commands = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
     rehearsal = commands.add_parser("rehearse", allow_abbrev=False, help="run the set against the two book sites")
     rehearsal.add_argument("--only", nargs="+", default=[], metavar="ID",
@@ -658,8 +753,8 @@ def _emit(line: dict[str, Any]) -> int:
     return line["exit_code"]
 
 
-def _refuse(reason: str, code: int) -> int:
-    return _emit({"event": "cover_lookup_refused", "reason": reason, "exit_code": code})
+def _refuse(reason: str, code: int, **fields: Any) -> int:
+    return _emit({"event": "cover_lookup_refused", "reason": reason, **fields, "exit_code": code})
 
 
 def main(argv: list[str] | None = None, *, asker: Asker | None = None,
@@ -674,7 +769,7 @@ def main(argv: list[str] | None = None, *, asker: Asker | None = None,
         return _emit(rehearse(set_path=set_path, records=records, work_dir=work, only=args.only, asker=asker,
                               is_committed=is_committed))
     except Refused as exc:
-        return _refuse(exc.reason, exc.code)
+        return _refuse(exc.reason, exc.code, **exc.fields)
     except KeyboardInterrupt:               # stopped by hand: still one line, and no traceback
         logger.error("cover lookup stopped: interrupted")
         return _refuse("interrupted", EXIT_ERROR)

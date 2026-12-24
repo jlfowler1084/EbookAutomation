@@ -92,6 +92,17 @@ def test_a_png_with_transparency_comes_back_on_white() -> None:
     assert all(value > 245 for value in picture.getpixel((200, 200)))
 
 
+def test_a_png_of_sixteen_bits_of_grey_keeps_its_picture() -> None:
+    grey = drawn((600, 900)).convert("L")
+    wide = Image.frombytes("I;16", grey.size, b"".join(bytes((level, level)) for level in grey.tobytes()))
+    result = check(as_bytes(wide, "PNG"))
+    assert result.ok and result.size == (600, 900)
+    back = opened(result.jpeg).convert("L")
+    assert same_picture(as_bytes(back, "PNG"), as_bytes(grey, "PNG")), "the same greys, not a white page"
+    dark = Image.frombytes("I;16", grey.size, bytes(grey.width * grey.height * 2))      # all black, 16 bits deep
+    assert check(as_bytes(dark, "PNG")).code == "blank"
+
+
 def test_a_palette_png_with_a_transparent_colour_comes_back_on_white() -> None:
     image = Image.new("P", (1200, 1800), 0)
     image.putpalette([0, 0, 0, 200, 30, 30, 20, 60, 170] + [0] * (253 * 3))

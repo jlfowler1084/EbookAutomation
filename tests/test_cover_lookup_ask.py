@@ -7,10 +7,13 @@ alone (``cover_lookup.py rehearse``). Every title, name and number is invented.
 from __future__ import annotations
 
 import hashlib
+import http.client
+import io
 import json
 import socket
 import sys
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -178,6 +181,24 @@ def test_a_result_that_is_no_work_is_passed_over() -> None:
     assert asker(site).works(["main"], ["author"]).works == (Work(id="OL9W", title="Main Title"),)
 
 
+def test_a_title_or_a_name_comes_as_one_line_of_a_sane_length() -> None:
+    site = Site({SEARCH: found(doc(title="Main" + " \t\n" * 20_000 + "Title", subtitle="x" * 5_000,
+                                   author_name=["First" + " " * 30_000 + "Author", " ", "y" * 5_000])),
+                 EDITIONS: listed(entry(title="  Main \n Title  ", subtitle="A  Long\tSubtitle"))})
+    one = asker(site)
+    (work,) = one.works(["main"], ["author"]).works
+    assert work.title == "Main Title" and work.subtitle == "x" * ask.MAX_TEXT
+    assert work.authors == ("First Author", "y" * ask.MAX_TEXT)
+    (edition,) = one.editions_of(WORK).editions
+    assert (edition.title, edition.subtitle) == ("Main Title", "A Long Subtitle")
+
+
+@pytest.mark.parametrize("languages", [7, "eng", {"key": "/languages/eng"}, None, [7, None, "eng"]])
+def test_languages_that_are_no_list_give_no_language(languages: object) -> None:
+    (edition,) = asker(Site({EDITIONS: listed(entry(languages=languages))})).editions_of(WORK).editions
+    assert edition.language is None
+
+
 def test_a_search_that_found_more_than_it_listed_says_so() -> None:
     assert asker(Site({SEARCH: found(doc(), total=73)})).works(["main"], ["author"]).full
     assert not asker(Site({SEARCH: found(doc(), total=1)})).works(["main"], ["author"]).full
@@ -185,7 +206,7 @@ def test_a_search_that_found_more_than_it_listed_says_so() -> None:
         ["main"], ["author"]).full
 
 
-@pytest.mark.parametrize("reply", [Reply(200, body=b'{"numFound": 0}'), found(), Reply(200, body=b"{}")])
+@pytest.mark.parametrize("reply", [found(), Reply(200, body=b'{"docs": []}')])
 def test_a_search_that_found_nothing_is_a_clean_none(reply: Reply) -> None:
     listing = asker(Site({SEARCH: reply})).works(["main"], ["author"])
     assert listing.status == "none" and listing.works == ()
@@ -197,12 +218,20 @@ FAILED_LISTS = [
     (Reply(200, body=b"<html>not what was asked for</html>"), "unreadable"),
     (Reply(200, body=b"[1, 2]"), "unreadable"), (Reply(200, body=b"\xff\xfe\x00"), "unreadable"),
     (Reply(200, body=b"{}", cut_off=True), "too_large"),
+    (Reply(200, body=b"{}"), "unreadable"),                         # an answer, and no list in it
+    (Reply(200, body=b'{"error": "busy, try again"}'), "unreadable"),
+    (Reply(200, body=b"[" * 100_000 + b"]" * 100_000), "unreadable"),          # nested without end
+    (Reply(200, body=b'{"a":' * 100_000 + b"1" + b"}" * 100_000), "unreadable"),
     (AskFailed("timeout"), "timeout"), (AskFailed("no_connection"), "no_connection"),
     (AskFailed("something new"), "no_connection"), (RuntimeError("an address inside"), "no_connection"),
 ]
 
 
-@pytest.mark.parametrize(("reply", "code"), [*FAILED_LISTS, (Reply(200, body=b'{"docs": "text"}'), "unreadable")])
+@pytest.mark.parametrize(("reply", "code"), [
+    *FAILED_LISTS, (Reply(200, body=b'{"docs": "text"}'), "unreadable"),
+    (Reply(200, body=b'{"numFound": 0}'), "unreadable"),            # a count, and no list
+    (found({"title": "no key"}, "text", doc("/books/OL1M")), "unreadable"),     # results, and none of them a work
+])
 def test_a_search_that_did_not_come_is_never_an_empty_one(reply: object, code: str) -> None:
     listing = asker(Site({SEARCH: reply})).works(["main"], ["author"])
     assert listing.status == code and listing.status in ask.FAILURES and listing.works == ()
@@ -254,13 +283,17 @@ def test_a_work_with_more_editions_than_were_listed_says_so() -> None:
     assert not asker(Site({EDITIONS: Reply(200, body=b'{"entries": [{"title": "T"}]}')})).editions_of(WORK).full
 
 
-@pytest.mark.parametrize("reply", [listed(), Reply(200, body=b"{}"), Reply(200, body=b'{"size": 0}')])
+@pytest.mark.parametrize("reply", [listed(), Reply(200, body=b'{"entries": []}')])
 def test_a_work_without_editions_is_a_clean_none(reply: Reply) -> None:
     listing = asker(Site({EDITIONS: reply})).editions_of(WORK)
     assert listing.status == "none" and listing.editions == ()
 
 
-@pytest.mark.parametrize(("reply", "code"), [*FAILED_LISTS, (Reply(200, body=b'{"entries": "text"}'), "unreadable")])
+@pytest.mark.parametrize(("reply", "code"), [
+    *FAILED_LISTS, (Reply(200, body=b'{"entries": "text"}'), "unreadable"),
+    (Reply(200, body=b'{"size": 0}'), "unreadable"),
+    (listed({"key": "/books/OL1M"}, 7, entry(title="  ")), "unreadable"),       # entries, and none of them an edition
+])
 def test_a_list_of_editions_that_did_not_come_is_never_an_empty_list(reply: object, code: str) -> None:
     listing = asker(Site({EDITIONS: reply})).editions_of(WORK)
     assert listing.status == code and listing.status in ask.FAILURES and listing.editions == ()
@@ -309,20 +342,34 @@ def test_google_names_the_volume_of_an_isbn_and_its_front_cover_is_asked_for() -
     b"var _GBSBookInfo = {};",                                                  # an ISBN Google does not know
     b'var _GBSBookInfo = {"ISBN:9780000000019": {"bib_key": "ISBN:9780000000019", "preview": "noview"}};',
     b'var _GBSBookInfo = {"ISBN:9780000000019": "text"};',
-])
+    b'var _GBSBookInfo = {"ISBN:9780000000019": {"preview": "noview"}, '          # another book's cover is not ours
+    b'"ISBN:9780000000026": {"thumbnail_url": "https://books.google.com/books/content?id=Other_1"}};',
+], ids=["not known", "no thumbnail", "no entry", "a cover of an isbn that was not asked"])
 def test_an_isbn_google_has_no_cover_for_is_a_clean_none_and_no_cover_is_asked_for(body: bytes) -> None:
     site = Site({NAMED: Reply(200, body=body), GOOGLE_COVER: Reply(200, body=PICTURE)})
     answer = asker(site).cover(BOOK, ask.GOOGLE)
     assert answer == Answer("none") and answer.clean and len(site.asked) == 1
-    assert asker(Site({NAMED: Reply(404)})).cover(BOOK, ask.GOOGLE) == Answer("none")
+
+
+def test_the_volume_of_the_second_isbn_is_taken_when_the_first_has_no_cover() -> None:
+    info = {f"ISBN:{ISBN}": {"bib_key": f"ISBN:{ISBN}", "preview": "noview"},
+            "isbn:000000001x": {"thumbnail_url": "https://books.google.com/books/content?id=Second_1&zoom=5"}}
+    site = Site({NAMED: Reply(200, body=("var _GBSBookInfo = " + json.dumps(info) + ";").encode("utf-8")),
+                 GOOGLE_COVER + "Second_1&": Reply(200, body=PICTURE)})
+    assert asker(site).cover(BOOK, ask.GOOGLE) == Answer("answered", PICTURE)
+    assert site.asked[0].endswith(f"bibkeys=ISBN:{ISBN},ISBN:000000001X")
 
 
 @pytest.mark.parametrize("body", [
     b"<html>busy</html>", b"var _GBSBookInfo = [1, 2];", b"var _GBSBookInfo = {broken};", b"\xff\xfe{}", b"",
-    b'var _GBSBookInfo = {"ISBN:1": {"thumbnail_url": "https://books.google.com/books/content?printsec=frontcover"}};',
-    b'var _GBSBookInfo = {"ISBN:1": {"thumbnail_url": "https://books.google.com/books/content?id=a/../b"}};',
-    b'var _GBSBookInfo = {"ISBN:1": {"thumbnail_url": "https://[bad/content?id=abc"}};',
-])
+    b'var _GBSBookInfo = {"ISBN:9780000000019": {"thumbnail_url": "https://books.google.com/books/content?zoom=5"}};',
+    b'var _GBSBookInfo = {"ISBN:9780000000019": {"thumbnail_url": "https://books.google.com/content?id=a/../b"}};',
+    b'var _GBSBookInfo = {"ISBN:9780000000019": {"thumbnail_url": "https://[bad/content?id=abc"}};',
+    b'var _GBSBookInfo = {"error": {"code": 429, "message": "busy"}};',         # an object, and not the answer
+    b'var _GBSBookInfo = {"ISBN:9780000000026": {"thumbnail_url": "https://books.google.com/content?id=abc"}};',
+    b"var _GBSBookInfo = " + b'{"a":' * 100_000 + b"1" + b"}" * 100_000 + b";",
+], ids=["not script", "a list", "broken", "not utf-8", "empty", "no id", "an id with a path", "a bad address",
+        "an error's text", "an isbn that was not asked", "nested without end"])
 def test_a_naming_answer_that_cannot_be_read_is_not_a_missing_cover(body: bytes) -> None:
     site = Site({NAMED: Reply(200, body=body), GOOGLE_COVER: Reply(200, body=PICTURE)})
     answer = asker(site).cover(BOOK, ask.GOOGLE)
@@ -333,6 +380,7 @@ def test_a_naming_answer_that_cannot_be_read_is_not_a_missing_cover(body: bytes)
 @pytest.mark.parametrize(("reply", "code"), [
     (Reply(403), "refused"), (Reply(429), "throttled"), (Reply(503), "server"), (AskFailed("timeout"), "timeout"),
     (Reply(200, body=b"var _GBSBookInfo = {};", cut_off=True), "too_large"),
+    (Reply(404), "refused"),        # an ISBN it does not know gets an empty answer; "not found" is another fault
 ])
 def test_a_naming_request_that_failed_is_not_a_missing_cover(reply: object, code: str) -> None:
     site = Site({NAMED: reply})
@@ -396,6 +444,8 @@ def test_forbidden_means_throttled_on_open_librarys_cover_host_only() -> None:
     ("books.googleusercontent.com", False), ("notarchive.org", False), ("archive.org.example.com", False),
     ("covers.openlibrary.org.example.com", False), ("example.com", False), ("", False), ("localhost", False),
     ("10.10.50.3", False),
+    ("evil%2f.archive.org", False), ("a b.archive.org", False), ("x_y.archive.org", False), (".archive.org", False),
+    ("-.archive.org", False), ("xn--bcher-kva.archive.org", True),
 ])
 def test_the_hosts_on_the_list(host: str, allowed: bool) -> None:
     assert allowed_host(host) is allowed
@@ -420,9 +470,17 @@ def test_an_answer_that_points_elsewhere_is_not_followed(target: str, why: str, 
 
 
 @pytest.mark.parametrize("address", ["https:///x.jpg", "https://", "", "x.jpg", "https://[bad/x.jpg",
-                                     "https://archive.org:port/x.jpg"])
-def test_an_address_without_a_host_is_not_asked(address: str) -> None:
+                                     "https://archive.org:port/x.jpg", "https://evil%2Ecom%2f.archive.org/x.jpg",
+                                     "https://a%20b.archive.org/x.jpg"])
+def test_an_address_without_a_sound_host_is_not_asked(address: str) -> None:
     assert ask._https_host(address) == ("", "bad_address")
+
+
+def test_a_host_with_escapes_in_it_is_not_followed_and_not_written_down_as_it_came() -> None:
+    site = Site({COVERS: Reply(302, location="https://evil%2Ecom%2f.archive.org/cover.jpg")})
+    one = asker(site)
+    assert one.cover(BOOK, ask.OPEN_LIBRARY_ORIGINAL) == Answer("host")
+    assert len(site.asked) == 1 and one.hosts_refused == [{"host": "", "why": "bad_address"}]
 
 
 def test_a_relative_redirect_stays_on_its_host() -> None:
@@ -489,7 +547,129 @@ def test_past_the_books_deadline_nothing_more_is_asked() -> None:
     assert len(site.asked) == 1 and clock.slept == []
 
 
+def test_a_request_that_one_books_time_stopped_is_asked_again_for_the_next_book() -> None:
+    clock = Clock()
+    site = Site({COVERS: Reply(200, body=PICTURE), SEARCH: AskFailed("timeout")})
+    one = asker(site, clock)
+    one.deadline = clock.now                                    # the first book has no time left
+    assert one.cover(BOOK, ask.OPEN_LIBRARY_LARGE) == Answer("timeout") and site.asked == []
+    one.deadline = clock.now + 5.0                              # the second book: less than a request's time
+    assert one.works(["main"], ["author"]).status == "timeout" and site.timeouts == [5.0]
+    one.deadline = clock.now + 500.0                            # the third book has time
+    assert one.cover(BOOK, ask.OPEN_LIBRARY_LARGE) == Answer("answered", PICTURE), "not kept from the first book"
+    site.answers[SEARCH] = found(doc())
+    assert one.works(["main"], ["author"]).status == "answered", "nor the one that was cut short"
+    assert len(site.asked) == 3
+
+
+def test_a_request_that_timed_out_in_its_full_time_is_not_asked_again() -> None:
+    clock = Clock()
+    site = Site({SEARCH: AskFailed("timeout")})
+    one = asker(site, clock)
+    one.deadline = clock.now + 500.0
+    assert one.works(["main"], ["author"]).status == "timeout"
+    site.answers[SEARCH] = found(doc())
+    assert one.works(["main"], ["author"]).status == "timeout" and len(site.asked) == 1
+
+
 # --- the real sender, without a network -------------------------------------------------------------
+
+class Wire:
+    """What a server sent, as the socket an answer is read from."""
+
+    def __init__(self, raw: bytes, reader: type[io.BytesIO] = io.BytesIO) -> None:
+        self.file = reader(raw)
+
+    def makefile(self, *_: object, **__: object) -> io.BytesIO:
+        return self.file
+
+
+def wired(monkeypatch: pytest.MonkeyPatch, raw: bytes, reader: type[io.BytesIO] = io.BytesIO) -> list:
+    """Let the real sender read ``raw`` in place of a connection; the requests it made are returned."""
+    seen: list[urllib.request.Request] = []
+
+    def https_open(_: object, request: urllib.request.Request) -> http.client.HTTPResponse:
+        seen.append(request)
+        response = http.client.HTTPResponse(Wire(raw, reader), method="GET")  # type: ignore[arg-type]
+        response.begin()
+        return response
+
+    monkeypatch.setattr(urllib.request.HTTPSHandler, "https_open", https_open)
+    return seen
+
+
+def sent(status: str = "200 OK", body: bytes = b"", *headers: str, length: int | None = None) -> bytes:
+    lines = [f"HTTP/1.1 {status}", f"Content-Length: {len(body) if length is None else length}", *headers, "", ""]
+    return "\r\n".join(lines).encode("ascii") + body
+
+
+ADDRESS = "https://openlibrary.org/search.json?title=x"
+
+
+def test_the_real_sender_gives_the_answer_as_it_came_and_says_nothing_of_its_sender(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = wired(monkeypatch, sent(body=b'{"docs": []}'))
+    assert ask.send_once(ADDRESS, 2.0, 1000) == Reply(200, None, b'{"docs": []}', False)
+    (request,) = seen
+    assert request.full_url == ADDRESS and request.get_method() == "GET" and request.data is None
+    assert dict(request.header_items()) == {"User-agent": ask.CLIENT_NAME, "Accept": "*/*", "Host": "openlibrary.org"}
+
+
+def test_the_real_sender_follows_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = wired(monkeypatch, sent("302 Found", b"", "Location: https://example.com/elsewhere.jpg"))
+    assert ask.send_once(ADDRESS, 2.0, 1000) == Reply(302, "https://example.com/elsewhere.jpg")
+    assert len(seen) == 1, "the address it was pointed to was not asked"
+
+
+@pytest.mark.parametrize(("status", "code"), [("404 Not Found", 404), ("429 Too Many Requests", 429),
+                                               ("503 Service Unavailable", 503)])
+def test_the_real_sender_gives_a_refusal_as_its_number(monkeypatch: pytest.MonkeyPatch, status: str, code: int) -> None:
+    wired(monkeypatch, sent(status, b"words of the server that are not passed on"))
+    assert ask.send_once(ADDRESS, 2.0, 1000) == Reply(code)
+
+
+def test_the_real_sender_reads_up_to_the_limit_and_says_when_there_was_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    wired(monkeypatch, sent(body=b"x" * 1000))
+    assert ask.send_once(ADDRESS, 2.0, 1000) == Reply(200, None, b"x" * 1000, False)
+    wired(monkeypatch, sent(body=b"x" * 1001 + b"y" * 5000))
+    assert ask.send_once(ADDRESS, 2.0, 1000) == Reply(200, None, b"x" * 1000, True)
+
+
+@pytest.mark.parametrize("raw", [
+    sent(body=b"x" * 40, length=100),                           # the connection closed in the middle
+    sent(body=b"", length=100),                                 # ... or before the first byte
+    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nabcde\r\n",        # no last chunk
+], ids=["in the middle", "before the first byte", "chunked, no end"])
+def test_an_answer_that_stopped_short_is_no_answer(monkeypatch: pytest.MonkeyPatch, raw: bytes) -> None:
+    wired(monkeypatch, raw)
+    with pytest.raises(AskFailed) as failure:
+        ask.send_once(ADDRESS, 2.0, 1000)
+    assert failure.value.code == "no_connection"
+
+
+def test_an_answer_of_unannounced_length_is_read_to_its_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    wired(monkeypatch, b"HTTP/1.1 200 OK\r\n\r\nall of it")
+    assert ask.send_once(ADDRESS, 2.0, 1000) == Reply(200, None, b"all of it", False)
+    wired(monkeypatch, b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nabcde\r\n0\r\n\r\n")
+    assert ask.send_once(ADDRESS, 2.0, 1000) == Reply(200, None, b"abcde", False)
+
+
+def test_an_answer_that_comes_a_byte_at_a_time_runs_into_the_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = Clock()
+
+    class Trickle(io.BytesIO):
+        """Each read of the body gives one byte, ten seconds after the one before."""
+
+        def read1(self, size: int = -1) -> bytes:
+            clock.now += 10.0
+            return super().read1(1)
+
+    wired(monkeypatch, sent(body=b"x" * 500), Trickle)
+    with pytest.raises(AskFailed) as failure:
+        ask.send_once(ADDRESS, 20.0, 1000, clock=clock)
+    assert failure.value.code == "timeout"
+    assert clock.now == pytest.approx(1030.0), "three reads, not all five hundred"
+
 
 @pytest.mark.parametrize(("error", "code"), [(ConnectionRefusedError("refused"), "no_connection"),
                                              (OSError("no route"), "no_connection"),

@@ -16,14 +16,17 @@ sends no key.
 Every request ends in exactly one status: ``answered``, a clean ``none`` (an empty list; a 404 for a
 cover; an ISBN Google does not know; Google's own "no image" picture), or a failure code
 (``FAILURES``). A failure is never reported as "none": a throttled lookup would otherwise look like
-a book that no site knows.
+a book that no site knows. Only a whole answer is a "none": one without its list, with a list of
+which nothing can be read, with something else in place of what was asked, or one that stopped
+before the length it announced, is a failure.
 
 * Only ``https``, only a host on the list (:func:`allowed_host`), no key, no contact address, and a
   client name that says nothing of this project or its user.
 * Redirects are followed here, one step at a time, and only to a host on the list. Every host that
   was contacted is written down (``Asker.hosts``), and every address that was pointed to and not
   followed (``Asker.hosts_refused``).
-* An answer is read up to its byte limit and no further. Nothing is asked twice in a run.
+* An answer is read up to its byte limit and no further. Nothing is asked twice in a run, but for a
+  request that a book's time limit stopped: the next book may ask it.
 * The pace is one request in 1.1 s, whatever the host: Open Library asks clients that do not give a
   contact address for no more than one request a second.
 
@@ -63,6 +66,7 @@ REQUEST_TIMEOUT_S = 20.0
 PACE_S = 1.1                        # Open Library: one request a second for a client without a contact address
 MAX_REDIRECTS = 4
 MAX_QUESTION_WORDS = 6
+MAX_TEXT = 500                      # letters kept of a title or a name a site gives
 
 ANSWERED = "answered"
 NONE = "none"
@@ -82,6 +86,7 @@ available"), as Calibre's Google plugin knows them. A fingerprint, not a safegua
 _WORK_FIELDS = "key,title,subtitle,author_name,edition_count"
 _REDIRECTS = (301, 302, 303, 307, 308)
 _WORD = re.compile(r"\w[\w'\-]*")
+_HOST = re.compile(r"[a-z0-9](?:[a-z0-9.\-]*[a-z0-9])?")
 _YEAR = re.compile(r"(?<!\d)(1[4-9]\d\d|20\d\d)(?!\d)")
 _WORK_ID = re.compile(r"OL\d{1,12}W")
 _WORK_KEY = re.compile(r"/works/(OL\d{1,12}W)")
@@ -97,6 +102,10 @@ class AskFailed(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+class _OutOfTime(Exception):
+    """A book's time ran out before a request, or cut it short. Not an answer to keep for the next book."""
 
 
 @dataclass(frozen=True)
@@ -173,8 +182,13 @@ Send = Callable[[str, float, int], Reply]
 def allowed_host(host: str) -> bool:
     """Whether a host is on the list: Open Library's two, Google Books, the Internet Archive."""
     host = host.lower().rstrip(".")
-    return (host in (LIST_HOST, OPEN_LIBRARY_COVER_HOST, GOOGLE_HOST, ARCHIVE_HOST)
-            or host.endswith("." + ARCHIVE_HOST))
+    return bool(_HOST.fullmatch(host)) and (
+        host in (LIST_HOST, OPEN_LIBRARY_COVER_HOST, GOOGLE_HOST, ARCHIVE_HOST) or host.endswith("." + ARCHIVE_HOST))
+
+
+def askable(word: str) -> bool:
+    """Whether a word may go into a question as it is: letters and figures, with ' and - inside."""
+    return bool(_WORD.fullmatch(word))
 
 
 def year_of(date: object) -> int | None:
@@ -217,10 +231,12 @@ class Asker:
         if answer.status != ANSWERED:
             return Works(answer.status)
         data = _json(answer.body)
-        if not isinstance(data, dict) or not isinstance(data.get("docs", []), list):
-            return Works("unreadable")
-        docs = data.get("docs", [])
+        docs = data.get("docs") if isinstance(data, dict) else None
+        if not isinstance(docs, list):
+            return Works("unreadable")          # no list at all: an error's text, or another answer
         works = tuple(work for work in map(_work, docs) if work is not None)
+        if docs and not works:
+            return Works("unreadable")          # results, and not one of them as this lookup reads them
         total = _count(data.get("numFound"))
         return Works(ANSWERED if works else NONE, works, total, total is not None and total > len(docs))
 
@@ -233,10 +249,12 @@ class Asker:
         if answer.status != ANSWERED:
             return Listing(answer.status)
         data = _json(answer.body)
-        if not isinstance(data, dict) or not isinstance(data.get("entries", []), list):
+        entries = data.get("entries") if isinstance(data, dict) else None
+        if not isinstance(entries, list):
             return Listing("unreadable")
-        entries = data.get("entries", [])
         editions = tuple(one for one in (_edition(entry, work.authors) for entry in entries) if one is not None)
+        if entries and not editions:
+            return Listing("unreadable")
         size = _count(data.get("size"))
         full = len(entries) >= MAX_EDITIONS_LISTED if size is None else size > len(entries)
         return Listing(ANSWERED if editions else NONE, editions, size, full)
@@ -257,11 +275,13 @@ class Asker:
         """Google's front cover of the volume it names for the edition's ISBN."""
         if not edition.isbns:
             return Answer(NONE)
-        keys = ",".join(f"ISBN:{isbn}" for isbn in edition.isbns[:2])
-        named = self._get(f"https://{GOOGLE_HOST}/books?jscmd=viewapi&bibkeys={keys}", LIST_BYTES, not_found=NONE)
+        keys = [f"ISBN:{isbn}" for isbn in edition.isbns[:2]]
+        # An ISBN it does not know gets an empty answer, not "not found": that would be another fault.
+        named = self._get(f"https://{GOOGLE_HOST}/books?jscmd=viewapi&bibkeys={','.join(keys)}", LIST_BYTES,
+                          not_found="refused")
         if named.status != ANSWERED:
             return Answer(named.status)
-        volume = _google_volume(named.body)
+        volume = _google_volume(named.body, keys)
         if volume is None:
             return Answer("unreadable")
         if not volume:
@@ -272,7 +292,10 @@ class Asker:
     # ------------------------------------------------------------------------------------ requests
     def _get(self, address: str, max_bytes: int, *, not_found: str) -> Answer:
         if address not in self._asked:
-            self._asked[address] = self._follow(address, max_bytes, not_found)
+            try:
+                self._asked[address] = self._follow(address, max_bytes, not_found)
+            except _OutOfTime:
+                return Answer("timeout")        # this book's time ran out: not kept, the next book may ask
         return self._asked[address]
 
     def _follow(self, address: str, max_bytes: int, not_found: str) -> Answer:
@@ -283,13 +306,15 @@ class Asker:
                 return Answer("host")
             timeout = self._wait_for()
             if timeout is None:
-                return Answer("timeout")
+                raise _OutOfTime
             if host not in self.hosts:
                 self.hosts.append(host)
             self.requests += 1
             try:
                 reply = self._send(address, timeout, max_bytes)
             except AskFailed as failure:
+                if failure.code == "timeout" and timeout < self._timeout:
+                    raise _OutOfTime from None      # it was given less than a request's time
                 return Answer(failure.code if failure.code in FAILURES else "no_connection")
             except Exception:  # noqa: BLE001 - whatever a sending function raises is "no answer"
                 return Answer("no_connection")
@@ -329,8 +354,8 @@ def _https_host(address: str) -> tuple[str, str]:
         port = parts.port
     except ValueError:
         return "", "bad_address"
-    if not host:
-        return "", "bad_address"
+    if not host or not _HOST.fullmatch(host):
+        return "", "bad_address"            # also a host with escapes in it: not written down as it came
     if parts.scheme != "https" or port not in (None, 443) or parts.username is not None:
         return host, "not_https"
     return host, "" if allowed_host(host) else "off_the_list"
@@ -347,7 +372,7 @@ def _picture(answer: Answer) -> Answer:
 def _json(body: bytes) -> object:
     try:
         return json.loads(body.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, RecursionError):        # not JSON, not UTF-8, or nested without end
         return None
 
 
@@ -356,7 +381,10 @@ def _count(value: object) -> int | None:
 
 
 def _text(value: object) -> str | None:
-    return value.strip() if isinstance(value, str) and value.strip() else None
+    """A title or a name as one line of single spaces, and no longer than ``MAX_TEXT``; None for none."""
+    if not isinstance(value, str):
+        return None
+    return " ".join(value.split())[:MAX_TEXT].strip() or None
 
 
 def _work(doc: object) -> Work | None:
@@ -369,8 +397,7 @@ def _work(doc: object) -> Work | None:
         return None
     names = doc.get("author_name")
     return Work(id=key.group(1), title=title, subtitle=_text(doc.get("subtitle")),
-                authors=tuple(name.strip() for name in names if isinstance(name, str) and name.strip())
-                if isinstance(names, list) else (),
+                authors=tuple(name for name in map(_text, names) if name) if isinstance(names, list) else (),
                 editions=_count(doc.get("edition_count")))
 
 
@@ -382,8 +409,9 @@ def _edition(entry: object, authors: tuple[str, ...]) -> Edition | None:
     if title is None:
         return None
     key = _EDITION_KEY.fullmatch(entry["key"]) if isinstance(entry.get("key"), str) else None
+    given = entry.get("languages") if isinstance(entry.get("languages"), list) else []
     languages = {match.group(1) for match in (
-        _LANGUAGE_KEY.fullmatch(one["key"]) for one in entry.get("languages") or []
+        _LANGUAGE_KEY.fullmatch(one["key"]) for one in given
         if isinstance(one, dict) and isinstance(one.get("key"), str)) if match}
     isbns = []
     for kind, shape in _ISBN.items():                # the first sound number of each kind, the ISBN-13 first
@@ -398,10 +426,12 @@ def _edition(entry: object, authors: tuple[str, ...]) -> Edition | None:
         covers=tuple(one for one in covers if isinstance(one, int) and not isinstance(one, bool) and one > 0))
 
 
-def _google_volume(body: bytes) -> str | None:
-    """The volume Google names in its Dynamic Links answer: "" when it has no cover, None when unreadable.
+def _google_volume(body: bytes, asked: Sequence[str]) -> str | None:
+    """The volume Google names for a key that was asked: "" when it has no cover, None when unreadable.
 
-    The answer is one line of script, ``var _GBSBookInfo = {...};``, with an entry for each ISBN it knows.
+    The answer is one line of script, ``var _GBSBookInfo = {...};``, with an entry for each key it
+    knows and none at all for a book it does not know. An object that holds something else (an
+    error's text) is not that answer.
     """
     try:
         text = body.decode("utf-8")
@@ -412,11 +442,15 @@ def _google_volume(body: bytes) -> str | None:
         return None
     try:
         data = json.loads(text[start:end + 1])
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(data, dict):
         return None
-    for entry in data.values():
+    wanted = {key.casefold() for key in asked}
+    entries = [entry for key, entry in data.items() if key.casefold() in wanted]
+    if data and not entries:
+        return None
+    for entry in entries:
         if isinstance(entry, dict) and isinstance(entry.get("thumbnail_url"), str):
             try:
                 ids = urllib.parse.parse_qs(urllib.parse.urlsplit(entry["thumbnail_url"]).query).get("id", [])
@@ -437,22 +471,27 @@ def build_request(address: str) -> urllib.request.Request:
     return urllib.request.Request(address, headers={"User-Agent": CLIENT_NAME, "Accept": "*/*"}, method="GET")
 
 
-def send_once(address: str, timeout: float, max_bytes: int) -> Reply:
-    """One GET, nothing followed. Raises :class:`AskFailed` when no answer came."""
+def send_once(address: str, timeout: float, max_bytes: int, *,
+              clock: Callable[[], float] = time.monotonic) -> Reply:
+    """One GET, nothing followed. Raises :class:`AskFailed` when no answer came, or not the whole of it."""
     opener = urllib.request.build_opener(_NoRedirect)
-    started = time.monotonic()
+    started = clock()
     try:
         with opener.open(build_request(address), timeout=timeout) as response:
             pieces: list[bytes] = []
             held = 0
             while held <= max_bytes:
-                if time.monotonic() - started > timeout:
+                if clock() - started > timeout:
                     raise AskFailed("timeout")
-                piece = response.read(min(65536, max_bytes + 1 - held))
+                # read1 gives what has come. read() waits until the piece is full, however slowly it
+                # comes, and so never gets back to the clock above.
+                piece = response.read1(min(65536, max_bytes + 1 - held))
                 if not piece:
                     break
                 pieces.append(piece)
                 held += len(piece)
+            if held <= max_bytes and getattr(response, "length", None):
+                raise AskFailed("no_connection")        # it ended before the length it announced
             body = b"".join(pieces)
             return Reply(response.status, response.headers.get("Location"), body[:max_bytes], held > max_bytes)
     except urllib.error.HTTPError as error:         # a redirect that was not followed, or a refusal

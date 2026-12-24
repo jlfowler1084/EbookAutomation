@@ -192,6 +192,10 @@ def _decode(data: bytes) -> tuple[Image.Image | None, str]:
                     return None, SEVERAL_FRAMES
                 image.load()
                 upright = ImageOps.exif_transpose(image)
+                if upright.mode == "I" or upright.mode.startswith("I;16"):
+                    # 16 bits of grey: brought down to 8 first. Converted as they are, all but the
+                    # darkest 255 of 65,535 levels come out white.
+                    upright = upright.point(lambda level: level * (1 / 256)).convert("L")
                 if "A" in upright.getbands() or "transparency" in upright.info:
                     clear = upright.convert("RGBA")
                     flat = Image.new("RGB", clear.size, "white")
