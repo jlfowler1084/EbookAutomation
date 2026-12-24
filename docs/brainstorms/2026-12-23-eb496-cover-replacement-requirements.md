@@ -146,7 +146,9 @@ are under *Stage 1 result*.
 - R6. The command also takes Joe's own choice in place of the search: a look by name, a page of the
   book's own source, or a picture file of his.
   **Planning (2026-12-24):** stage 2 takes a picture file. A page of the source is given as a picture
-  file for now, because no Kindle file names its source. A look by name comes with generated covers.
+  file for now: no Kindle file names its source, and the pattern database, which records each
+  conversion's output with its source, does not name one for every file, nor surely the right one.
+  The plan's probe counts how many of the files it names. A look by name comes with generated covers.
 - R23. Any cover is checked before it is applied, whether fetched, generated or Joe's own file. It
   decodes fully as a JPEG or PNG, it is neither too small to serve as a cover nor beyond a stated size,
   and it is written out again by this project's code. A fetched file that fails is treated as a lookup
@@ -202,7 +204,11 @@ are under *Stage 1 result*.
   **Planning (2026-12-24):** the lookup asks Google Books for the editions of a title, and Open Library
   and Google Books for the cover of the edition that matched, through Calibre's own plugins. No ISBN
   is sent, because no book has one. A rehearsal with invented queries writes down every host that was
-  contacted before any real title is sent.
+  contacted before any real title is sent. Open for Joe (the plan's question 5): whether the tool may
+  ask the same two services directly instead of through Calibre. The same titles go to the same
+  sites; a throttled answer can then no longer pass for "none found". Until he says so, it is
+  Calibre's plugins. After a lookup pass a full sheet is built, and the fetched covers on it are
+  read by his rule like any cover (R21): what a book site holds as a cover can be a first page.
 - R20. The part that talks to the image server (taking the node, the request, the cleanup, the record)
   can be used without the cover logic, so the later work on pictures inside books starts from it. The
   rules on taking the node, on never sending again and on the key live inside that part, so a later
@@ -288,7 +294,8 @@ are under *Stage 1 result*.
   sent before. Joe deletes an old copy and mails the book again when he wants its new cover. Nothing
   is mailed for him (R16).
 - **Calibre does the lookup.** It is installed and needs no key. Planning (2026-12-24): through its
-  plugins, one edition at a time, not through its one-shot command.
+  plugins, one edition at a time, not through its one-shot command. Whether the tool may ask the
+  same sites directly is put to Joe (R19).
 - **Generation is attended (review).** The node rests with a model loaded, a claim stops it at once, and
   its status cannot tell a resting model from a working one. So R17 can only be kept by asking Joe.
   With Joe there, no secret has to be stored (R24).
@@ -308,7 +315,11 @@ are under *Stage 1 result*.
 - EB-494's report refuses when the converter's code changes between its scored runs. Cover work that
   touches the extractor (for R6's page option, say) waits for its last run.
 - Not verified: that Calibre's lookup finds a cover for a useful share of these books. The plan's
-  Unit 9 measures it with invented queries before any real title is sent.
+  Unit 9 measures it with invented queries before any real title is sent, most of them for recent
+  trade and academic books, with pass marks fixed before the run.
+- Not verified: that a cover under 1,000 px on its long side looks poor in the Kindle library. That
+  floor is the bookshop's rule for books on sale. The plan measures the covers that were kept as
+  good, and asks Joe for two more mails of the invented test book (its question 6).
 - Read in Calibre's source (2026-12-24): `ebook-meta --cover` exits 0 whether or not it wrote, writes
   all of a file's details back (filled from the file name where the file has none), and writes in
   place. The plan therefore sets a cover on a copy under a neutral name, and checks the copy before
