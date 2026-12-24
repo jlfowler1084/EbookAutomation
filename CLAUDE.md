@@ -819,7 +819,7 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   Phoenix 1 to 8, now 5, Pegis 1 to 9, Wilson 1 to 3; EB-434). Where the headings stand no longer matters to the notes
   (EB-450; see "Note entries").
 
-## Note entries (EB-428, EB-440, EB-450, EB-497, EB-439, EB-501, EB-502, EB-503, EB-506)
+## Note entries (EB-428, EB-440, EB-450, EB-497, EB-439, EB-501, EB-502, EB-503, EB-506, EB-507)
 - One-line note entries in a row (EB-428): in note contexts only (the footnote zone, or type more than 0.75 pt smaller
   than the body, from `_book_text_metrics`), a line that starts with the next note number followed by a letter, quote
   or bracket, at the notes' left edge, after a line that ends short, starts a new paragraph
@@ -890,15 +890,29 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
     has no link there). Return of the Gods 179, as before. Of the 4,057 pairs that the order of the numbers had given in
     genesis6 and the links name as well, 4,056 are the same.
   - Not read: links that name only a page (knock, someAuthor) and links from a note back to its reference (Versluis, Oil Kings).
-  - A linked number that stands in the text as a plain figure is raised first (EB-506, `_raise_linked_marks`). The type does
-    not tell such a mark: a scan's text layer gives every letter one size (Israelology), or the mark is as large as the small
-    type before it (genesis6). The link does, by at least 12 letters and figures before it, all the same. Only a number that
-    stands right behind a word or a sign is a mark; "chapter 7" and "[7]" are not. Signs that begin on the mark's own spot do
-    not count: that text layer has a stray "1 " or "* " under many a mark 2. They stay in the text.
+  - A linked number that stands in the text as a plain figure is raised first (EB-506, `_raise_linked_marks`). Its height
+    does not tell such a mark: a scan's text layer gives every letter one height (Israelology), or the mark is as large as the
+    small type before it (genesis6). The link does, by at least 12 letters and figures before it, all the same. Only a number
+    that stands right behind a word or a sign is a mark; "chapter 7" and "[7]" are not. Signs that begin on the mark's own
+    spot do not count: that text layer has a stray "1 " or "* " under many a mark 2. They stay in the text.
   - Israelology 470 of 479 linked (0 before), genesis6 4,085 of 4,087 (4,059); the other 48 books are byte for byte the same.
-    Each of the 497 raised marks was read, none is a year or a verse. Left: some 640 of Israelology's footnotes, for which the
-    PDF has no readable link.
+    Each of the 497 raised marks was read, none is a year or a verse.
   - To change a rule, add an invented page to `tests/test_eb503_notes_by_the_pdfs_links.py` first.
+- Marks told by their narrow type (EB-507, `_read_narrow_note_marks`). Israelology's text layer gives every letter one height
+  but fits the width to the print: a mark is at most 0.85 of the usual width of its figure, nearly every other figure 0.92 or
+  more. A narrow figure right behind a word is a mark when a line lower on the page begins with its number; it then goes the
+  way of a PDF link (Strategy 0). Where the PDF links that number on the page, the link decides.
+  - The lowest such line is the footnote. It must be written as the book writes its footnotes ("1 Text" or "1. Text"): twice
+    the footnote's own number was lost, and a subheading "1. ..." had been linked and cut in two. No heading is a note.
+  - The marks of a page count up, each number once; of two that do not, neither is taken (an "I" had been read as 1).
+  - Only in a book with 20 such marks or more of which 9 in 10 have their footnote. Of the 50 kit books that is Israelology
+    alone (0.98; the next with 20 marks or more has 0.69), so the rule is measured on one book. The other 49 are the same.
+  - Israelology 983 references linked (470). With the PDF's links left out, 469 of the 470 were found again, each with the
+    same footnote. Every new mark was compared with the scan, and where each leads was read. Left: 114 footnotes. On 43 pages
+    the text layer gives the mark 1 as an apostrophe; for 25 the mark is read, but its words do not agree or fit two places.
+  - block1 and ezekiel2 have some 400 plain marks as well, where the width tells nothing (EB-508).
+  - To change a rule, add an invented page to `tests/test_eb507_narrow_note_marks.py` first. Look at where the links lead too,
+    and not only at the marks: the two wrong ones stood behind right marks.
 
 ## Links of a PDF (EB-498)
 A PDF's links to the web are links in the Kindle file; its links to its own pages are not (Joe's decision 2026-12-23: the
