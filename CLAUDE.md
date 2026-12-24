@@ -160,6 +160,7 @@ EbookAutomation/
     ├── hooks/
     │   └── log-billing-events.sh  # (superseded by global version)
     └── skills/
+        ├── custom-book/     # Audio series and courses written for Joe (EB-509)
         └── test-pipeline/SKILL.md
 ```
 
@@ -269,6 +270,36 @@ up to its target, counting the quiet the pieces already have at their ends (`edg
 - Judge a pause by measuring the audio, never from the text: blank lines and punctuation in the script do not
   make one. `tests/test_kokoro_synth_pauses.py` measures the WAVs the tool writes, with a stand-in synthesizer.
 - Not covered: `<silence msec="N"/>` tags in the input are removed, not turned into pauses.
+
+## Kokoro pronunciation lexicon (EB-509)
+Kokoro gets its sounds from espeak-ng, and no spelling mends a word espeak says wrongly ("Aquinas", "failure"). A lexicon
+rewrites the sounds instead (`tools/kokoro_lexicon.py`; its first lines give the file's format).
+- `config/kokoro_lexicon.json` is the shared one. `Invoke-KokoroTTS` passes the file that `kokoro.lexicon` names in
+  `config/settings.json`: empty turns it off, and a missing file is a WARN, not a failed audiobook. The Python tool uses
+  one only when it is given (`--lexicon FILE`).
+- `--check --input FILE --lexicon FILE` renders nothing and needs no voice model. It names each lexicon word that was not
+  mended everywhere (`MISMATCH`), pieces that are too long, capital lines that are no heading, and how every
+  capitalised word will sound. A name without an entry is only found by reading that list. Exit 1 on any fault.
+  `--say "a word" "a sentence"` prints the sounds of single texts, before and after the lexicon.
+- The guard: an entry acts on a piece only when its sound stands there no more often than its word. "Can't" sounds
+  like "Kant" to espeak; before the guard, the Summa's lexicon changed 156 such places in 23 ordinary books. It counts and
+  does not look at positions: a missed form of the word and a sound-alike in one piece cancel out.
+- The shared file (163 entries) holds only words that are right in any book. A word with two readings (uses, proceeds,
+  permit) belongs in a series' own file, where the scripts keep to one of them; such rules changed 473 places in the same
+  books. So does a surname that two people say differently: Barth and Aquino are mended as "Karl Barth" and "of Aquino".
+- A chapter with a piece that the lexicon made too long is not kept as done, and the book is not put together: the library
+  would cut that piece without a pause (`library_cuts` counts as it does).
+- Pieces are cut on the sounds before the lexicon, so a book is cut alike with and without it. A book that was started with
+  another lexicon is rendered again from its first chapter, not resumed; `--repause` and `--stitch-only` refuse
+  `--lexicon`.
+- To add a word, add it at the end of the file: `tests/test_kokoro_lexicon.py` tries every entry against the real
+  tokenizer, in quotation marks and brackets, before a vowel and as a possessive. How to write one: `.claude/skills/custom-book/references/pronunciation.md`.
+
+## Custom books (EB-509)
+Audio series and courses that are written for Joe from his own books (the Summa modules, the Spanish course on *Monte
+Cristo*) are worked on with the `custom-book` skill (`.claude/skills/custom-book/`). Each series is a git repository of its
+own under `output/`, without a remote, with a one-page `STATE.md` that says where it stands and what waits for Joe. Their
+text, and anything from their sources, never enters this repository.
 
 ## Visual QA System
 KFX → PDF (via Calibre) → PNG (via Poppler) → VLM grader (two-pass: detect, then score).

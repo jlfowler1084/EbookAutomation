@@ -6053,6 +6053,8 @@ function Invoke-KokoroTTS {
                               -OutputDir output\audiobooks -StitchM4B
     .NOTES
         Requires: scripts\install-kokoro.ps1 run once. ffmpeg must be on PATH.
+        Words the voice says wrongly are mended by the lexicon that config kokoro.lexicon names
+        (EB-509). An empty setting uses none; a file that is not there is a warning.
     #>
     [CmdletBinding()]
     param(
@@ -6090,6 +6092,12 @@ function Invoke-KokoroTTS {
     $modelDir  = Resolve-ProjectPath ($kcfg.model_dir ?? 'tools\kokoro-models')
     $ffmpeg    = $cfg.paths.ffmpeg ?? 'ffmpeg'
 
+    $lexicon   = if ($kcfg.lexicon) { Resolve-ProjectPath $kcfg.lexicon } else { '' }
+    if ($lexicon -and -not (Test-Path -LiteralPath $lexicon -PathType Leaf)) {
+        Write-EbookLog "KokoroTTS: pronunciation lexicon not found, going on without it: $lexicon" -Level WARN
+        $lexicon = ''
+    }
+
     New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 
     $pyArgs = @(
@@ -6103,8 +6111,10 @@ function Invoke-KokoroTTS {
         '--ffmpeg',     "`"$ffmpeg`""
     )
     if ($doStitch) { $pyArgs += '--stitch' }
+    if ($lexicon)  { $pyArgs += '--lexicon', "`"$lexicon`"" }
 
-    Write-EbookLog "KokoroTTS: voice=$useVoice  speed=$useSpeed  device=$useDevice  stitch=$doStitch"
+    $lexiconName = if ($lexicon) { Split-Path $lexicon -Leaf } else { 'none' }
+    Write-EbookLog "KokoroTTS: voice=$useVoice  speed=$useSpeed  device=$useDevice  stitch=$doStitch  lexicon=$lexiconName"
     Write-EbookLog "KokoroTTS: $InputFile -> $OutputDir"
 
     try {
