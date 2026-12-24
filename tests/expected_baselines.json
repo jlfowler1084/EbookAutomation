@@ -560,9 +560,9 @@
     "headings": {
       "h1": 1,
       "h2": 20,
-      "h3": 45
+      "h3": 69
     },
-    "toc_entries": 66,
+    "toc_entries": 90,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 0,
     "footnote_unlinked": 2382,
@@ -1024,6 +1024,18 @@
           "footnote_unlinked"
         ],
         "reason": "44 -> 0 linked, 2,338 -> 2,382 unlinked. All 44 links were wrong: the raised numbers printed before the notes themselves were taken for references and linked to another chapter's notes. Its own notes (each ends in \"[Return]\") are not linked yet."
+      },
+      {
+        "ticket": "EB-504",
+        "date": "2026-12-24",
+        "books": [
+          "Decline of the West"
+        ],
+        "fields": [
+          "headings.h3",
+          "toc_entries"
+        ],
+        "reason": "h3 45 -> 69, toc_entries 66 -> 90. The 24 labels \"Chapter 2\" to \"Chapter 11\" and so on over each chapter's notes had been dropped as copies of one running header, \"chapter\". The Kindle contents list leaves h3 out, so it does not change."
       }
     ]
   }

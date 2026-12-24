@@ -993,6 +993,20 @@ page turn.
 - To change a rule, add an invented page to `tests/test_eb458_running_head_rows.py` first, then list the rows it takes or
   leaves on the kit before a full run.
 
+## Chapter labels, titles and "Ibid." among the running heads (EB-504)
+The heading step (`format_paragraphs_as_html`, FIX 3) takes a short line on 5 pages or more for a running header and keeps its
+first copy only. It compares lines without the page number at either end. Three kinds of real text are no longer lost that way:
+- A label keeps its number (`_without_page_number`, `_NUMBERED_LABELS`: chapter, part, book, section and so on). "Chapter 1" to
+  "Chapter 8" had all been "chapter", and only the first stayed. Only the page number comes off "92 Chapter 2".
+- A chapter named like the book or its part (`own_titles`): a copy in type at least 1.2 times the text's and the header's usual
+  one is the title when it stands on the page of the bookmark with its words, or, as the only such copy, directly under a
+  chapter's number. Pegis, a scan, has a hundred large heads under its page numbers, and none of them is a title.
+- A note that says only "Ibid." (idem, loc. cit., op. cit.) is not counted (`_SAYS_ONLY_IBID`).
+- 50-book kit: 38 books unchanged, and no word is lost in any. r02 has 8 of 8 chapters in its contents list (1 before), r03 4
+  more, Woodworker, Pegis and Israelology 1 more each; codex has 28 notes back and links 118 of its references (96).
+- Not covered: the column route's own check for heads (3 pages or more) still takes the number off a label; no kit book has one.
+- To change a rule, add an invented book to `tests/test_eb504_labels_titles_ibid.py` first.
+
 ## Titles in the back matter (EB-495)
 From the notes on, a paragraph that matches a bookmark was a heading only under a few words ("Notes", "Index"), because the
 notes repeat the chapter titles. A title that stands on its own bookmark's page is one as well ("Acknowledgments", "Subject
