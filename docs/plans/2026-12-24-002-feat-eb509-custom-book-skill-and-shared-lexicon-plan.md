@@ -114,8 +114,9 @@ local). Joe asked for the ticket and the start of the work on 2026-12-24.
 
 ### Deferred to Implementation
 
-- Which entries are too particular for the shared file. (Settled: 167 of 206 are in it; the 17 words with two
-  readings, "IT" and "US" in headings and the Summa's phrase rules are not.)
+- Which entries are too particular for the shared file. (Settled: 163 of 206 are in it. The 18 words with two
+  readings, "IT" and "US" in headings, the Summa's phrase rules and names that other people say differently
+  (Gilson, Davies, Birmingham) are not.)
 
 ## Output Structure
 
