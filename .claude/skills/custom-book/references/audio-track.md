@@ -108,9 +108,9 @@ py -3.12 output\summa-demo\tools\pause_check.py --joins --stems $s --script-dir 
 **To the phone.** One flat folder for each book, files numbered in listening order (`<Name> 001 <title>.mp3`), ID3v2.3
 tags and `cover.jpg`. Two tools are the Summa's: copy them from `output\summa-demo\tools\` to `$d\tools\` and change
 
-- `copy_summa_to_phone.ps1` (call it `stage_phone.ps1`): the name filter (`^Summa_...`), the title rule under it, the
-  tags `album`, `artist` and `album_artist`, the defaults of `-BookName` and `-Prefix`. It writes `phone_order.txt` by
-  itself, and the outbox tool reads that.
+- `copy_summa_to_phone.ps1` (call it `stage_phone.ps1`): the name filter (`^Summa_...`), the title rule under it
+  (strip `<Series>_<NN>_`: the number is put in front anyway), the tags `album`, `artist` and `album_artist`, the
+  defaults of `-BookName` and `-Prefix`. It writes `phone_order.txt` by itself, and the outbox tool reads that.
 - `make_cover.py`: the words.
 
 `phone_outbox.py` and `phone_status.py` are used where they are, with the series' folders as flags:
@@ -120,12 +120,21 @@ pwsh -NoProfile -File $d\tools\stage_phone.ps1 -StageOnly
 $box = "$d\phone_sync\<Name>"
 py -3.12 output\summa-demo\tools\phone_outbox.py --stage $d\phone_stage --outbox $box --order $d\phone_order.txt --dry-run
 py -3.12 output\summa-demo\tools\phone_outbox.py --stage $d\phone_stage --outbox $box --order $d\phone_order.txt
+# the first time only: the share is made here, see below
 py -3.12 output\summa-demo\tools\phone_status.py --outbox $box --folder-id <id> --rescan        # until RESULT arrived
 ```
+
+Then commit in the series' repository, with `STATE.md` brought up to date.
 
 **Every flag, every time**: without them both tools work on the Summa's folder. Stop when the dry run lists a module
 you did not work on.
 
-The first delivery needs a new Syncthing share. That is Joe's word, and he accepts it on the phone. The steps are in
-`output\.research\phone-delivery\synthesis.md`: Send Only here, Receive Only there, one share for each book. Share
-`phone_sync\<Name>`, never `phone_stage`, which is deleted and built again on every run.
+**The share**, once for each book, after the outbox is filled and only on Joe's word:
+
+- On this PC: a folder in Syncthing for `phone_sync\<Name>` with an ID in small letters (`boethius`), Send Only, no
+  versioning, shared with the phone. Never share `phone_stage`: it is deleted and built again on every run. From a
+  script: build it from `GET /rest/config/defaults/folder` and POST it, because `syncthing cli config folders add` leaves
+  the rescan and the watcher off. The script reads the API key from `config.xml` and never prints it.
+- On the phone, by Joe: accept it, path `Audiobooks/<Name>`, Receive Only, and three ignore patterns, because the phone
+  does not get this PC's: `(?i)!*.mp3`, `(?i)!cover.jpg` and `*`, each on its own line. Send him these as steps.
+- Details: `output\.research\phone-delivery\synthesis.md`, steps 6 and 7. Its other steps are done.

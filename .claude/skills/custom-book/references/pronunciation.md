@@ -69,6 +69,7 @@ sounds like "Kant", so a piece with both is left alone and reported. Reword one 
 
 A word that is wrong everywhere belongs in both; in a book of no series, in the shared file alone. A change to the shared
 file is a pull request with a ticket, made in a worktree:
-`tests\test_kokoro_lexicon.py` tries each of its entries in three sentences against the real tokenizer.
+`tests\test_kokoro_lexicon.py` tries each of its entries in several sentences against the real tokenizer.
+It works in the main tree once it is merged and pulled: render after that.
 An audiobook that is finished keeps its old reading until it is rendered again: run the same command as the first time.
 With another lexicon every chapter is made anew, not only the one with the word. Ask Joe before a whole book.
