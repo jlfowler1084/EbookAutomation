@@ -819,23 +819,35 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   Phoenix 1 to 8, now 5, Pegis 1 to 9, Wilson 1 to 3; EB-434). The inline note linker (`_link_inline_note_paragraphs`) stops
   at the next `h1`/`h2`, so the notes the new chapters cut off are paired run by run (see "Note entries").
 
-## Note entries (EB-428, EB-427, EB-451)
+## Note entries (EB-428, EB-427, EB-451, EB-497, EB-439)
 - One-line note entries in a row (EB-428): in note contexts only (the footnote zone, or type more than 0.75 pt smaller
   than the body, from `_book_text_metrics`), a line that starts with the next note number followed by a letter, quote
   or bracket, at the notes' left edge, after a line that ends short, starts a new paragraph
   (`extract_with_pdfminer_html`). On the 45-book kit 14 books change and none loses a word: someAuthor links 9 more
   notes, r09 81 more (118 gained, 37 lost, all on the reference's own page), block1 one fewer; genesis6's numbered
   contents and endnotes stand one entry to a paragraph (2,563 more paragraphs). r09's title-case running
-  headers, which this had put into sentences, go with EB-458. Open: one anchor per note number (EB-439), block1's
-  chained pairing (EB-440).
+  headers, which this had put into sentences, go with EB-458. Open: block1's chained pairing (EB-440).
 - Notes in one block at the back (EB-427): when the chapter-bounded pass (Strategy 5, `_link_inline_note_paragraphs`)
   links under 20% of the references, `_pair_back_of_book_notes` splits the references and the notes after the last reference into runs (a new
   run where the numbering falls back) and pairs the k-th run with the k-th, only when both sides have the same number of
   runs and each pair ends on the same number (a run of notes may end one past its references). Versluis: 544 links, all
   in their own chapter's run (370 before, about 202 of them in another chapter's). Mexico keeps its 593. Open: the
   window's 40,000-character floor reaches past a short chapter (EB-450: block1, r06); block1 links most of its footnotes far
-  from their page (EB-452); notes whose numbers carry the PDF's own links are not seen at all (EB-497: genesis6, Return of
-  the Gods).
+  from their page (EB-452).
+- Notes whose numbers are links in the PDF (EB-497). The line builder writes a PDF's links into the text and `_html_escape`
+  escapes them, so such a note began with link markup and not with "12.". `_take_out_escaped_links` takes the markup out
+  before the notes are linked (it ran after): genesis6 links 4,060 of 4,062 references (0 before), each in its own chapter's
+  run. A note that opens in italics keeps its `<em>`, after the number. No link of a PDF reaches the Kindle file (EB-498:
+  2,132 web links and 24,355 page links in 20 of the 50 kit books).
+- Notes under one "Notes" heading, numbered again for each chapter (EB-439, `_pair_collected_notes`). One anchor for each
+  number led every chapter's reference 3 to the first chapter's note 3. Now references and entries are matched all at once
+  and in order (`ocr_page_layout._sure_pairs`, as in a book read by OCR), and only a pair that every best match has is
+  linked. Return of the Gods: 179 of 179, and each agrees with the PDF's own link. someAuthor 691 of 719 (at most 123 right
+  before), Phoenix 358 (581, at most 69 right), Wilsonianism 94 (773, at most 47 right: its scan reads "10" as "1" and "0").
+  Notes numbered once are linked by their number, as before.
+- A count of links says nothing about where they lead: with EB-497 alone, Return of the Gods had 178 links, to 11 notes.
+  Compare the pages, or the chapter's run. To change the rule, add an invented book to
+  `tests/test_eb439_collected_notes_by_chapter.py` first.
 - The last chapter's references are not linked to the first chapters' notes (EB-451). After the last heading the window is
   the rest of the book, so reference 1 found the first "1." of the block. `_notes_blocks_by_chapter` finds a block: runs of
   notes that follow one another with next to no reference between their starts. From before the block a link goes only to
@@ -865,7 +877,7 @@ lines. Every other book comes out byte for byte as before.
   83 to 17; sentences cut in two ARC14 2,774 to 23, Phoenix 5,452 to 84; wrong words in 1,000 ARC14 100.5 to 0, A6 56.1
   to 4.5, Wilson 21.7 to 3.1, Phoenix 82.4 to 45.1, ARC31 29.3 to 32.4 (its page 41: a running head now stands after the
   sentence). Six library books the rule was not made on: sentences cut in two 3,327 to 504, no real title lost.
-- Phoenix links 581 notes (517 before), but most lead to the first chapter's note of that number, as before: EB-439.
+- Phoenix linked 581 notes (517 before), but most led to the first chapter's note of that number; now 358 (EB-439).
 - Not covered: hidden layers in several fonts (csapp, Kass, Origen: EB-482), headings that repeat ("Second Article") and are
   dropped as running heads (EB-483), sentences cut in notes, and a list of plates, whose entries run together (EB-484).
 - To change a rule, add invented lines to `tests/test_fitted_ocr_layer.py` first, or a page to

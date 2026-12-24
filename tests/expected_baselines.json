@@ -75,7 +75,7 @@
       "Conclusion"
     ],
     "blockquotes": 1,
-    "em_tags": 931,
+    "em_tags": 969,
     "attributions": 0,
     "ligature_splits": 1,
     "double_spaces": 0,
@@ -103,8 +103,8 @@
     },
     "toc_entries": 450,
     "toc_max_depth": 3,
-    "footnote_linked_pairs": 0,
-    "footnote_unlinked": 179,
+    "footnote_linked_pairs": 179,
+    "footnote_unlinked": 0,
     "h2_headings": [
       "CONTENTS",
       "Chapter 1\n",
@@ -986,6 +986,20 @@
           "toc_entries"
         ],
         "reason": "Page heads are taken off before headings are looked for. Genesis (Barton): 13 page heads whose page number the text layer misreads had come out as h3 (26 -> 13), toc_entries 43 -> 30. Its h1, h2 and every other field are the same as on master (67ace22). The other nine books give the same HTML as master."
+      },
+      {
+        "ticket": "EB-497",
+        "date": "2026-12-23",
+        "books": [
+          "Return of the Gods",
+          "Mexico"
+        ],
+        "fields": [
+          "footnote_linked_pairs",
+          "footnote_unlinked",
+          "em_tags"
+        ],
+        "reason": "Notes whose numbers are links in the PDF are found, and notes numbered again for each chapter link to their own chapter's note (EB-497, EB-439). Return of the Gods: 0 -> 179 linked, 179 -> 0 unlinked, and each agrees with the PDF's own link. Mexico: a note that opens in italics keeps its <em>, em_tags 934 -> 969 (35 closing tags had no opening tag); 931 -> 934 had moved before, inside the tolerance, and master (313999c) gives 934. The other eight books give the same figures as this file."
       }
     ]
   }
