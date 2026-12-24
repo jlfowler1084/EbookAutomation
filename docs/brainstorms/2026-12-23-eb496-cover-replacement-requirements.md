@@ -18,8 +18,9 @@ ticket: EB-496
 > **Joe's answers (2026-12-24).** The three whole jackets are replaced too, which makes 43. A published
 > match by title and author is used only when the year agrees as well, and is then applied without a
 > look; otherwise the cover is generated. The sheet does not offer a book's own first pages. Later
-> sheets are answered by his rule. The test book of question 1 was mailed, twice; what the Kindle shows
-> is the one answer still missing before the later stages are planned.
+> sheets are answered by his rule. The test book of question 1 was mailed twice, and he sees both
+> copies in the Kindle library, each once: a mailed cover shows, and a book mailed again arrives as a
+> second copy beside the first. Nothing is left to answer before the later stages are planned.
 
 ## Problem Frame
 
@@ -152,6 +153,11 @@ are under *Stage 1 result*.
 - R12. A new cover is applied to the book's Kindle file at once, with no approval step.
 - R25. A book mailed after its cover was changed arrives with the new cover. Joe sends by mail, and the
   mailed copy is an EPUB made apart from the Kindle file, so the cover has to reach that copy too.
+  Seen on the test book (2026-12-24): the mailed cover shows, and a book that is mailed again arrives
+  as a second copy. A copy already on the Kindle therefore keeps its old cover. The new cover shows
+  only on a copy mailed after the change, and the old copy stays until Joe deletes it there. The
+  result sheet (R15) says so, and names the changed books that were sent before, as far as the send
+  log knows them.
 - R13. Before the first change to a book, its Kindle file and its cover picture are kept as they were,
   in a place no conversion writes to. One command puts them back, byte for byte.
 - R14. A chosen cover stays when the book is converted again. Page 1 does not come back.
@@ -187,7 +193,8 @@ are under *Stage 1 result*.
 - Every book Joe ticked ends with the published cover or a generated one whose title reads as a Kindle
   thumbnail, or is listed on the result sheet as not changed, with the reason.
 - At least one changed book, mailed again, shows its new cover in the Kindle library (question 1 under
-  *Outstanding Questions*).
+  *Outstanding Questions*). The test book did, as a second copy (2026-12-24). A real changed book is
+  still to be seen there, and that look is Joe's.
 - One command replaces one book's cover and touches no other book.
 - Putting a book back gives the same Kindle file as before, byte for byte.
 - A book converted again keeps its chosen cover.
@@ -255,6 +262,11 @@ are under *Stage 1 result*.
 - **Mail is the route (Joe, after the review).** His converted books reach the Kindle by mail. The copy
   that matters is therefore the mailed EPUB: a cover put into the Kindle file alone would change nothing
   he sees (R25).
+- **Old copies on the Kindle are Joe's to delete (the session's recommendation, 2026-12-24; Joe may
+  strike it).** A book mailed again is a second copy, so nothing this work does can change a copy
+  that is already on the Kindle. The cover job changes the files here and lists the books that were
+  sent before. Joe deletes an old copy and mails the book again when he wants its new cover. Nothing
+  is mailed for him (R16).
 - **Calibre does the lookup.** It is installed and needs no key.
 - **Generation is attended (review).** The node rests with a model loaded, a claim stops it at once, and
   its status cannot tell a resting model from a working one. So R17 can only be kept by asking Joe.
@@ -281,7 +293,10 @@ are under *Stage 1 result*.
 - Tried once (2026-12-24): `ebook-meta --cover` changed the cover inside a copy of a small EPUB made as
   the pipeline makes its mail copies. The cover read back was the new picture, byte for byte; the
   book's identifier and its text files were the same as before.
-- Not verified: that a replaced cover shows in the Kindle library once the book is sent again.
+- Seen once (2026-12-24, the test book of question 1): a cover replaced by `ebook-meta --cover` shows
+  in the Kindle library once the book is mailed again, on a second copy. Not checked: a real book, a
+  cover picture of full size, and whether the second copy starts without the first one's reading
+  place and notes (the test book had none).
 - Not verified: whether the image model can keep one figure looking the same from picture to picture.
   Covers do not need it. The later work on pictures inside books does.
 
@@ -342,8 +357,12 @@ For stage 1, the contact sheet: none.
    **Sent (2026-12-24, on Joe's yes):** an invented two-page book, "Cover Test EB-496", mailed twice
    with `Send-ToKindle -Email`, at 08:58 and at 09:07. The first copy has a dark cover with a large 1.
    The second is the same EPUB (same identifier, same text) with its cover alone changed by
-   `ebook-meta --cover` to a white one with a large 2. **Waiting for Joe:** whether the library shows
-   the book once or twice, and with which cover.
+   `ebook-meta --cover` to a white one with a large 2.
+   **Answered (Joe, 2026-12-24):** "yes, I see cover test 1 and 2 only once each". The session's
+   reading: the library shows two entries, one with the cover 1 and one with the cover 2. So a cover
+   inside a mailed EPUB shows on the Kindle, and the same book mailed again, with only its cover
+   changed, arrives as a second copy while the first keeps its cover. Not settled by this test: the
+   old copy's reading place and notes, because the test book had none.
 2. [Affects R3, R4, R12, R15][User decision] **Are published matches still applied without a look?**
    Nearly all will be by title and author. The choices: keep "apply all"; show published matches first
    while generated covers apply at once; or use a match by title and author only when a second detail
@@ -393,9 +412,11 @@ For stage 1, the contact sheet: none.
 - [Affects R3, R6][Technical] A cover picture that holds the real front cover (the three jackets, and
   one small cover on a white page): cutting the front out by a fixed rule, before any lookup. For a
   jacket that is the part right of the spine.
+- [Affects R15, R25][Technical] Which changed books were sent to the Kindle before, so that the result
+  sheet can name the old copies to delete. The pipeline's logs record the mails it sent. They do not
+  know a book that reached the Kindle another way.
 
 ## Next Steps
 
-Stage 1 is done, and questions 2 and 3 are answered. -> Joe looks at the Kindle library and says what
-the test book of question 1 shows: once or twice, and with which cover. Then `/ce:plan` for the next
-stage. A later sheet is recorded by the rule with `take --by-rule`.
+Stage 1 is done, and questions 1 to 3 are answered. -> `/ce:plan` for the next stage. A later sheet
+is recorded by the rule with `take --by-rule`.
