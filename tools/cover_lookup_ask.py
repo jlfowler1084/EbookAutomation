@@ -1,15 +1,22 @@
 """The requests of the published-cover lookup, and nothing else (EB-496, stage 2; R4, R5, R19).
 
-Two questions go out, both to book sites, both asked directly (Joe, 2026-12-24):
+Three questions go out, all to book sites, all asked directly (Joe, 2026-12-24):
 
-* :meth:`Asker.editions`: the editions Google Books lists for a title's words and an author's family
-  name, each with its own year, language, ISBNs and Google's id.
-* :meth:`Asker.cover`: the cover of one edition by one route: Open Library by the edition's ISBN (its
-  large size, or its original), or Google Books by the edition's id.
+* :meth:`Asker.works`: the works Open Library finds for a title's words and an author's family name.
+* :meth:`Asker.editions_of`: the editions Open Library lists for one work, each with its own title,
+  year, language, ISBNs and cover ids.
+* :meth:`Asker.cover`: the cover of one edition by one route: Google Books by the edition's ISBN (its
+  Dynamic Links answer names the volume, whose front cover is then asked for), or Open Library by the
+  edition's cover id (the original, or the large size).
 
-Every request ends in exactly one status: ``answered``, a clean ``none`` (an empty list; Open
-Library's 404; Google's own "no image" picture), or a failure code (``FAILURES``). A failure is never
-reported as "none": a throttled lookup would otherwise look like a book that no site knows.
+Google Books' own list of editions is not asked. Without a key its API answers every request
+"quota exceeded" (a daily quota of 0 for requests without one; found 2026-12-24), and this lookup
+sends no key.
+
+Every request ends in exactly one status: ``answered``, a clean ``none`` (an empty list; a 404 for a
+cover; an ISBN Google does not know; Google's own "no image" picture), or a failure code
+(``FAILURES``). A failure is never reported as "none": a throttled lookup would otherwise look like
+a book that no site knows.
 
 * Only ``https``, only a host on the list (:func:`allowed_host`), no key, no contact address, and a
   client name that says nothing of this project or its user.
@@ -17,8 +24,8 @@ reported as "none": a throttled lookup would otherwise look like a book that no 
   was contacted is written down (``Asker.hosts``), and every address that was pointed to and not
   followed (``Asker.hosts_refused``).
 * An answer is read up to its byte limit and no further. Nothing is asked twice in a run.
-* The pace is one request a second, and Open Library's cover host more slowly, inside the limit it
-  states for cover requests by ISBN.
+* The pace is one request in 1.1 s, whatever the host: Open Library asks clients that do not give a
+  contact address for no more than one request a second.
 
 The function that sends is handed in. The tests hand in a stand-in, so none of them opens a
 connection; the real services are covered by the rehearsal alone (``cover_lookup.py rehearse``).
@@ -41,19 +48,19 @@ from dataclasses import dataclass
 CLIENT_NAME = "cover-lookup/1.0"
 """Sent as the client's name. It names no project, no person and no address."""
 
-LIST_HOST = "www.googleapis.com"
-GOOGLE_COVER_HOST = "books.google.com"
-OPEN_LIBRARY_HOST = "covers.openlibrary.org"
+LIST_HOST = "openlibrary.org"
+OPEN_LIBRARY_COVER_HOST = "covers.openlibrary.org"
+GOOGLE_HOST = "books.google.com"
 ARCHIVE_HOST = "archive.org"
 """The Internet Archive, whose storage hosts (``ia600000.us.archive.org`` and the like) Open Library
 hands a cover request on to."""
 
-MAX_EDITIONS_LISTED = 40            # the most Google Books lists for one request
-LIST_BYTES = 2 * 1024 * 1024
+MAX_WORKS_LISTED = 5                # works asked for in one search
+MAX_EDITIONS_LISTED = 100           # editions asked for of one work
+LIST_BYTES = 8 * 1024 * 1024
 COVER_BYTES = 25 * 1024 * 1024
 REQUEST_TIMEOUT_S = 20.0
-PACE_S = 1.0
-OPEN_LIBRARY_PACE_S = 3.2           # its cover host allows about 100 requests by ISBN in five minutes
+PACE_S = 1.1                        # Open Library: one request a second for a client without a contact address
 MAX_REDIRECTS = 4
 MAX_QUESTION_WORDS = 6
 
@@ -61,22 +68,27 @@ ANSWERED = "answered"
 NONE = "none"
 FAILURES = ("timeout", "no_connection", "refused", "throttled", "server", "unreadable", "host", "too_large")
 
-OPEN_LIBRARY_LARGE = "openlibrary_large"
-OPEN_LIBRARY_ORIGINAL = "openlibrary_original"
 GOOGLE = "google"
-ROUTES = (OPEN_LIBRARY_LARGE, OPEN_LIBRARY_ORIGINAL, GOOGLE)
+OPEN_LIBRARY_ORIGINAL = "openlibrary_original"
+OPEN_LIBRARY_LARGE = "openlibrary_large"
+ROUTES = (GOOGLE, OPEN_LIBRARY_ORIGINAL, OPEN_LIBRARY_LARGE)
+"""In the order they are tried: the largest pictures first. Open Library's large size is its original
+made smaller (500 px at most), so it comes last."""
 
 NO_IMAGE_DIGESTS = frozenset({"0de4383ebad0adad5eeb8975cd796657", "a64fa89d7ebc97075c1d363fc5fea71f"})
 """MD5 of the pictures Google Books sends in place of a cover it does not have ("image not
 available"), as Calibre's Google plugin knows them. A fingerprint, not a safeguard."""
 
-_LIST_FIELDS = ("totalItems,items(id,volumeInfo(title,subtitle,authors,publishedDate,language,"
-                "industryIdentifiers))")
+_WORK_FIELDS = "key,title,subtitle,author_name,edition_count"
 _REDIRECTS = (301, 302, 303, 307, 308)
-_WORD = re.compile(r"[\w'\-]+")
-_DATE = re.compile(r"(\d{4})(?:-\d{2}){0,2}")
+_WORD = re.compile(r"\w[\w'\-]*")
+_YEAR = re.compile(r"(?<!\d)(1[4-9]\d\d|20\d\d)(?!\d)")
+_WORK_ID = re.compile(r"OL\d{1,12}W")
+_WORK_KEY = re.compile(r"/works/(OL\d{1,12}W)")
+_EDITION_KEY = re.compile(r"/books/(OL\d{1,12}M)")
+_LANGUAGE_KEY = re.compile(r"/languages/([a-z]{2,3})")
 _GOOGLE_ID = re.compile(r"[A-Za-z0-9_\-]{1,40}")
-_ISBN = {"ISBN_13": re.compile(r"97[89]\d{10}"), "ISBN_10": re.compile(r"\d{9}[\dXx]")}
+_ISBN = {"isbn_13": re.compile(r"97[89]\d{10}"), "isbn_10": re.compile(r"\d{9}[\dX]")}
 
 
 class AskFailed(Exception):
@@ -111,21 +123,43 @@ class Answer:
 
 
 @dataclass(frozen=True)
-class Edition:
-    """One edition as Google Books lists it."""
+class Work:
+    """One work as Open Library's search lists it: a book in all its editions."""
 
-    id: str | None
+    id: str                         # OL123W
+    title: str
+    subtitle: str | None = None
+    authors: tuple[str, ...] = ()
+    editions: int | None = None     # how many editions Open Library counts
+
+
+@dataclass(frozen=True)
+class Works:
+    """The works for one title and author. ``full``: the site found more than it listed."""
+
+    status: str
+    works: tuple[Work, ...] = ()
+    total: int | None = None
+    full: bool = False
+
+
+@dataclass(frozen=True)
+class Edition:
+    """One edition as Open Library lists it. Its authors are its work's."""
+
+    id: str | None                  # OL123M
     title: str
     subtitle: str | None = None
     authors: tuple[str, ...] = ()
     year: int | None = None
-    language: str | None = None
+    language: str | None = None     # as the site writes it ("eng"); none when it gives none or several
     isbns: tuple[str, ...] = ()     # ISBN-13 first
+    covers: tuple[int, ...] = ()    # Open Library's cover ids
 
 
 @dataclass(frozen=True)
 class Listing:
-    """The editions for one title and author. ``full``: the site knows more than it listed."""
+    """The editions of one work. ``full``: the work has more than were listed."""
 
     status: str
     editions: tuple[Edition, ...] = ()
@@ -137,16 +171,19 @@ Send = Callable[[str, float, int], Reply]
 
 
 def allowed_host(host: str) -> bool:
-    """Whether a host is on the list: Google Books' two, Open Library's covers, the Internet Archive."""
+    """Whether a host is on the list: Open Library's two, Google Books, the Internet Archive."""
     host = host.lower().rstrip(".")
-    return (host in (LIST_HOST, GOOGLE_COVER_HOST, OPEN_LIBRARY_HOST, ARCHIVE_HOST)
+    return (host in (LIST_HOST, OPEN_LIBRARY_COVER_HOST, GOOGLE_HOST, ARCHIVE_HOST)
             or host.endswith("." + ARCHIVE_HOST))
 
 
 def year_of(date: object) -> int | None:
-    """The year of "1997", "1997-03" or "1997-03-01". Any other shape gives none."""
-    match = _DATE.fullmatch(date.strip()) if isinstance(date, str) else None
-    return int(match.group(1)) if match else None
+    """The year a date names: "1997", "March 1997", "Mar 01, 1997", "1997-03-01", "c1997".
+
+    A date that names no year, or two different ones ("1997-1998"), gives none.
+    """
+    years = set(_YEAR.findall(date)) if isinstance(date, str) else set()
+    return int(years.pop()) if len(years) == 1 else None
 
 
 class Asker:
@@ -154,58 +191,83 @@ class Asker:
 
     def __init__(self, send: Send | None = None, *, clock: Callable[[], float] = time.monotonic,
                  sleep: Callable[[float], None] = time.sleep, timeout: float = REQUEST_TIMEOUT_S,
-                 pace: float = PACE_S, open_library_pace: float = OPEN_LIBRARY_PACE_S) -> None:
+                 pace: float = PACE_S) -> None:
         self._send = send or send_once
         self._clock = clock
         self._sleep = sleep
         self._timeout = timeout
         self._pace_s = pace
-        self._open_library_pace = open_library_pace
         self._asked: dict[str, Answer] = {}
-        self._last: dict[str, float] = {}
-        self._last_any: float | None = None
+        self._last: float | None = None
         self.deadline: float | None = None      # on this asker's clock; set for each book
         self.requests = 0
         self.hosts: list[str] = []
         self.hosts_refused: list[dict[str, str]] = []
 
     # ----------------------------------------------------------------------------------- questions
-    def editions(self, title_words: Sequence[str], family_name: Sequence[str]) -> Listing:
-        """What Google Books lists for these words of a title and this family name."""
-        title = [word for word in title_words if _WORD.fullmatch(word)][:MAX_QUESTION_WORDS]
-        family = [word for word in family_name if _WORD.fullmatch(word)]
+    def works(self, title_words: Sequence[str], family_name: Sequence[str]) -> Works:
+        """What Open Library finds for these words of a title and this family name."""
+        title = [word.lower() for word in title_words if _WORD.fullmatch(word)][:MAX_QUESTION_WORDS]
+        family = [word.lower() for word in family_name if _WORD.fullmatch(word)]
         if not title or not family:
             raise ValueError("a question needs title words and a family name")
-        question = " ".join([*(f"intitle:{word}" for word in title), *(f"inauthor:{word}" for word in family)])
-        query = urllib.parse.urlencode({"q": question, "maxResults": MAX_EDITIONS_LISTED, "printType": "books",
-                                        "fields": _LIST_FIELDS})
-        answer = self._get(f"https://{LIST_HOST}/books/v1/volumes?{query}", LIST_BYTES, not_found="refused")
+        query = urllib.parse.urlencode({"title": " ".join(title), "author": " ".join(family),
+                                        "limit": MAX_WORKS_LISTED, "fields": _WORK_FIELDS})
+        answer = self._get(f"https://{LIST_HOST}/search.json?{query}", LIST_BYTES, not_found="refused")
+        if answer.status != ANSWERED:
+            return Works(answer.status)
+        data = _json(answer.body)
+        if not isinstance(data, dict) or not isinstance(data.get("docs", []), list):
+            return Works("unreadable")
+        docs = data.get("docs", [])
+        works = tuple(work for work in map(_work, docs) if work is not None)
+        total = _count(data.get("numFound"))
+        return Works(ANSWERED if works else NONE, works, total, total is not None and total > len(docs))
+
+    def editions_of(self, work: Work) -> Listing:
+        """The editions Open Library lists for one work, each with the work's authors."""
+        if not _WORK_ID.fullmatch(work.id):
+            raise ValueError("not a work's id")
+        answer = self._get(f"https://{LIST_HOST}/works/{work.id}/editions.json?limit={MAX_EDITIONS_LISTED}",
+                           LIST_BYTES, not_found="refused")
         if answer.status != ANSWERED:
             return Listing(answer.status)
-        try:
-            data = json.loads(answer.body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
+        data = _json(answer.body)
+        if not isinstance(data, dict) or not isinstance(data.get("entries", []), list):
             return Listing("unreadable")
-        if not isinstance(data, dict) or not isinstance(data.get("items", []), list):
-            return Listing("unreadable")
-        editions = tuple(edition for edition in map(_edition, data.get("items", [])) if edition is not None)
-        total = data.get("totalItems")
-        total = total if isinstance(total, int) and not isinstance(total, bool) else None
-        listed = len(data.get("items", []))
-        full = listed >= MAX_EDITIONS_LISTED or (total is not None and total > listed)
-        return Listing(ANSWERED if editions else NONE, editions, total, full)
+        entries = data.get("entries", [])
+        editions = tuple(one for one in (_edition(entry, work.authors) for entry in entries) if one is not None)
+        size = _count(data.get("size"))
+        full = len(entries) >= MAX_EDITIONS_LISTED if size is None else size > len(entries)
+        return Listing(ANSWERED if editions else NONE, editions, size, full)
 
     def cover(self, edition: Edition, route: str) -> Answer:
         """One edition's cover by one route. An edition without that route's identifier has none."""
-        address = _cover_address(edition, route)
-        if address is None:
+        if route == GOOGLE:
+            return self._google_cover(edition)
+        if route not in (OPEN_LIBRARY_ORIGINAL, OPEN_LIBRARY_LARGE):
+            raise ValueError("an unknown route")
+        if not edition.covers:
             return Answer(NONE)
-        answer = self._get(address, COVER_BYTES, not_found=NONE)
-        if answer.status == ANSWERED and (
-                not answer.body
-                or hashlib.md5(answer.body, usedforsecurity=False).hexdigest() in NO_IMAGE_DIGESTS):
+        size = "-L" if route == OPEN_LIBRARY_LARGE else ""
+        return _picture(self._get(f"https://{OPEN_LIBRARY_COVER_HOST}/b/id/{edition.covers[0]}{size}.jpg"
+                                  "?default=false", COVER_BYTES, not_found=NONE))
+
+    def _google_cover(self, edition: Edition) -> Answer:
+        """Google's front cover of the volume it names for the edition's ISBN."""
+        if not edition.isbns:
             return Answer(NONE)
-        return answer
+        keys = ",".join(f"ISBN:{isbn}" for isbn in edition.isbns[:2])
+        named = self._get(f"https://{GOOGLE_HOST}/books?jscmd=viewapi&bibkeys={keys}", LIST_BYTES, not_found=NONE)
+        if named.status != ANSWERED:
+            return Answer(named.status)
+        volume = _google_volume(named.body)
+        if volume is None:
+            return Answer("unreadable")
+        if not volume:
+            return Answer(NONE)
+        return _picture(self._get(f"https://{GOOGLE_HOST}/books?id={volume}&printsec=frontcover&img=1&zoom=0",
+                                  COVER_BYTES, not_found=NONE))
 
     # ------------------------------------------------------------------------------------ requests
     def _get(self, address: str, max_bytes: int, *, not_found: str) -> Answer:
@@ -219,7 +281,7 @@ class Asker:
             if why:
                 self.hosts_refused.append({"host": host, "why": why})
                 return Answer("host")
-            timeout = self._wait_for(host)
+            timeout = self._wait_for()
             if timeout is None:
                 return Answer("timeout")
             if host not in self.hosts:
@@ -240,24 +302,22 @@ class Asker:
                 return Answer("too_large") if reply.cut_off else Answer(ANSWERED, reply.body)
             if reply.status == 404:
                 return Answer(not_found)
-            if reply.status == 429:
-                return Answer("throttled")
+            if reply.status == 429 or (reply.status == 403 and host == OPEN_LIBRARY_COVER_HOST):
+                return Answer("throttled")      # the cover host says "403 Forbidden" past its limit
             if 500 <= reply.status < 600:
                 return Answer("server")
             return Answer("refused" if 400 <= reply.status < 500 else "unreadable")
         return Answer("unreadable")         # handed on and on
 
-    def _wait_for(self, host: str) -> float | None:
-        """Wait until this host may be asked; the seconds the request may take, or None when out of time."""
+    def _wait_for(self) -> float | None:
+        """Wait until the next request may go; the seconds it may take, or None when out of time."""
         now = self._clock()
-        gap = self._open_library_pace if host == OPEN_LIBRARY_HOST else self._pace_s
-        ready = max(now, -1e18 if self._last_any is None else self._last_any + self._pace_s,
-                    self._last.get(host, -1e18) + gap)
+        ready = now if self._last is None else max(now, self._last + self._pace_s)
         if self.deadline is not None and ready >= self.deadline:
             return None
         if ready > now:
             self._sleep(ready - now)
-        self._last_any = self._last[host] = ready
+        self._last = ready
         return self._timeout if self.deadline is None else min(self._timeout, self.deadline - ready)
 
 
@@ -276,47 +336,94 @@ def _https_host(address: str) -> tuple[str, str]:
     return host, "" if allowed_host(host) else "off_the_list"
 
 
-def _cover_address(edition: Edition, route: str) -> str | None:
-    if route == GOOGLE:
-        if not edition.id:
-            return None
-        return f"https://{GOOGLE_COVER_HOST}/books?id={edition.id}&printsec=frontcover&img=1&zoom=0"
-    if route not in (OPEN_LIBRARY_LARGE, OPEN_LIBRARY_ORIGINAL):
-        raise ValueError("an unknown route")
-    if not edition.isbns:
-        return None
-    size = "-L" if route == OPEN_LIBRARY_LARGE else ""
-    return f"https://{OPEN_LIBRARY_HOST}/b/isbn/{edition.isbns[0]}{size}.jpg?default=false"
+def _picture(answer: Answer) -> Answer:
+    """A cover answer; an empty one, or Google's "no image" picture, is a clean "none"."""
+    if answer.status == ANSWERED and (
+            not answer.body or hashlib.md5(answer.body, usedforsecurity=False).hexdigest() in NO_IMAGE_DIGESTS):
+        return Answer(NONE)
+    return answer
 
 
-def _edition(item: object) -> Edition | None:
-    """One listed item as an edition; None for an item that is not one."""
-    if not isinstance(item, dict) or not isinstance(item.get("volumeInfo"), dict):
+def _json(body: bytes) -> object:
+    try:
+        return json.loads(body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
         return None
-    info = item["volumeInfo"]
-    title = info.get("title")
-    if not isinstance(title, str) or not title.strip():
+
+
+def _count(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _text(value: object) -> str | None:
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _work(doc: object) -> Work | None:
+    """One search result as a work; None for one that is not."""
+    if not isinstance(doc, dict):
         return None
-    subtitle = info.get("subtitle")
-    authors = info.get("authors")
-    language = info.get("language")
-    found: dict[str, str] = {}
-    for entry in info.get("industryIdentifiers") or []:
-        if isinstance(entry, dict) and isinstance(entry.get("identifier"), str):
-            kind, number = entry.get("type"), entry["identifier"].replace("-", "").strip()
-            if kind in _ISBN and _ISBN[kind].fullmatch(number):
-                found.setdefault(kind, number.upper())
-    volume = item.get("id")
+    key = _WORK_KEY.fullmatch(doc["key"]) if isinstance(doc.get("key"), str) else None
+    title = _text(doc.get("title"))
+    if key is None or title is None:
+        return None
+    names = doc.get("author_name")
+    return Work(id=key.group(1), title=title, subtitle=_text(doc.get("subtitle")),
+                authors=tuple(name.strip() for name in names if isinstance(name, str) and name.strip())
+                if isinstance(names, list) else (),
+                editions=_count(doc.get("edition_count")))
+
+
+def _edition(entry: object, authors: tuple[str, ...]) -> Edition | None:
+    """One listed entry as an edition; None for an entry that is not one."""
+    if not isinstance(entry, dict):
+        return None
+    title = _text(entry.get("title"))
+    if title is None:
+        return None
+    key = _EDITION_KEY.fullmatch(entry["key"]) if isinstance(entry.get("key"), str) else None
+    languages = {match.group(1) for match in (
+        _LANGUAGE_KEY.fullmatch(one["key"]) for one in entry.get("languages") or []
+        if isinstance(one, dict) and isinstance(one.get("key"), str)) if match}
+    isbns = []
+    for kind, shape in _ISBN.items():                # the first sound number of each kind, the ISBN-13 first
+        numbers = entry.get(kind) if isinstance(entry.get(kind), list) else []
+        cleaned = (number.replace("-", "").replace(" ", "").upper() for number in numbers if isinstance(number, str))
+        isbns.extend([number for number in cleaned if shape.fullmatch(number)][:1])
+    covers = entry.get("covers") if isinstance(entry.get("covers"), list) else []
     return Edition(
-        id=volume if isinstance(volume, str) and _GOOGLE_ID.fullmatch(volume) else None,
-        title=title.strip(),
-        subtitle=subtitle.strip() if isinstance(subtitle, str) and subtitle.strip() else None,
-        authors=tuple(name.strip() for name in authors if isinstance(name, str) and name.strip())
-        if isinstance(authors, list) else (),
-        year=year_of(info.get("publishedDate")),
-        language=language.strip().lower() if isinstance(language, str) and language.strip() else None,
-        isbns=tuple(found[kind] for kind in ("ISBN_13", "ISBN_10") if kind in found),
-    )
+        id=key.group(1) if key else None, title=title, subtitle=_text(entry.get("subtitle")), authors=authors,
+        year=year_of(entry.get("publish_date")), language=languages.pop() if len(languages) == 1 else None,
+        isbns=tuple(isbns),
+        covers=tuple(one for one in covers if isinstance(one, int) and not isinstance(one, bool) and one > 0))
+
+
+def _google_volume(body: bytes) -> str | None:
+    """The volume Google names in its Dynamic Links answer: "" when it has no cover, None when unreadable.
+
+    The answer is one line of script, ``var _GBSBookInfo = {...};``, with an entry for each ISBN it knows.
+    """
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end < start:
+        return None
+    try:
+        data = json.loads(text[start:end + 1])
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    for entry in data.values():
+        if isinstance(entry, dict) and isinstance(entry.get("thumbnail_url"), str):
+            try:
+                ids = urllib.parse.parse_qs(urllib.parse.urlsplit(entry["thumbnail_url"]).query).get("id", [])
+            except ValueError:
+                return None
+            return ids[0] if ids and _GOOGLE_ID.fullmatch(ids[0]) else None
+    return ""
 
 
 # ------------------------------------------------------------------------------- the real sender

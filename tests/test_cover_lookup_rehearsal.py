@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import json
 import random
+import re
 import socket
 import subprocess
 import sys
@@ -68,33 +69,43 @@ def write_set(folder: Path, *, marks: dict | None = None, listed: list[dict] | N
 
 
 class Sites:
-    """Both sites. Each invented title has one edition of 1987; "Emberfall" has one of 1961; the rest none."""
+    """Both sites.
 
-    def __init__(self, covers: dict[str, object] | None = None, *, stop_at: int | None = None,
-                 refuse_list_for: str | None = None, hand_on: bool = True) -> None:
+    Open Library: each invented title is one work with one edition of 1987; "Emberfall" has one of 1961;
+    the rest it does not know. Its cover host hands a cover it has on to the archive. Google names the
+    volume ``vol<number>`` for every ISBN.
+    """
+
+    def __init__(self, covers: dict[str, object] | None = None, *, stop_at: int | None = None) -> None:
         self.covers = dict(covers or {})
         self.asked: list[str] = []
         self.stop_at = stop_at
-        self.refuse_list_for = refuse_list_for
-        self.hand_on = hand_on
 
     def __call__(self, address: str, timeout: float, max_bytes: int) -> Reply:
         self.asked.append(address)
         if self.stop_at is not None and len(self.asked) >= self.stop_at:
             raise KeyboardInterrupt
         parts = urllib.parse.urlsplit(address)
-        if parts.netloc == "www.googleapis.com":
-            question = urllib.parse.parse_qs(parts.query)["q"][0]
-            if self.refuse_list_for and self.refuse_list_for.lower() in question:
-                return Reply(429)
-            items = []
-            for number, word in enumerate(WORDS, start=1):
-                if word.lower() in question:
-                    items.append(self._item(number, f"The {word} Lanterns", "1987"))
-            if "emberfall" in question:
-                items.append(self._item(9, "Emberfall", "1961-02"))
-            return Reply(200, body=json.dumps({"totalItems": len(items), "items": items}).encode("utf-8"))
-        if parts.netloc == "covers.openlibrary.org" and self.hand_on:
+        if parts.netloc == "openlibrary.org" and parts.path == "/search.json":
+            title = urllib.parse.parse_qs(parts.query)["title"][0]
+            docs = [self._doc(number, f"The {word} Lanterns") for number, word in enumerate(WORDS, start=1)
+                    if word.lower() in title]
+            if "emberfall" in title:
+                docs.append(self._doc(9, "Emberfall"))
+            return Reply(200, body=json.dumps({"numFound": len(docs), "docs": docs}).encode("utf-8"))
+        if parts.netloc == "openlibrary.org":
+            number = int(re.fullmatch(r"/works/OL(\d+)W/editions\.json", parts.path).group(1))
+            entry = {"key": f"/books/OL{number}M", "title": self._title(number),
+                     "publish_date": "February 1961" if number == 9 else "1987",
+                     "languages": [{"key": "/languages/eng"}], "isbn_13": [f"97800000{number:05d}"],
+                     "covers": [4000 + number]}
+            return Reply(200, body=json.dumps({"size": 1, "entries": [entry]}).encode("utf-8"))
+        if parts.netloc == "books.google.com" and "jscmd=viewapi" in parts.query:
+            isbn = re.search(r"ISBN:(\d{13})", parts.query).group(1)
+            info = {f"ISBN:{isbn}": {"thumbnail_url": "https://books.google.com/books/content?id="
+                                                      f"vol{int(isbn[-5:]):03d}&printsec=frontcover&img=1&zoom=5"}}
+            return Reply(200, body=("var _GBSBookInfo = " + json.dumps(info) + ";").encode("utf-8"))
+        if parts.netloc == "covers.openlibrary.org":
             name = parts.path.rsplit("/", 1)[-1]
             if name in self.covers:
                 return Reply(302, location=f"https://ia800100.us.archive.org/covers/{name}")
@@ -106,10 +117,11 @@ class Sites:
         return Reply(404)
 
     @staticmethod
-    def _item(number: int, title: str, date: str) -> dict:
-        return {"id": f"vol{number:03d}", "volumeInfo": {
-            "title": title, "authors": [AUTHOR], "publishedDate": date, "language": "en",
-            "industryIdentifiers": [{"type": "ISBN_13", "identifier": f"97800000{number:05d}"}]}}
+    def _title(number: int) -> str:
+        return "Emberfall" if number == 9 else f"The {WORDS[number - 1]} Lanterns"
+
+    def _doc(self, number: int, title: str) -> dict:
+        return {"key": f"/works/OL{number}W", "title": title, "author_name": [AUTHOR], "edition_count": 1}
 
 
 class Clock:
@@ -123,8 +135,8 @@ class Clock:
         self.now += seconds
 
 
-def large(number: int) -> str:
-    return f"97800000{number:05d}-L.jpg"
+def original(number: int) -> str:
+    return f"{4000 + number}.jpg"
 
 
 def rehearse(tmp_path: Path, sites: Sites, *arguments: str, commit: str | None = "c" * 40,
@@ -147,15 +159,16 @@ def last_line(capsys: pytest.CaptureFixture) -> dict:
 # === a run ==========================================================================================
 
 def test_a_run_writes_its_record_its_pictures_and_one_line(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
-    sites = Sites({large(1): cover_bytes(), large(2): cover_bytes(seed=2), "google:id=vol002": cover_bytes((200, 300)),
-                   large(3): cover_bytes((300, 450)), large(4): Reply(429)})
+    sites = Sites({original(1): cover_bytes(), original(2): cover_bytes(seed=2),
+                   "google:id=vol002": cover_bytes((200, 300)), original(3): cover_bytes((300, 450)),
+                   original(4): Reply(429)})
     code, _, records, work = rehearse(tmp_path, sites)
     line = last_line(capsys)
     assert code == 1 and line["exit_code"] == 1, "one query could not be asked"
     assert line == {"event": "cover_lookup_rehearsed", "run": 1, "partial": False, "queries": 6,
                     "codes": {"could_not_ask:partial": 1, "found": 2, "none_found": 1, "too_small": 1, "year_differs": 1},
-                    "requests": line["requests"], "hosts": ["www.googleapis.com", "covers.openlibrary.org",
-                                                           "ia800100.us.archive.org", "books.google.com"],
+                    "requests": line["requests"], "hosts": ["openlibrary.org", "books.google.com",
+                                                           "covers.openlibrary.org", "ia800100.us.archive.org"],
                     "hosts_refused": 0, "pictures": 4, "pages": 1, "exit_code": 1}
     record = json.loads((records / "rehearsal-1.json").read_text(encoding="utf-8"))
     assert record["complete"] and not record["partial"] and record["set_commit"] == "c" * 40
@@ -163,28 +176,29 @@ def test_a_run_writes_its_record_its_pictures_and_one_line(tmp_path: Path, capsy
     assert sorted(record["code_sha256"]) == ["cover_lookup.py", "cover_lookup_ask.py", "cover_picture.py"]
     by_id = {query["id"]: query for query in record["queries"]}
     assert [query["id"] for query in record["queries"]] == ["r01", "r02", "r03", "r04", "t01", "n01"]
-    assert by_id["r01"]["code"] == "found" and by_id["r01"]["chosen"] == "r01.1L"
+    assert by_id["r01"]["code"] == "found" and by_id["r01"]["chosen"] == "r01.1O"
+    assert by_id["r01"]["works"] == 1 and by_id["r01"]["listed"] == 1 and not by_id["r01"]["list_full"]
     assert by_id["r01"]["chosen_isbn"] == "9780000000001" and by_id["r01"]["chosen_year"] == 1987
     assert by_id["r01"]["chosen_size"] == [1200, 1800]
     assert [(one["tile"], one["status"], one["picture"], one["size"]) for one in by_id["r02"]["tries"]] == [
-        ("r02.1L", "answered", "ok", [1200, 1800]), ("r02.1O", "none", None, None),
-        ("r02.1G", "answered", "too_small", [200, 300])], "every route was asked, to measure it"
+        ("r02.1G", "answered", "too_small", [200, 300]), ("r02.1O", "answered", "ok", [1200, 1800]),
+        ("r02.1L", "none", None, None)], "every route was asked, to measure it"
     assert by_id["r03"]["code"] == "too_small" and by_id["r03"]["small"] == [300, 450]
     assert by_id["r04"]["code"] == "could_not_ask:partial"
     assert by_id["t01"]["code"] == "year_differs" and by_id["t01"]["year_band"] == "1" and by_id["t01"]["tries"] == []
     assert by_id["n01"]["code"] == "none_found" and by_id["n01"]["listed"] == 0
     folder = work / "rehearsal" / "run-1"
-    assert sorted(path.name for path in (folder / "pictures").iterdir()) == ["r01.1L.jpg", "r02.1G.jpg", "r02.1L.jpg",
-                                                                            "r03.1L.jpg"]
+    assert sorted(path.name for path in (folder / "pictures").iterdir()) == ["r01.1O.jpg", "r02.1G.jpg", "r02.1O.jpg",
+                                                                            "r03.1O.jpg"]
     assert (folder / "pages" / "page-01.png").stat().st_size > 1000
-    shown = (folder / "pictures" / "r01.1L.jpg").read_bytes()
+    shown = (folder / "pictures" / "r01.1O.jpg").read_bytes()
     assert b"ZEBRAQUARTZ" in cover_bytes() and b"ZEBRAQUARTZ" not in shown, "written out again, not as it came"
 
 
 def test_no_title_and_no_author_is_printed_logged_or_recorded(tmp_path: Path, capsys: pytest.CaptureFixture,
                                                               caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level("DEBUG")
-    _, _, records, _ = rehearse(tmp_path, Sites({large(1): cover_bytes()}))
+    _, _, records, _ = rehearse(tmp_path, Sites({original(1): cover_bytes()}))
     seen = capsys.readouterr()
     texts = [seen.out, seen.err, caplog.text, (records / "rehearsal-1.json").read_text(encoding="utf-8")]
     for word in (*WORDS, "Lanterns", "Vornackle", "Emberfall", "Quelmire", "Dastwick"):
@@ -200,7 +214,7 @@ def test_each_run_gets_the_next_number(tmp_path: Path, capsys: pytest.CaptureFix
 
 
 def test_a_trial_of_some_queries_is_marked_and_never_judged(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
-    sites = Sites({large(1): cover_bytes()})
+    sites = Sites({original(1): cover_bytes()})
     code, _, records, _ = rehearse(tmp_path, sites, "--only", "n01", "r01")
     line = last_line(capsys)
     assert code == 0 and line["partial"] and line["queries"] == 2 and line["codes"] == {"found": 1, "none_found": 1}
@@ -211,7 +225,7 @@ def test_a_trial_of_some_queries_is_marked_and_never_judged(tmp_path: Path, caps
 
 def test_a_run_stopped_by_hand_still_writes_its_record_and_is_never_judged(tmp_path: Path,
                                                                           capsys: pytest.CaptureFixture) -> None:
-    code, _, records, _ = rehearse(tmp_path, Sites({large(1): cover_bytes()}, stop_at=6))
+    code, _, records, _ = rehearse(tmp_path, Sites({original(1): cover_bytes()}, stop_at=8))
     assert code == 3 and last_line(capsys) == {"event": "cover_lookup_refused", "reason": "interrupted", "exit_code": 3}
     record = json.loads((records / "rehearsal-1.json").read_text(encoding="utf-8"))
     assert not record["complete"] and [query["id"] for query in record["queries"]] == ["r01"]
@@ -342,10 +356,10 @@ def test_an_unexpected_error_is_one_code_and_its_words_are_not_passed_on(tmp_pat
 def record_of(codes: dict[str, str], hosts: list[str] | None = None) -> dict:
     kinds = {"r": "recent", "t": "trap", "n": "nonsense", "o": "old", "v": "variant"}
     return {"schema": "cover-lookup-rehearsal/1", "run": 1, "partial": False, "complete": True, "requests": 40,
-            "hosts": ["www.googleapis.com", "covers.openlibrary.org"] if hosts is None else hosts,
+            "hosts": ["openlibrary.org", "covers.openlibrary.org"] if hosts is None else hosts,
             "hosts_refused": [], "floor": 1000,
             "queries": [{"id": one, "kind": kinds[one[0]], "code": code,
-                         "tries": [{"tile": f"{one}.1L", "route": "openlibrary_large", "status": "answered",
+                         "tries": [{"tile": f"{one}.1O", "route": "openlibrary_original", "status": "answered",
                                     "picture": "ok", "size": [1200, 1800]}] if code == "found" else []}
                         for one, code in codes.items()]}
 
@@ -387,14 +401,14 @@ def test_the_pass_marks(codes: dict, judged: dict, verdict: str, reasons: list[s
 
 
 def test_a_host_off_the_list_fails_the_run() -> None:
-    record = record_of(GOOD_RUN, hosts=["www.googleapis.com", "books.googleusercontent.com"])
+    record = record_of(GOOD_RUN, hosts=["openlibrary.org", "books.googleusercontent.com"])
     result = judge_run(record, {"r01": YES, "r02": YES, "r03": YES}, MARKS)
     assert result["verdict"] == "fail" and result["reasons"] == ["host_off_the_list"]
     assert result["hosts_off_the_list"] == ["books.googleusercontent.com"]
 
 
 def test_the_verdict_command_reads_the_run_and_writes_its_tables(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
-    sites = Sites({large(1): cover_bytes(), large(2): cover_bytes(seed=2), large(3): cover_bytes(seed=3)})
+    sites = Sites({original(1): cover_bytes(), original(2): cover_bytes(seed=2), original(3): cover_bytes(seed=3)})
     _, _, records, _ = rehearse(tmp_path, sites)
     capsys.readouterr()
     assert main(["verdict", "--run", "1", "--records", str(records)]) == 2
@@ -407,13 +421,14 @@ def test_the_verdict_command_reads_the_run_and_writes_its_tables(tmp_path: Path,
     assert line["event"] == "cover_lookup_verdict" and line["verdict"] == "pass" and line["wrong_accepts"] == []
     table = (records / "rehearsal-1.md").read_text(encoding="utf-8")
     assert "Verdict: **pass**" in table and "| recent | 4 | 3 | 0 | 1 | 0 | 0 | 0 | 3 | 3 |" in table
-    assert "| openlibrary_large | 4 | 3 | 3 | 0 | 1 | 0 | 1800 | 1800 |" in table
+    assert "| openlibrary_original | 4 | 3 | 3 | 0 | 1 | 0 | 1800 | 1800 |" in table
+    assert "| google | 4 | 0 | 0 | 0 | 4 | 0 | - | - |" in table
     assert "covers.openlibrary.org" in table and not any(word in table for word in WORDS)
 
 
 def test_a_verdict_is_refused_for_no_run_a_changed_set_and_unreadable_judgments(tmp_path: Path,
                                                                              capsys: pytest.CaptureFixture) -> None:
-    _, _, records, _ = rehearse(tmp_path, Sites({large(1): cover_bytes()}))
+    _, _, records, _ = rehearse(tmp_path, Sites({original(1): cover_bytes()}))
     capsys.readouterr()
     assert main(["verdict", "--run", "7", "--records", str(records)]) == 2
     assert last_line(capsys)["reason"] == "no_run"

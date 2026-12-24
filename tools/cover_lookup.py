@@ -1,13 +1,15 @@
 """The published-cover lookup: our match rule, its outcomes, and a rehearsal that measures it (EB-496).
 
-``cover_lookup_ask.py`` asks the two book sites; everything that is ours is here.
+``cover_lookup_ask.py`` asks the two book sites; everything that is ours is here. Open Library lists a
+book as a work with its editions: the author is the work's, and the title, the language and the year
+are each edition's.
 
 **The match errs towards "none".** An edition is the book's when:
 
+* every family name of the book's authors is the family name of one of its work's authors;
 * the title has the same words after folding case, accents and punctuation. A subtitle may be missing
   on one side; where both sides have one, the two agree (the same, or one begins with the other's
   three words or more). A title written together with its subtitle matches only the same words;
-* every family name of the book's authors is the family name of one of the edition's authors;
 * its language, where the site gives one, is the book's;
 * its year is the book's year (Joe's rule, 2026-12-24: a match by title and author needs the year).
 
@@ -23,7 +25,9 @@
   whole answer counts as one;
 * ``no_year`` and ``details_missing``: the book cannot be asked about, and nothing is sent.
 
-At most three editions are tried for a book, in the order the site gave them.
+The editions of at most two works are listed for a book, and at most three editions are tried, in the
+order the site gave them, those with an ISBN first (Google's cover goes by it), then those with a
+cover id.
 
 **The rehearsal** (``rehearse``, then ``verdict``) runs a tracked set of invented queries against the
 real sites before any real title is sent. The set and its pass marks are committed before the first
@@ -66,7 +70,7 @@ import cover_picture  # noqa: E402
 import cover_sheet_page  # noqa: E402
 import llm_calllog  # noqa: E402
 from book_filer.cli_common import ExitCodeParser  # noqa: E402
-from cover_lookup_ask import Asker, Edition  # noqa: E402
+from cover_lookup_ask import Asker, Edition, Work  # noqa: E402
 from cover_picture import Checked  # noqa: E402
 
 logger = logging.getLogger("cover_lookup")
@@ -77,6 +81,7 @@ EXIT_OK, EXIT_LOOK, EXIT_REFUSED, EXIT_ERROR = 0, 1, 2, 3
 OUTCOMES = ("found", "too_small", "no_cover", "year_differs", "none_found", "no_year", "details_missing")
 COULD_NOT_ASK = tuple(f"could_not_ask:{code}" for code in (*ask.FAILURES, "partial", "picture"))
 KIND = "title_author_year"
+MAX_WORKS_ASKED = 2
 MAX_EDITIONS_TRIED = 3
 BOOK_DEADLINE_S = 180.0
 
@@ -149,7 +154,8 @@ class Outcome:
     year_distance: int | None = None
     year_band: str | None = None
     small: tuple[int, int] | None = None
-    listed: int = 0
+    works: int = 0                          # works the search listed
+    listed: int = 0                         # editions listed of the works by the book's author
     total: int | None = None
     list_full: bool = False
     matched: int = 0
@@ -222,10 +228,10 @@ def _authors(field_text: str) -> list[str]:
     return [name for name in _AUTHOR_BREAK.split(field_text) if fold(name)]
 
 
-def same_author(book_author: str, edition: Edition) -> bool:
-    """Whether every family name of the book's authors is that of one of the edition's authors."""
+def same_author(book_author: str, listed: Work | Edition) -> bool:
+    """Whether every family name of the book's authors is that of one of the listed work's authors."""
     families = [family for family in map(_family, _authors(book_author)) if family]
-    theirs = [_name_words(name) for name in edition.authors]
+    theirs = [_name_words(name) for name in listed.authors]
     return bool(families) and all(any(words[-len(family):] == family for words in theirs) for family in families)
 
 
@@ -289,24 +295,35 @@ def look_up(book: Book, asker: Asker, *, measure: bool = False, clock: Callable[
     if not isinstance(book.year, int) or isinstance(book.year, bool):
         return Outcome("no_year")
     asker.deadline = clock() + deadline_s
-    listing = asker.editions(title_words, family)
-    if listing.status not in (ask.ANSWERED, ask.NONE):
-        return Outcome(f"could_not_ask:{listing.status}")
+    found = asker.works(title_words, family)
+    if found.status not in (ask.ANSWERED, ask.NONE):
+        return Outcome(f"could_not_ask:{found.status}")
 
     passed_by = {"title": 0, "author": 0, "language": 0, "year": 0}
+    by_author = [work for work in found.works if same_author(book.author, work)]
+    passed_by["author"] = len(found.works) - len(by_author)         # works; the other three count editions
+    listed: list[Edition] = []
+    total = 0
+    full = found.full or len(by_author) > MAX_WORKS_ASKED
+    for work in by_author[:MAX_WORKS_ASKED]:
+        listing = asker.editions_of(work)
+        if listing.status not in (ask.ANSWERED, ask.NONE):           # a list that did not come is never empty
+            return Outcome(f"could_not_ask:{listing.status}", works=len(found.works))
+        listed.extend(listing.editions)
+        total += len(listing.editions) if listing.total is None else listing.total
+        full = full or listing.full
     matched: list[Edition] = []
-    for edition in listing.editions:
+    for edition in listed:
         if not same_title(book.title, edition):
             passed_by["title"] += 1
-        elif not same_author(book.author, edition):
-            passed_by["author"] += 1
         elif not same_language(book.language, edition):
             passed_by["language"] += 1
         else:
             matched.append(edition)
-    in_year = [edition for edition in matched if edition.year == book.year]
+    in_year = sorted((edition for edition in matched if edition.year == book.year),
+                     key=lambda edition: (not edition.isbns, not edition.covers))
     passed_by["year"] = len(matched) - len(in_year)
-    counts: dict[str, Any] = {"listed": len(listing.editions), "total": listing.total, "list_full": listing.full,
+    counts: dict[str, Any] = {"works": len(found.works), "listed": len(listed), "total": total, "list_full": full,
                               "matched": len(matched), "passed_by": passed_by}
     if not matched:
         return Outcome("none_found", **counts)
@@ -435,7 +452,8 @@ def _query_record(query: Mapping, outcome: Outcome) -> dict[str, Any]:
     chosen = next((tile for tile, one in zip(tiles, outcome.tries) if one.picture == cover_picture.OK), None)
     return {
         "id": query["id"], "kind": query["kind"], "code": outcome.code, "year_band": outcome.year_band,
-        "year_distance": outcome.year_distance, "listed": outcome.listed, "total": outcome.total,
+        "year_distance": outcome.year_distance, "works": outcome.works, "listed": outcome.listed,
+        "total": outcome.total,
         "list_full": outcome.list_full, "matched": outcome.matched, "passed_by": outcome.passed_by,
         "chosen": chosen if outcome.code == "found" else None,
         "chosen_isbn": outcome.edition.isbns[0] if outcome.edition and outcome.edition.isbns else None,
@@ -471,8 +489,7 @@ def rehearse(*, set_path: Path, records: Path, work_dir: Path, only: Sequence[st
         "finished": None, "set_sha256": _sha256(set_path), "set_commit": commit,
         "code_sha256": {name: _sha256(tools / name) for name in
                         ("cover_lookup.py", "cover_lookup_ask.py", "cover_picture.py")},
-        "client": ask.CLIENT_NAME, "floor": cover_picture.MIN_LONG_SIDE, "pace_s": ask.PACE_S,
-        "open_library_pace_s": ask.OPEN_LIBRARY_PACE_S, "queries": [],
+        "client": ask.CLIENT_NAME, "floor": cover_picture.MIN_LONG_SIDE, "pace_s": ask.PACE_S, "queries": [],
     }
     rows: list[dict] = []
     try:
