@@ -16,7 +16,7 @@ Stage 1 made the sheet, and 43 of the 86 books the session looked at are ticked 
 plan builds everything that needs no image model: a checked picture goes into a book's Kindle file and
 into its mail copy, the old files are kept and one command puts them back byte for byte, a result
 sheet says what happened to every ticked book, the chosen cover stays when the book is converted
-again, and the published cover is looked for at Google Books and Open Library, with the year check
+again, and the published cover is looked for at Open Library and Google Books, with the year check
 Joe asked for.
 Generated covers (the looks, the type, the R9700 rules, the Bitwarden key) are stage 3, a plan of its
 own, sized by what the lookup leaves over (see origin:
@@ -104,10 +104,13 @@ Requirements are the origin's. "Stage 3" means the plan for generated covers.
 - **R15** (a result sheet for every ticked book: old cover, new cover, source, or the reason): Unit 5.
 - **R16** (nothing is sent to the Kindle): no unit sends. The result sheet lists what was mailed
   before, as far as the logs know.
-- **R19** (what leaves this machine): the lookup of Units 9 and 10 is the only request. It asks Google
-  Books and Open Library and nothing else, directly (Joe, 2026-12-24; the origin named Calibre's
-  lookup; see *Key Technical Decisions*). The covers the session looks at are those of R21, by
-  row, and the covers the rehearsal fetches for its invented queries.
+- **R19** (what leaves this machine): the lookup of Units 9 and 10 is the only request. It asks Open
+  Library and Google Books and nothing else, directly (Joe, 2026-12-24; the origin named Calibre's
+  lookup; see *Key Technical Decisions*). Open Library gets the words of the main title and the
+  author's family name; Google gets only the ISBN of an edition that matched. The hosts are
+  `openlibrary.org`, `covers.openlibrary.org`, `archive.org` and its storage hosts, and
+  `books.google.com`. The covers the session looks at are those of R21, by row, and the covers the
+  rehearsal fetches for its invented queries.
 - **R22** (a missing or placeholder title or author is never looked up): Unit 10, by stage 1's rule.
 - **R25** (a book mailed after the change arrives with the new cover; the sheet names old copies):
   Unit 4 changes an EPUB that lies beside the Kindle file, Unit 7 makes an EPUB built at send time
@@ -212,14 +215,16 @@ Requirements are the origin's. "Stage 3" means the plan for generated covers.
   before the act, commit after; undo follows what is on disk and hashes again; fail closed; no hard
   delete; an explicit root, never a default to the real library; the journal outside the library and
   outside any work tree.
-- `docs/solutions/measurement-harness-null-equals-null-false-agreement-2026-12-12.md`: no answer is
+- `docs/solutions/best-practices/measurement-harness-null-equals-null-false-agreement-2026-12-12.md`:
+  no answer is
   never agreement. A missing year, a failed lookup and an empty lookup are three codes.
 - `docs/solutions/eb366-preregistered-local-model-pilot-on-private-files-2026-12-11.md`: ids must not
   come from titles; fill one row of every sheet by hand before the real run.
 - `docs/solutions/best-practices/a-page-that-hands-a-file-back-to-a-tool-2026-12-23.md`: prove that
   each guard bites by breaking it once; test the sequences, not only the steps.
-- `docs/solutions/pictures-of-a-scanned-book-are-cut-from-the-scan-by-rule-2026-12-18.md` and
-  `docs/solutions/join-ordinary-books-to-test-a-rule-for-one-rare-book-2026-12-23.md`: invented
+- `docs/solutions/best-practices/pictures-of-a-scanned-book-are-cut-from-the-scan-by-rule-2026-12-18.md`
+  and `docs/solutions/best-practices/join-ordinary-books-to-test-a-rule-for-one-rare-book-2026-12-23.md`:
+  invented
   pictures must be dark where the real ones are; build the rare specimen (a jacket) from common ones
   (two front covers side by side).
 - Calibre writes its errors to stdout and exits 0 on failures that matter here. Read the result back.
@@ -240,7 +245,13 @@ Requirements are the origin's. "Stage 3" means the plan for generated covers.
   cover is present, or the cover is not properly identified, inserts a new cover." It works on EPUB
   and AZW3, not on KFX, and writes a new file.
 - `calibre-debug -e script.py -- args` runs a script inside Calibre, with its plugins.
-- Open Library covers API: openlibrary.org/dev/docs/api/covers.
+- Open Library covers API: openlibrary.org/dev/docs/api/covers. Its search and editions lists:
+  openlibrary.org/dev/docs/api/search and `/works/<id>/editions.json`. Clients that give no contact
+  address may ask once a second; covers asked by cover id are not counted against the cover host's
+  limit of 100 requests in five minutes, which is for ISBN and other keys.
+- Google Books: `books.google.com/books?jscmd=viewapi&bibkeys=ISBN:<isbn>` names a volume for an
+  ISBN without a key; the Books API at `www.googleapis.com` gives 429 with a quota of 0 to every
+  request without one (seen 2026-12-24).
 - Amazon's personal documents: every mailed document is a new entry in the library; there is no
   replace. The thumbnail comes from the cover the EPUB declares. KDP's guidance asks for at least
   1,000 px on a cover's long side and recommends 2,560 by 1,600.
@@ -354,31 +365,38 @@ Requirements are the origin's. "Stage 3" means the plan for generated covers.
 - **One picture rule for every source (R23).** JPEG or PNG only, one frame, within a stated count of
   pixels and bytes, decoded in full, turned upright by its own orientation mark, flattened onto white,
   written out as a plain 8-bit RGB JPEG with nothing carried over. Refused: a landscape picture, a
-  near-uniform one, and one under 1,000 px on its long side. Never enlarged; made smaller above
-  2,560 px. The floor is a named constant, and 1,000 px is KDP's minimum for a book on sale, not a
-  measure of how a cover looks in a Kindle library. Two cheap measures say whether it is right
-  before it decides anything: Unit 2's probe counts the long side of the covers that were kept as
-  good, by size band, and Joe can look at the invented test book mailed with two smaller covers
-  (question 6). Unit 10 reports how many covers were refused as too small, by size band.
+  near-uniform one, and one under the floor on its long side. Never enlarged; made smaller above
+  2,560 px. The floor is a named constant. It was planned at 1,000 px, which is KDP's minimum for a
+  book on sale and no measure of how a cover looks in a Kindle library. It is **500 px** since
+  2026-12-24: Joe looked at the invented test book mailed with covers 333 x 500 and 700 px high
+  (question 6) and said "the covers look fine". He named no size; the reading is that both pass,
+  and nothing smaller was tried. A larger cover is still taken first. Unit 2's probe counts the long
+  side of the covers that were kept as good, by size band, and Unit 10 reports how many covers were
+  refused as too small.
 - **The lookup asks the two services directly, one edition at a time (Joe, 2026-12-24).** One
-  module (`tools/cover_lookup_ask.py`) has one job: the editions for a title and author, and a
-  cover for one edition. It asks Google Books' public interface once for the editions; each comes
-  with its own year, language, ISBNs and Google's id. For an edition that passed the match it asks
-  for a cover by that edition's own identifiers, by two routes: Open Library by the edition's ISBN,
-  and Google Books by its id. The rehearsal measures each; a route that gives nothing usable there
-  is left out, and where both serve, the one that gave the larger pictures is asked first. Every
-  request goes by `https` to a host on a short list (Google Books' two hosts, Open Library's cover
-  host and the Internet Archive hosts it hands on to); an answer that points to any other host is
-  not followed (`could_not_ask:host`). No search engine is asked. No key is sent and no contact
-  address, and the requests keep to the pace each service states for clients that do not name
-  themselves. *Why:* it asks book sites only; every request's status is in hand, so "none" and
+  module (`tools/cover_lookup_ask.py`) has one job: the works for a title and author, the editions
+  of a work, and a cover for one edition. **Open Library lists the works and their editions**; each
+  edition comes with its own year, language, ISBNs and cover ids. For an edition that passed the
+  match it asks for a cover by three routes, largest first: Google Books by the edition's ISBN, Open
+  Library's original by the edition's cover id, and Open Library's large size (500 px). Every
+  request goes by `https` to a host on a short list (`openlibrary.org`, its cover host and the
+  Internet Archive hosts that one hands on to, and `books.google.com`); an answer that points to
+  any other host is not followed (`could_not_ask:host`). No search engine is asked. No key is sent
+  and no contact address, and the requests keep to one pace, 1.1 s apart, under the one request a
+  second Open Library states for clients that do not name themselves.
+  *What changed on the way (2026-12-24):* the plan had Google Books list the editions. Its Books API
+  answers no request without a key: every one gets 429 with a daily quota of 0. That is Google's
+  own limit and is not worked around. Google's site still names a volume for an ISBN without a key
+  and gives its front cover, so Google stays as a cover route; `www.googleapis.com` is neither
+  asked nor on the list. A title therefore goes to Open Library only, and Google sees an ISBN. *Why:* it asks book sites only; every request's status is in hand, so "none" and
   "could not ask" cannot be mixed up (R5); year and cover belong to one edition; and nothing breaks
   when Calibre is updated. The first plan went through Calibre's plugins (R19 named Calibre's
   lookup); Joe changed that on 2026-12-24 (see *Alternative Approaches Considered*).
 - **Only a whole answer counts as "none".** `none_found`, `year_differs` and `no_cover` are given
   only when every request made for the book was answered: the list of editions with a clean
   answer, and each cover request with a picture or a clean "no such cover" (Open Library's 404,
-  or Google Books' own "no image" picture). A request that timed out, was refused or throttled
+  Google's answer that it knows no volume or no cover for the ISBN, or Google Books' own "no
+  image" picture). A request that timed out, was refused or throttled
   (403, 429), failed on the server's side or gave an answer that cannot be read makes the outcome
   `could_not_ask:<code>` when it was the list, and `could_not_ask:partial` when it was a cover and
   no other cover passed. *Why:* a throttled lookup would otherwise look like "nothing found", the
@@ -407,11 +425,13 @@ Requirements are the origin's. "Stage 3" means the plan for generated covers.
   | `details_missing`, `own` | never asked; left unchanged (R22, R27) |
 
   Outcomes are kept, so a later run asks only what could not be asked. When several editions pass
-  the match, the first in the order Google Books gave them whose cover passes the picture rule is
-  taken, and at most three covers are fetched for a book. They are editions of one title, author and
+  the match, they are tried in the order Open Library gave them, those with an ISBN first and then
+  those with a cover id; the first whose cover passes the picture rule is taken, and at most three
+  editions are tried for a book. They are editions of one title, author and
   year, so any of them is that book's published cover. One thing the picture rule cannot see: what
-  Google Books holds as the front cover of a scanned volume can be its first page or its binding.
-  The reading after the pass catches that (Unit 10).
+  a book site holds as the front cover of a scanned volume can be its first page or its binding
+  (in the rehearsal 3 of the 12 pictures found, all of old books). The reading after the pass
+  catches that (Unit 10).
 - **A chosen cover is known by the book's file name in the Kindle folder, and by its source.** The
   journal's commit holds folder, full file name and picture. `apply` adds the source's SHA-256 when
   the pattern database names exactly one for that file's path. It opens the database read-only, by
@@ -478,22 +498,26 @@ Requirements are the origin's. "Stage 3" means the plan for generated covers.
   4. **Old copies on the Kindle are his to delete.** With every ticked book changed and mailed
      again, that is up to 43 second copies. Nothing is mailed for him.
   5. **The lookup asks Google Books and Open Library directly,** with the title and author and
-     nothing else, not through Calibre's plugins.
+     nothing else, not through Calibre's plugins. As built, Open Library is asked for the list and
+     Google only for a cover by ISBN (see *Key Technical Decisions*); the alternative, a Google key
+     of his own, is his to choose and is not recommended.
   6. **The invented test book is mailed twice more,** with a cover 500 px and one 700 px high. His
      look says whether 1,000 px is the right floor.
+- The floor is 500 px (2026-12-24). Asked in his roadmap session whether small print and thin lines
+  are sharp in the two test books, he answered "the covers look fine"; that session passed the
+  answer on. He named no size, so "both pass" is a reading, told to him with this stage's report.
 
 ### For Joe, none of which stops the building
 
 - **His go for the first real pass** (Unit 6: four books change), asked with the outcome of
   `apply --rehearse` known.
-- **His go for the real lookup** (Unit 10), which sends the titles and authors of up to 33 of his
-  books to Google Books. A lookup on a later sheet needs his go again. Before he gives it he can
+- **His go for the real lookup** (Unit 10), which sends the title words and the author's family
+  name of up to 33 of his books to Open Library, and to Google the ISBN of each edition that
+  matched. A lookup on a later sheet needs his go again. Before he gives it he can
   read on the sheet's page what will be sent: each ticked row's title and author, exactly as shown
   there (R22).
-- **The floor, after his look at the two test mails:** 1,000 px stays unless he says the smaller
-  covers look right.
-- **What becomes of the `too_small` books,** from the first lookup's counts: the small cover, or a
-  generated one.
+- **What becomes of the `too_small` books** (under 500 px now), from the first lookup's counts: the
+  small cover, or a generated one.
 
 ### Resolved During Planning
 
@@ -507,10 +531,10 @@ Requirements are the origin's. "Stage 3" means the plan for generated covers.
 - **Which cover wins when a new source brings one of its own:** the source's, when the source is new
   to the record (`source_has_cover`). The chosen cover wins for a source on record, whatever cover
   that source brings: that cover is the one the rule replaced.
-- **Which sites the lookup asks (origin, deferred):** Google Books for the editions; for the cover of
-  the matched edition, Open Library by its ISBN and Google Books by its own id, as far as the
-  rehearsal shows each to serve. Google Images, Amazon and Edelweiss are not asked. The rehearsal
-  writes down every host that was contacted, so that R19 can name them.
+- **Which sites the lookup asks (origin, deferred):** Open Library for the works and their editions;
+  for the cover of the matched edition, Google Books by its ISBN and Open Library by its cover id.
+  Google Images, Amazon and Edelweiss are not asked. The rehearsal writes down every host that was
+  contacted, and R19 names them.
 - **What a blocked lookup looks like:** a request that times out, is refused or throttled (403,
   429), fails on the server's side, gives an answer that cannot be read, or points to a host off
   the list. Any of them is `could_not_ask` (`partial` when the list itself came back and a cover
@@ -559,9 +583,8 @@ Requirements are the origin's. "Stage 3" means the plan for generated covers.
 - **How a cover page inside an EPUB takes a picture of another shape.** `ebook-meta` replaces the
   picture and leaves the page that shows it. The probe sets a cover of another shape into the
   invented test EPUB and renders its first page; the session may look at that one.
-- **What covers the two services return, and how large.** Unit 9's rehearsal measures Open Library by
-  ISBN (its large size and its original) and Google Books by the edition's id. Only what the
-  rehearsal shows to work is used.
+- **What covers the two services return, and how large.** Measured by Unit 9's rehearsal: see its
+  table under Unit 9.
 - **The stated difference allowed between an offered picture and the one read back** (a KFX writer may
   encode it again): set from the probe's numbers.
 - **How far back the daily logs reach**, which bounds "mailed before".
@@ -574,10 +597,13 @@ Requirements are the origin's. "Stage 3" means the plan for generated covers.
       cover_change.py         # the command: offer, apply, undo, result, chosen, find
       cover_result_page.py    # the result sheet for Joe
       cover_lookup.py         # the match rule, the outcome codes of a lookup, and the rehearsal
-      cover_lookup_ask.py     # the requests: editions from Google Books, a cover for one edition
+      cover_lookup_ask.py     # the requests: works and editions from Open Library, a cover for one edition
     data/batch_reports/eb496-cover-lookup/
       rehearsal-set.json      # the invented queries and the pass marks, committed before the first run
-      rehearsal-N.json        # each run's record: codes, counts, sizes, hosts
+      rehearsal-N.json        # each run's record: codes, counts, sizes, hosts, the tools' digests
+      rehearsal-N-judged.json # the session's two answers for each cover found
+      rehearsal-N.md          # the verdict and its tables
+      .gitattributes          # these JSON files keep their bytes, so a digest of the set holds
     tests/
       test_cover_picture.py
       test_cover_file.py
@@ -586,6 +612,8 @@ Requirements are the origin's. "Stage 3" means the plan for generated covers.
       test_cover_change_result.py
       test_cover_change_chosen.py
       test_cover_lookup.py
+      test_cover_lookup_ask.py
+      test_cover_lookup_rehearsal.py
       test_cover_change_find.py
       Send-ToKindle.Email.Tests.ps1          # extended
       Convert-ToKindle.ChosenCover.Tests.ps1
@@ -597,7 +625,7 @@ Requirements are the origin's. "Stage 3" means the plan for generated covers.
       pictures\          # every checked picture, as <sha256>.jpg
       candidates.json    # per Kindle file: the picture offered or found, how, and each lookup's outcome
       cut\               # ruled proofs and cut proofs, by row (the session may open these)
-      rehearsal\         # covers fetched for the rehearsal's invented queries (the session may open these)
+      rehearsal\run-N\   # pictures\ and pages\ of a rehearsal run's invented queries (the session may open these)
       result\<sheet>\    # result.html, for Joe only
       lock
 
@@ -610,7 +638,7 @@ Requirements are the origin's. "Stage 3" means the plan for generated covers.
 flowchart TB
     S[Stage 1 sheet: rows and answers] --> O1[offer --picture: Joe's file]
     S --> O2[offer --cut: part of the book's own cover]
-    S --> F[find: Google Books and Open Library, edition by edition]
+    S --> F[find: Open Library and Google Books, edition by edition]
     O1 --> P{Picture rule}
     O2 --> P
     F -- an edition matches, year too --> P
@@ -649,7 +677,7 @@ code); 2 refused, nothing written; 3 usage, configuration or infrastructure.
 
 ### Phase A: a cover goes in and comes out
 
-- [ ] **Unit 1: The picture rule**
+- [x] **Unit 1: The picture rule**
 
 **Goal:** One place decides whether a file may serve as a cover, and writes it out as this project's
 own JPEG.
@@ -674,6 +702,11 @@ own JPEG.
 - `same_picture` says whether two pictures are the same: equal bytes, or equal pixel size and a mean
   difference under a stated bound. Unit 2's read-back check uses it.
 - `ruled` draws a numbered grid of tenths over a picture, for the cut proof.
+- As built (2026-12-24): `cut` has a code of its own, `bad_cut`, for fractions that name no part.
+  `plain` writes a picture out by the same rule without judging its size or shape; the rehearsal
+  saves what it fetched through it, so no file of a book site is kept as it came. A PNG of 16 bits
+  of grey is brought to 8 bits before it is written out: Pillow's own conversion turned it nearly
+  white, and the picture then counted as blank.
 
 **Patterns to follow:** `_rewrite_picture` and `MAX_COVER_PIXELS` in `tools/book_own_cover.py`.
 
@@ -682,8 +715,9 @@ own JPEG.
   transparency comes back as RGB on white.
 - Happy path: `cut` of a picture made of two different covers side by side, right half, gives the
   right cover's pixels.
-- Edge case: a long side of exactly 1,000 px passes and 999 px is `too_small`; a picture of 4,000 px
-  is made smaller to 2,560 px; one of 1,200 px is not enlarged.
+- Edge case: a long side of exactly 500 px passes and 499 px is `too_small` (1,000 and 999 as
+  planned, before Joe's look at the test mails); a picture of 4,000 px is made smaller to 2,560 px;
+  one of 1,200 px is not enlarged.
 - Edge case: a JPEG with an orientation mark of a quarter turn comes out upright with width and
   height exchanged, and carries no such mark.
 - Edge case: a square picture passes; one wider than high is `landscape`.
@@ -1305,9 +1339,9 @@ effect for his sends only once the tree he sends from has it, which waits for EB
 
 ### Phase C: the published cover
 
-- [ ] **Unit 9: The lookup's core, and a rehearsal that measures it**
+- [x] **Unit 9: The lookup's core, and a rehearsal that measures it**
 
-**Goal:** One edition-by-edition lookup at Google Books and Open Library, with our match rule and
+**Goal:** One edition-by-edition lookup at Open Library and Google Books, with our match rule and
 fixed outcome codes; and numbers on what it returns, before any real title is sent.
 
 **Requirements:** R3, R4, R5, R19, R23.
@@ -1316,59 +1350,78 @@ fixed outcome codes; and numbers on what it returns, before any real title is se
 
 **Files:**
 - Create: `tools/cover_lookup.py`, `tools/cover_lookup_ask.py`
-- Create: `data/batch_reports/eb496-cover-lookup/rehearsal-set.json`, and a record for each run
-- Test: `tests/test_cover_lookup.py`, `tests/test_cover_lookup_ask.py`
+- Create: `data/batch_reports/eb496-cover-lookup/rehearsal-set.json` (sealed: never changed after its
+  commit), `.gitattributes` beside it, and for each run `rehearsal-N.json`; for a judged run also
+  `rehearsal-N-judged.json` and `rehearsal-N.md`
+- Test: `tests/test_cover_lookup.py`, `tests/test_cover_lookup_ask.py`,
+  `tests/test_cover_lookup_rehearsal.py`
 
-**Approach:**
-- `tools/cover_lookup_ask.py` makes the requests and nothing else. `editions` asks Google Books once
-  for a title and an author's family name and gives each edition's id, title, subtitle, authors,
-  year, language and ISBNs, with whether the list came back full. `covers` asks for one edition's
-  cover, route by route: Open Library by the edition's ISBN (its large size, then its original),
-  and Google Books by the edition's id. Each request ends in one status: answered, a clean "none"
-  (an empty list; Open Library's 404; Google's own "no image" picture, known by its digest, as
-  Calibre knows it), or a fixed failure code (`timeout`, `no_connection`, `refused`, `throttled`,
-  `server`, `unreadable`, `host`, `too_large`).
-- Every request goes by `https`, to a host on the list, with a client name that says nothing of
-  this project or its user, no key and no contact address. Redirects are followed by this module
-  itself, one step at a time, and only to a host on the list; every host that was contacted is
-  written down. A cover is read up to the byte limit and no further. The pace: one request a
-  second, and Open Library's cover host no more often than its stated limit for requests by ISBN.
+**Approach (as built, 2026-12-24; what changed from the first plan is under *Key Technical
+Decisions*):**
+- `tools/cover_lookup_ask.py` makes the requests and nothing else. `works` asks Open Library's
+  search once for the words of the main title and the author's family name (at most six words;
+  five works come back). `editions_of` asks for a work's editions (at most 100), each with its
+  title, subtitle, authors, year, language, ISBNs and cover ids. `covers` asks for one edition's
+  cover by three routes, largest first: Google Books by the edition's ISBN (its site names a
+  volume for an ISBN, then gives that volume's front cover), Open Library's original by the
+  edition's cover id, and Open Library's large size (500 px). Each request ends in one status:
+  answered, a clean "none", or a fixed failure code (`timeout`, `no_connection`, `refused`,
+  `throttled`, `server`, `unreadable`, `host`, `too_large`).
+- **Only a whole answer is "none".** A list that is there and empty, Open Library's 404 for a
+  cover (asked with `default=false`), Google's answer that it knows no volume or no cover for the
+  ISBN, and Google's own "no image" picture (known by its digest, as Calibre knows it) are "none".
+  An answer without its list, a list of which nothing can be read, a body that stops short of the
+  length it announced, and Google's 404 where it should name a volume are failures.
+- Every request goes by `https`, to a host on the list (`openlibrary.org`,
+  `covers.openlibrary.org`, `archive.org` and its storage hosts, `books.google.com`), with the
+  client name `cover-lookup/1.0`, which says nothing of this project or its user, no key and no
+  contact address. Redirects are followed by this module itself, one step at a time, at most
+  four, and only to a host on the list; every host that was contacted is written down. An answer
+  is read up to its byte limit and no further, in pieces as they come, so a body that trickles
+  cannot outlast the time limit. The pace: 1.1 s between requests, whatever the host.
 - The request function is handed in, so every test runs against a stand-in and none opens a
-  connection.
-- `tools/cover_lookup.py` holds everything that is ours: the match rule (title, author, language,
-  year), the order of editions tried (as returned, at most three for a book), the picture rule on
-  what comes back, and the outcome: `found`, `too_small`, `no_cover`, `year_differs` (with how far
-  the nearest edition's year lay), `none_found`, `could_not_ask:<code>`.
-- A deadline for each request and one for the book. A deadline passed is `could_not_ask:timeout`.
-  Nothing is asked twice in a run.
-- **The rehearsal**, on Joe's go, right after Unit 1. About twenty invented queries, each with a
-  year, drawn by the session without a look at the sheet: ten for trade and academic books published
-  since 1970, some well known and some not (the kind most of Joe's are: 4 of the 39 ticked books
-  with a year are older than 1970); four for titles long out of copyright; four traps (a title with
-  study guides to it, a name as a title with editions in other languages, a work in several
-  volumes, a much-reprinted classic); and one title and author made of nonsense that no book site
-  can match. The set and the pass marks are a tracked file, committed before the first run. The
-  rehearsal asks every route for every edition it tries, to measure them. Its record gives, per
-  query: the code, the number of editions listed and whether the list was full, the editions
-  passed by for each clause of the match, and the pixel size of each cover fetched, by route; and
-  once, the hosts that were contacted. The covers go to `rehearsal\`, with contact pages of them.
-  The queries are the session's own, so it reads them and looks at every cover, and records two
-  answers a query: is it the right book, and is it an actual cover image by Joe's rule.
-- The nonsense query must end in `none_found`, and every host contacted must be on the list;
-  otherwise the rehearsal fails and Unit 10 is not built. The numbers go into this plan, and the
-  hosts into the origin's R19.
-- **A gate, with its pass marks fixed here, before the run.** Unit 10 is built when both hold. Of
-  the ten recent titles, at least three end `found` with a cover that is the right book and an
-  actual cover. And no query, the traps among them, ends `found` with another book's cover. After a
-  wrong accept the match is tightened and the rehearsal is run again (Joe's go covers three runs).
-  Under three of ten, Unit 10 is not built as written, and the numbers go to Joe with the choices:
-  a lower floor (after his look at the test mails), another source of covers, or generated covers
-  for all (stage 3). Joe may set another mark before the run, not after it.
+  connection. The sender itself is tested against a stand-in for the connection.
+- `tools/cover_lookup.py` holds everything that is ours: the words of the question, the match rule
+  (title, author, language, year), which works are asked (those by the author, at most two), the
+  order of editions tried (those with an ISBN first, then those with a cover id; at most three),
+  the picture rule on what comes back, and the outcome: `found`, `too_small`, `no_cover`,
+  `year_differs` (with how far the nearest edition's year lay), `none_found`,
+  `could_not_ask:<code>` (`partial` when the list came back and a cover request failed, `picture`
+  for a file that is no picture).
+- A deadline for each request (20 s) and one for the book (180 s). A deadline passed is
+  `could_not_ask:timeout`. Nothing is asked twice in a run, but for a request that a book's
+  deadline cut short: the next book may ask it again.
+- **The rehearsal** (`rehearse`, `verdict`), on Joe's go. Twenty-one invented queries, each with a
+  year, drawn by the session without a look at the sheet: ten for trade and academic books
+  published since 1970, some well known and some not (the kind most of Joe's are: 4 of the 39
+  ticked books with a year are older than 1970); four for titles long out of copyright; four
+  traps (a title with study guides to it, a name as a title with editions in other languages, a
+  work in several volumes, a much-reprinted classic); two variants (a title written without its
+  colon); and one title and author made of nonsense that no book site can match. The set and the
+  pass marks are a tracked file, committed before the first run and sealed: a run refuses a set
+  that differs from its commit (`changed:set`).
+- The rehearsal asks every route for every edition it tries, to measure them. Its record gives,
+  per query: the code, the works and editions listed and whether the lists were full, the
+  editions passed by for each clause of the match, and the pixel size of each cover fetched, by
+  route; and once, the hosts that were contacted and the digests of the three tools. The covers go
+  to `rehearsal\run-N\pictures\`, written out again by the picture rule, with contact pages in
+  `pages\`. A run that breaks off still writes its record, and is never judged.
+- The queries are the session's own, so it reads them and looks at every cover, and records two
+  answers a query in `rehearsal-N-judged.json`: is it the right book, and is it an actual cover
+  image by Joe's rule. `verdict` holds the run against the marks and writes `rehearsal-N.md`. It
+  judges a run only with the code that made it (`changed:code` otherwise).
+- **A gate, with its pass marks fixed before the run.** Unit 10 is built when both hold. Of the
+  ten recent titles, at least three end `found` with a cover that is the right book and an actual
+  cover. And no query, the traps among them, ends `found` with another book's cover. The nonsense
+  query must end in `none_found`, and every host contacted must be on the list. After a wrong
+  accept the match is tightened and the rehearsal is run again (Joe's go covers three runs).
+  Under three of ten, Unit 10 is not built as written, and the numbers go to Joe with the
+  choices. Joe may set another mark before a run, not after it.
 
 **Execution note:** The match rule is written test-first, on invented titles.
 
 **Patterns to follow:** `main`, `_emit` and `Refused` in `tools/cover_sheet.py`; the three-codes
-rule of `docs/solutions/measurement-harness-null-equals-null-false-agreement-2026-12-12.md`.
+rule of `docs/solutions/best-practices/measurement-harness-null-equals-null-false-agreement-2026-12-12.md`.
 
 **Test scenarios:**
 - Happy path (match): an invented "Main Title: A Long Subtitle" against "Main title" by the same
@@ -1390,7 +1443,8 @@ rule of `docs/solutions/measurement-harness-null-equals-null-false-agreement-202
 - Happy path (stand-in): two editions, the second in the right year with a cover that passes:
   `found`, with that edition's ISBN and year recorded and the kind `title_author_year`.
 - Error path: the list request is refused, throttled, times out, fails on the server's side or
-  gives no JSON: `could_not_ask:<code>` each; it gives an empty list: `none_found`; it names an
+  gives no JSON: `could_not_ask:<code>` each; it gives an answer without its list:
+  `could_not_ask:unreadable`; it gives an empty list: `none_found`; it names an
   edition in the right year whose cover is missing: `no_cover`; whose cover is 300 px high:
   `too_small`; whose cover is a broken file: `could_not_ask:picture`.
 - Edge case: a fourth edition with a cover is not asked for after three were tried.
@@ -1402,13 +1456,64 @@ rule of `docs/solutions/measurement-harness-null-equals-null-false-agreement-202
 - Edge case: after a lookup, neither stream of our process holds the title or the author.
 - Integration: no test opens a connection; the real services are covered by the rehearsal alone,
   and the test files say so.
+- As built: 490 tests in the four cover files. Each guard of the three tools was broken once and
+  the tests run: the picture rule 26 of 26, the asking module 82 of 82, the lookup 85 of 85, after
+  one case that had passed for the wrong reason was written again.
 
 **Verification:**
-- Every path ends in exactly one of the fixed codes, and "none" is reported only when Google Books
-  answered every request and no edition matched.
-- The rehearsal's table is in this plan: per kind of title, how many queries ended `found`, how
-  many of those covers were the right book and how many an actual cover, the sizes by route, and
-  the gate's verdict.
+- Every path ends in exactly one of the fixed codes, and "none" is reported only when Open
+  Library answered every request and no edition matched.
+- The rehearsal's tables are in this plan (below): per kind of title, how many queries ended
+  `found`, how many of those covers were the right book and how many an actual cover, the sizes by
+  route, and the gate's verdict.
+
+**What the rehearsal showed (run 2, 2026-12-24; its record, judgments and tables are in
+`data/batch_reports/eb496-cover-lookup/`).** Verdict: **pass**. 21 queries, 214 requests, the floor
+at 500 px. No request failed, and no address was refused.
+
+| Kind | Queries | found | too_small | no_cover | year_differs | none_found | found: right book | found: actual cover |
+|---|---|---|---|---|---|---|---|---|
+| recent | 10 | 6 | 1 | 2 | 1 | 0 | 6 | 6 |
+| old | 4 | 2 | 0 | 1 | 1 | 0 | 2 | 0 |
+| trap | 4 | 4 | 0 | 0 | 0 | 0 | 4 | 3 |
+| variant | 2 | 0 | 0 | 0 | 0 | 2 | 0 | 0 |
+| nonsense | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
+
+| Route | Editions asked | A picture came | Passed the rule | Under the floor | No cover | Median long side | Largest |
+|---|---|---|---|---|---|---|---|
+| Google by ISBN | 33 | 6 | 3 | 0 | 27 | 1,687 | 3,319 |
+| Open Library, original | 33 | 23 | 20 | 2 | 10 | 1,500 | 4,475 |
+| Open Library, large | 33 | 23 | 20 | 2 | 10 | 500 | 500 |
+
+The gate: 6 of the 10 recent titles were found with the right book's actual cover (the mark is 3),
+no query was given another book's cover, the nonsense query matched nothing, and the hosts
+contacted were `openlibrary.org`, `covers.openlibrary.org`, `books.google.com`, `archive.org` and
+18 of its storage hosts.
+
+What the marks do not count:
+- **A quarter of the pictures found are no actual cover:** 3 of 12, two title pages and a bare
+  binding, all Open Library originals of scanned old books. None is among the recent titles. On
+  the real sheet the reading after the pass undoes such a cover (question 1).
+- **Half of the recent covers found are exactly 500 px.** With the floor at 1,000 px, 3 of the 10
+  would have been found, not 6.
+- **A title written without its colon found nothing** (both variant queries): the search listed
+  no work for the longer run of words.
+- **Google gave a usable picture for 3 of 33 editions.** It is asked first because its pictures
+  are the largest, and it costs two requests an edition.
+- **The first edition that passes is taken, not the best:** one trap query took a cover of 406 x
+  675 px where the next edition had one of 1,080 x 1,837. Another got the jacket of the first
+  volume of a work in several.
+- **Lists were cut** for much-reprinted titles (in one, 138 of 504 editions were seen).
+
+The runs (Joe's go covers three). Run 1 was a trial of two queries; Google's Books API refused
+both (429, a quota of 0), and it was never judged. That finding moved the list to Open Library.
+Run 2 is the one above. **One run is left,** kept for Unit 10's changes to the match. Requests
+outside the runs, all with the set's own invented queries: one to read Google's refusal, a probe of
+12 while the routes were rebuilt, and two wiring checks of the sender (23 and 27 requests). The
+last came after the code review: three queries asked again gave run 2's answers, try for try.
+
+Run 2 was judged with the code of its commit. The review's fixes came after it, so `verdict --run
+2` now answers `changed:code`, as it should; the tables it wrote stand.
 
 - [ ] **Unit 10: `find`, and the first lookup on the real sheet**
 
@@ -1419,9 +1524,10 @@ the counts say how many books are left for stage 3.
 
 **Dependencies:** Units 4, 5, 9 and its gate. A round trip shown on real files, a KFX among them
 (apply, undo, compared byte for byte, apply again): by Unit 6, or else by this unit's first step.
-Joe's go, asked with Unit 6's report and the rehearsal's table.
+Joe's go, asked with Unit 6's report and the rehearsal's tables (those of its third run included).
 
 **Files:**
+- Modify: `tools/cover_lookup.py`, `tools/cover_lookup_ask.py` (the changes below)
 - Modify: `tools/cover_change.py` (`find`)
 - Modify: `tools/cover_result_page.py` (the published source and the lookup's reasons)
 - Modify: `CLAUDE.md`, `feature-manifest.json`,
@@ -1429,6 +1535,21 @@ Joe's go, asked with Unit 6's report and the rehearsal's table.
 - Test: `tests/test_cover_change_find.py`
 
 **Approach:**
+- **First, the changes to the match and to the choice that the rehearsal and the code review
+  asked for.** Each gets an invented case in `tests/test_cover_lookup.py` first, and all are
+  measured together by the rehearsal's third run before any real title is sent. That run must pass
+  the same marks, and its tables go under Unit 9's.
+  - The search is asked again with fewer words when it lists no work (the two variant queries).
+  - Of the editions tried, the largest cover that passes is taken, and the trying stops at the
+    first of 1,000 px or more.
+  - A book without a subtitle does not match an edition whose subtitle makes it a guide to the
+    book, notes on it or a summary of it.
+  - The three-word floor for two subtitles that agree does not count a leading article.
+  - An edition that names several languages, none of them the book's, is passed by.
+  - A work with more than 100 editions is asked for its further pages, up to a stated number
+    (each page is a request; how many is settled when it is built).
+  - The verdict holds trap and variant queries to "asked" as well, so a trap that could not be
+    asked does not count as "no wrong accept".
 - `find [--sheet S] [--row ID ... | --file NAME ...] [--title T --author A --year Y]`: the ticked
   rows without a candidate. Left out with a code and never asked: an own book (`own`, by any sheet's
   mark), a missing or placeholder title or author by stage 1's rule (`details_missing`), no year
@@ -1446,7 +1567,8 @@ Joe's go, asked with Unit 6's report and the rehearsal's table.
   `apply` follows.
 - The line: counts by code; of `too_small`, the count by size band; of `year_differs`, the count by
   how far the nearest edition's year lay (1, 2 to 5, more); how many books' lists came back full
-  (20 entries: there may be editions that were not seen); and the sum left for stage 3
+  (more works than the five listed, more than two by the author, or more than 100 editions of a
+  work: there may be editions that were not seen); and the sum left for stage 3
   (`none_found`, `no_cover`, `year_differs`, `no_year`, `published_not_a_cover`), given with and
   without `too_small`.
 - The first real run, on Joe's go: `find`, then `apply --rehearse`, `apply`. Where Unit 6 changed no
@@ -1552,6 +1674,9 @@ sheet's answers.
   drops a throttled edition with only a log line, it falls back to a general web search that would
   have had to be stopped by replacing a function inside Calibre, and the script would have been
   tied to one plugin version.
+- **A Google API key of Joe's own**, so that Google Books lists the editions as first planned.
+  Not taken: every title would then be asked under his Google account, and Open Library lists
+  editions without a key. It stays his to choose if Open Library's lists prove too thin.
 - **Upgrading Calibre now.** It mends the command and brings Amazon's large covers back through a
   headless browser. Rejected for now: it changes the converter while EB-494 measures it, and it is a
   larger change than this stage needs before the rehearsal has shown that the yield is poor.
@@ -1577,7 +1702,7 @@ sheet's answers.
 | A cover the session misjudged, or a wrong published match, replaces a good cover without a look | The rehearsal counts wrong accepts before any real book is asked; after a lookup pass every fetched cover is read by Joe's rule on a new sheet, and a non-cover is undone; undo per book; the result sheet shows Joe old and new side by side; the year rule |
 | A throttled or half-answered lookup reads as "nothing found", and the book is never asked again | Only a whole answer counts as "none": a failed request inside an answer is `could_not_ask:partial`, and the book is asked again |
 | The rehearsal passes on famous old titles and the real books get nothing | The rehearsal's titles are mostly recent trade and academic books, with traps; its pass marks are fixed before the run |
-| The 1,000 px floor refuses covers that would look fine | The floor is one constant; the probe counts the sizes of the covers kept as good; two test mails with smaller covers (question 6); `too_small` books are Joe's call from the counts |
+| The floor refuses covers that would look fine, or lets through covers that look poor | The floor is one constant, set at 500 px by Joe's look at two test mails with smaller covers (question 6); a larger cover is taken first; the probe counts the sizes of the covers kept as good; a run's record holds every picture's size; `too_small` books are Joe's call from the counts |
 | A book of Joe's own reaches a page the session opens, or its title goes out in a lookup | A file that any sheet marks as his own is own for every command here; own rows on no cut proof; the session opens no result page and no picture file of his; a changed file keeps its time stamp and so does not come back as a new book |
 | A title goes to a host that is no book site | Every request goes to a host on a short list, redirects are followed one step at a time and only to that list, and a test shows a host off the list is never contacted; the rehearsal writes down every host |
 | Text from a book site, or a title, runs as markup in the result page | Every value the tool did not write is escaped; the page holds no script and its policy allows none |
@@ -1586,7 +1711,7 @@ sheet's answers.
 | The journal is lost, or restored from a backup older than the files | Accepted, and said in `CLAUDE.md`: the tool then undoes nothing and takes a changed file for an original. The kept originals are still whole in `kept\`, and each names its book by its own details. `EBOOK_COVER_CHANGE_DIR` can point to a folder that is backed up |
 | A chosen cover replaces the cover a new source brings | `source_has_cover`: a source new to the record keeps its own cover |
 | A harness conversion of a baseline book in the main tree comes out with a chosen cover | Accepted: the cover is no part of what the baselines count, and the log says `Kindle: chosen cover used` |
-| With a lower floor, Google's "no image" placeholder passes as a cover | The floor is lowered only on Joe's word; the reading after the pass would tick it; the near-uniform check stays |
+| With the lower floor, a site's "no image" placeholder passes as a cover | Google's is known by its digest and Open Library is asked with `default=false`, which gives 404 in place of a blank; the reading after the pass would tick one that got through; the near-uniform check stays |
 | A power loss leaves a renamed file whose bytes never reached the disk | Kept files and new files are written through to disk before they get their names |
 | A conversion finishes a book's file in the instant before the swap | The swap never overwrites: the live file is renamed aside and hashed first |
 | The lookup returns only small covers | The rehearsal measures first; the gate before Unit 10; the choices go to Joe |
@@ -1605,7 +1730,8 @@ first lookup (Unit 10).
 ## Phased Delivery
 
 - **Units 1 and 9 land first, together:** the picture rule, the lookup's core and the rehearsal.
-  Joe gave his go for the rehearsal on 2026-12-24, and its numbers size everything after it.
+  Joe gave his go for the rehearsal on 2026-12-24, and its numbers size everything after it. Done
+  2026-12-24: the rehearsal passed (6 of 10 recent titles; see Unit 9), so Unit 10 is built.
 - **Phase A** comes before the real lookup because everything else rests on a safe change and an
   exact undo, and because four books can be done with no lookup at all.
 - **Phase B** makes the change show on the Kindle for a book with no mail copy yet, and keeps it
@@ -1645,4 +1771,5 @@ first lookup (Unit 10).
 - Related PRs: #342 (stage 1), #348 (`take --by-rule`)
 - External: Calibre 9.9.0 source and changelog (github.com/kovidgoyal/calibre);
   manual.calibre-ebook.com (`ebook-meta`, `ebook-polish`, `fetch-ebook-metadata`, `calibre-debug`);
-  openlibrary.org/dev/docs/api/covers
+  openlibrary.org/dev/docs/api/covers and openlibrary.org/dev/docs/api/search
+- The rehearsal's records: `data/batch_reports/eb496-cover-lookup/`

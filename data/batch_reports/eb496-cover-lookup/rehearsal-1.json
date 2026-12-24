@@ -1,0 +1,64 @@
+{
+ "schema": "cover-lookup-rehearsal/1",
+ "run": 1,
+ "partial": true,
+ "complete": true,
+ "started": "2026-12-24T18:18:07+00:00",
+ "finished": "2026-12-24T18:18:08+00:00",
+ "set_sha256": "886d49bbb7a06c331739f3a8ab730c5c93f62f6817e91eaecccd362f6697c5c0",
+ "set_commit": "aa3fd29d3af2b4f813b012fd6616c58c58fd1ae1",
+ "code_sha256": {
+  "cover_lookup.py": "7dffd507881076928c0e1e5679fc4284e72fc5599baa0ea8a7fa2fd92ee04c64",
+  "cover_lookup_ask.py": "d6b157faf6c86d02a7d360bfb5c4f44e3b3336e1cff88afc2dc4290706288d8e",
+  "cover_picture.py": "039b3a2fed077796a4044214f6d99eb39486a69b1e8a2d8b5e7ed8d155ac74e9"
+ },
+ "client": "cover-lookup/1.0",
+ "floor": 1000,
+ "pace_s": 1.0,
+ "open_library_pace_s": 3.2,
+ "queries": [
+  {
+   "id": "r02",
+   "kind": "recent",
+   "code": "could_not_ask:throttled",
+   "year_band": null,
+   "year_distance": null,
+   "listed": 0,
+   "total": null,
+   "list_full": false,
+   "matched": 0,
+   "passed_by": {},
+   "chosen": null,
+   "chosen_isbn": null,
+   "chosen_year": null,
+   "chosen_size": null,
+   "small": null,
+   "tries": []
+  },
+  {
+   "id": "n01",
+   "kind": "nonsense",
+   "code": "could_not_ask:throttled",
+   "year_band": null,
+   "year_distance": null,
+   "listed": 0,
+   "total": null,
+   "list_full": false,
+   "matched": 0,
+   "passed_by": {},
+   "chosen": null,
+   "chosen_isbn": null,
+   "chosen_year": null,
+   "chosen_size": null,
+   "small": null,
+   "tries": []
+  }
+ ],
+ "requests": 2,
+ "hosts": [
+  "www.googleapis.com"
+ ],
+ "hosts_refused": [],
+ "pictures": 0,
+ "pages": 0
+}

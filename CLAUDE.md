@@ -1164,8 +1164,9 @@ recorded conversions it found the right file for 5, none for 77 and a QA report 
 
 ## Cover contact sheet (EB-496, stage 1)
 `tools/cover_sheet.py` shows the cover each converted book itself holds, so that Joe can tick the poor ones. It changes
-no book and sends nothing anywhere: the Kindle folder is only read. Finding a published cover, generating one and putting
-a cover into a book are later stages, not built, and sized by the counts `take` prints. Joe's decisions for them
+no book and sends nothing anywhere: the Kindle folder is only read. Putting a cover into a book and finding a published
+one are stage 2 (the next section, partly built); generating one is a later stage, not built. Both are sized by the
+counts `take` prints. Joe's decisions for them
 (2026-12-24: a published match needs the year, no first pages on the sheet) are in
 `docs/brainstorms/2026-12-23-eb496-cover-replacement-requirements.md`.
 - `build [--new] [--own PATTERN] [--kindle-dir DIR]` reads every `.kfx` and `.azw3` file (`tools/book_own_cover.py`:
@@ -1235,6 +1236,54 @@ a cover into a book are later stages, not built, and sized by the counts `take` 
   setting (`Browser.setDownloadBehavior`), headless or in a window, writes a second download over the first; Chrome's own
   download handling numbers it (checked in a Chrome window, 2026-12-23).
 - Plan: `docs/plans/2026-12-23-002-feat-eb496-cover-contact-sheet-plan.md`.
+
+## Cover change (EB-496, stage 2)
+Stage 2 gives a converted book a better cover without an image model: Joe's own picture, the front cut out of a jacket,
+or the published cover. Built so far (2026-12-24): the picture rule, the lookup's core and its rehearsal. Not built:
+changing a Kindle file and putting it back, the result sheet, the mail copy's cover, and `find`, the lookup with Joe's
+own titles. **Nothing here has sent a title of his or changed a book of his.**
+- **Each real step needs Joe's go:** the first change to real Kindle files, and the lookup with his titles. A rehearsal
+  run sends requests to the real book sites: his go of 2026-12-24 covers three runs, and two are used.
+- `tools/cover_picture.py` is the one rule for a file that may become a cover (`check`): a JPEG or a PNG of one frame,
+  upright or square, not blank, at least 500 px on its long side (`MIN_LONG_SIDE`). It is written out again as this
+  project's own JPEG, never enlarged, made smaller above 2,560 px. Codes: `not_a_picture`, `several_frames`, `too_large`,
+  `too_small`, `landscape`, `blank`, `broken`; `cut` (a part of a picture) adds `bad_cut`. The floor was planned at
+  1,000 px. It is 500 since Joe saw the invented test book mailed with covers 500 and 700 px high and said "the covers
+  look fine"; he named no size, and nothing smaller was tried.
+- `tools/cover_lookup_ask.py` makes the requests and nothing else. Open Library lists the works for the words of the
+  main title and the author's family name, and each work's editions. An edition's cover is asked for by three routes,
+  largest first: Google Books by the ISBN, Open Library's original by its cover id, Open Library's large size (500 px).
+  - Google's Books API (`www.googleapis.com`) answers every request without a key with 429 and a quota of 0. That is
+    Google's own limit: the API is not asked, and the limit is not worked around. A key of Joe's own is his decision.
+    So a title goes to Open Library only, and Google sees the ISBN of an edition that matched.
+  - Hosts: `openlibrary.org`, `covers.openlibrary.org`, `archive.org` and its hosts, `books.google.com`. A redirect is
+    followed one step at a time and only to these. No key and no contact address is sent; the client name is
+    `cover-lookup/1.0`; requests are 1.1 s apart.
+  - Only a whole answer is "none". An answer without its list, one cut short, a throttled or a refused one is a failure
+    code, and the lookup then says `could_not_ask:<code>`, never "none found".
+- `tools/cover_lookup.py` holds the match and the outcome. An edition is the book's when the author's family name, the
+  title's words (a subtitle may be missing on one side), the language where the site gives one, and the year agree: the
+  same year (Joe's rule). Codes: `found`, `too_small`, `no_cover`, `year_differs`, `none_found`,
+  `could_not_ask:<code>`, and `no_year` and `details_missing`, for which nothing is sent. At most two works are listed
+  and three editions tried for a book. To change the match, add an invented case to `tests/test_cover_lookup.py`
+  first. No test opens a connection: the real sites are covered by the rehearsal alone.
+- The rehearsal: `cover_lookup.py rehearse [--only ID ...]` asks the sealed set of 21 invented queries
+  (`data/batch_reports/eb496-cover-lookup/rehearsal-set.json`; never change it) and writes `rehearsal-N.json` beside
+  it. The pictures go to `%LOCALAPPDATA%\EbookAutomation\cover-change\rehearsal\run-N\` (`EBOOK_COVER_CHANGE_DIR`,
+  `--work-dir`; a folder inside a git work tree is refused). The session looks at the pages there and writes
+  `rehearsal-N-judged.json` (right book, actual cover; `--help` gives the format); `verdict --run N` then writes
+  `rehearsal-N.md`. Exit codes: 0 pass; 1 fail, or a query that could not be asked; 2 refused or could not assess
+  (`set_not_committed`, `changed:set`, `changed:code`, `not_a_full_run`, `no_run`, `unknown_id`); 3 usage or
+  infrastructure. A run is judged only by the code that made it: after any change to the three tools an older run
+  answers `changed:code`, and the tables written before stand.
+- Run 2 (2026-12-24) passed: of 10 recent titles 6 were found with the right book's actual cover (the mark is 3), no
+  query got another book's cover, and the nonsense title matched nothing; 214 requests, every host on the list. What
+  the marks do not count: 3 of the 12 pictures found are a title page or a bare binding (scans of old books), half of
+  the recent covers are exactly 500 px, a title written without its colon found nothing, and the first edition that
+  passes is taken, not the largest. The plan's Unit 10 mends the last two, measured by the third run.
+- The session may open `rehearsal\` in that work folder and, once built, `cut\`, and nothing else of it. Stdout is one
+  JSON line of counts, ids and fixed codes. No line and no log entry holds a title or an author.
+- Plan: `docs/plans/2026-12-24-001-feat-eb496-cover-change-stage-2-plan.md` (run 2's tables are under its Unit 9).
 
 ## Book intake decisions (EB-402)
 `tools/book_intake.py decide` and `approve` write Joe's decisions on the review sheet to the decision record and move
