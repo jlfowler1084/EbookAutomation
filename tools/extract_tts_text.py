@@ -7983,6 +7983,26 @@ def _mark_adobe_folio_headers(para_dicts: list[dict], log: Callable[[str], None]
 
 _TITLE_OVER_HEADER = 1.2      # a title's type is this many times the body's, and the header's
 
+# EB-504: words that a number belongs to. "Chapter 3" without its number says nothing.
+_NUMBERED_LABELS = frozenset({'chapter', 'part', 'book', 'volume', 'section', 'lecture', 'article', 'lesson', 'unit',
+                              'appendix'})
+# EB-504: a note that says only where the note before it was from, with or without its own number
+_SAYS_ONLY_IBID = re.compile(r'(?:\d{1,3}[.\s]\s*)?(?:ibid|idem|loc\. ?cit|op\. ?cit)\b', re.IGNORECASE)
+
+
+def _without_page_number(line):
+    """A line in small letters without the page number at either end, so that "238 index of names" and "242 index of
+    names" are one running header; O, o, I and l pass for misread figures.
+
+    A bare label keeps its number (EB-504): "chapter 1" to "chapter 8" are eight chapters, and "92 chapter 2" is the
+    head of chapter 2.
+    """
+    for number in (r'^[\dOoIl]+\s+', r'\s+[\dOoIl]+$'):
+        rest = re.sub(number, '', line).strip()
+        if rest not in _NUMBERED_LABELS:
+            line = rest
+    return line
+
 
 def _title_of_running_header(para_dicts, occurrences, body_size):
     """Index of the printed title that a running header repeats, or None (EB-476).
@@ -8878,7 +8898,7 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         if _is_repeated_sentence(p):
             continue
         text = p.get('text', '').strip()
-        if text and len(text) < 80:
+        if text and len(text) < 80 and not _SAYS_ONLY_IBID.match(text):
             key = text.lower()
             page_num = p.get('page_number', 0)
             if key not in header_page_counts:
@@ -8887,9 +8907,7 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             # Also count a page-number-stripped version so that
             # "238 INDEX OF MODERN AUTHORS" and "242 INDEX OF MODERN AUTHORS"
             # both contribute to a single "index of modern authors" bucket.
-            # Use [\dOoIl] to catch common OCR errors (O→0, l→1, etc.).
-            stripped = re.sub(r'^[\dOoIl]+\s+', '', key).strip()
-            stripped = re.sub(r'\s+[\dOoIl]+$', '', stripped).strip()
+            stripped = _without_page_number(key)
             if stripped and stripped != key and len(stripped) > 3:
                 if stripped not in header_page_counts:
                     header_page_counts[stripped] = set()
@@ -8909,8 +8927,7 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         """The running header text is a copy of, or None: as printed, without a page number at either end
         ("238 INDEX OF MODERN AUTHORS"), or without a chapter number before it ("5. The Turning Point")."""
         text_lower = text.lower()
-        text_stripped = re.sub(r'^[\dOoIl]+\s+', '', text_lower).strip()
-        text_stripped = re.sub(r'\s+[\dOoIl]+$', '', text_stripped).strip()
+        text_stripped = _without_page_number(text_lower)
         text_no_chapnum = re.sub(r'^\d+[\.\):]?\s*', '', text_lower).strip()
         if text_lower in running_headers:
             return text_lower
@@ -9174,6 +9191,48 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
                 _largest[key] = idx
         back_matter_titles = {idx: _own_page[key] for key, idx in _largest.items()}
 
+    # EB-504: a chapter can be named like the book, or like its part. Then the title page holds the first copy of the
+    # words, the page heads repeat them, and the chapter's own title was dropped as one more copy. A copy in type
+    # clearly larger than the text's and the header's is the title when it stands on the page of the bookmark with its
+    # words, or, as the only such copy, directly under a chapter's number. Larger type alone is no sign: a scan's page
+    # heads differ in size, and Pegis has a hundred large ones under their page numbers.
+    own_titles = set()       # indices of such paragraphs
+    if running_headers:
+        _header_of = {}      # index of the paragraph → the running header it is a copy of
+        _header_sizes = {}   # running header → how often each type size
+        for idx, p in enumerate(para_dicts):
+            text = p.get('text', '').strip()
+            if text and not p.get('is_page_marker') and not p.get('is_raw_html'):
+                key = _running_header_key(text)
+                if key is not None:
+                    _header_of[idx] = key
+                    _header_sizes.setdefault(key, Counter())[p.get('font_size', 0)] += 1
+        _bookmark_titles = {(bm.get('page'), _title_letters(bm['title'])) for bm in bookmarks or []}
+        _numbered = {}       # running header → its large copies directly under a number
+        _under_number = False
+        for idx, p in enumerate(para_dicts):
+            text = p.get('text', '').strip()
+            if p.get('is_page_marker'):
+                _under_number = False
+            if p.get('is_page_marker') or not text or p.get('is_raw_html'):
+                continue
+            size = p.get('font_size', 0)
+            if idx in _header_of:
+                key, letters = _header_of[idx], _title_letters(text)
+                header_size = _header_sizes[key].most_common(1)[0][0]
+                if len(letters) >= 3 and size >= _TITLE_OVER_HEADER * max(body_size, header_size):
+                    if (p.get('page_number'), letters) in _bookmark_titles:
+                        own_titles.add(idx)
+                    elif _under_number and p.get('is_centered') and not p.get('_is_a2_running_header'):
+                        _numbered.setdefault(key, []).append(idx)
+            number = re.sub(r'^chapter|[\s.-]', '', text.lower())
+            _under_number = size > body_size + 0.5 and (
+                number in _word_to_num or number in _roman_to_num or bool(re.fullmatch(r'\d{1,3}', number)))
+        own_titles.update(copies[0] for copies in _numbered.values() if len(copies) == 1)
+        for idx in sorted(own_titles):
+            log(f"  Title that a running header repeats, kept: p.{para_dicts[idx].get('page_number')} "
+                f"'{para_dicts[idx]['text'].strip()[:60]}'")
+
     in_blockquote = False
     in_footnotes = False  # tracks whether we're inside a <div class="footnotes"> block
     footnote_rendered = 0  # count of footnote paragraphs rendered
@@ -9279,13 +9338,13 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             text = printed if same_words else back_matter_titles[i]
 
         # Skip running header candidates identified by pre-scan
-        header_title = p.get('_title_of_header', False)  # EB-476: the title that a running header repeats
+        header_title = p.get('_title_of_header', False) or i in own_titles   # a title that a running header repeats
         if i in _rh_strip_indices and not header_title:
             running_header_skipped += 1
             continue
 
         # Skip A2 running headers (long mixed-case headers that slip Phase 0 envelope)
-        if p.get('_is_a2_running_header'):
+        if p.get('_is_a2_running_header') and i not in own_titles:
             running_header_skipped += 1
             # FIX 3 below keeps only the first copy of a running header as a heading. A copy marked by the EB-382 D1
             # rules was that first copy before they marked it, and still stands in for the copies on later pages:
@@ -9326,8 +9385,7 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         # Keep the FIRST occurrence as the actual heading; skip all repeats.
         # Also check a page-number-stripped version for headers like "238 INDEX...".
         text_lower = text.lower()
-        text_stripped = re.sub(r'^[\dOoIl]+\s+', '', text_lower).strip()
-        text_stripped = re.sub(r'\s+[\dOoIl]+$', '', text_stripped).strip()
+        text_stripped = _without_page_number(text_lower)
         rh_key = _running_header_key(text)
         if (rh_key is not None and rh_key != text_lower and p.get('_column_text')
                 and not any(c.isalpha() for c in text)):
@@ -9573,8 +9631,9 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         # identical to the previous heading (decorative title page + body title),
         # demote the second one. Require very high overlap to avoid false positives
         # on headings that just share some common words, and the shared words in the same order: a section's title
-        # may turn its chapter's round ("A in the Light of B", "B in the Light of A"; EB-458).
-        if is_heading and tag in ('h1', 'h2') and last_heading_text:
+        # may turn its chapter's round ("A in the Light of B", "B in the Light of A"; EB-458). Not a chapter named like
+        # the book (EB-504): there FIX 7 makes the title page's copy text and keeps this one.
+        if is_heading and tag in ('h1', 'h2') and last_heading_text and i not in own_titles:
             cur_words = dict.fromkeys(text_lower.split())
             prev_words = dict.fromkeys(last_heading_text.lower().split())
             if cur_words and prev_words and len(cur_words) >= 2:
