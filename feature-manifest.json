@@ -314,6 +314,7 @@
     {"path": "tools/classify_source.py", "type": "python_script", "min_lines": 391},
     {"path": "tools/hidden_text.py", "type": "python_script", "min_lines": 40},
     {"path": "tools/fitted_ocr_layer.py", "type": "python_script", "min_lines": 150},
+    {"path": "tools/ink_note_marks.py", "type": "python_script", "min_lines": 120},
     {"path": "tools/detect_headings_font.py", "type": "python_script", "min_lines": 916},
     {"path": "config/settings.json", "type": "config", "min_lines": 99},
     {"path": "tools/hooks/post-edit-test.ps1", "type": "hook", "min_lines": 61},
