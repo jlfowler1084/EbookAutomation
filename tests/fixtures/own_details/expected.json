@@ -1,0 +1,88 @@
+{
+  "two_authors.opf": {
+    "python": {
+      "state": "no_cover",
+      "title": "Water: Wells & Rivers",
+      "author": "Zoë Müller & Ann Smith",
+      "year": null,
+      "title_missing": false,
+      "author_missing": false
+    },
+    "powershell": {
+      "title": "Water: Wells & Rivers",
+      "authors": "Zoë Müller & Ann Smith"
+    }
+  },
+  "unknown_and_untitled.opf": {
+    "python": {
+      "state": "unreadable:nothing_read",
+      "title": null,
+      "author": null,
+      "year": null,
+      "title_missing": true,
+      "author_missing": true
+    },
+    "powershell": null
+  },
+  "unknown_beside_author.opf": {
+    "python": {
+      "state": "no_cover",
+      "title": "The Long Road",
+      "author": "Ann Smith",
+      "year": null,
+      "title_missing": false,
+      "author_missing": false
+    },
+    "powershell": {
+      "title": "The Long Road",
+      "authors": "Ann Smith"
+    }
+  },
+  "no_title_with_author.opf": {
+    "python": {
+      "state": "no_cover",
+      "title": null,
+      "author": "Ann Smith",
+      "year": null,
+      "title_missing": true,
+      "author_missing": false
+    },
+    "powershell": null
+  },
+  "copy_name_and_unknown.opf": {
+    "python": {
+      "state": "unreadable:nothing_read",
+      "title": null,
+      "author": null,
+      "year": null,
+      "title_missing": true,
+      "author_missing": true
+    },
+    "powershell": null
+  },
+  "copy_name_beside_author.opf": {
+    "python": {
+      "state": "no_cover",
+      "title": null,
+      "author": "Ann Smith",
+      "year": null,
+      "title_missing": true,
+      "author_missing": false
+    },
+    "powershell": null
+  },
+  "calibre_written.opf": {
+    "python": {
+      "state": "no_cover",
+      "title": "Water: Wells & Rivers",
+      "author": "Zoë Müller & Ann Smith",
+      "year": 1987,
+      "title_missing": false,
+      "author_missing": false
+    },
+    "powershell": {
+      "title": "Water: Wells & Rivers",
+      "authors": "Zoë Müller & Ann Smith"
+    }
+  }
+}

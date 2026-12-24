@@ -249,3 +249,49 @@ Describe 'Get-EbookOwnDetails with the installed Calibre' {
         }
     }
 }
+
+# EB-496: tools/book_own_cover.py reads a book's own details by the same rule. tests/test_book_own_cover.py reads
+# the same OPF files, and expected.json says what each of the two gives.
+Describe 'Get-EbookOwnDetails on the OPF files it shares with Python (EB-496)' {
+    BeforeDiscovery {
+        $expected = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixtures\own_details\expected.json') -Raw -Encoding utf8 |
+            ConvertFrom-Json
+        $cases = @($expected.PSObject.Properties | ForEach-Object { @{ Name = $_.Name; Want = $_.Value.powershell } })
+    }
+
+    InModuleScope EbookAutomation -Parameters @{ Cases = $cases } {
+        param($Cases)
+        BeforeAll {
+            $script:SavedTempDir = $script:TempDir
+            $script:TempDir = Join-Path $TestDrive 'temp'
+            New-Item $script:TempDir -ItemType Directory -Force | Out-Null
+            $script:Fixtures = Join-Path $PSScriptRoot 'fixtures\own_details'
+        }
+        AfterAll { $script:TempDir = $script:SavedTempDir }
+
+        It 'gives what expected.json says for <Name>' -TestCases $Cases {
+            param($Name, $Want)
+            $script:Fixture = Join-Path $script:Fixtures $Name
+            Mock Write-EbookLog { }
+            Mock Export-EbookOpf {
+                # Calibre makes a title from the file name, with "_" read as a space.
+                $stem = [IO.Path]::GetFileNameWithoutExtension($Path) -replace '_', ' '
+                $xml = [IO.File]::ReadAllText($script:Fixture).Replace('COPY-NAME-HERE', $stem)
+                [IO.File]::WriteAllText($OpfPath, $xml)
+            }
+            $book = Join-Path $TestDrive 'book.kfx'
+            Set-Content -LiteralPath $book -Value 'invented'
+
+            $own = Get-EbookOwnDetails -Path $book
+
+            Should -Invoke Export-EbookOpf -Times 1 -Exactly
+            Should -Invoke Write-EbookLog -Times 0 -Exactly
+            if ($null -eq $Want) {
+                $own | Should -BeNullOrEmpty
+            } else {
+                $own.Title | Should -BeExactly $Want.title
+                $own.Authors | Should -BeExactly $Want.authors
+            }
+        }
+    }
+}

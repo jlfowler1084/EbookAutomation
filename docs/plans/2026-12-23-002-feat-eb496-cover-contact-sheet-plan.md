@@ -331,7 +331,7 @@ line and the process agree.
 One implementer, in order: each unit builds on the one before, in two or three files. There is no
 parallel work to map.
 
-- [ ] **Unit 1: A Kindle file's own cover and details**
+- [x] **Unit 1: A Kindle file's own cover and details**
 
 **Goal:** One function that says, for a Kindle file, what title, author, year and cover the file itself
 holds, or that it could not be read.
@@ -386,6 +386,10 @@ page as well.
   `SB_` files among them).
 - 6 of the 14 hold a date (2002 to 2026); the other 8 hold none at all. The identifiers are `calibre`
   and `mobi-asin` only: no ISBN.
+- A second look at the dates of the 60 smallest files: 51 hold one, and all 51 stand at midnight
+  ("T00:00:00+00:00"), 50 of them on 2 January, as a year given alone comes out. 47 are from 2000 on, 1
+  from 1970 to 1999 and 3 from before 1970. The year is the one the conversion was given, so for a scan
+  of an old book it need not be the year the book first came out.
 - The invented AZW3 without `--cover`: exit 0, the title and both authors read, no cover file, "No cover
   found". So `no_cover` is tested with the real Calibre. Without `--pubdate` its date is the time of
   conversion, with a time of day; with `--pubdate 1987-01-01` it is midnight of that day. A date whose
