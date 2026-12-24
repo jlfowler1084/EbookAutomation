@@ -39,6 +39,22 @@ ticket: EB-496
 > Calibre (R19 is changed below). (6) The invented test book is mailed twice more, with smaller
 > covers, to find the smallest cover that still looks right.
 
+> **What the first build and the rehearsal showed (2026-12-24).** The picture rule, the lookup and
+> its rehearsal are built (the plan's Units 1 and 9).
+> - **Google Books lists nothing without a key.** Its Books API answers every request without one
+>   with 429 and a quota of 0. That is Google's own limit and is not worked around. Open Library
+>   lists the editions instead; Google's site still gives the cover for an ISBN. So a title goes to
+>   Open Library only, and Google sees the ISBN of an edition that matched (R19, as built).
+> - **The rehearsal passed.** With 21 invented queries (214 requests), 6 of the 10 recent titles
+>   were found with the right book's actual cover (the mark was 3), no query was given another
+>   book's cover, and a title made of nonsense matched nothing. Its tables are in the plan, Unit 9.
+> - **The smallest cover taken is 500 px on its long side.** Joe saw the two test mails (covers 500
+>   and 700 px high) and said "the covers look fine"; the answer came through his roadmap session.
+>   He named no size, so "both pass" is a reading, and his to overrule. With the first floor of
+>   1,000 px, 3 of the 10 would have been found.
+> - **A quarter of the pictures found are no actual cover** (3 of 12: title pages and a bare
+>   binding, all of scanned old books). The reading after a lookup pass puts such a book back.
+
 ## Problem Frame
 
 `Convert-ToKindle` takes page 1 of a PDF as the book's cover, and an EPUB's own cover (EB-180). It never
@@ -220,6 +236,16 @@ are under *Stage 1 result*.
   Calibre. The same titles and authors go to the same sites, with no key and no contact address. A
   throttled answer can then no longer pass for "none found". So the first sentence of R19 now
   reads: the published lookup is the only request the tools make that leaves the home network.
+  **As built (2026-12-24):** Google's Books API answers no request without a key, so the two
+  services have other parts than first planned. Open Library gets the words of the main title (at
+  most six) and the author's family name, and lists the works and their editions. Google gets only
+  the ISBN of an edition that passed the match, and gives that edition's cover. Open Library gives
+  covers by its own cover ids. The hosts contacted are `openlibrary.org`, `covers.openlibrary.org`,
+  `archive.org` and its storage hosts (where Open Library keeps its covers), and
+  `books.google.com`; an answer that points anywhere else is not followed. No key and no contact
+  address is sent, and the client names itself `cover-lookup/1.0`. A Google key of Joe's own would
+  let Google list the editions; then every title would be asked under his account. It is his to
+  choose and is not needed.
 - R20. The part that talks to the image server (taking the node, the request, the cleanup, the record)
   can be used without the cover logic, so the later work on pictures inside books starts from it. The
   rules on taking the node, on never sending again and on the key live inside that part, so a later
@@ -308,7 +334,8 @@ are under *Stage 1 result*.
   lookup: it is installed and needs no key. Planning found that its one-shot command cannot do what
   R3 and R5 ask, and that its Google Books plugin drops a throttled edition without saying so. The
   tool therefore asks Google Books and Open Library itself, one edition at a time, still without a
-  key (R19).
+  key (R19). As built, Open Library lists the editions and Google is asked for a cover by ISBN,
+  because Google lists nothing without a key.
 - **Generation is attended (review).** The node rests with a model loaded, a claim stops it at once, and
   its status cannot tell a resting model from a working one. So R17 can only be kept by asking Joe.
   With Joe there, no secret has to be stored (R24).
@@ -327,13 +354,12 @@ are under *Stage 1 result*.
   route, mail, and R25 has to work with or after its fix.
 - EB-494's report refuses when the converter's code changes between its scored runs. Cover work that
   touches the extractor (for R6's page option, say) waits for its last run.
-- Not verified: that Calibre's lookup finds a cover for a useful share of these books. The plan's
-  Unit 9 measures it with invented queries before any real title is sent, most of them for recent
-  trade and academic books, with pass marks fixed before the run.
-- Not verified: that a cover under 1,000 px on its long side looks poor in the Kindle library. That
-  floor is the bookshop's rule for books on sale. The plan measures the covers that were kept as
-  good, and Joe looks at two more mails of the invented test book, with covers 500 and 700 px high
-  (his yes of 2026-12-24).
+- Measured with invented queries (2026-12-24), not yet with Joe's books: the lookup found the right
+  book's actual cover for 6 of 10 recent trade and academic titles, with pass marks fixed before
+  the run. What it finds for his own books is counted by the first real lookup, on his go.
+- Seen by Joe (2026-12-24): covers 500 and 700 px high on the invented test book "look fine" in the
+  Kindle library, so the floor is 500 px on the long side, not the bookshop's 1,000 px for books on
+  sale. He named no size, and nothing smaller was tried.
 - Read in Calibre's source (2026-12-24): `ebook-meta --cover` exits 0 whether or not it wrote, writes
   all of a file's details back (filled from the file name where the file has none), and writes in
   place. The plan therefore sets a cover on a copy under a neutral name, and checks the copy before
