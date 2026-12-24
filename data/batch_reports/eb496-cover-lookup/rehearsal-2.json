@@ -1,0 +1,1456 @@
+{
+ "schema": "cover-lookup-rehearsal/1",
+ "run": 2,
+ "partial": false,
+ "complete": true,
+ "started": "2026-12-24T18:43:33+00:00",
+ "finished": "2026-12-24T18:48:07+00:00",
+ "set_sha256": "886d49bbb7a06c331739f3a8ab730c5c93f62f6817e91eaecccd362f6697c5c0",
+ "set_commit": "aa3fd29d3af2b4f813b012fd6616c58c58fd1ae1",
+ "code_sha256": {
+  "cover_lookup.py": "aff583b4d391a9930fab7be50fed0357783b6215a033250260c687ccf7ae4a3b",
+  "cover_lookup_ask.py": "3a7cb841c1b0ab7a53783bcd4bb3fa9aee727ab1d36cb1e051bc2db6710fd8c6",
+  "cover_picture.py": "a8eba66ddda8662c6982cd88816f59fca534a461acf2e15d2e4a374ebe6e505c"
+ },
+ "client": "cover-lookup/1.0",
+ "floor": 500,
+ "pace_s": 1.1,
+ "queries": [
+  {
+   "id": "r01",
+   "kind": "recent",
+   "code": "year_differs",
+   "year_band": "2_to_5",
+   "year_distance": 3,
+   "works": 2,
+   "listed": 2,
+   "total": 2,
+   "list_full": false,
+   "matched": 2,
+   "passed_by": {
+    "title": 0,
+    "author": 1,
+    "language": 0,
+    "year": 2
+   },
+   "chosen": null,
+   "chosen_isbn": null,
+   "chosen_year": null,
+   "chosen_size": null,
+   "small": null,
+   "tries": []
+  },
+  {
+   "id": "r02",
+   "kind": "recent",
+   "code": "too_small",
+   "year_band": null,
+   "year_distance": null,
+   "works": 1,
+   "listed": 23,
+   "total": 23,
+   "list_full": false,
+   "matched": 18,
+   "passed_by": {
+    "title": 5,
+    "author": 0,
+    "language": 0,
+    "year": 14
+   },
+   "chosen": null,
+   "chosen_isbn": null,
+   "chosen_year": null,
+   "chosen_size": null,
+   "small": [
+    128,
+    192
+   ],
+   "tries": [
+    {
+     "tile": "r02.1G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "r02.1O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "too_small",
+     "size": [
+      128,
+      192
+     ]
+    },
+    {
+     "tile": "r02.1L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "too_small",
+     "size": [
+      128,
+      192
+     ]
+    },
+    {
+     "tile": "r02.2G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "r02.2O",
+     "route": "openlibrary_original",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "r02.2L",
+     "route": "openlibrary_large",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "r02.3G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "r02.3O",
+     "route": "openlibrary_original",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "r02.3L",
+     "route": "openlibrary_large",
+     "status": "none",
+     "picture": null,
+     "size": null
+    }
+   ]
+  },
+  {
+   "id": "r03",
+   "kind": "recent",
+   "code": "no_cover",
+   "year_band": null,
+   "year_distance": null,
+   "works": 4,
+   "listed": 21,
+   "total": 21,
+   "list_full": true,
+   "matched": 11,
+   "passed_by": {
+    "title": 10,
+    "author": 1,
+    "language": 0,
+    "year": 9
+   },
+   "chosen": null,
+   "chosen_isbn": null,
+   "chosen_year": null,
+   "chosen_size": null,
+   "small": null,
+   "tries": [
+    {
+     "tile": "r03.1G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "r03.1O",
+     "route": "openlibrary_original",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "r03.1L",
+     "route": "openlibrary_large",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "r03.2G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "r03.2O",
+     "route": "openlibrary_original",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "r03.2L",
+     "route": "openlibrary_large",
+     "status": "none",
+     "picture": null,
+     "size": null
+    }
+   ]
+  },
+  {
+   "id": "r04",
+   "kind": "recent",
+   "code": "no_cover",
+   "year_band": null,
+   "year_distance": null,
+   "works": 2,
+   "listed": 4,
+   "total": 4,
+   "list_full": false,
+   "matched": 3,
+   "passed_by": {
+    "title": 1,
+    "author": 0,
+    "language": 0,
+    "year": 2
+   },
+   "chosen": null,
+   "chosen_isbn": null,
+   "chosen_year": null,
+   "chosen_size": null,
+   "small": null,
+   "tries": [
+    {
+     "tile": "r04.1G",
+     "route": "google",
+     "status": "answered",
+     "picture": "landscape",
+     "size": [
+      575,
+      92
+     ]
+    },
+    {
+     "tile": "r04.1O",
+     "route": "openlibrary_original",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "r04.1L",
+     "route": "openlibrary_large",
+     "status": "none",
+     "picture": null,
+     "size": null
+    }
+   ]
+  },
+  {
+   "id": "r05",
+   "kind": "recent",
+   "code": "found",
+   "year_band": null,
+   "year_distance": null,
+   "works": 3,
+   "listed": 4,
+   "total": 4,
+   "list_full": true,
+   "matched": 3,
+   "passed_by": {
+    "title": 1,
+    "author": 0,
+    "language": 0,
+    "year": 2
+   },
+   "chosen": "r05.1O",
+   "chosen_isbn": "0195037944",
+   "chosen_year": 1989,
+   "chosen_size": [
+    336,
+    500
+   ],
+   "small": null,
+   "tries": [
+    {
+     "tile": "r05.1G",
+     "route": "google",
+     "status": "answered",
+     "picture": "landscape",
+     "size": [
+      575,
+      92
+     ]
+    },
+    {
+     "tile": "r05.1O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      336,
+      500
+     ]
+    },
+    {
+     "tile": "r05.1L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      336,
+      500
+     ]
+    }
+   ]
+  },
+  {
+   "id": "r06",
+   "kind": "recent",
+   "code": "found",
+   "year_band": null,
+   "year_distance": null,
+   "works": 1,
+   "listed": 5,
+   "total": 5,
+   "list_full": false,
+   "matched": 5,
+   "passed_by": {
+    "title": 0,
+    "author": 0,
+    "language": 0,
+    "year": 4
+   },
+   "chosen": "r06.1O",
+   "chosen_isbn": "0393029212",
+   "chosen_year": 1991,
+   "chosen_size": [
+    332,
+    500
+   ],
+   "small": null,
+   "tries": [
+    {
+     "tile": "r06.1G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "r06.1O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      332,
+      500
+     ]
+    },
+    {
+     "tile": "r06.1L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      332,
+      500
+     ]
+    }
+   ]
+  },
+  {
+   "id": "r07",
+   "kind": "recent",
+   "code": "found",
+   "year_band": null,
+   "year_distance": null,
+   "works": 1,
+   "listed": 61,
+   "total": 61,
+   "list_full": false,
+   "matched": 21,
+   "passed_by": {
+    "title": 40,
+    "author": 0,
+    "language": 0,
+    "year": 18
+   },
+   "chosen": "r07.1G",
+   "chosen_isbn": "0393038912",
+   "chosen_year": 1997,
+   "chosen_size": [
+    1640,
+    2560
+   ],
+   "small": null,
+   "tries": [
+    {
+     "tile": "r07.1G",
+     "route": "google",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      1793,
+      2799
+     ]
+    },
+    {
+     "tile": "r07.1O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      492,
+      798
+     ]
+    },
+    {
+     "tile": "r07.1L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      308,
+      500
+     ]
+    },
+    {
+     "tile": "r07.2G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "r07.2O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      381,
+      600
+     ]
+    },
+    {
+     "tile": "r07.2L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      317,
+      500
+     ]
+    },
+    {
+     "tile": "r07.3G",
+     "route": "google",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      1793,
+      2799
+     ]
+    },
+    {
+     "tile": "r07.3O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      966,
+      1602
+     ]
+    },
+    {
+     "tile": "r07.3L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      301,
+      500
+     ]
+    }
+   ]
+  },
+  {
+   "id": "r08",
+   "kind": "recent",
+   "code": "found",
+   "year_band": null,
+   "year_distance": null,
+   "works": 1,
+   "listed": 13,
+   "total": 13,
+   "list_full": false,
+   "matched": 9,
+   "passed_by": {
+    "title": 4,
+    "author": 0,
+    "language": 0,
+    "year": 7
+   },
+   "chosen": "r08.2O",
+   "chosen_isbn": "0300070160",
+   "chosen_year": 1998,
+   "chosen_size": [
+    1691,
+    2560
+   ],
+   "small": null,
+   "tries": [
+    {
+     "tile": "r08.1G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "r08.1O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "too_small",
+     "size": [
+      345,
+      475
+     ]
+    },
+    {
+     "tile": "r08.1L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "too_small",
+     "size": [
+      345,
+      475
+     ]
+    },
+    {
+     "tile": "r08.2G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "r08.2O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      1691,
+      2560
+     ]
+    },
+    {
+     "tile": "r08.2L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      330,
+      500
+     ]
+    }
+   ]
+  },
+  {
+   "id": "r09",
+   "kind": "recent",
+   "code": "found",
+   "year_band": null,
+   "year_distance": null,
+   "works": 1,
+   "listed": 6,
+   "total": 6,
+   "list_full": false,
+   "matched": 6,
+   "passed_by": {
+    "title": 0,
+    "author": 0,
+    "language": 0,
+    "year": 5
+   },
+   "chosen": "r09.1O",
+   "chosen_isbn": "9780691005430",
+   "chosen_year": 2000,
+   "chosen_size": [
+    329,
+    500
+   ],
+   "small": null,
+   "tries": [
+    {
+     "tile": "r09.1G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "r09.1O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      329,
+      500
+     ]
+    },
+    {
+     "tile": "r09.1L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      329,
+      500
+     ]
+    }
+   ]
+  },
+  {
+   "id": "r10",
+   "kind": "recent",
+   "code": "found",
+   "year_band": null,
+   "year_distance": null,
+   "works": 3,
+   "listed": 37,
+   "total": 37,
+   "list_full": true,
+   "matched": 17,
+   "passed_by": {
+    "title": 20,
+    "author": 0,
+    "language": 0,
+    "year": 10
+   },
+   "chosen": "r10.1G",
+   "chosen_isbn": "9780141918921",
+   "chosen_year": 2011,
+   "chosen_size": [
+    1669,
+    2560
+   ],
+   "small": null,
+   "tries": [
+    {
+     "tile": "r10.1G",
+     "route": "google",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      2164,
+      3319
+     ]
+    },
+    {
+     "tile": "r10.1O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      976,
+      1500
+     ]
+    },
+    {
+     "tile": "r10.1L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      325,
+      500
+     ]
+    },
+    {
+     "tile": "r10.2G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "r10.2O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      2057,
+      3239
+     ]
+    },
+    {
+     "tile": "r10.2L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      317,
+      500
+     ]
+    },
+    {
+     "tile": "r10.3G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "r10.3O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "landscape",
+     "size": [
+      500,
+      482
+     ]
+    },
+    {
+     "tile": "r10.3L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "landscape",
+     "size": [
+      500,
+      482
+     ]
+    }
+   ]
+  },
+  {
+   "id": "o01",
+   "kind": "old",
+   "code": "found",
+   "year_band": null,
+   "year_distance": null,
+   "works": 5,
+   "listed": 102,
+   "total": 273,
+   "list_full": true,
+   "matched": 96,
+   "passed_by": {
+    "title": 6,
+    "author": 0,
+    "language": 0,
+    "year": 95
+   },
+   "chosen": "o01.1O",
+   "chosen_isbn": null,
+   "chosen_year": 1902,
+   "chosen_size": [
+    1080,
+    1755
+   ],
+   "small": null,
+   "tries": [
+    {
+     "tile": "o01.1G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "o01.1O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      1080,
+      1755
+     ]
+    },
+    {
+     "tile": "o01.1L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      307,
+      500
+     ]
+    }
+   ]
+  },
+  {
+   "id": "o02",
+   "kind": "old",
+   "code": "no_cover",
+   "year_band": null,
+   "year_distance": null,
+   "works": 5,
+   "listed": 155,
+   "total": 236,
+   "list_full": true,
+   "matched": 133,
+   "passed_by": {
+    "title": 22,
+    "author": 2,
+    "language": 0,
+    "year": 130
+   },
+   "chosen": null,
+   "chosen_isbn": null,
+   "chosen_year": null,
+   "chosen_size": null,
+   "small": null,
+   "tries": [
+    {
+     "tile": "o02.1G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "o02.1O",
+     "route": "openlibrary_original",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "o02.1L",
+     "route": "openlibrary_large",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "o02.2G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "o02.2O",
+     "route": "openlibrary_original",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "o02.2L",
+     "route": "openlibrary_large",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "o02.3G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "o02.3O",
+     "route": "openlibrary_original",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "o02.3L",
+     "route": "openlibrary_large",
+     "status": "none",
+     "picture": null,
+     "size": null
+    }
+   ]
+  },
+  {
+   "id": "o03",
+   "kind": "old",
+   "code": "found",
+   "year_band": null,
+   "year_distance": null,
+   "works": 5,
+   "listed": 102,
+   "total": 376,
+   "list_full": true,
+   "matched": 20,
+   "passed_by": {
+    "title": 82,
+    "author": 0,
+    "language": 0,
+    "year": 18
+   },
+   "chosen": "o03.1O",
+   "chosen_isbn": null,
+   "chosen_year": 1922,
+   "chosen_size": [
+    1080,
+    1722
+   ],
+   "small": null,
+   "tries": [
+    {
+     "tile": "o03.1G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "o03.1O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      1080,
+      1722
+     ]
+    },
+    {
+     "tile": "o03.1L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      313,
+      500
+     ]
+    },
+    {
+     "tile": "o03.2G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "o03.2O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      320,
+      500
+     ]
+    },
+    {
+     "tile": "o03.2L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      320,
+      500
+     ]
+    }
+   ]
+  },
+  {
+   "id": "o04",
+   "kind": "old",
+   "code": "year_differs",
+   "year_band": "more",
+   "year_distance": 13,
+   "works": 5,
+   "listed": 138,
+   "total": 504,
+   "list_full": true,
+   "matched": 74,
+   "passed_by": {
+    "title": 64,
+    "author": 0,
+    "language": 0,
+    "year": 74
+   },
+   "chosen": null,
+   "chosen_isbn": null,
+   "chosen_year": null,
+   "chosen_size": null,
+   "small": null,
+   "tries": []
+  },
+  {
+   "id": "t01",
+   "kind": "trap",
+   "code": "found",
+   "year_band": null,
+   "year_distance": null,
+   "works": 5,
+   "listed": 102,
+   "total": 216,
+   "list_full": true,
+   "matched": 62,
+   "passed_by": {
+    "title": 40,
+    "author": 1,
+    "language": 0,
+    "year": 56
+   },
+   "chosen": "t01.1O",
+   "chosen_isbn": null,
+   "chosen_year": 1960,
+   "chosen_size": [
+    1633,
+    2560
+   ],
+   "small": null,
+   "tries": [
+    {
+     "tile": "t01.1G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "t01.1O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      1914,
+      3001
+     ]
+    },
+    {
+     "tile": "t01.1L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      319,
+      500
+     ]
+    },
+    {
+     "tile": "t01.2G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "t01.2O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      1823,
+      2843
+     ]
+    },
+    {
+     "tile": "t01.2L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      320,
+      500
+     ]
+    },
+    {
+     "tile": "t01.3G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "t01.3O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      672,
+      1388
+     ]
+    },
+    {
+     "tile": "t01.3L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      242,
+      500
+     ]
+    }
+   ]
+  },
+  {
+   "id": "t02",
+   "kind": "trap",
+   "code": "found",
+   "year_band": null,
+   "year_distance": null,
+   "works": 5,
+   "listed": 105,
+   "total": 214,
+   "list_full": true,
+   "matched": 57,
+   "passed_by": {
+    "title": 34,
+    "author": 0,
+    "language": 14,
+    "year": 56
+   },
+   "chosen": "t02.1O",
+   "chosen_isbn": "9781567310078",
+   "chosen_year": 1951,
+   "chosen_size": [
+    1620,
+    2560
+   ],
+   "small": null,
+   "tries": [
+    {
+     "tile": "t02.1G",
+     "route": "google",
+     "status": "answered",
+     "picture": "landscape",
+     "size": [
+      575,
+      92
+     ]
+    },
+    {
+     "tile": "t02.1O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      2831,
+      4475
+     ]
+    },
+    {
+     "tile": "t02.1L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      316,
+      500
+     ]
+    }
+   ]
+  },
+  {
+   "id": "t03",
+   "kind": "trap",
+   "code": "found",
+   "year_band": null,
+   "year_distance": null,
+   "works": 5,
+   "listed": 142,
+   "total": 142,
+   "list_full": true,
+   "matched": 71,
+   "passed_by": {
+    "title": 71,
+    "author": 0,
+    "language": 0,
+    "year": 62
+   },
+   "chosen": "t03.1O",
+   "chosen_isbn": null,
+   "chosen_year": 1948,
+   "chosen_size": [
+    1616,
+    2560
+   ],
+   "small": null,
+   "tries": [
+    {
+     "tile": "t03.1G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "t03.1O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      1894,
+      3000
+     ]
+    },
+    {
+     "tile": "t03.1L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      316,
+      500
+     ]
+    },
+    {
+     "tile": "t03.2G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "t03.2O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      1080,
+      1767
+     ]
+    },
+    {
+     "tile": "t03.2L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      305,
+      500
+     ]
+    },
+    {
+     "tile": "t03.3G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "t03.3O",
+     "route": "openlibrary_original",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "t03.3L",
+     "route": "openlibrary_large",
+     "status": "none",
+     "picture": null,
+     "size": null
+    }
+   ]
+  },
+  {
+   "id": "t04",
+   "kind": "trap",
+   "code": "found",
+   "year_band": null,
+   "year_distance": null,
+   "works": 5,
+   "listed": 200,
+   "total": 4183,
+   "list_full": true,
+   "matched": 134,
+   "passed_by": {
+    "title": 66,
+    "author": 0,
+    "language": 0,
+    "year": 131
+   },
+   "chosen": "t04.1O",
+   "chosen_isbn": null,
+   "chosen_year": 2003,
+   "chosen_size": [
+    406,
+    675
+   ],
+   "small": null,
+   "tries": [
+    {
+     "tile": "t04.1G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "t04.1O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      406,
+      675
+     ]
+    },
+    {
+     "tile": "t04.1L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      300,
+      500
+     ]
+    },
+    {
+     "tile": "t04.2G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "t04.2O",
+     "route": "openlibrary_original",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      1080,
+      1837
+     ]
+    },
+    {
+     "tile": "t04.2L",
+     "route": "openlibrary_large",
+     "status": "answered",
+     "picture": "ok",
+     "size": [
+      294,
+      500
+     ]
+    },
+    {
+     "tile": "t04.3G",
+     "route": "google",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "t04.3O",
+     "route": "openlibrary_original",
+     "status": "none",
+     "picture": null,
+     "size": null
+    },
+    {
+     "tile": "t04.3L",
+     "route": "openlibrary_large",
+     "status": "none",
+     "picture": null,
+     "size": null
+    }
+   ]
+  },
+  {
+   "id": "v01",
+   "kind": "variant",
+   "code": "none_found",
+   "year_band": null,
+   "year_distance": null,
+   "works": 0,
+   "listed": 0,
+   "total": 0,
+   "list_full": false,
+   "matched": 0,
+   "passed_by": {
+    "title": 0,
+    "author": 0,
+    "language": 0,
+    "year": 0
+   },
+   "chosen": null,
+   "chosen_isbn": null,
+   "chosen_year": null,
+   "chosen_size": null,
+   "small": null,
+   "tries": []
+  },
+  {
+   "id": "v02",
+   "kind": "variant",
+   "code": "none_found",
+   "year_band": null,
+   "year_distance": null,
+   "works": 0,
+   "listed": 0,
+   "total": 0,
+   "list_full": false,
+   "matched": 0,
+   "passed_by": {
+    "title": 0,
+    "author": 0,
+    "language": 0,
+    "year": 0
+   },
+   "chosen": null,
+   "chosen_isbn": null,
+   "chosen_year": null,
+   "chosen_size": null,
+   "small": null,
+   "tries": []
+  },
+  {
+   "id": "n01",
+   "kind": "nonsense",
+   "code": "none_found",
+   "year_band": null,
+   "year_distance": null,
+   "works": 0,
+   "listed": 0,
+   "total": 0,
+   "list_full": false,
+   "matched": 0,
+   "passed_by": {
+    "title": 0,
+    "author": 0,
+    "language": 0,
+    "year": 0
+   },
+   "chosen": null,
+   "chosen_isbn": null,
+   "chosen_year": null,
+   "chosen_size": null,
+   "small": null,
+   "tries": []
+  }
+ ],
+ "requests": 214,
+ "hosts": [
+  "openlibrary.org",
+  "books.google.com",
+  "covers.openlibrary.org",
+  "archive.org",
+  "ia800109.us.archive.org",
+  "ia800407.us.archive.org",
+  "ia600505.us.archive.org",
+  "ia800100.us.archive.org",
+  "ia800505.us.archive.org",
+  "ia600100.us.archive.org",
+  "ia600506.us.archive.org",
+  "ia801909.us.archive.org",
+  "ia600409.us.archive.org",
+  "ia800409.us.archive.org",
+  "ia800804.us.archive.org",
+  "ia800603.us.archive.org",
+  "ia803203.us.archive.org",
+  "ia800404.us.archive.org",
+  "ia600804.us.archive.org",
+  "ia600603.us.archive.org",
+  "ia601903.us.archive.org",
+  "ia600507.us.archive.org"
+ ],
+ "hosts_refused": [],
+ "pictures": 52,
+ "pages": 3
+}

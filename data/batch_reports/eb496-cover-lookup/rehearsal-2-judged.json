@@ -1,0 +1,69 @@
+{
+ "schema": "cover-lookup-rehearsal-judged/1",
+ "run": 2,
+ "judged": {
+  "r05": {
+   "right_book": true,
+   "actual_cover": true
+  },
+  "r06": {
+   "right_book": true,
+   "actual_cover": true
+  },
+  "r07": {
+   "right_book": true,
+   "actual_cover": true
+  },
+  "r08": {
+   "right_book": true,
+   "actual_cover": true
+  },
+  "r09": {
+   "right_book": true,
+   "actual_cover": true
+  },
+  "r10": {
+   "right_book": true,
+   "actual_cover": true
+  },
+  "o01": {
+   "right_book": true,
+   "actual_cover": false
+  },
+  "o03": {
+   "right_book": true,
+   "actual_cover": false
+  },
+  "t01": {
+   "right_book": true,
+   "actual_cover": false
+  },
+  "t02": {
+   "right_book": true,
+   "actual_cover": true
+  },
+  "t03": {
+   "right_book": true,
+   "actual_cover": true
+  },
+  "t04": {
+   "right_book": true,
+   "actual_cover": true
+  }
+ },
+ "notes": {
+  "how": "Each chosen picture was looked at on the run's contact pages (rehearsal/run-2/pages), by the two definitions in the set's notes. One look by the session that drew the set; no second judge.",
+  "o01": "The work's title page (title, subtitle, author, publisher's device and city), not a cover.",
+  "o03": "The work's title page with publisher and year, not a cover. The second edition tried holds an actual cover.",
+  "t01": "A dark leather binding with gilt ornaments and no title: a bare binding. Nothing on the picture names the work, so right_book rests on the edition's record (title, author, year), not on the look.",
+  "t03": "The jacket of the first volume, which prints the work's title above the volume's own. It belongs to the queried work, and the set gave the first volume's year. For a file that holds another volume or the whole work it would name the wrong volume: a limit of the match, not counted as a wrong accept here. A library's barcode label is on the jacket.",
+  "t04": "An actual cover of 406 x 675 px. The second edition tried holds one of 1,080 x 1,837 px.",
+  "r07": "Google's picture is the chosen one. Both Open Library originals of the same editions are bare library bindings and would have passed the picture rule.",
+  "not_counted_by_the_marks": [
+   "3 of the 12 found pictures are no actual cover (two title pages, one bare binding), all Open Library originals of scanned copies.",
+   "3 of the 6 recent covers found are 500 px on the long side (r05, r06, r09); under the earlier floor of 1,000 px 3 of 10 recent titles would have been found.",
+   "Both variant queries (the subtitle run into the title) listed no work at all.",
+   "Google gave a picture for 3 of the editions asked and a 575 x 92 strip for 3 more, refused as landscape."
+  ]
+ }
+}
