@@ -25,7 +25,7 @@ How a module is written:
 
 ## One Summa module
 
-From `F:\Projects\EbookAutomation`; `$s` is the stem, for example `Summa_2-2_Q129_Greatness_Of_Soul`. The writing rules
+From `F:\Projects\EbookAutomation`; `$s` is the stem, for example `Summa_2-2_Q136_Patience`. The writing rules
 are in `output\summa-demo\game_plan.md`, sections 5 and 6, and the sources in `source_catalogue.md`.
 
 | Step | Command | Must hold |

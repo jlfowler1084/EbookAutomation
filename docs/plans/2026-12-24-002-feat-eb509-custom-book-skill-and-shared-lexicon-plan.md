@@ -1,7 +1,7 @@
 ---
 title: "feat: custom-book skill, and a shared pronunciation lexicon with a check mode"
 type: feat
-status: active
+status: completed
 date: 2026-12-24
 ticket: EB-509 (story under EB-409)
 ---
@@ -193,7 +193,7 @@ several scripts, needs no output folder and loads only the tokenizer.
 
 **Verification:** For a Summa script it prints the same counts as the wrapper's check.
 
-- [ ] **Unit 3: The Summa series uses the shared code**
+- [x] **Unit 3: The Summa series uses the shared code**
 
 **Goal:** `render_demo.py` holds only the series' settings.
 
