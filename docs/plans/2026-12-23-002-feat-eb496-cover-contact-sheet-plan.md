@@ -606,7 +606,7 @@ port (the Playwright plugin refuses `file:` pages):
 - Not checked: Firefox, and the file picker that "Load my saved answers" opens (the file was given to
   its field directly).
 
-- [ ] **Unit 4: `take`: Joe's answers, read back and counted**
+- [x] **Unit 4: `take`: Joe's answers, read back and counted**
 
 **Goal:** `take` checks the saved answers against the sheet, records them, writes the page again from
 them, and prints the counts the later stages are sized by.
@@ -682,6 +682,21 @@ them, and prints the counts the later stages are sized by.
 
 **Verification:** All scenarios pass; `python -m pytest tests/` passes with the Node and Calibre cases
 run, not skipped; `tools/verify-manifest.ps1` passes with the new entries.
+
+**As built (2026-12-23).**
+- "Started from them" is followed through the saves at hand: the taken answers and the other answers
+  files of the sheet in the same folder. A save goes back to the one it loaded, to an earlier one of the
+  same open page, and through such steps to the ones before. So answers given in several sittings (save,
+  load on a fresh page, save) are taken without `--replace`. A save removed from the middle of the chain
+  breaks it. Taken answers that cannot be read are never replaced unasked.
+- The earlier `ticked` pages leave their place before the answers are written, and come back if the
+  write fails. A failure after the write leaves no `ticked` folder; taking the same save again draws it.
+  They may show a book that Joe has since marked as his own.
+- The ticked pages leave off a row that the build marked own and a row that Joe marked own.
+- Added to the line: `source` (`downloads` or `file`), `ticked_own` and `ticked_proof_pages`. Added to
+  the command: `--downloads DIR`.
+- The files the real browser saved for the sheet of invented rows were taken by the command: the
+  numbered copy as the newest, the older one refused by name without `--replace`.
 
 - [ ] **Unit 5: The first sheet**
 

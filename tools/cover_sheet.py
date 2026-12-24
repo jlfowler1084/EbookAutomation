@@ -5,21 +5,29 @@ Kindle file itself holds, proof pages of those covers, and ``sheet.html``, the p
 folder is only read. Nothing is sent anywhere, and no book is changed.
 
 ``guess`` records what the session saw on the proof pages (``guess.json``) and writes the page again.
-:func:`check_answers` is the strict check of an answers file saved from the page.
+
+``take`` reads an answers file saved from the page (``--file``, else the newest one in Downloads), checks
+it (:func:`check_answers`), records it (``answers.json``), writes the page again from it and draws proof
+pages of the ticked rows alone (``ticked/``, without Joe's own books). A save replaces earlier answers
+only when it goes back to them; ``--replace`` with ``--file`` overrides that.
 
 The sheets hold titles, file names and covers, so they stay outside the repository:
 ``%LOCALAPPDATA%\\EbookAutomation\\cover-sheet\\`` (``EBOOK_COVER_SHEET_DIR`` or ``--work-dir`` moves them).
 A work folder inside a git work tree or inside the Kindle folder is refused.
 
-Stdout is one JSON line (``cover_sheet_built``, ``cover_sheet_guessed`` or ``cover_sheet_refused``) of
-counts, sheet ids and fixed codes.
-Progress is logged by row id. Neither holds a file name, a title, an author or the text of an exception.
+Stdout is one JSON line (``cover_sheet_built``, ``cover_sheet_guessed``, ``cover_sheet_taken`` or
+``cover_sheet_refused``) of counts, sheet ids and fixed codes.
+Progress is logged by row id or in counts. Neither holds a file name, a title, an author or the text of an
+exception.
 
 Exit codes:
   0  done
-  1  done, and something needs a look: a file that could not be read, or one left out
+  1  done, and something needs a look: of ``build`` a file that could not be read, or one left out; of
+     ``take`` answers that do not say every cover was looked at (they are recorded)
   2  refused, nothing written (``nothing_readable``; of ``guess``: ``no_sheet``, ``unknown_sheet``,
-     ``unknown_id``, ``not_on_proofs``, ``bad_word``, ``duplicate_id``, ``answers_taken``)
+     ``unknown_id``, ``not_on_proofs``, ``bad_word``, ``duplicate_id``, ``answers_taken``; of ``take``:
+     ``no_file``, ``bad_file``, ``unknown_sheet``, ``changed:rows``, ``incomplete``, ``bad_value:<field>``,
+     ``not_based_on_last``)
   3  usage, config or infrastructure error (``usage``, ``no_kindle_folder``, ``work_dir_refused``,
      ``no_calibre``, ``error``)
 """
@@ -48,7 +56,7 @@ import cover_sheet_page  # noqa: E402
 import llm_calllog  # noqa: E402
 from book_filer.cli_common import ExitCodeParser  # noqa: E402
 from book_own_cover import (PROJECT_ROOT, OwnDetails, clean_detail, find_ebook_meta,  # noqa: E402
-                            read_own)
+                            is_missing_author, is_missing_title, read_own)
 
 logger = logging.getLogger("cover_sheet")
 
@@ -64,6 +72,11 @@ OWN_PREFIX = "sb_"                  # the books Joe compiled himself
 _SHEET_ID = re.compile(r"(\d{8})-(\d+)")
 _DIGEST_KEYS = ("id", "file", "sha256", "cover_sha256", "state")
 _ATTEMPTS = 5
+TICKED_DIR = "ticked"               # proof pages of the ticked rows
+MAX_ANSWERS_BYTES = 4 * 1024 * 1024
+# The name the page saves under, and the two ways a browser numbers a second download.
+_ANSWERS_NAME = re.compile(r"cover-sheet-(\d{8}-\d+)-answers(?: \(\d+\)|\(\d+\))?\.json",
+                           re.IGNORECASE | re.ASCII)
 
 
 class Refused(Exception):
@@ -391,6 +404,169 @@ def check_answers(data: object, record: dict) -> None:
                 refuse(f"bad_value:{key}")
 
 
+# =========================================================================== take
+def newest_answers_file(downloads: Path) -> Path:
+    """The newest answers file of any sheet in the folder, by modification time, then by name."""
+    found = []
+    try:
+        for path in downloads.iterdir():
+            if _ANSWERS_NAME.fullmatch(path.name) and path.is_file():
+                found.append((path.stat().st_mtime_ns, path.name, path))
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    if not found:
+        raise Refused("no_file", EXIT_REFUSED)
+    return max(found)[2]
+
+
+def _read_answers(path: Path) -> dict:
+    """An answers file as far as its schema name. :func:`check_answers` judges the rest."""
+    try:
+        if path.stat().st_size > MAX_ANSWERS_BYTES:
+            raise Refused("bad_file", EXIT_REFUSED)
+        data = json.loads(path.read_bytes().decode("utf-8-sig"))
+    except (OSError, ValueError, RecursionError):
+        raise Refused("bad_file", EXIT_REFUSED) from None
+    if not isinstance(data, dict) or data.get("schema") != cover_sheet_page.ANSWERS_SCHEMA:
+        raise Refused("bad_file", EXIT_REFUSED)
+    return data
+
+
+def _earlier_saves(sheet_dir: Path, record: dict, beside: Path) -> list[dict]:
+    """The sheet's taken answers, and every right answers file of this sheet in the folder ``beside``."""
+    saves = []
+    for path in sorted(beside.iterdir()):
+        match = _ANSWERS_NAME.fullmatch(path.name)
+        if not match or match[1] != record["sheet"] or not path.is_file():
+            continue
+        try:
+            data = _read_answers(path)
+            check_answers(data, record)
+        except Refused:
+            continue                       # not a save
+        saves.append(data)
+    taken = sheet_dir / ANSWERS_FILE
+    if taken.is_file():
+        try:
+            data = _read_answers(taken)
+            check_answers(data, record)
+        except Refused:                    # what it holds is not known, so nothing can go back to it
+            raise Refused("not_based_on_last", EXIT_REFUSED) from None
+        saves.append(data)
+    return saves
+
+
+def _saved_at(answers: dict) -> datetime.datetime:
+    saved = datetime.datetime.fromisoformat(answers["saved"])
+    return saved if saved.tzinfo else saved.replace(tzinfo=datetime.timezone.utc)
+
+
+def _goes_back_to_all(new: dict, saves: Sequence[dict]) -> bool:
+    """True when every save is ``new`` or one it goes back to, directly or through the others.
+
+    A save goes back to the one it started from, and to an earlier one (or one of the same time) of the
+    same open page.
+    """
+    not_reached = {save["save_id"]: save for save in saves}
+    not_reached.pop(new["save_id"], None)
+    reached = [new]
+    while reached and not_reached:
+        later = reached.pop()
+        for save_id, save in list(not_reached.items()):
+            if later["based_on"] == save_id or (later["page_id"] == save["page_id"]
+                                                and _saved_at(save) <= _saved_at(later)):
+                reached.append(not_reached.pop(save_id))
+    return not not_reached
+
+
+def _taken_counts(record: dict, guess: dict, answers: dict) -> dict[str, Any]:
+    """The counts of the ``cover_sheet_taken`` line. What started ticked comes from the sheet alone."""
+    poor, look = guess.get("poor", {}), guess.get("look", {})
+    pairs = list(zip(record["rows"], answers["rows"]))
+    ticked = [(row, answer) for row, answer in pairs if answer["replace"]]
+    ticked_ids = {row["id"] for row, _ in ticked}
+    by_reason = Counter(poor[row_id] for row_id in ticked_ids if row_id in poor)
+    years = [row["year"] for row, _ in ticked if row["year"] is not None]
+    return {
+        "rows": len(pairs),
+        "looked_at_all": answers["looked_at_all"],
+        "ticked": len(ticked),
+        "ticked_no_cover": sum(row["state"] == "no_cover" for row, _ in ticked),
+        "ticked_unreadable": sum(row["state"].startswith("unreadable:") for row, _ in ticked),
+        "ticked_by_reason": {word: by_reason[word] for word in cover_sheet_page.REASON_WORDS},
+        "ticked_by_joe_alone": sum(row["state"] != "no_cover" and row["id"] not in poor for row, _ in ticked),
+        "guess_kept": len(ticked_ids & set(poor)),
+        "guess_removed": len(set(poor) - ticked_ids),
+        "marked_ticked": len(ticked_ids & set(look)),
+        "marked_left": len(set(look) - ticked_ids),
+        "own": sum(answer["own"] for _, answer in pairs),
+        "ticked_own": sum(answer["own"] for _, answer in ticked),
+        "usable_details": sum(not is_missing_title(answer["title"].strip())
+                              and not is_missing_author(answer["author"].strip()) for _, answer in ticked),
+        "details_corrected": sum(any(answer[key].strip() != (row[key] or "").strip() for key in ("title", "author"))
+                                 for row, answer in ticked),
+        "ticked_with_year": len(years),
+        "ticked_before_1970": sum(year < 1970 for year in years),
+    }
+
+
+def take_answers(*, work_dir: Path, file: Path | None, downloads: Path, replace: bool = False) -> dict[str, Any]:
+    """Check an answers file, record it and return the ``cover_sheet_taken`` line. Raises :class:`Refused`."""
+    source = "file"
+    if file is None:
+        source, file = "downloads", newest_answers_file(downloads)
+    elif not file.is_file():
+        raise Refused("no_file", EXIT_REFUSED)
+    answers = _read_answers(file)
+    sheet = answers.get("sheet")
+    # The shape first: the value from the file is never used to build a path.
+    if not isinstance(sheet, str) or not _SHEET_ID.fullmatch(sheet):
+        raise Refused("unknown_sheet", EXIT_REFUSED)
+    try:
+        folder = find_sheet(work_dir, sheet)
+    except Refused:                        # of take, a work folder without sheets is an unknown sheet too
+        raise Refused("unknown_sheet", EXIT_REFUSED) from None
+    record = json.loads((folder / "rows.json").read_text(encoding="utf-8"))
+    check_answers(answers, record)
+    if not replace and not _goes_back_to_all(answers, _earlier_saves(folder, record, file.parent)):
+        raise Refused("not_based_on_last", EXIT_REFUSED)
+
+    guess_file = folder / GUESS_FILE
+    guess = json.loads(guess_file.read_text(encoding="utf-8")) if guess_file.is_file() else {}
+    counts = _taken_counts(record, guess, answers)
+    # A hosted session opens these pages: no book that Joe calls his own here, and render_proofs leaves off
+    # those the build marked own.
+    shown = [row for row, answer in zip(record["rows"], answers["rows"])
+             if answer["replace"] and not answer["own"]]
+    mark = secrets.token_hex(4)
+    ticked = folder / TICKED_DIR
+    building, aside = folder / f"{TICKED_DIR}.building-{mark}", folder / f"{TICKED_DIR}.old-{mark}"
+    try:
+        pages = cover_sheet_page.render_proofs(shown, folder, stem=f"{building.name}/{TICKED_DIR}")
+        # The earlier pages leave their place before the answers are written. They may show a book that
+        # Joe has since called his own, so no failure further on may leave them standing beside the new
+        # answers.
+        if ticked.exists():
+            _rename(ticked, aside)
+        try:
+            replace_files(folder, {
+                ANSWERS_FILE: json.dumps(answers, indent=1, ensure_ascii=False).encode("utf-8"),
+                PAGE_FILE: page_bytes(record, guess, answers),
+            })
+        except BaseException:
+            if aside.exists():
+                _rename(aside, ticked)     # nothing was written, so the sheet is as it was
+            raise
+        if building.exists():
+            _rename(building, ticked)
+    finally:
+        _remove(building)
+        _remove(aside)
+    logger.info("answers taken: rows=%d ticked=%d proof_pages=%d", counts["rows"], counts["ticked"], len(pages))
+    return {"event": "cover_sheet_taken", "sheet": record["sheet"], "source": source, **counts,
+            "ticked_proof_pages": len(pages), "exit_code": EXIT_OK if counts["looked_at_all"] else EXIT_LOOK}
+
+
 # =========================================================================== build
 def exit_code(*, unreadable: int, left_out: int) -> int:
     return EXIT_LOOK if unreadable or left_out else EXIT_OK
@@ -479,6 +655,13 @@ def build_parser() -> _Parser:
                        help=f"a cover to tick; reasons: {', '.join(cover_sheet_page.REASON_WORDS)}")
     guess.add_argument("--look", action="extend", nargs="+", default=[], metavar="ID=MARK",
                        help=f"a cover to mark without a tick; marks: {', '.join(cover_sheet_page.MARK_WORDS)}")
+
+    take = commands.add_parser("take", allow_abbrev=False, help="check and record a saved answers file")
+    take.add_argument("--file", help="the answers file (default: the newest one in the Downloads folder)")
+    take.add_argument("--replace", action="store_true",
+                      help="with --file: take it even when it did not start from the earlier answers")
+    take.add_argument("--downloads", help="where the browser saves (default: Downloads in your user folder)")
+    take.add_argument("--work-dir", help="where the sheets are (as for build)")
     return parser
 
 
@@ -500,6 +683,15 @@ def main(argv: list[str] | None = None, *, reader: Callable | None = None, now: 
             work = work_folder(args.work_dir).resolve()
             _check_work_folder(work, None)
             return _emit(record_guess(work_dir=work, sheet=args.sheet, poor=args.poor, look=args.look))
+        if args.command == "take":
+            if args.replace and args.file is None:
+                raise Refused("usage")
+            work = work_folder(args.work_dir).resolve()
+            _check_work_folder(work, None)
+            return _emit(take_answers(
+                work_dir=work, file=None if args.file is None else Path(args.file),
+                downloads=Path(args.downloads) if args.downloads else Path.home() / "Downloads",
+                replace=args.replace))
         kindle = kindle_folder(args.kindle_dir, args.config)
         work = work_folder(args.work_dir).resolve()
         _check_work_folder(work, kindle)

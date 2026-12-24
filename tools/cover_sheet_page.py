@@ -54,8 +54,9 @@ def cell_centre(index: int) -> tuple[int, int]:
     return left + CELL_WIDTH // 2, top + CELL_HEIGHT // 2
 
 
-def render_proofs(rows: Sequence[Mapping], sheet_dir: Path, per_page: int = PROOF_PER_PAGE) -> list[dict]:
-    """Write ``proofs/proof-NN.png`` under ``sheet_dir`` and return which row ids are on which page.
+def render_proofs(rows: Sequence[Mapping], sheet_dir: Path, per_page: int = PROOF_PER_PAGE,
+                  *, stem: str = "proofs/proof") -> list[dict]:
+    """Write ``<stem>-NN.png`` under ``sheet_dir`` and return which row ids are on which page.
 
     A row's ``cover`` is its picture, relative to ``sheet_dir``, or None. Own rows are left out first.
     """
@@ -64,8 +65,8 @@ def render_proofs(rows: Sequence[Mapping], sheet_dir: Path, per_page: int = PROO
     pages: list[dict] = []
     for start in range(0, len(shown), per_page):
         chunk = shown[start:start + per_page]
-        name = f"proofs/proof-{len(pages) + 1:02d}.png"
-        (sheet_dir / "proofs").mkdir(exist_ok=True)
+        name = f"{stem}-{len(pages) + 1:02d}.png"
+        (sheet_dir / name).parent.mkdir(exist_ok=True)
         _render_page(chunk, sheet_dir).save(sheet_dir / name, "PNG")
         pages.append({"file": name, "ids": [row["id"] for row in chunk]})
     return pages
