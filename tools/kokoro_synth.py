@@ -24,6 +24,11 @@ limit: about 7% faster at 500 phonemes than at 300, and evenly below about 400.
 Each chapter WAV gets a record of its pieces (chapter_NNN.pieces.json), so --repause can
 change the pauses of a rendered book without synthesizing anything again.
 
+Pronunciation (EB-509). --lexicon FILE mends words the voice says wrongly; the top of
+tools/kokoro_lexicon.py explains the file and its guard. The text is cut into pieces on the
+sounds before the lexicon, so a book is cut alike with and without one. --check says what a
+lexicon does to a script, in seconds, without the voice model and without writing anything.
+
 Usage:
     py -3.12 tools/kokoro_synth.py --input output/balabolka-txt/MyBook_balabolka.txt --output-dir output/audiobooks
     py -3.12 tools/kokoro_synth.py --input output/balabolka-txt/MyBook_balabolka.txt --output-dir output/audiobooks --stitch
@@ -31,6 +36,8 @@ Usage:
     py -3.12 tools/kokoro_synth.py --input ... --stitch-only   # stitch existing WAVs without re-synthesizing
     py -3.12 tools/kokoro_synth.py --input ... --pauses my_pauses.json --plan long
     py -3.12 tools/kokoro_synth.py --input ... --repause --pauses my_pauses.json --stitch
+    py -3.12 tools/kokoro_synth.py --input ... --check --lexicon config/kokoro_lexicon.json
+    py -3.12 tools/kokoro_synth.py --input ... --output-dir ... --stitch --lexicon config/kokoro_lexicon.json
 """
 
 import argparse
@@ -41,9 +48,14 @@ import re
 import subprocess
 import sys
 import wave
+from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
+
+import kokoro_lexicon as lx
 
 log = logging.getLogger(__name__)
 
@@ -83,6 +95,7 @@ PAUSE_DEFAULTS = {
 _JOIN_PAUSE = {"para": "paragraph_ms", "sentence": "sentence_ms", "clause": "clause_ms"}   # "word": nothing added
 
 MODEL_PHONEME_LIMIT = 510    # kokoro-onnx splits (and trims) anything longer
+_LIBRARY_CUTS_FROM = MODEL_PHONEME_LIMIT - 1    # its own count is one or two over, so it splits 509 too
 DEFAULT_PLAN = "paragraph"
 # Phonemes per piece. "long" fills pieces close to the limit, with a margin for callers that
 # rewrite phonemes after they are counted. "paragraph" stays where the pace is even.
@@ -203,6 +216,12 @@ def load_kokoro(model_path: Path, voices_path: Path, device: str = "auto"):
             pass
 
     return Kokoro(str(model_path), str(voices_path))
+
+
+def load_tokenizer():
+    """Kokoro's own tokenizer without the voice model: enough to say how a text will sound."""
+    from kokoro_onnx.tokenizer import Tokenizer
+    return Tokenizer()
 
 
 # Kokoro's ONNX model has a 510-phoneme hard limit (~100-150 English words).
@@ -522,17 +541,23 @@ def _progress_path(wav_dir: Path, stem: str) -> Path:
     return wav_dir / f"{stem}{_PROGRESS_SUFFIX}"
 
 
-def load_progress(progress_file: Path) -> set:
+def load_progress(progress_file: Path, lexicon_id: str = "") -> set:
+    """The chapters already rendered with this lexicon. With another one they are rendered again."""
     if progress_file.exists():
         try:
-            return set(json.loads(progress_file.read_text("utf-8")).get("completed", []))
+            saved = json.loads(progress_file.read_text("utf-8"))
+            completed = set(saved.get("completed", []))
         except Exception:
-            pass
+            return set()
+        if completed and saved.get("lexicon", "") != lexicon_id:
+            log.info("%d chapters were rendered with another lexicon — synthesizing them again", len(completed))
+            return set()
+        return completed
     return set()
 
 
-def save_progress(progress_file: Path, completed: set) -> None:
-    progress_file.write_text(json.dumps({"completed": sorted(completed)}, indent=2), "utf-8")
+def save_progress(progress_file: Path, completed: set, lexicon_id: str = "") -> None:
+    progress_file.write_text(json.dumps({"completed": sorted(completed), "lexicon": lexicon_id}, indent=2), "utf-8")
 
 
 # ── M4B stitching ─────────────────────────────────────────────────────────────
@@ -626,12 +651,33 @@ def _stitch_existing(chapters: list, wav_dir: Path, m4b_path: Path, ffmpeg: str)
 
 def render_book(kokoro, input_path: Path, output_dir: Path, voice: str, speed: float, *,
                 pauses: dict | None = None, plan: str = DEFAULT_PLAN, measure=None,
-                stitch: bool = False, ffmpeg: str = "ffmpeg") -> int:
+                stitch: bool = False, ffmpeg: str = "ffmpeg", lexicon: Sequence[lx.Entry] = ()) -> int:
     """Synthesize every chapter of one _balabolka.txt file, and stitch them if asked. Returns an exit code.
 
     measure(text) is the phoneme count used to plan the pieces; by default it asks the
     loaded model's own tokenizer. A caller that rewrites phonemes can pass its own.
+    lexicon rewrites the sounds of each piece after the pieces are planned.
     """
+    if not lexicon:
+        return _render_chapters(kokoro, input_path, output_dir, voice, speed, pauses, plan, measure, stitch, ffmpeg, "")
+
+    measure = measure or phoneme_counter(kokoro)       # taken before the lexicon goes in
+    with lx.applied(kokoro.tokenizer, lexicon) as tally:
+        rc = _render_chapters(kokoro, input_path, output_dir, voice, speed, pauses, plan, measure, stitch, ffmpeg,
+                              lx.digest(lexicon))
+    log.info("lexicon rewrites applied: %s", dict(tally.applied))
+    if tally.held:
+        log.info("lexicon held back, because the word is not in that piece as often as its sound: %s", dict(tally.held))
+    for text, before, after in tally.grown:
+        if before < _LIBRARY_CUTS_FROM <= after:
+            log.error("the lexicon made a piece too long for the model (%d phonemes); it was split without a "
+                      "stated pause: %s", after, text[:70])
+            rc = rc or 1
+    return rc
+
+
+def _render_chapters(kokoro, input_path: Path, output_dir: Path, voice: str, speed: float,
+                     pauses: dict | None, plan: str, measure, stitch: bool, ffmpeg: str, lexicon_id: str) -> int:
     stem, wav_dir, chapters = _read_book(input_path, output_dir)
     if not chapters:
         return 1
@@ -639,7 +685,7 @@ def render_book(kokoro, input_path: Path, output_dir: Path, voice: str, speed: f
     measure = measure or phoneme_counter(kokoro)
 
     progress_file = _progress_path(wav_dir, stem)
-    completed     = load_progress(progress_file)
+    completed     = load_progress(progress_file, lexicon_id)
     wav_files     = []
     all_ok        = True
 
@@ -660,7 +706,7 @@ def render_book(kokoro, input_path: Path, output_dir: Path, voice: str, speed: f
                                 pauses=pauses, plan=plan, measure=measure)
         if ok:
             completed.add(i)
-            save_progress(progress_file, completed)
+            save_progress(progress_file, completed, lexicon_id)
         else:
             all_ok = False
 
@@ -708,6 +754,62 @@ def repause_book(input_path: Path, output_dir: Path, pauses: dict, *,
     return 0
 
 
+# ── Checking a script without rendering it ─────────────────────────────────────
+
+def check_scripts(paths: Sequence[Path], lexicon: Sequence[lx.Entry] = (), plan: str = DEFAULT_PLAN) -> int:
+    """Print what the voice will be given for the scripts. Returns 1 when something needs a look.
+
+    The scripts are cut into pieces and turned into sounds as a render does it, with no voice
+    model. Reported as faults: a lexicon word not mended everywhere it stands (MISMATCH), a piece
+    over the model's limit (TOO LONG), and a line in capitals that is not taken for a heading. A
+    passing check does not say that every word is right: read the list of capitalised words.
+    """
+    tokenizer = load_tokenizer()
+    measure = phoneme_counter(SimpleNamespace(tokenizer=tokenizer))
+    in_text, mended, kinds, names = Counter(), Counter(), Counter(), set()
+    faults, places, longest = [], {}, 0
+
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        for para in text.split("\n\n"):
+            line = para.strip()
+            if (line and "\n" not in line and line == line.upper() and any(c.isalpha() for c in line)
+                    and not _is_chapter_heading(line)):
+                faults.append(f"ALL-CAPS line is not detected as a heading in {path.name}: {line[:70]}")
+        for title, body in split_into_chapters(text):
+            for kind, piece in plan_chapter(title, body, measure, plan=plan):
+                kinds[kind] += 1
+                done = lx.rewrite(piece, tokenizer.phonemize(piece, "en-us"), lexicon)
+                longest = max(longest, len(done.phonemes))
+                if len(done.phonemes) >= _LIBRARY_CUTS_FROM:
+                    faults.append(f"TOO LONG for the model ({len(done.phonemes)} phonemes) in {path.name}: {piece[:70]}")
+                mended.update(done.applied)
+                for entry in lexicon:
+                    found = sum(1 for _ in entry.text_re.finditer(piece))
+                    in_text[entry.word] += found
+                    if found != done.applied.get(entry.word, 0):
+                        places.setdefault(entry.word, []).append(piece[:120])
+            names.update(re.findall(r"\b[A-Z][a-z]+(?:'s)?\b", body))
+            names.update(title.split())
+
+    print(f"\nPLAN     {plan}")
+    print("PIECES   " + "  ".join(f"{k}={kinds[k]}" for k in ("heading", "para", "sentence", "clause", "word"))
+          + f"  longest={longest} phonemes (limit {MODEL_PHONEME_LIMIT})")
+    print("\nLEXICON  (occurrences in script / rewrites applied)")
+    for entry in lexicon:
+        if in_text[entry.word]:
+            state = "MISMATCH" if entry.word in places else "ok "
+            print(f"  {state} {entry.word:18} {in_text[entry.word]:>3} / {mended[entry.word]:>3}   say: {entry.say}")
+        for piece in places.get(entry.word, [])[:3]:
+            print(f"           in: {piece}")
+    print("\nCAPITALISED WORDS -> phonemes after lexicon")
+    for name in sorted(names):
+        print(f"  {name:22} {lx.rewrite(name, tokenizer.phonemize(name, 'en-us'), lexicon).phonemes}")
+    for fault in faults:
+        print(f"\nFAULT    {fault}")
+    return 1 if faults or places else 0
+
+
 # ── Entry point ────────────────────────────────────────────────────────────────
 
 def main() -> int:
@@ -733,6 +835,10 @@ def main() -> int:
                          "see the top of this file")
     ap.add_argument("--pauses",      help="JSON file of pause lengths in milliseconds, overriding the defaults: "
                                           + ", ".join(sorted(PAUSE_DEFAULTS)))
+    ap.add_argument("--lexicon",     help="JSON file of pronunciation fixes (see tools/kokoro_lexicon.py); "
+                                          "the shared one is config/kokoro_lexicon.json")
+    ap.add_argument("--check",       action="store_true",
+                    help="Render nothing; report the pieces, what the lexicon changes, and how names will sound")
     ap.add_argument("--stitch",      action="store_true",
                     help="Stitch per-chapter WAVs to a chaptered M4B after synthesis")
     ap.add_argument("--stitch-only", action="store_true",
@@ -758,15 +864,32 @@ def main() -> int:
             print(f"  {v}")
         return 0
 
-    if not args.input or not args.output_dir:
-        ap.error("--input and --output-dir are required (unless --list-voices)")
+    if not args.input or not (args.output_dir or args.check):
+        ap.error("--input and --output-dir are required (unless --list-voices; --check needs only --input)")
+
+    if args.lexicon and (args.repause or args.stitch_only):
+        ap.error("--lexicon needs a new render: --repause and --stitch-only use the speech as it is")
 
     input_path = Path(args.input)
-    output_dir = Path(args.output_dir)
 
     if not input_path.exists():
         log.error("Input not found: %s", input_path)
         return 1
+
+    try:
+        lexicon = lx.load_lexicon(args.lexicon) if args.lexicon else []
+        if lexicon:
+            lx.require_known_sounds(lexicon, load_tokenizer().vocab)
+    except lx.LexiconError as exc:
+        log.error("Lexicon: %s", exc)
+        return 1
+
+    # ── check ──────────────────────────────────────────────────────────────────
+    if args.check:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")      # the report is full of IPA
+        return check_scripts([input_path], lexicon, args.plan)
+
+    output_dir = Path(args.output_dir)
 
     try:
         pauses = load_pauses(args.pauses)
@@ -789,7 +912,7 @@ def main() -> int:
     model_path, voices_path = ensure_models(model_dir)
     kokoro = load_kokoro(model_path, voices_path, args.device)
     return render_book(kokoro, input_path, output_dir, args.voice, args.speed,
-                       pauses=pauses, plan=args.plan, stitch=args.stitch, ffmpeg=args.ffmpeg)
+                       pauses=pauses, plan=args.plan, stitch=args.stitch, ffmpeg=args.ffmpeg, lexicon=lexicon)
 
 
 if __name__ == "__main__":
