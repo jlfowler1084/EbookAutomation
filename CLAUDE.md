@@ -284,7 +284,7 @@ rewrites the sounds instead (`tools/kokoro_lexicon.py`; its first lines give the
 - The guard: an entry acts on a piece only when its sound stands there no more often than its word. "Can't" sounds
   like "Kant" to espeak; before the guard, the Summa's lexicon changed 156 such places in 23 ordinary books. It counts and
   does not look at positions: a missed form of the word and a sound-alike in one piece cancel out.
-- The shared file (163 entries) holds only words that are right in any book. A word with two readings (uses, proceeds,
+- The shared file (166 entries) holds only words that are right in any book. A word with two readings (uses, proceeds,
   permit) belongs in a series' own file, where the scripts keep to one of them; such rules changed 473 places in the same
   books. So does a surname that two people say differently: Barth and Aquino are mended as "Karl Barth" and "of Aquino".
 - A chapter with a piece that the lexicon made too long is not kept as done, and the book is not put together: the library

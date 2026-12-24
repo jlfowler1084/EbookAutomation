@@ -12,7 +12,9 @@ The renderer depends on this shape:
   mark. It needs one plain word of two letters or more: "SELF-EVIDENT" alone is not taken for a heading, and
   `--check` names it. Never "IT" in a heading: it is read as two letters.
 - No quotation marks, brackets, dashes, asterisks or abbreviations. Write years as they are spoken ("twelve
-  twenty-five"), and a quotation as "He says, ...".
+  twenty-five").
+- "He says, ..." and "Lewis writes, ..." open a quotation, and the gate wants it word for word. A paraphrase is written
+  "He says that ...".
 
 How a module is written:
 
@@ -32,9 +34,16 @@ are in `output\summa-demo\game_plan.md`, sections 5 and 6, and the sources in `s
 |---|---|---|
 | Sources | Everything this section quotes, as `.txt` in `output\summa-demo\extracts\sNN\`: the gate looks for the quotations there and nowhere else. Text that lies in the last section's folder is copied | |
 | Review | Read the finished draft once more beside the sources: who holds each view, how strongly the source says it, each back-reference. Write each claim about another thinker into `extracts\sNN\ledger_working.md`, checked or not | No claim is left that was not compared or labelled as unchecked |
+| Map | `extracts\sNN\claims\<stem>.map`: which lines of which source each paragraph reports. The first lines of `tools\claim_check.py` give the form. Write it with the script, while the lines are known | `--dry-run`: `unmapped=0` |
 | Gate | `py -3.12 output\summa-demo\tools\module_gate.py . $s --src-dir output\summa-demo\extracts\sNN --judged output\summa-demo\extracts\sNN\judged_words.txt` | Exit 0. Read its lists of two-reading and unknown words: they never fail the gate. A word you judged right goes into `judged_words.txt`, so that it is not shown again |
+| Claim check | From `output\summa-demo`, in the background, one at a time: `py -3.12 tools\claim_check.py $s --src-dir extracts\sNN` (6 to 12 minutes). The Blackwell compares each sentence that credits someone with the lines on the map | Each `FLAG` and each `FAILED` line was read beside the book. A real fault goes back to the gate |
 | Render | `pwsh -NoProfile -File output\summa-demo\tools\render_mod.ps1 -Stems $s` (in the background, about two minutes) | `RESULT <stem> render=0 mp3=0 pauses=0` |
 | Phone and commit | The round in `output\summa-demo\README.md`, "After a module is added or changed": all of it, in its order | `RESULT arrived` |
+
+**The claim check is advice** (Joe, 2026-12-24). Most flags are false: a signpost, a remark of your own, an introduction. It
+finds what a review passes over: "should not fast" for "no fast is ordered", a reason that the source does not give. A clean
+run is no proof, and it does not replace the review: it never sees a sentence that credits nobody, nor a wrong pointer
+back to an earlier module. A module may be rendered before its check is in, when it is rendered again after a correction.
 
 The gate faults a word used in a reading the series' lexicon does not give it ("the uses of"): reword it.
 
