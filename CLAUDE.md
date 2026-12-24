@@ -816,24 +816,35 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   one 30 pt line no longer makes its 15 chapter titles h3. On the 45-book kit it finds chapters in Versluis (h1 0, now
   15), Israelology, Return of the Gods, Genesis (Barton), the Dead Sea calendar book, Codex Magica and Sarker. Known
   cost: on scans with an OCR layer, many lines that were already false h3 headings become h1 (h1 count: Kass 1 to 28,
-  Phoenix 1 to 8, now 5, Pegis 1 to 9, Wilson 1 to 3; EB-434). The inline note linker (`_link_inline_note_paragraphs`) stops
-  at the next `h1`/`h2`, so the notes the new chapters cut off are paired run by run (see "Note entries").
+  Phoenix 1 to 8, now 5, Pegis 1 to 9, Wilson 1 to 3; EB-434). Where the headings stand no longer matters to the notes
+  (EB-450; see "Note entries").
 
-## Note entries (EB-428, EB-427, EB-451, EB-497, EB-439)
+## Note entries (EB-428, EB-440, EB-450, EB-497, EB-439)
 - One-line note entries in a row (EB-428): in note contexts only (the footnote zone, or type more than 0.75 pt smaller
   than the body, from `_book_text_metrics`), a line that starts with the next note number followed by a letter, quote
   or bracket, at the notes' left edge, after a line that ends short, starts a new paragraph
   (`extract_with_pdfminer_html`). On the 45-book kit 14 books change and none loses a word: someAuthor links 9 more
   notes, r09 81 more (118 gained, 37 lost, all on the reference's own page), block1 one fewer; genesis6's numbered
   contents and endnotes stand one entry to a paragraph (2,563 more paragraphs). r09's title-case running
-  headers, which this had put into sentences, go with EB-458. Open: block1's chained pairing (EB-440).
-- Notes in one block at the back (EB-427): when the chapter-bounded pass (Strategy 5, `_link_inline_note_paragraphs`)
-  links under 20% of the references, `_pair_back_of_book_notes` splits the references and the notes after the last reference into runs (a new
-  run where the numbering falls back) and pairs the k-th run with the k-th, only when both sides have the same number of
-  runs and each pair ends on the same number (a run of notes may end one past its references). Versluis: 544 links, all
-  in their own chapter's run (370 before, about 202 of them in another chapter's). Mexico keeps its 593. Open: the
-  window's 40,000-character floor reaches past a short chapter (EB-450: block1, r06); block1 links most of its footnotes far
-  from their page (EB-452).
+  headers, which this had put into sentences, go with EB-458.
+- Notes that begin with their number and a full stop, "12. text" (Strategy 5, `_link_inline_note_paragraphs`; EB-440, EB-450,
+  EB-452). Each reference had got the next free note with its number, so one that could not be read shifted all that
+  followed. Now the numbers are matched all together (`ocr_page_layout._sure_pairs`), in two ways: in order through the
+  book, for notes after each chapter or at the back (`_pair_notes_in_order`), and page by page, with the notes that the next
+  page prints before its own (`_pair_footnotes_by_page`). The pages count when they give three quarters as many pairs: such
+  a book has footnotes, and only these are linked. Chapter headings play no part.
+  - Under a tenth of the references there are no notes. Where the numbers fit two chapters equally well, neither is linked
+    (one chapter's notes are missing), unless exactly one note stands before the next reference with the same number.
+  - A number with another one behind it is no note: an index ("3. 5. 7, 9."), a date ("Aug. 5. 1919,"), an empty note.
+  - 50-book kit: Mexico 713 of 714 references (593 before, 41 of them back into an earlier chapter), knock 523 (27), codex 93
+    (0), Versluis 548 (544), Wilsonianism 121 (94), unholy 36 (14, most of them wrong), r06 36 (29), genesis6 4,058 (4,060).
+    Books with footnotes: block1 1,007, all on their own page or the next (1,477, of them 903 far away; about 9 right ones
+    are lost), Schurer 287 (253).
+    Ezekiel 2 and Origen lose 2 wrong links each. The other 37 books are unchanged.
+  - Left: csapp has 13 wrong links from Strategy 3 where it had 50 (EB-500); a figure misread inside the notes is taken for a
+    reference (unholy, about 8).
+  - To change a rule, add an invented book to `tests/test_eb440_notes_in_order.py` first, then compare the links one by one:
+    where they lead, not how many there are.
 - Notes whose numbers are links in the PDF (EB-497). The line builder writes a PDF's links into the text and `_html_escape`
   escapes them, so such a note began with link markup and not with "12.". `_take_out_escaped_links` takes the markup out
   before the notes are linked (it ran after): genesis6 links 4,060 of 4,062 references (0 before), each in its own chapter's
@@ -847,12 +858,6 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
 - A count of links says nothing about where they lead: with EB-497 alone, Return of the Gods had 178 links, to 11 notes.
   Compare the pages, or the chapter's run. To change the rule, add an invented book to
   `tests/test_eb439_collected_notes_by_chapter.py` first.
-- The last chapter's references are not linked to the first chapters' notes (EB-451). After the last heading the window is
-  the rest of the book, so reference 1 found the first "1." of the block. `_notes_blocks_by_chapter` finds a block: runs of
-  notes that follow one another with next to no reference between their starts. From before the block a link goes only to
-  its last run; a note on the reference's own page is always linked. Every link this takes away in codex (20),
-  unholy (21), knock (7), ezekiel2 (6), schurer (5) and origen (1) was wrong; block1 has more links to the same or the
-  next page (548 to 574). To change the rule, add an invented book to `tests/test_eb451_last_chapter_notes.py` first.
 - A numbered paragraph that no reference points to stays as printed (EB-457, `_link_endnotes_collected`). It had become
   a note whose link back led nowhere (572 links on the 50-book kit, now 0), and it may be no note at all: an index entry
   that begins with a year. Every reference that had a link keeps it.

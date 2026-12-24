@@ -189,8 +189,8 @@ def test_a_note_that_opens_in_italics_keeps_them() -> None:
     assert re.search(r'<a href="#noteref_[^"]+">7\.</a> <em>Annals</em>, vol\. 7\.</p>', out)
 
 
-def test_a_note_that_opens_in_italics_keeps_them_when_the_runs_are_paired() -> None:
-    """Notes at the back, numbered again for each chapter: paired run by run (EB-427), with its own markup."""
+def test_a_note_that_opens_in_italics_keeps_them_at_the_back_of_a_book_with_chapters() -> None:
+    """Notes at the back, numbered again for each chapter (EB-427)."""
     filler = f"<p>{BODY * 12}</p>\n" * 30
     chapters = "".join(
         f"<h1>Part {who}</h1>\n" + filler + "".join(f"<p>{BODY}<sup>{n}</sup></p>\n" for n in range(1, 13))
@@ -200,7 +200,7 @@ def test_a_note_that_opens_in_italics_keeps_them_when_the_runs_are_paired() -> N
     log: list[str] = []
     html = chapters + "<h1>Notes</h1>\n" + notes
     out = pipeline._link_inline_note_paragraphs(html, 36, log.append)
-    assert any("Run pairing: 36 references paired" in m for m in log)
+    assert any("36 of 36 references linked" in m for m in log)
     assert _balanced(out)
     assert len(re.findall(r'<a href="#noteref_[^"]+">\d+\.</a> <em>Annals \w+</em>, vol\.', out)) == 36
 

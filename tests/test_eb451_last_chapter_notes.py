@@ -1,8 +1,9 @@
 """EB-451: the last chapter's references are not linked to the first chapters' notes at the back.
 
-Strategy 5 (`_link_inline_note_paragraphs`) looks for a note up to the next chapter heading. After the last
+Strategy 5 (`_link_inline_note_paragraphs`) had looked for a note up to the next chapter heading. After the last
 heading that is the whole rest of the book, so the last chapter's reference 1 found the first "1." of a notes
-block that is numbered again for each chapter: the first chapter's note. No link is better than a wrong one.
+block that is numbered again for each chapter: the first chapter's note. No link is better than a wrong one. Since
+EB-450 the numbers are matched in order instead, and the other chapters of such a book get their own notes.
 
 Every book here is invented.
 """
@@ -16,7 +17,7 @@ from pathlib import Path
 TESTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS_DIR.parent / "tools"))
 
-from extract_tts_text import _link_inline_note_paragraphs, _notes_blocks_by_chapter  # noqa: E402
+from extract_tts_text import _link_inline_note_paragraphs  # noqa: E402
 
 _FILL = "<p>" + ("The road went on through the hills and nobody counted the days. " * 8) + "</p>\n"
 
@@ -62,6 +63,12 @@ def _links(html: str) -> list[tuple[str, int, str, int]]:
     return found
 
 
+def _own(links) -> list[str]:
+    """Whose references are linked, one name for each link; every link must lead to the note of its own."""
+    assert all(who == whose and n == m for who, n, whose, m in links), links
+    return [who for who, *_ in links]
+
+
 def _chapters(sizes: dict[str, int], fill: int = 30) -> _Book:
     book = _Book()
     for who, size in sizes.items():
@@ -72,7 +79,8 @@ def _chapters(sizes: dict[str, int], fill: int = 30) -> _Book:
 def test_the_last_chapter_is_not_linked_to_the_first_chapters_notes() -> None:
     book = _chapters({"anna": 8, "boris": 9, "clara": 8, "david": 7})
     book.new_page().notes("anna", range(1, 9)).notes("boris", range(1, 10)).notes("david", range(1, 8))
-    assert _links(book.html()) == []                    # clara's notes are missing: the runs cannot be paired
+    linked = _own(_links(book.html()))                  # clara's notes are missing: hers might be anyone's
+    assert linked == ["anna"] * 8 + ["boris"] * 9
 
 
 def test_a_reference_misread_inside_the_notes_does_not_hide_the_block() -> None:
@@ -80,25 +88,24 @@ def test_a_reference_misread_inside_the_notes_does_not_hide_the_block() -> None:
     book.new_page().notes("anna", range(1, 6))
     book.add("<p>A line with a raised figure<sup>4</sup> among the notes.</p>\n").notes("anna", range(6, 15))
     book.new_page().notes("david", range(1, 13))
-    assert _links(book.html()) == []
+    assert _own(_links(book.html())) == ["anna"] * 14 + ["david"] * 12
 
 
 def test_a_book_without_page_anchors_is_treated_the_same() -> None:
     book = _chapters({"anna": 8, "boris": 9, "clara": 8, "david": 7})
     book.notes("anna", range(1, 9)).notes("boris", range(1, 10)).notes("david", range(1, 8))
-    assert _links(re.sub(r'<a id="page_\d+"></a>', "", book.html())) == []
+    assert _own(_links(re.sub(r'<a id="page_\d+"></a>', "", book.html()))) == ["anna"] * 8 + ["boris"] * 9
 
 
 def test_it_does_not_depend_on_how_many_references_were_linked() -> None:
-    """Two thirds of the references are linked, so the fallback for books with almost no link never runs."""
+    """Two thirds of the references have their notes behind their own chapter, and the last chapter's are missing."""
     book = _Book()
     for who in ("anna", "boris"):
         book.add(f"<h1>The part of {who}</h1>\n").refs(who, range(1, 13), 2).new_page().notes(who, range(1, 13))
     book.add("<h1>The part of clara</h1>\n").refs("clara", range(1, 13), 2)
     book.new_page().notes("david", range(1, 13)).notes("emma", range(1, 13)).notes("fritz", range(1, 13))
     links = _links(book.html())
-    assert [link for link in links if link[0] == "clara"] == []
-    assert len(links) == 24 and all(who == whose and n == m for who, n, whose, m in links)
+    assert _own(links) == ["anna"] * 12 + ["boris"] * 12
 
 
 def test_one_run_of_notes_at_the_back_is_still_linked() -> None:
@@ -144,15 +151,3 @@ def test_a_footnote_on_its_own_page_is_still_linked_when_a_numbered_list_follows
     book.notes("anna", range(1, 6))
     book.new_page().add(_FILL + "".join(f"<p>{n}. The {n} thing to pack for the road.</p>\n" for n in range(1, 21)))
     assert _links(book.html()) == [("anna", n, "anna", n) for n in range(1, 6)]
-
-
-def test_a_block_is_found_from_its_first_run_to_the_start_of_its_last() -> None:
-    def run(at: int) -> list[tuple[int, int]]:
-        return [(at + n, n) for n in range(1, 6)]
-
-    text = [201, 202, 203, 204]                         # references of the run that begins at 211
-    notes = run(0) + run(10) + run(20) + run(210) + run(400) + run(410)
-    refs = [*text, 301, 302, 303, 304]                  # and of the one that begins at 401
-    assert _notes_blocks_by_chapter(notes, refs) == [(1, 21), (401, 411)]
-    assert _notes_blocks_by_chapter(run(0), refs) == []
-    assert _notes_blocks_by_chapter([], refs) == []
