@@ -124,18 +124,18 @@ def test_nothing_of_the_source_file_is_carried_over() -> None:
 
 # --- size -------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize(("size", "code"), [((667, 1000), "ok"), ((666, 999), "too_small"),
-                                            ((1000, 1000), "ok"), ((999, 999), "too_small")])
-def test_the_floor_is_one_thousand_pixels_on_the_long_side(size: tuple[int, int], code: str) -> None:
+@pytest.mark.parametrize(("size", "code"), [((333, 500), "ok"), ((333, 499), "too_small"),
+                                            ((500, 500), "ok"), ((499, 499), "too_small")])
+def test_the_floor_is_five_hundred_pixels_on_the_long_side(size: tuple[int, int], code: str) -> None:
     result = check(as_bytes(drawn(size)))
     assert result.code == code and result.source_size == size
     assert (result.jpeg is None) == (code != "ok")
 
 
 def test_the_floor_is_one_named_number(monkeypatch: pytest.MonkeyPatch) -> None:
-    small = as_bytes(drawn((400, 600)))
+    small = as_bytes(drawn((300, 450)))
     assert check(small).code == "too_small"
-    monkeypatch.setattr(cover_picture, "MIN_LONG_SIDE", 500)
+    monkeypatch.setattr(cover_picture, "MIN_LONG_SIDE", 450)
     assert check(small).ok
 
 
@@ -273,7 +273,7 @@ def test_the_right_half_of_a_jacket_is_the_front_cover() -> None:
 def test_a_cut_is_judged_like_any_cover() -> None:
     whole, _ = jacket()
     assert cut(whole, 0.0, 0.0, 1.0, 0.4).code == "landscape"
-    assert cut(whole, 0.5, 0.0, 0.75, 0.5).code == "too_small"
+    assert cut(whole, 0.5, 0.0, 0.625, 0.25).code == "too_small"         # 300 x 450
     assert cut(b"not a picture", 0.5, 0.0, 1.0, 1.0).code == "not_a_picture"
 
 

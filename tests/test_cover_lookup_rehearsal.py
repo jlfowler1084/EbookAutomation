@@ -172,7 +172,7 @@ def test_a_run_writes_its_record_its_pictures_and_one_line(tmp_path: Path, capsy
                     "hosts_refused": 0, "pictures": 4, "pages": 1, "exit_code": 1}
     record = json.loads((records / "rehearsal-1.json").read_text(encoding="utf-8"))
     assert record["complete"] and not record["partial"] and record["set_commit"] == "c" * 40
-    assert record["floor"] == 1000 and record["client"] == "cover-lookup/1.0" and len(record["set_sha256"]) == 64
+    assert record["floor"] == 500 and record["client"] == "cover-lookup/1.0" and len(record["set_sha256"]) == 64
     assert sorted(record["code_sha256"]) == ["cover_lookup.py", "cover_lookup_ask.py", "cover_picture.py"]
     by_id = {query["id"]: query for query in record["queries"]}
     assert [query["id"] for query in record["queries"]] == ["r01", "r02", "r03", "r04", "t01", "n01"]
@@ -357,7 +357,7 @@ def record_of(codes: dict[str, str], hosts: list[str] | None = None) -> dict:
     kinds = {"r": "recent", "t": "trap", "n": "nonsense", "o": "old", "v": "variant"}
     return {"schema": "cover-lookup-rehearsal/1", "run": 1, "partial": False, "complete": True, "requests": 40,
             "hosts": ["openlibrary.org", "covers.openlibrary.org"] if hosts is None else hosts,
-            "hosts_refused": [], "floor": 1000,
+            "hosts_refused": [], "floor": 500,
             "queries": [{"id": one, "kind": kinds[one[0]], "code": code,
                          "tries": [{"tile": f"{one}.1O", "route": "openlibrary_original", "status": "answered",
                                     "picture": "ok", "size": [1200, 1800]}] if code == "found" else []}

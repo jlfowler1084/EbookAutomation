@@ -32,9 +32,10 @@ MAX_PIXELS = 40_000_000
 MAX_BYTES = 64 * 1024 * 1024
 """No file larger than this is opened at all."""
 
-MIN_LONG_SIDE = 1_000
-"""The floor. It is KDP's minimum for a book on sale, not a measure of how a cover looks in a Kindle
-library: Joe's look at the test books mailed with covers 500 and 700 px high may move it."""
+MIN_LONG_SIDE = 500
+"""The floor: the smaller of the two test covers (333 x 500 and 700 px high) that Joe looked at on
+his Kindle on 2026-12-24 and found fine. Nothing smaller was tried. It was 1,000 px before, which is
+KDP's minimum for a book on sale and no measure of how a cover looks in a Kindle library."""
 
 MAX_LONG_SIDE = 2_560
 JPEG_QUALITY = 90
