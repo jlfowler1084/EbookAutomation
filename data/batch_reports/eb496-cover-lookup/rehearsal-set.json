@@ -1,0 +1,44 @@
+{
+ "schema": "cover-lookup-rehearsal-set/1",
+ "drawn": "2026-12-24",
+ "drawn_by": "the session, from its own knowledge of published books",
+ "notes": [
+  "Committed before the first run. The queries are invented: none was taken from the cover sheet, the Kindle folder or any list of the user's books, and none of those was looked at for the drawing.",
+  "The mix is the plan's (docs/plans/2026-12-24-001-feat-eb496-cover-change-stage-2-plan.md, Unit 9): ten trade and academic books published since 1970, some well known and some not (recent); four titles long out of copyright (old); four traps (t01 a title with study guides to it, t02 a name as a title with editions in other languages, t03 a work in several volumes, t04 a much-reprinted classic); one title and author made of nonsense (n01).",
+  "The two variant queries are an addition to the plan's mix: two of the recent titles written as a file name gives them, the subtitle run into the title without punctuation. They do not count for the recent mark. A wrong cover accepted for one counts as a wrong accept.",
+  "A query's year is the year the work first came out in this form (o02: its first trade edition; o03: the abridged edition; t02: the first English translation; t03: the first volume). t04's year is the year of one of its many reprints.",
+  "right_book: the cover belongs to the queried work by the queried author, in any edition of it. Not right: a study guide, another work, another author's book of the same title.",
+  "actual_cover: an actual cover image by Joe's rule of 2026-12-23. Not one: a page of text, a title page, a bare binding, a placeholder that a tool made, a whole jacket with back and front in one picture.",
+  "The verdict has three results. pass: every mark holds. fail: a wrong accept, the nonsense query matched, a host off the list was contacted, or fewer recent titles than the mark although every recent query was asked and every found cover judged. could_not_assess: a found cover is not judged, the nonsense query could not be asked, or fewer recent titles than the mark while a recent query could not be asked.",
+  "After a wrong accept the match is tightened and the rehearsal run again; Joe's go of 2026-12-24 covers three runs. Joe may set another mark before the first run, not after it."
+ ],
+ "pass_marks": {
+  "recent_found_right_and_actual_at_least": 3,
+  "wrong_accepts_at_most": 0,
+  "nonsense_must_end": "none_found",
+  "hosts_off_the_list_at_most": 0
+ },
+ "queries": [
+  {"id": "r01", "kind": "recent", "title": "The Rise of the Western World: A New Economic History", "author": "Douglass C. North & Robert Paul Thomas", "year": 1973, "language": "en"},
+  {"id": "r02", "kind": "recent", "title": "The Soul of a New Machine", "author": "Tracy Kidder", "year": 1981, "language": "en"},
+  {"id": "r03", "kind": "recent", "title": "Imagined Communities: Reflections on the Origin and Spread of Nationalism", "author": "Benedict Anderson", "year": 1983, "language": "en"},
+  {"id": "r04", "kind": "recent", "title": "Sweetness and Power: The Place of Sugar in Modern History", "author": "Sidney W. Mintz", "year": 1985, "language": "en"},
+  {"id": "r05", "kind": "recent", "title": "Albion's Seed: Four British Folkways in America", "author": "David Hackett Fischer", "year": 1989, "language": "en"},
+  {"id": "r06", "kind": "recent", "title": "Nature's Metropolis: Chicago and the Great West", "author": "William Cronon", "year": 1991, "language": "en"},
+  {"id": "r07", "kind": "recent", "title": "Guns, Germs, and Steel: The Fates of Human Societies", "author": "Jared Diamond", "year": 1997, "language": "en"},
+  {"id": "r08", "kind": "recent", "title": "Seeing Like a State: How Certain Schemes to Improve the Human Condition Have Failed", "author": "James C. Scott", "year": 1998, "language": "en"},
+  {"id": "r09", "kind": "recent", "title": "The Great Divergence: China, Europe, and the Making of the Modern World Economy", "author": "Kenneth Pomeranz", "year": 2000, "language": "en"},
+  {"id": "r10", "kind": "recent", "title": "Thinking, Fast and Slow", "author": "Daniel Kahneman", "year": 2011, "language": "en"},
+  {"id": "o01", "kind": "old", "title": "The Varieties of Religious Experience: A Study in Human Nature", "author": "William James", "year": 1902, "language": "en"},
+  {"id": "o02", "kind": "old", "title": "The Education of Henry Adams", "author": "Henry Adams", "year": 1918, "language": "en"},
+  {"id": "o03", "kind": "old", "title": "The Golden Bough: A Study in Magic and Religion", "author": "James George Frazer", "year": 1922, "language": "en"},
+  {"id": "o04", "kind": "old", "title": "On Liberty", "author": "John Stuart Mill", "year": 1859, "language": "en"},
+  {"id": "t01", "kind": "trap", "title": "To Kill a Mockingbird", "author": "Harper Lee", "year": 1960, "language": "en"},
+  {"id": "t02", "kind": "trap", "title": "Siddhartha", "author": "Hermann Hesse", "year": 1951, "language": "en"},
+  {"id": "t03", "kind": "trap", "title": "The Second World War", "author": "Winston S. Churchill", "year": 1948, "language": "en"},
+  {"id": "t04", "kind": "trap", "title": "Pride and Prejudice", "author": "Jane Austen", "year": 2003, "language": "en"},
+  {"id": "v01", "kind": "variant", "title": "Guns Germs and Steel The Fates of Human Societies", "author": "Jared Diamond", "year": 1997, "language": "en"},
+  {"id": "v02", "kind": "variant", "title": "Seeing Like a State How Certain Schemes to Improve the Human Condition Have Failed", "author": "James C. Scott", "year": 1998, "language": "en"},
+  {"id": "n01", "kind": "nonsense", "title": "Zorvath Quelmire and the Brass Lanterns of Uppendrake", "author": "Thessaly Vornackle-Prewitt", "year": 1987, "language": "en"}
+ ]
+}
