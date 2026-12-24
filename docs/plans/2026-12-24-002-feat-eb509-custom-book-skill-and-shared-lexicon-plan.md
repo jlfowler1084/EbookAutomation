@@ -239,7 +239,7 @@ of `Summa_1_Q033_The_Father` rendered again are byte for byte the WAVs on disk.
 
 **Verification:** The feature manifest check passes.
 
-- [ ] **Unit 5: The skill and the two state files**
+- [x] **Unit 5: The skill and the two state files**
 
 **Goal:** R1.
 
@@ -272,7 +272,7 @@ notes. Their content goes into the Summa's repository and is committed before an
 
 **Verification:** The three answers are right without any other file being named by the tester.
 
-- [ ] **Unit 6: Documentation and close**
+- [x] **Unit 6: Documentation and close**
 
 **Goal:** The next session finds all this.
 
