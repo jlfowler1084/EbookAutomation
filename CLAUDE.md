@@ -1022,6 +1022,58 @@ recorded conversions it found the right file for 5, none for 77 and a QA report 
 - Tests mock `Start-Process`. For a live check, set the module's `$script:ModuleRoot` to a folder with a stand-in
   `tools/send_to_kindle.py`; a Calibre library path must be under 75 characters.
 
+## Cover contact sheet (EB-496, stage 1)
+`tools/cover_sheet.py` shows the cover each converted book itself holds, so that Joe can tick the poor ones. It changes
+no book and sends nothing anywhere: the Kindle folder is only read. Finding a published cover, generating one and putting
+a cover into a book are later stages, not built, and sized by the counts `take` prints.
+- `build [--new] [--own PATTERN] [--kindle-dir DIR]` reads every `.kfx` and `.azw3` file (`tools/book_own_cover.py`:
+  Calibre's `ebook-meta` on a copy under a neutral name, by the rule of `Get-EbookOwnDetails`) and writes a sheet folder
+  `<work>\<sheet>\`: `rows.json`, `covers\`, `proofs\proof-NN.png` and `sheet.html`. A file with a title or an author and
+  no cover is ticked by the tool. A file Calibre cannot read is a row with a code, never "no cover". A file that changed
+  while it was read, or that another program held, is left out (`left_out` in the line, exit 1) and named at the foot of
+  the page. `--new` takes the files written since the newest sheet and those that sheet left out. Run it from the main
+  tree, or give `--kindle-dir`: a worktree has no `output\kindle`.
+- Joe's own books are on no page a session opens: files named `SB_*` and files named by `--own` are on no proof page,
+  and a row he marks "My own book" is on no `ticked\` page. Neither `--own` nor his marks carry over to a later build:
+  ask him before every build which files are his own.
+- `guess [--sheet ID] --poor ID=REASON ... --look ID=MARK ...` records what the session saw on the proof pages and writes
+  the page again. Reasons: `slip` (a library slip), `blank`, `text_page`, `other`; such a row starts ticked. Marks:
+  `title_page` (a plain title page, Joe's call) and `unsure`; such a row is not ticked. A grey tile is a row without a
+  picture and takes no word (`no_picture`). Each call replaces the whole guess: give every pair in one call, before Joe
+  opens the page, with the `sheet` of the build line. A `--new` build with nothing new says `"sheet": null`: stop there.
+- The session is a hosted model (Joe's decision 2026-12-23), so on a real sheet it opens `proofs\` and `ticked\` only,
+  never `rows.json`, `guess.json`, `sheet.html`, `answers.json` or an answers file in Downloads, and speaks of rows by
+  id. When a file is refused, go by the code, not by the file.
+- Joe opens `sheet.html`, ticks, and saves `cover-sheet-<sheet>-answers.json`. `take [--file F [--replace]]` reads the
+  newest such file in Downloads (a copy the browser numbered, `... (1).json`, included), checks it strictly
+  (`check_answers`), writes `answers.json`, the page again and `ticked\ticked-NN.png` (proof pages of the ticked rows),
+  and prints the counts. Exit 1: recorded, but "I looked at every cover" was not set. `ticked_pages_failed` (exit 3):
+  recorded, but the ticked pages are not written; take the same file again.
+- A save is taken only when it goes back to every other save of the sheet (the taken one, and those beside it in the
+  folder): it was loaded from it, came later from the same open page, or reaches it through such steps. Otherwise
+  `not_based_on_last`, and nothing is written; `take --file F --replace` is for when Joe means it. The overruled save
+  makes every later plain `take` refuse again while it stays in Downloads: Joe deletes it, or `--replace` is given
+  again. Deleting a save that a later one was loaded from breaks the chain too.
+- Every save of one open page names what the page started from (`based_on`), never the save before it: the page cannot
+  know whether a download was written, and a save that named a cancelled one went back to nothing.
+- Refusals (exit 2, nothing written) are fixed codes. `build`: `nothing_readable`. `guess`: `no_sheet`, `unknown_sheet`,
+  `unknown_id`, `not_on_proofs` (an own book), `no_picture`, `bad_word`, `duplicate_id`, `answers_taken`. `take`:
+  `no_file`, `bad_file`, `unknown_sheet`, `changed:rows` (answers given on other rows than this sheet's), `incomplete`,
+  `bad_value:<field>`, `not_based_on_last`. Exit 3 is usage, config or infrastructure: `usage`, `no_kindle_folder`,
+  `work_dir_refused`, `no_calibre`, `interrupted`, `error`.
+- The sheets hold titles, file names and covers, so they stay in `%LOCALAPPDATA%\EbookAutomation\cover-sheet\`
+  (`EBOOK_COVER_SHEET_DIR`, `--work-dir`). A work folder inside a git work tree or inside the Kindle folder is refused.
+  Stdout is one JSON line of counts, ids and fixed codes. No line and no log entry holds a title, an author or a file
+  name.
+- The script that builds the answers file (`ANSWERS_JS` in `tools/cover_sheet_page.py`) is one text. The page runs it and
+  the tests run it under Node, so the page and `take` cannot drift apart. To change the answers file, change the script,
+  `check_answers` and `tests/test_cover_sheet_page.py` together. The page's own code (`_PAGE_JS`) is run under Node
+  against a stand-in page by `tests/test_cover_sheet_page_script.py`: add a step there before changing what a button does.
+- The Playwright plugin refuses `file:` pages. The page was checked in headless Edge over its DevTools port: the
+  download, the load and its refusals, and the question on leaving all work. Headless Edge writes a second download over
+  the first; a browser window numbers it.
+- Plan: `docs/plans/2026-12-23-002-feat-eb496-cover-contact-sheet-plan.md`.
+
 ## Book intake decisions (EB-402)
 `tools/book_intake.py decide` and `approve` write Joe's decisions on the review sheet to the decision record and move
 nothing. Both refuse to start without a console, and their real runs are Joe's. `decide` takes the cells he typed and

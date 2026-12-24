@@ -266,15 +266,12 @@ None. The work uses Calibre's `ebook-meta` as the module already does, Pillow an
 
 ### Deferred to Implementation
 
-Unit 1's first step answers the first four on copies of a few real files.
+Unit 1's probe answered four of these on 2026-12-23 (see *Probe results* under Unit 1): one call is
+enough; the wait is 60 s plus 0.25 s a MB; a year is in some files and absent in others; and
+`ebook-convert` makes an AZW3 with no cover, so `no_cover` is tested with the real Calibre. Still open:
 
-- Whether `ebook-meta` takes both options in one call on a real Kindle file as it did on the invented
-  ones, or needs two calls.
-- What it leaves behind for a real Kindle file with no cover.
-- How long it takes on the largest file, and so how the wait grows with a file's size.
-- Whether the year is in the Kindle files at all. A year that is absent is counted as absent.
-- Whether `ebook-convert` can make an AZW3 with no cover at all for the test. If it always adds one, the
-  `no_cover` state is tested with the stand-in only.
+- What `ebook-meta` leaves behind for a real KFX with no cover. None was among the 14 files probed. The
+  first real build shows it, and such a row is `no_cover` only when a title or an author was read.
 - How many covers go on a proof page so that the session can tell a slip from a cover. The session reads
   one proof page of the rehearsal first, and the number is set from that.
 - Where the browser saves. `take` looks in the user's Downloads folder; `--file` names any other place.
@@ -284,7 +281,7 @@ Unit 1's first step answers the first four on copies of a few real files.
 Nothing here is in the repository.
 
     %LOCALAPPDATA%\EbookAutomation\cover-sheet\
-      20261223-1\                  one folder a sheet; the id is the date and that day's count here
+      20261223-1\                  one folder a sheet; the id is the date and the day's next number here
         rows.json                  the rows as shown: id, file name, digests, stored details, state;
                                    the Kindle folder they were read from, and when
         covers\c001.jpg ...        one picture a cover, written by this tool
@@ -323,6 +320,7 @@ sequenceDiagram
 | `no_cover` | The file holds a title or an author, and no cover | A grey tile, "no cover in the file" | By the tool |
 | `unreadable:<code>` | Calibre gave back nothing of the file's own, or its cover does not decode | A tile with the code | No |
 | `changed` | The file changed while it was read | Named in a list at the foot of the page; not a row | - |
+| `not_opened` | Another program held the file (added after the review) | Named in the same list; not a row; `build --new` tries it again | - |
 
 Exit codes of every command: 0 done; 1 done, and something needs a look (rows that could not be read,
 files left out, answers saved without "I looked at every cover"); 2 refused, with a fixed code, and
@@ -334,7 +332,7 @@ line and the process agree.
 One implementer, in order: each unit builds on the one before, in two or three files. There is no
 parallel work to map.
 
-- [ ] **Unit 1: A Kindle file's own cover and details**
+- [x] **Unit 1: A Kindle file's own cover and details**
 
 **Goal:** One function that says, for a Kindle file, what title, author, year and cover the file itself
 holds, or that it could not be read.
@@ -361,7 +359,9 @@ holds, or that it could not be read.
 - The result is judged by the files Calibre wrote, as in the table above.
 - Title and authors by `Get-EbookOwnDetails`'s rule: "Unknown", "Untitled" and the copy's own name are
   none, whatever their case, and each author is tested before the join. The year is the first four
-  digits of the OPF's date, and none when Calibre wrote its "no date" value.
+  digits of the OPF's date. There is none when the file holds no date, when Calibre wrote its "no date"
+  value, or when the date's time of day is not midnight (the time of conversion, not a year of
+  publication).
 - A title or author is `missing` when it is none or junk by `tools/junk_metadata.py`. It is cleaned by
   the one rule (no control characters, cut at the limit) and marked when the rule changed it.
 - The cover's digest is taken of the bytes as they came. The picture is then decoded in full (JPEG or
@@ -371,6 +371,30 @@ holds, or that it could not be read.
   everything under it is stopped at the limit. The runner is a small one of this module's own on
   `tools/proc_tree.py`. Calibre's output is captured and goes nowhere.
 - The call that runs Calibre is passed in, so tests use a stand-in that records what it was asked.
+
+**Probe results (2026-12-23).** `ebook-meta` on scratch copies of 14 of the 92 files: the 12 smallest,
+the median and the largest (745.6 MB); six of them are `SB_` files. An AZW3 was made from an invented
+page as well.
+- One call gave the OPF and the cover on all 14, with exit 0. The cover was the same, byte for byte, as
+  from two calls, and as from a call that allows a rendered cover.
+- All 14 hold a cover: a JPEG in RGB, from 934 x 1,142 to 2,550 x 3,300 pixels. No real file without a
+  cover was among them, so what such a KFX leaves behind is still not seen.
+- A call took about 1 s, and 10.9 s for the largest file, whose copy took 0.4 s. The wait is therefore
+  60 s plus 0.25 s a MB: 246 s for the largest.
+- Calibre prints the book's details on stdout (about 2 KB) and nothing on stderr. It says "Cover saved
+  to" for a cover and "No cover found" without one.
+- All 14 have a title of their own. Each has one creator, and in 7 of them it is "Unknown" (5 of the 6
+  `SB_` files among them).
+- 6 of the 14 hold a date (2002 to 2026); the other 8 hold none at all. The identifiers are `calibre`
+  and `mobi-asin` only: no ISBN.
+- A second look at the dates of the 60 smallest files: 51 hold one, and all 51 stand at midnight
+  ("T00:00:00+00:00"), 50 of them on 2 January, as a year given alone comes out. 47 are from 2000 on, 1
+  from 1970 to 1999 and 3 from before 1970. The year is the one the conversion was given, so for a scan
+  of an old book it need not be the year the book first came out.
+- The invented AZW3 without `--cover`: exit 0, the title and both authors read, no cover file, "No cover
+  found". So `no_cover` is tested with the real Calibre. Without `--pubdate` its date is the time of
+  conversion, with a time of day; with `--pubdate 1987-01-01` it is midnight of that day. A date whose
+  time of day is not midnight is therefore no year.
 
 **Execution note:** The probe comes before any test. Then the guard tests first; switch each guard off
 once to see its test fail.
@@ -391,7 +415,8 @@ once to see its test fail.
 - Edge case: the author is "moocow", "Administrator" or "someAuthor" -> marked missing. "Plato" and
   "Dads Computer" -> not marked (this pins the rule's known limit).
 - Edge case: a title and an author, and no cover file -> `no_cover`, with the details read.
-- Edge case: Calibre's "no date" value -> no year; "1987-01-01" -> 1987.
+- Edge case: Calibre's "no date" value -> no year; no date at all -> no year; a date with a time of day
+  ("2026-12-23T18:51:53.507330-05:00") -> no year; "1987-01-01T00:00:00-05:00" -> 1987.
 - Edge case: a title with a tab in it and one of 3,000 letters -> the tab gone, the length at the limit,
   each marked as cleaned.
 - Error path: the stand-in does what Calibre does for a file it cannot read (exit 0, an OPF with the
@@ -420,7 +445,7 @@ once to see its test fail.
 **Verification:** The probe's results stand in this plan. All scenarios pass, the integration cases among
 them and not skipped. The Pester file passes with the new cases.
 
-- [ ] **Unit 2: `build`: the rows, the covers and the proof pages**
+- [x] **Unit 2: `build`: the rows, the covers and the proof pages**
 
 **Goal:** `cover_sheet.py build` reads the Kindle folder and writes a sheet folder with the rows, their
 covers and the proof pages.
@@ -489,7 +514,7 @@ covers and the proof pages.
 **Verification:** All scenarios pass. A `build` on three small books made with Calibre in a temporary
 folder writes three pictures that open and one proof page.
 
-- [ ] **Unit 3: The page and the guess**
+- [x] **Unit 3: The page and the guess**
 
 **Goal:** The page Joe opens, and `guess` to record what the session saw.
 
@@ -517,8 +542,11 @@ folder writes three pictures that open and one proof page.
 - At the foot: the files that were left out, by name, with the reason.
 - "Save my answers" saves `cover-sheet-<sheet id>-answers.json`: a schema name, the sheet id, the digest
   of the rows, the time, what the page started from, a mark of this open page, whether "I looked at
-  every cover" is set, and for every row its tick, the tick it started with, title, author and own-book
-  mark. "Show my answers as text" gives the same text to copy, for a browser that saves nothing.
+  every cover" is set, and for every row its tick, title, author and own-book mark. The tick a row
+  started with is not repeated there: `take` reads it from `guess.json` and `rows.json`. "Show my
+  answers as text" gives the same text to copy, for a browser that saves nothing.
+- The check of an answers file is written in this unit, beside the script that makes one, so that what
+  the page writes and what the reader accepts are one definition. Unit 4's `take` calls it.
   "Load my saved answers" reads an earlier saved file of this sheet and goes on from it.
 - Leaving the page with unsaved changes asks first.
 - The function that builds the answers object is plain script with no page access, kept as one text in
@@ -527,7 +555,8 @@ folder writes three pictures that open and one proof page.
 - `guess [--sheet ID] --poor ID=REASON ... --look ID=MARK ...`: the reasons are `slip`, `blank`,
   `text_page` and `other`; the marks are `title_page` and `unsure`. Without `--sheet` it is the newest
   sheet. It replaces the sheet's earlier guess and writes the page again. It refuses an id the sheet
-  does not have, a word not on the lists, and a sheet whose answers were already taken.
+  does not have, an id that is on no proof page (the session cannot have seen that cover), a word not on
+  the lists, and a sheet whose answers were already taken.
 
 **Patterns to follow:** `safe_cell` and `unimported_rows` in `tools/book_filer/intake_sheet.py` (escape
 every cell; do not lose what Joe typed);
@@ -561,7 +590,24 @@ every cell; do not lose what Joe typed);
 **Verification:** All scenarios pass, the Node cases among them and not skipped. The page from Unit 2's
 three small books opens in a browser, shows three covers in a grid, and a click on one shows it large.
 
-- [ ] **Unit 4: `take`: Joe's answers, read back and counted**
+**Browser check (2026-12-23).** A sheet of eight invented rows, driven in headless Edge over its DevTools
+port (the Playwright plugin refuses `file:` pages):
+- The page's script runs under its own policy with no error or warning, and 6 of 6 covers are drawn.
+- A click shows a cover large, Escape closes it, and the focus is back on the cover.
+- A tick changes the count and the card; the three views show 8, 4 and 2 rows.
+- "Save my answers" downloads `cover-sheet-<sheet id>-answers.json`, and `check_answers` accepts it. A
+  title typed with spaces at its ends and curly quotes is saved trimmed, the quotes as typed.
+- "Load my saved answers" puts the saved ticks, title and "I looked at every cover" back. It refuses
+  another sheet's file and a file that is not JSON, in words, and changes nothing. Over unsaved changes
+  it asks first; "no" keeps them.
+- A save made after a load names the loaded save as what it started from, under a new page mark.
+- Leaving with unsaved changes asks; leaving after a save does not.
+- Found: a browser window numbers a second download (`... -answers (1).json`; Firefox writes
+  `... -answers(1).json`). `take` must find such a file too (Unit 4).
+- Not checked: Firefox, and the file picker that "Load my saved answers" opens (the file was given to
+  its field directly).
+
+- [x] **Unit 4: `take`: Joe's answers, read back and counted**
 
 **Goal:** `take` checks the saved answers against the sheet, records them, writes the page again from
 them, and prints the counts the later stages are sized by.
@@ -578,7 +624,8 @@ them, and prints the counts the later stages are sized by.
 
 **Approach:**
 - `take` reads the file `--file` names, or the newest `cover-sheet-*-answers.json` in the user's
-  Downloads folder. The file names its sheet. `take` does not read the Kindle folder.
+  Downloads folder, a copy the browser numbered included (`... -answers (1).json`, `... -answers(1).json`).
+  The file names its sheet. `take` does not read the Kindle folder.
 - The file is checked strictly before anything is written: its size, the schema name, the sheet id, the
   digest of the rows, one entry for every row and no other, a true or false for each tick, and titles and
   authors that the one cleaning rule leaves as they are. Any fault refuses the whole file with a fixed
@@ -636,6 +683,40 @@ them, and prints the counts the later stages are sized by.
 
 **Verification:** All scenarios pass; `python -m pytest tests/` passes with the Node and Calibre cases
 run, not skipped; `tools/verify-manifest.ps1` passes with the new entries.
+
+**As built (2026-12-23).**
+- "Started from them" is followed through the saves at hand: the taken answers and the other answers
+  files of the sheet in the same folder. A save goes back to the one it loaded, to an earlier one of the
+  same open page, and through such steps to the ones before. So answers given in several sittings (save,
+  load on a fresh page, save) are taken without `--replace`. A save removed from the middle of the chain
+  breaks it. Taken answers that cannot be read are never replaced unasked.
+- The earlier `ticked` pages leave their place before the answers are written, and come back if the
+  write fails. A failure after the write leaves no `ticked` folder; taking the same save again draws it.
+  They may show a book that Joe has since marked as his own.
+- The ticked pages leave off a row that the build marked own and a row that Joe marked own.
+- Added to the line: `source` (`downloads` or `file`), `ticked_own` and `ticked_proof_pages`. Added to
+  the command: `--downloads DIR`.
+- The files the real browser saved for the sheet of invented rows were taken by the command: the
+  numbered copy as the newest, the older one refused by name without `--replace`.
+
+**After the review (2026-12-23).** Twelve reviewers read Units 1 to 4. What changed:
+- Every save of one open page names what the page started from, not the save before it. The page cannot
+  tell whether a download was written, and a save that named a cancelled one went back to nothing. Saves
+  of one page go back to each other by the page's mark and their time, and that time never goes back,
+  even when the clock does.
+- `guess` refuses a word on a row without a picture (`no_picture`). The tool ticks such a row itself, and
+  a guess on it had been counted a second time.
+- `build --new` also takes the files the newest sheet left out. A file another program holds is left out
+  as `not_opened`; before, such a file was never tried again.
+- `take` says `ticked_pages_failed` (exit 3) when the answers are recorded and the ticked pages are not;
+  it said `error`. A command stopped by hand says `interrupted`.
+- U+FEFF is removed from a title or an author on both sides. The script's `trim()` takes it for a space
+  and Python's `strip()` does not, so an untouched title had counted as corrected.
+- The text under "Show my answers as text" goes as soon as an answer changes. A file that cannot be read
+  on load says so. After a save the page says where the file went, and what to do if it is not there.
+- The page's own code is run under Node against a stand-in page (`tests/test_cover_sheet_page_script.py`).
+- Left for Joe: whether own marks and `--own` carry over to a later sheet, whether an overruled save is
+  remembered, and whether the page asks him to confirm that the file was written.
 
 - [ ] **Unit 5: The first sheet**
 

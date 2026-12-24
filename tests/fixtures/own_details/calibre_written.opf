@@ -1,0 +1,16 @@
+<?xml version='1.0' encoding='utf-8'?>
+<package xmlns="http://www.idpf.org/2007/opf" unique-identifier="calibre_id" version="2.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:calibre="http://calibre.kovidgoyal.net/2009/metadata" xmlns:opf="http://www.idpf.org/2007/opf">
+    <dc:title>Water: Wells &amp; Rivers</dc:title>
+    <dc:creator opf:role="aut" opf:file-as="Unknown">Zoë Müller</dc:creator>
+    <dc:creator opf:role="aut">Ann Smith</dc:creator>
+    <dc:contributor opf:role="bkp" opf:file-as="calibre">calibre (9.9.0) [https://calibre-ebook.com]</dc:contributor>
+    <dc:identifier id="calibre_id" opf:scheme="calibre">d8015308-636c-4134-a194-514aa3680581</dc:identifier>
+    <dc:date>1987-01-01T00:00:00-05:00</dc:date>
+    <dc:language>eng</dc:language>
+    <dc:identifier opf:scheme="MOBI-ASIN">d8015308-636c-4134-a194-514aa3680581</dc:identifier>
+  </metadata>
+  <manifest/>
+  <spine/>
+  <guide/>
+</package>
