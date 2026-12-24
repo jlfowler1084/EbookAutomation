@@ -850,7 +850,7 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   Phoenix 1 to 8, now 5, Pegis 1 to 9, Wilson 1 to 3; EB-434). Where the headings stand no longer matters to the notes
   (EB-450; see "Note entries").
 
-## Note entries (EB-428, EB-440, EB-450, EB-497, EB-439, EB-501, EB-502, EB-503, EB-506, EB-507)
+## Note entries (EB-428, EB-440, EB-450, EB-497, EB-439, EB-501, EB-502, EB-503, EB-506, EB-507, EB-508)
 - One-line note entries in a row (EB-428): in note contexts only (the footnote zone, or type more than 0.75 pt smaller
   than the body, from `_book_text_metrics`), a line that starts with the next note number followed by a letter, quote
   or bracket, at the notes' left edge, after a line that ends short, starts a new paragraph
@@ -941,9 +941,31 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   - Israelology 983 references linked (470). With the PDF's links left out, 469 of the 470 were found again, each with the
     same footnote. Every new mark was compared with the scan, and where each leads was read. Left: 114 footnotes. On 43 pages
     the text layer gives the mark 1 as an apostrophe; for 25 the mark is read, but its words do not agree or fit two places.
-  - block1 and ezekiel2 have some 400 plain marks as well, where the width tells nothing (EB-508).
+  - In block1, ezekiel2, Kass and Schurer the width tells nothing; there the ink does (EB-508).
   - To change a rule, add an invented page to `tests/test_eb507_narrow_note_marks.py` first. Look at where the links lead too,
     and not only at the marks: the two wrong ones stood behind right marks.
+- Marks of a scan told by their ink (EB-508, `tools/ink_note_marks.py`, read by `_read_ink_note_marks`). Only in a book whose
+  text is hidden behind page pictures, and only on pages where a figure has a line below it that begins with its number: there
+  the page is drawn at 300 dpi and the figure measured (`is_raised`). Its foot stands 0.33 to 0.95 of a small letter above the
+  line, and it is higher than a raised letter would be. `pair_with_footnotes` then pairs the raised figures of a page with its
+  footnotes in order: lines written the book's usual way, not in larger letters, and the number before or behind stands nearby.
+  - The boxes of a text layer can lie beside the print. A number of two or three figures is looked for up to 0.7 of a figure to
+    each side; one figure alone only at its own place, since beside it a neighbour's ink fits as well (15 wrong marks).
+  - A book needs 20 marks and one for every ten pages. Four of the kit's 23 scans have 0.57 to 3.1 a page, the others 0.05 at
+    most: two of 1,100 pages and more have 14 and 16 raised figures that are no marks.
+  - Then the marks decide. A link that the numbers alone give (Strategies 1 to 5) stays only where its number fits the count
+    between the marks around it and its note stands on its page or the next (`_links_that_fit`): Joe's decision 2026-12-24. A
+    verse number rarely does. Books without such marks go the way they went before.
+  - References linked: block1 2,654 (1,007), ezekiel2 899 (0), Kass 392 (219), Schurer 324 (287); the other 46 books are the
+    same. Each of the 4,454 marks was compared with the scan: all are right. Of 46
+    old links that are gone or lead elsewhere, two were right.
+  - It takes 15 s to three and a half minutes a scan, nearly all of it drawing the pages, and numpy and scipy (optional;
+    without them no mark is read this way and the log says so).
+  - Left: some 185 marks of block1 whose place in the text is not found, 60 in ezekiel2, 47 notes of Kass whose number has a
+    space in it ("1 0 ."), and one mark in block1 (page 239) that leads to the wrong one of two lines with its number.
+  - To change a rule, add an invented page to `tests/test_eb508_note_marks_by_ink.py` first, then read the four books again and
+    count the marks of the others too. Leave out one condition at a time: four of the first version's changed nothing or cost
+    marks.
 
 ## Links of a PDF (EB-498)
 A PDF's links to the web are links in the Kindle file; its links to its own pages are not (Joe's decision 2026-12-23: the

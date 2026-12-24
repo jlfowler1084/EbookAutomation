@@ -53,7 +53,8 @@ def _compute_pipeline_hash():
     here = Path(__file__).resolve()
     for source in (here, here.with_name('ocr_page_layout.py'), here.with_name('ocr_double_pages.py'),
                    here.with_name('blank_pages.py'), here.with_name('fitted_ocr_layer.py'),
-                   here.with_name('hidden_text.py'), here.with_name('scan_pictures.py')):
+                   here.with_name('hidden_text.py'), here.with_name('scan_pictures.py'),
+                   here.with_name('ink_note_marks.py')):
         h.update(source.read_bytes())
     return h.hexdigest()[:16]
 
@@ -13922,7 +13923,7 @@ def _link_endnotes(html, log, note_links=()):
     """
     Link <sup> footnote references in body text to endnotes/footnotes.
     The routes, in the order they are tried; the first that links over 20% of the references wins, else the best one:
-      0. What the PDF says of its marks and notes, by links or by narrow type (note_links, from _read_note_marks; EB-503)
+      0. What the PDF says of its marks and notes, by links or by their type (note_links, from _read_note_marks; EB-503)
       1. Collected endnotes: single "Notes" heading at the back
       4. Footnote-div footnotes: entries inside <div class="footnotes"> blocks
       5. Notes "12. text" anywhere: footnotes, after each chapter or at the back
@@ -13931,7 +13932,13 @@ def _link_endnotes(html, log, note_links=()):
     Creates bidirectional links: body → endnote and endnote → body.
     A numbered paragraph that no reference points to stays as printed (EB-457): it may be no note at all (a year or a
     page number at the start of an index entry), and its link back would lead nowhere.
+    Marks told by their ink (EB-508) are nearly all of a book's, so they come first, and of the links that the routes
+    give without them only those stay that fit in.
     """
+    html = re.sub(r'<sup>(\d{1,4})(\s+)</sup>', r'<sup>\1</sup>\2', html)     # a raised "6 " (EB-508)
+    if any(mark.get('by_ink') for mark in note_links):
+        others = _linked_places(_link_endnotes(html, lambda _: None, [m for m in note_links if not m.get('by_ink')]))
+        return _link_notes_by_the_pdf(_raise_linked_marks(html, note_links, log), note_links, log, others)
     if note_links:
         html = _raise_linked_marks(html, note_links, log)
     if '<sup>' not in html:
@@ -14128,12 +14135,107 @@ def _read_narrow_note_marks(pdf_path, log):
     return marks
 
 
+# ── EB-508: the marks of a scan by their ink on the page picture ─────────────────────────────
+_SCAN_HIDDEN_SHARE = 0.9     # a scan: so much of its text is hidden behind the page pictures (the kit has 0 or 0.99 up)
+
+
+def _read_ink_note_marks(pdf_path, log):
+    """The note marks of a scan that its page pictures show raised, each with the footnote on its page (EB-508).
+
+    Dicts as _read_note_links gives them.  A figure in question ends its word and has a line lower on the page that
+    begins with its number; tools/ink_note_marks.py looks at its ink and pairs the raised ones with the footnotes.  A
+    space before it does not matter here ('attached' is always true): the ink has told that it is a mark ('by_ink').
+    """
+    if not str(pdf_path).lower().endswith('.pdf'):
+        return []
+    try:
+        import pymupdf
+    except ImportError:
+        return []
+    import hidden_text
+    import ink_note_marks
+    pages = []
+    try:
+        with pymupdf.open(pdf_path) as doc:
+            if (hidden_text.hidden_share(doc)['s0'] or 0) < _SCAN_HIDDEN_SHARE or not ink_note_marks.available(log):
+                return []
+            for page in doc:
+                text, boxes, rows = _page_characters(page)
+                notes, figures, picture = _footnote_rows(text, boxes), [], None
+                for m in re.finditer(r'(?<![0-9])[1-9][0-9]{0,2}(?![0-9])(?=[\s.,;:)\]!?\u2013\u2014-])', text):
+                    first, end = m.span()
+                    if not any(note['num'] == int(m[0]) and note['top'] > boxes[first][3] for note in notes):
+                        continue
+                    if picture is None:
+                        picture = _page_ink(page, ink_note_marks.DOTS_PER_INCH)
+                    if ink_note_marks.is_raised(picture, text, boxes, first, end):
+                        figures.append({'num': int(m[0]), 'left': boxes[first][0], 'foot': boxes[first][3], 'before':
+                                        _letters_and_figures(text[max(0, first - 200):first])[-_NOTE_LINK_WORDS:]})
+                pages.append({'figures': figures, 'notes': notes, 'middle': _second_column(rows, page.rect.width)})
+        marks = [{'page': index + 1, 'num': figure['num'], 'before': figure['before'], 'attached': True,
+                  'note_page': index + 1, 'behind': note['behind'][:_NOTE_LINK_WORDS], 'by_ink': True}
+                 for index, figure, note in ink_note_marks.pair_with_footnotes(pages)]
+    except Exception as e:
+        log(f"  [WARN] The ink of the PDF's note marks could not be read: {e}")
+        return []
+    if marks:
+        log(f"  {len(marks)} footnote marks told by their ink on the page pictures (EB-508)")
+    return marks
+
+
+def _page_ink(page, dots_per_inch):
+    """The picture of a PyMuPDF page as an array, true where it is dark."""
+    import numpy as np
+    import pymupdf
+    pixels = page.get_pixmap(dpi=dots_per_inch, colorspace=pymupdf.csGRAY)
+    return np.frombuffer(pixels.samples, np.uint8).reshape(pixels.height, pixels.stride)[:, :pixels.width] < 128
+
+
+def _footnote_rows(text, boxes):
+    """The printed rows of a page (_page_characters) that begin with a number and go on with words: dicts with 'num',
+    'way' (the full stop or bracket behind the number), 'behind' (the letters and figures of the row and what follows),
+    'left', 'top' and 'size', the height of its letters.  A text layer can hold the number and its note as two lines
+    side by side."""
+    from statistics import median
+    lines = [(m.start(), m.end(), next(k for k in range(*m.span()) if boxes[k]))
+             for m in re.finditer(r'[^\n]+', text) if m[0].strip()]
+    found = []
+    for start, end, _ in lines:
+        m = re.compile(r'[^\w\n]*([1-9][0-9]{0,2})(?![0-9])([.)]?)').match(text, start, end)
+        if not m:
+            continue
+        left, top, right, foot = boxes[m.start(1)]
+        words = m.end()
+        if not text[words:end].strip():
+            beside = [(boxes[k][0], at) for at, _, k in lines if boxes[k][0] > right
+                      and min(foot, boxes[k][3]) - max(top, boxes[k][1]) > 0.5 * min(foot - top, boxes[k][3] - boxes[k][1])]
+            if not beside or min(beside)[0] - right > 4 * (foot - top):
+                continue
+            words = min(beside)[1]
+        letters = [boxes[k][3] - boxes[k][1] for k in range(words, text.index('\n', words)) if text[k].isalpha()]
+        if letters:
+            found.append({'num': int(m[1]), 'way': m[2], 'behind': _letters_and_figures(text[words:words + 200]),
+                          'left': left, 'top': top, 'size': median(letters)})
+    return found
+
+
+def _second_column(rows, width):
+    """Where the second column of a page begins, by the boxes of its lines (_page_characters); None in one column."""
+    lines = {row for row in rows if row and row[2] - row[0] > 0.2 * width}
+    left = sum(row[2] < 0.53 * width for row in lines)
+    right = sum(row[0] > 0.47 * width for row in lines)
+    across = len(lines) - left - right
+    return 0.48 * width if left >= 8 and right >= 8 and across < 0.2 * len(lines) else None
+
+
 def _read_note_marks(pdf_path, log):
-    """The note marks of a PDF and where their notes are: by its own links (EB-503), and by narrow type (EB-507) where
-    no link names that number on the page."""
-    links = _read_note_links(pdf_path, log)
-    linked = {(link['page'], link['num']) for link in links}
-    return links + [mark for mark in _read_narrow_note_marks(pdf_path, log) if (mark['page'], mark['num']) not in linked]
+    """The note marks of a PDF and where their notes are: by its own links (EB-503), by narrow type (EB-507) where no
+    link names that number on the page, and by the ink of a scan's pictures (EB-508) where neither does."""
+    marks = []
+    for read in (_read_note_links, _read_narrow_note_marks, _read_ink_note_marks):
+        known = {(mark['page'], mark['num']) for mark in marks}
+        marks += [mark for mark in read(pdf_path, log) if (mark['page'], mark['num']) not in known]
+    return marks
 
 
 def _pages_and_words(html):
@@ -14202,15 +14304,17 @@ def _raise_linked_marks(html, note_links, log):
     return ''.join(parts) + html[done:]
 
 
-def _link_notes_by_the_pdf(html, note_links, log):
+def _link_notes_by_the_pdf(html, note_links, log, others=()):
     """
-    Strategy 0: link each reference to the note that the PDF's own link names (EB-503), or its narrow mark (EB-507).
+    Strategy 0: link each reference to the note that the PDF's own link names (EB-503), or its narrow or raised mark
+    (EB-507, EB-508).
 
     A reference is the raised number of the link on its page, a note the number on the link's target page, raised or
     not, at the start of a paragraph or inside one.  Which one it is, the words tell: those before the reference, those
     behind the note's number.  No link where they do not agree, or fit two places equally well.
 
     A note read into the paragraph of the one before it begins a line in the PDF; it gets a paragraph of its own.
+    others: links of the other routes (_linked_places), kept where they fit in (_links_that_fit).
     """
     from collections import defaultdict
     pages_of, words = _pages_and_words(html)
@@ -14232,12 +14336,63 @@ def _link_notes_by_the_pdf(html, note_links, log):
             pairs[ref.start()] = (ref, note)
     marks = {ref.start(1) for ref, _ in pairs.values()}
     pairs = {pos: (ref, note) for pos, (ref, note) in pairs.items() if note.start() not in marks}
+    more = _links_that_fit(html, others, pairs, pages_of)
+    if others:
+        log(f"  {len(more)} links by the numbers alone fit in between the marks and stay (EB-508)")
+    by_marks = len(pairs)
+    pairs.update(more)
     breaks = {_paragraph_break(html, note.start()) for _, note in pairs.values()} - {None}
-    log(f"  By the PDF's links and marks: {len(pairs)} of {len(note_links)} numbers are linked to their notes, "
+    log(f"  By the PDF's links and marks: {by_marks} of {len(note_links)} numbers are linked to their notes, "
         f"{len(breaks)} notes begin a paragraph of their own (EB-503)")
     return _mark_entry_pairs(
         html, [(ref, {'pos': note.start(), 'end': note.end() + html.startswith('.', note.end()), 'num': int(note[1])})
                for _, (ref, note) in sorted(pairs.items())], sorted(breaks))
+
+
+def _letter_places(html):
+    """Where the letters and figures of the text stand.  A place counted in them outlasts any change of the markup."""
+    from array import array
+    return array('Q', (m.start() for m in re.finditer(r'<[^<>]*>|([^\W_])', html) if m[1]))
+
+
+def _linked_places(html):
+    """The note links of a converted book: (reference, note), each the count of letters and figures before its number."""
+    from bisect import bisect_left
+    letters = _letter_places(html)
+    notes = {m[1]: m.end() for m in re.finditer(r'<a id="((?:end|foot)note_[^"]*)"></a>', html)}
+    return [(bisect_left(letters, m.end()), bisect_left(letters, notes[m[1]]))
+            for m in re.finditer(r'<a id="noteref_[^"]*" href="#([^"]*)">', html) if m[1] in notes]
+
+
+def _links_that_fit(html, others, pairs, pages_of):
+    """Of the links other routes gave (_linked_places), those the marks told by ink leave room for (EB-508): like
+    `pairs` in _link_notes_by_the_pdf, for more references.
+
+    The ink misses a mark now and then, but the routes that go by the numbers alone also take a verse for a mark.  Such
+    a number seldom fits the count: a mark's is between those of the marks before and behind it, or beyond one of them
+    where the count begins again.  Its note stands on its page or the next, half of a longer number and a verse with its
+    chapter ("6:1") are no marks, and a note has one reference.
+    """
+    from bisect import bisect_left
+    letters, known = _letter_places(html), sorted(pairs)
+    taken = {note.start() for _, note in pairs.values()}
+    fit = {}
+    for ref_place, note_place in others:
+        ref = re.compile(r'<sup>(\d{1,4})</sup>').match(html, letters[ref_place] - len('<sup>'))
+        note = re.compile(r'(\d{1,4})').match(html, letters[note_place])
+        if not ref or not note or note.start() in taken:
+            continue
+        k, num, (page, last) = bisect_left(known, ref.start()), int(ref[1]), pages_of(ref.start())
+        before = [int(pairs[pos][0][1]) for pos in known[max(0, k - 1):k]]
+        behind = [int(pairs[pos][0][1]) for pos in known[k:k + 1]]
+        above, below = all(num > other for other in before), all(num < other for other in behind)
+        new_start = before and behind and before[0] >= behind[0]
+        if (page <= pages_of(note.start())[0] <= last
+                and (above or below if new_start else above and below)
+                and not re.search(r'\d:?$', re.sub(r'<[^<>]*>', '', html[max(0, ref.start() - 40):ref.start()]))
+                and not re.match(r':?\d', re.sub(r'<[^<>]*>', '', html[ref.end():ref.end() + 40]))):
+            fit[ref.start()] = (ref, note)
+    return fit
 
 
 def _paragraph_break(html, pos):
