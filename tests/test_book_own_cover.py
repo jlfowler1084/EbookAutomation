@@ -217,6 +217,11 @@ def test_cleaning_a_cleaned_value_changes_nothing(value):
     assert clean_detail(cleaned) == (cleaned, False)
 
 
+def test_a_byte_order_mark_is_removed_wherever_it_stands():
+    assert clean_detail("\ufeffWater\ufeff Wells") == ("Water Wells", True)
+    assert clean_detail("Water Wells") == ("Water Wells", False)
+
+
 def test_the_wait_grows_with_the_files_size(book):
     book.write_bytes(b"\0" * (8 * 1024 * 1024))
     calibre = Calibre()

@@ -84,5 +84,19 @@
       "title": "Water: Wells & Rivers",
       "authors": "Zoë Müller & Ann Smith"
     }
+  },
+  "title_without_author.opf": {
+    "python": {
+      "state": "no_cover",
+      "title": "The Long Road",
+      "author": null,
+      "year": null,
+      "title_missing": false,
+      "author_missing": true
+    },
+    "powershell": {
+      "title": "The Long Road",
+      "authors": ""
+    }
   }
 }

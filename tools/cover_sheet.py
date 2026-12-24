@@ -25,11 +25,12 @@ Exit codes:
   1  done, and something needs a look: of ``build`` a file that could not be read, or one left out; of
      ``take`` answers that do not say every cover was looked at (they are recorded)
   2  refused, nothing written (``nothing_readable``; of ``guess``: ``no_sheet``, ``unknown_sheet``,
-     ``unknown_id``, ``not_on_proofs``, ``bad_word``, ``duplicate_id``, ``answers_taken``; of ``take``:
-     ``no_file``, ``bad_file``, ``unknown_sheet``, ``changed:rows``, ``incomplete``, ``bad_value:<field>``,
-     ``not_based_on_last``)
+     ``unknown_id``, ``not_on_proofs``, ``no_picture``, ``bad_word``, ``duplicate_id``, ``answers_taken``;
+     of ``take``: ``no_file``, ``bad_file``, ``unknown_sheet``, ``changed:rows``, ``incomplete``,
+     ``bad_value:<field>``, ``not_based_on_last``)
   3  usage, config or infrastructure error (``usage``, ``no_kindle_folder``, ``work_dir_refused``,
-     ``no_calibre``, ``error``)
+     ``no_calibre``, ``interrupted``, ``error``; of ``take`` also ``ticked_pages_failed``: the answers are
+     recorded, the pages of the ticked rows are not written, and taking the same file again writes them)
 """
 from __future__ import annotations
 
@@ -80,12 +81,16 @@ _ANSWERS_NAME = re.compile(r"cover-sheet-(\d{8}-\d+)-answers(?: \(\d+\)|\(\d+\))
 
 
 class Refused(Exception):
-    """The command does nothing. ``reason`` is a fixed code."""
+    """The command stops. ``reason`` is a fixed code."""
 
     def __init__(self, reason: str, code: int = EXIT_ERROR) -> None:
         super().__init__(reason)
         self.reason = reason
         self.code = code
+
+
+class _LeftOut(Exception):
+    """A file that is not put on the sheet. The message is the fixed reason."""
 
 
 def rows_digest(rows: Sequence[dict]) -> str:
@@ -132,21 +137,28 @@ def _sheets(work: Path) -> list[tuple[str, int, Path]]:
     return [(match[1], int(match[2]), path) for match, path in found if match]
 
 
-def _newest_built_ns(work: Path) -> int | None:
-    times = []
+def _newest_sheet(work: Path) -> tuple[int, frozenset[str]] | None:
+    """When the newest sheet was built, and the names of the files it left out."""
+    found = []
     for _, _, folder in _sheets(work):
         try:
-            times.append(int(json.loads((folder / "rows.json").read_text(encoding="utf-8"))["built_ns"]))
+            record = json.loads((folder / "rows.json").read_text(encoding="utf-8"))
+            found.append((int(record["built_ns"]), frozenset(item["file"] for item in record["left_out"])))
         except (OSError, ValueError, KeyError, TypeError):
             logger.warning("a sheet without readable rows was passed over")
-    return max(times, default=None)
+    return max(found, key=lambda sheet: sheet[0], default=None)
 
 
 # =========================================================================== reading the files
-def _book_files(kindle: Path, newer_than_ns: int | None) -> list[Path]:
+def _book_files(kindle: Path, newest: tuple[int, frozenset[str]] | None) -> list[Path]:
+    """The Kindle files; with ``newest``, those written since that sheet and those it left out.
+
+    A file that was left out is on no sheet, and its time can be older than the sheet's.
+    """
     books = [path for path in kindle.iterdir() if path.suffix.lower() in BOOK_SUFFIXES and path.is_file()]
-    if newer_than_ns is not None:
-        books = [path for path in books if path.stat().st_mtime_ns > newer_than_ns]
+    if newest is not None:
+        built_ns, left_out = newest
+        books = [path for path in books if path.name in left_out or path.stat().st_mtime_ns > built_ns]
     return sorted(books, key=lambda path: (path.name.casefold(), path.name))
 
 
@@ -168,19 +180,23 @@ def _is_own(name: str, patterns: Sequence[str]) -> bool:
     return any(folded == p.casefold() or fnmatch.fnmatchcase(folded, p.casefold()) for p in patterns)
 
 
-def _read_book(path: Path, ebook_meta: Path, reader: Callable) -> tuple[tuple[int, int], str, OwnDetails] | None:
-    """Size and time, digest and details of one file; None when it changed (or went) while it was read."""
+def _read_book(path: Path, ebook_meta: Path, reader: Callable) -> tuple[tuple[int, int], str, OwnDetails]:
+    """Size and time, digest and details of one file. Raises :class:`_LeftOut` with the reason."""
     try:
         before = _size_and_time(path)
         digest = _sha256(path)
+    except FileNotFoundError:
+        raise _LeftOut("changed") from None        # removed since the folder was listed
     except OSError:
-        return None
+        raise _LeftOut("not_opened") from None     # another program holds it
     own = reader(path, ebook_meta=ebook_meta)
     try:
         after = _size_and_time(path)
     except OSError:
-        return None
-    return (before, digest, own) if before == after else None
+        raise _LeftOut("changed") from None
+    if before != after:
+        raise _LeftOut("changed")
+    return before, digest, own
 
 
 def _row(row_id: str, name: str, stamp: tuple[int, int], digest: str, own: OwnDetails, is_own: bool) -> dict:
@@ -215,17 +231,20 @@ def _write_sheet(work: Path, sheet: str, record: dict, pictures: dict[str, bytes
         record["proofs"] = cover_sheet_page.render_proofs(record["rows"], building)
         (building / "rows.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
         (building / PAGE_FILE).write_bytes(page_bytes(record))
-        _rename(building, work / sheet)
+        _move(building, work / sheet)
     finally:
         _remove(building)
     return record["proofs"]
 
 
-def _rename(source: Path, target: Path) -> None:
-    """Windows can hold a new file for a moment (a virus scanner), and then refuses the rename."""
+def _move(source: Path, target: Path, *, over: bool = False) -> None:
+    """Rename ``source`` to ``target``; with ``over``, onto a file that is already there.
+
+    Windows can hold a new file for a moment (a virus scanner), and then refuses the rename.
+    """
     for attempt in range(_ATTEMPTS):
         try:
-            os.rename(source, target)
+            (os.replace if over else os.rename)(source, target)
             return
         except PermissionError:
             if attempt == _ATTEMPTS - 1:
@@ -260,29 +279,21 @@ def replace_files(folder: Path, contents: dict[str, bytes]) -> None:
         for name in contents:
             target = folder / name
             old = target.read_bytes() if target.is_file() else None
-            _replace(written[name], target)
+            _move(written[name], target, over=True)
             before[name] = old
     except BaseException:
         for name, old in before.items():       # a later file failed: put the earlier ones back
-            if old is None:
-                (folder / name).unlink(missing_ok=True)
-            else:
-                (folder / name).write_bytes(old)
+            try:
+                if old is None:
+                    (folder / name).unlink(missing_ok=True)
+                else:
+                    (folder / name).write_bytes(old)
+            except OSError:                    # go on with the others; the first failure is the one raised
+                logger.warning("an earlier file of the sheet could not be put back")
         raise
     finally:
         for path in written.values():
             path.unlink(missing_ok=True)
-
-
-def _replace(source: Path, target: Path) -> None:
-    for attempt in range(_ATTEMPTS):
-        try:
-            os.replace(source, target)
-            return
-        except PermissionError:
-            if attempt == _ATTEMPTS - 1:
-                raise
-            time.sleep(0.2 * (attempt + 1))
 
 
 # =========================================================================== guess
@@ -322,9 +333,12 @@ def record_guess(*, work_dir: Path, sheet: str | None, poor: Sequence[str], look
         raise Refused("duplicate_id", EXIT_REFUSED)
     if set(ids) - {row["id"] for row in record["rows"]}:
         raise Refused("unknown_id", EXIT_REFUSED)
-    # The session saw only what is on a proof page.
+    # The session saw only what is on a proof page, and of a row without a picture it saw a grey tile:
+    # no cover to call poor. (Such a row is ticked by the tool, or marked as not read.)
     if set(ids) - {row_id for page in record["proofs"] for row_id in page["ids"]}:
         raise Refused("not_on_proofs", EXIT_REFUSED)
+    if set(ids) & {row["id"] for row in record["rows"] if not row["cover"]}:
+        raise Refused("no_picture", EXIT_REFUSED)
 
     guess = {"schema": GUESS_SCHEMA, "sheet": record["sheet"], "poor": dict(poor_pairs), "look": dict(look_pairs)}
     replace_files(folder, {GUESS_FILE: json.dumps(guess, indent=1).encode("utf-8"),
@@ -494,7 +508,7 @@ def _taken_counts(record: dict, guess: dict, answers: dict) -> dict[str, Any]:
         "ticked_no_cover": sum(row["state"] == "no_cover" for row, _ in ticked),
         "ticked_unreadable": sum(row["state"].startswith("unreadable:") for row, _ in ticked),
         "ticked_by_reason": {word: by_reason[word] for word in cover_sheet_page.REASON_WORDS},
-        "ticked_by_joe_alone": sum(row["state"] != "no_cover" and row["id"] not in poor for row, _ in ticked),
+        "ticked_by_joe_alone": sum(not cover_sheet_page.starts_ticked(row, guess) for row, _ in ticked),
         "guess_kept": len(ticked_ids & set(poor)),
         "guess_removed": len(set(poor) - ticked_ids),
         "marked_ticked": len(ticked_ids & set(look)),
@@ -547,7 +561,7 @@ def take_answers(*, work_dir: Path, file: Path | None, downloads: Path, replace:
         # Joe has since called his own, so no failure further on may leave them standing beside the new
         # answers.
         if ticked.exists():
-            _rename(ticked, aside)
+            _move(ticked, aside)
         try:
             replace_files(folder, {
                 ANSWERS_FILE: json.dumps(answers, indent=1, ensure_ascii=False).encode("utf-8"),
@@ -555,10 +569,15 @@ def take_answers(*, work_dir: Path, file: Path | None, downloads: Path, replace:
             })
         except BaseException:
             if aside.exists():
-                _rename(aside, ticked)     # nothing was written, so the sheet is as it was
+                _move(aside, ticked)       # nothing was written, so the sheet is as it was
             raise
         if building.exists():
-            _rename(building, ticked)
+            try:
+                _move(building, ticked)
+            except OSError:
+                # The answers are recorded and the earlier pages are gone, so this is not "error": taking
+                # the same file again writes the pages.
+                raise Refused("ticked_pages_failed") from None
     finally:
         _remove(building)
         _remove(aside)
@@ -568,10 +587,6 @@ def take_answers(*, work_dir: Path, file: Path | None, downloads: Path, replace:
 
 
 # =========================================================================== build
-def exit_code(*, unreadable: int, left_out: int) -> int:
-    return EXIT_LOOK if unreadable or left_out else EXIT_OK
-
-
 def _built_line(sheet: str | None, rows: list[dict], left_out: int, proof_pages: int) -> dict[str, Any]:
     states = Counter(row["state"].partition(":")[0] for row in rows)
     codes = Counter(row["state"].partition(":")[2] for row in rows if row["state"].startswith("unreadable:"))
@@ -583,7 +598,7 @@ def _built_line(sheet: str | None, rows: list[dict], left_out: int, proof_pages:
         "missing_author": sum(row["author_missing"] for row in rows),
         "own": sum(row["own"] for row in rows),
         "left_out": left_out, "proof_pages": proof_pages,
-        "exit_code": exit_code(unreadable=states["unreadable"], left_out=left_out),
+        "exit_code": EXIT_LOOK if states["unreadable"] or left_out else EXIT_OK,
     }
 
 
@@ -597,18 +612,18 @@ def build_sheet(*, kindle_dir: Path, work_dir: Path, ebook_meta: Path, new: bool
     """
     reader = reader or read_own
     built_ns = (now or time.time_ns)()     # before any file is looked at: a later write is "new" next time
-    newest = _newest_built_ns(work_dir) if new else None
+    newest = _newest_sheet(work_dir) if new else None
 
     rows: list[dict] = []
     pictures: dict[str, bytes] = {}
     left_out: list[dict] = []
     for path in _book_files(kindle_dir, newest):
-        read = _read_book(path, ebook_meta, reader)
-        if read is None:
-            left_out.append({"file": path.name, "reason": "changed"})
-            logger.info("a file was left out: changed")
+        try:
+            stamp, digest, details = _read_book(path, ebook_meta, reader)
+        except _LeftOut as exc:
+            left_out.append({"file": path.name, "reason": str(exc)})
+            logger.info("a file was left out: %s", exc)
             continue
-        stamp, digest, details = read
         row = _row(f"c{len(rows) + 1:03d}", path.name, stamp, digest, details, _is_own(path.name, own))
         rows.append(row)
         if row["cover"]:
@@ -636,19 +651,28 @@ class _Parser(ExitCodeParser):
 
 def build_parser() -> _Parser:
     parser = _Parser(prog="cover_sheet.py", allow_abbrev=False,
-                     description="EB-496: a contact sheet of the converted books' covers. The books are only read.")
+                     description="EB-496: a contact sheet of the converted books' covers. The books are only read.",
+                     epilog="Stdout is one JSON line of counts, ids and fixed codes. Exit codes: 0 done; 1 done, "
+                            "and something needs a look; 2 refused, nothing written; 3 usage, config or "
+                            "infrastructure error.")
     commands = parser.add_subparsers(dest="command", required=True)
     build = commands.add_parser("build", allow_abbrev=False, help="read the Kindle folder and write a sheet")
-    build.add_argument("--new", action="store_true", help="only files written since the newest sheet")
+    build.add_argument("--new", action="store_true",
+                       help="only files written since the newest sheet, and those it left out")
     build.add_argument("--own", action="append", default=[], metavar="PATTERN",
-                       help="a file name pattern of a book of your own: on no proof page (may repeat; "
-                            "SB_* always counts)")
+                       help="the file name of a book of your own, or a pattern for it (* and ?, any case), "
+                            "e.g. \"Course*\": on no proof page. May repeat. SB_* always counts. It is not "
+                            "remembered: give it to every build")
     build.add_argument("--kindle-dir", help="the folder of Kindle files (default: paths.kindle)")
     build.add_argument("--work-dir", help=f"where the sheets go (default: {ENV_DIR}, else "
                                           "%%LOCALAPPDATA%%\\EbookAutomation\\cover-sheet)")
     build.add_argument("--config", type=Path, help="settings.json to read the paths from")
 
-    guess = commands.add_parser("guess", allow_abbrev=False, help="record the first guess and write the page again")
+    guess = commands.add_parser(
+        "guess", allow_abbrev=False, help="record the first guess and write the page again",
+        description="Record the first guess and write the page again. Each call replaces the whole guess, so "
+                    "give every pair of every proof page in one call, e.g. --poor c004=slip c019=blank "
+                    "--look c007=unsure. A grey tile is a row without a picture and takes no word.")
     guess.add_argument("--sheet", help="the sheet id (default: the newest sheet)")
     guess.add_argument("--work-dir", help="where the sheets are (as for build)")
     guess.add_argument("--poor", action="extend", nargs="+", default=[], metavar="ID=REASON",
@@ -702,6 +726,9 @@ def main(argv: list[str] | None = None, *, reader: Callable | None = None, now: 
                                  own=args.own, reader=reader, now=now))
     except Refused as exc:
         return _refuse(exc.reason, exc.code)
+    except KeyboardInterrupt:              # stopped by hand: still one line, and no traceback
+        logger.error("cover sheet stopped: interrupted")
+        return _refuse("interrupted", EXIT_ERROR)
     except Exception as exc:  # noqa: BLE001 - the class only: a message can hold a file name
         logger.error("cover sheet stopped: %s", type(exc).__name__)
         return _refuse("error", EXIT_ERROR)

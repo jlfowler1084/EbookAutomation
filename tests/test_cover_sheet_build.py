@@ -11,6 +11,7 @@ import io
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -217,6 +218,19 @@ def test_own_patterns_match_the_file_name_in_any_case_and_keep_it_off_the_proof_
     assert line["own"] == 3
 
 
+@pytest.mark.parametrize("name, own", [
+    ("sb_notes.kfx", True), ("Sb_notes.kfx", True), ("SB_notes.azw3", True), ("sB_notes.kfx", True),
+    ("NSB_notes.kfx", False), ("notes sb_.kfx", False),
+])
+def test_a_name_that_starts_with_sb_in_any_case_is_joes_own(capfd, kindle, work, name, own):
+    put(kindle, name)
+    _, line, _ = build(capfd, kindle, work)
+    data = rows_of(work, "20260305-1")
+    assert [row["own"] for row in data["rows"]] == [own]
+    assert on_proofs(data) == ([] if own else ["c001"])
+    assert line["own"] == int(own)
+
+
 def test_only_own_books_give_rows_and_no_proof_page(capfd, kindle, work):
     put(kindle, "SB_notes.kfx")
     code, line, _ = build(capfd, kindle, work)
@@ -300,6 +314,91 @@ def test_new_with_only_a_changing_file_writes_no_sheet_and_exits_1(capfd, kindle
                           reader=Reader(effects={"B.kfx": _lengthen}))
     assert (code, line["rows"], line["left_out"], line["sheet"]) == (1, 0, 1, None)
     assert [path.name for path in work.iterdir()] == ["20260305-1"]
+
+
+def test_a_removed_sheet_does_not_give_its_neighbours_number_again(capfd, kindle, work):
+    put(kindle, "Plain - Bo Li.kfx")
+    build(capfd, kindle, work)
+    build(capfd, kindle, work, now=DAY_NS + HOUR_NS)
+    shutil.rmtree(work / "20260305-1")
+    second = snapshot(work / "20260305-2")
+    _, line, _ = build(capfd, kindle, work, now=DAY_NS + 2 * HOUR_NS)
+    assert line["sheet"] == "20260305-3"
+    assert snapshot(work / "20260305-2") == second
+
+
+def test_new_passes_over_a_sheet_whose_rows_cannot_be_read_and_says_so(capfd, caplog, kindle, work):
+    caplog.set_level(logging.DEBUG)
+    old, between, later = f"A {CANARY} old.kfx", f"B {CANARY} between.kfx", f"C {CANARY} later.kfx"
+    put(kindle, old)
+    build(capfd, kindle, work)
+    put(kindle, between, written_ns=DAY_NS + HOUR_NS)
+    build(capfd, kindle, work, now=DAY_NS + 2 * HOUR_NS)
+    put(kindle, later, written_ns=DAY_NS + 3 * HOUR_NS)
+    (work / "20260305-2" / "rows.json").write_text(f"not json {CANARY}", encoding="utf-8")
+
+    caplog.clear()
+    _, line, said = build(capfd, kindle, work, "--new", now=DAY_NS + 4 * HOUR_NS)
+
+    assert files_of(work, line["sheet"]) == [between, later]      # by the first sheet
+    assert "a sheet without readable rows was passed over" in [record.getMessage() for record in caplog.records]
+    said = said_with_log(said, caplog)
+    assert CANARY not in said and ".kfx" not in said
+
+    for folder in work.iterdir():
+        (folder / "rows.json").write_text(f"not json {CANARY}", encoding="utf-8")
+    caplog.clear()
+    _, line, said = build(capfd, kindle, work, "--new", now=DAY_NS + 5 * HOUR_NS)
+    assert files_of(work, line["sheet"]) == [old, between, later]
+    said = said_with_log(said, caplog)
+    assert CANARY not in said and ".kfx" not in said
+
+
+def _refuse_to_open(monkeypatch, name: str, error: type[OSError]) -> None:
+    """The one file ``name`` cannot be hashed."""
+    real = cover_sheet._sha256
+
+    def sha256(path: Path) -> str:
+        if path.name == name:
+            raise error(f"cannot open {path}")
+        return real(path)
+
+    monkeypatch.setattr(cover_sheet, "_sha256", sha256)
+
+
+def test_new_takes_a_file_the_newest_sheet_left_out_although_it_is_older(capfd, kindle, work, monkeypatch):
+    put(kindle, "A on the sheet.kfx")
+    put(kindle, "B held.kfx")
+    with monkeypatch.context() as held:
+        _refuse_to_open(held, "B held.kfx", PermissionError)
+        _, first, _ = build(capfd, kindle, work)
+    assert files_of(work, first["sheet"]) == ["A on the sheet.kfx"]
+    assert (kindle / "B held.kfx").stat().st_mtime_ns < rows_of(work, first["sheet"])["built_ns"]
+
+    code, line, _ = build(capfd, kindle, work, "--new", now=DAY_NS + HOUR_NS)
+
+    assert (code, line["left_out"]) == (0, 0)
+    assert files_of(work, line["sheet"]) == ["B held.kfx"]
+
+
+@pytest.mark.parametrize("error, reason, words", [
+    (PermissionError, "not_opened", "it could not be opened (another program was using it)"),
+    (FileNotFoundError, "changed", "it changed while it was read (written again, or removed)"),
+])
+def test_a_file_that_cannot_be_opened_is_left_out_with_its_reason(
+        capfd, caplog, kindle, work, monkeypatch, error, reason, words):
+    caplog.set_level(logging.DEBUG)
+    name = f"{CANARY} held.kfx"
+    put(kindle, "A.kfx")
+    put(kindle, name)
+    _refuse_to_open(monkeypatch, name, error)
+
+    code, line, said = build(capfd, kindle, work)
+
+    assert (code, line["rows"], line["left_out"], line["exit_code"]) == (1, 1, 1, 1)
+    assert rows_of(work, line["sheet"])["left_out"] == [{"file": name, "reason": reason}]
+    assert f"<li>{name}: {words}</li>" in (work / line["sheet"] / "sheet.html").read_text(encoding="utf-8")
+    assert CANARY not in said_with_log(said, caplog)
 
 
 # --------------------------------------------------------------------------- proof pages
@@ -459,6 +558,25 @@ def test_a_work_folder_that_is_the_kindle_folder_or_inside_it_is_refused(capfd, 
     assert snapshot(kindle) == before
 
 
+@pytest.mark.parametrize("inside", ["git_work_tree", "kindle_folder"])
+def test_a_relative_work_folder_is_refused_by_where_it_really_lies(capfd, kindle, tmp_path, monkeypatch, inside):
+    put(kindle, "A.kfx")
+    here = kindle
+    if inside == "git_work_tree":
+        here = tmp_path / "tree"
+        (here / ".git").mkdir(parents=True)
+    monkeypatch.chdir(here)
+    before = snapshot(here)
+
+    code = cover_sheet.main(["build", "--kindle-dir", str(kindle), "--work-dir", "sheets"],
+                            reader=Reader(), now=lambda: DAY_NS, find_meta=lambda config: EBOOK_META)
+
+    assert code == 3
+    assert json.loads(capfd.readouterr().out) == {
+        "event": "cover_sheet_refused", "reason": "work_dir_refused", "exit_code": 3}
+    assert snapshot(here) == before
+
+
 def test_no_ebook_meta_is_exit_3(capfd, kindle, work):
     put(kindle, "A.kfx")
     reader = Reader()
@@ -487,9 +605,10 @@ def test_a_failure_while_the_sheet_is_written_leaves_no_half_built_folder(
         capfd, caplog, kindle, work, monkeypatch, where):
     caplog.set_level(logging.DEBUG)
     put(kindle, "A.kfx")
+    built: list[list[Path]] = []       # main() catches everything, so nothing is asserted in here
 
     def fail(*args, **kwargs):
-        assert list(work.glob("*.building-*/rows.json" if where == "rename" else "*.building-*/covers/*"))
+        built.append(list(work.glob("*.building-*/rows.json" if where == "rename" else "*.building-*/covers/*")))
         raise OSError(f"cannot write {CANARY}")
 
     if where == "rename":
@@ -498,6 +617,33 @@ def test_a_failure_while_the_sheet_is_written_leaves_no_half_built_folder(
         monkeypatch.setattr(cover_sheet.cover_sheet_page, "render_proofs", fail)
     code, line, said = build(capfd, kindle, work)
     assert (code, line["reason"]) == (3, "error")
+    assert len(built) == 1 and built[0], "the sheet was not half built when it failed"
+    assert nothing_written(work)
+    assert CANARY not in said_with_log(said, caplog)
+
+
+@pytest.mark.parametrize("during", ["reading", "drawing"])
+def test_a_build_stopped_by_hand_says_one_line_and_leaves_no_folder(
+        capfd, caplog, kindle, work, monkeypatch, during):
+    caplog.set_level(logging.DEBUG)
+    put(kindle, f"A {CANARY}.kfx")
+    put(kindle, f"B {CANARY}.kfx")
+
+    def stop(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    reader = Reader()
+    if during == "reading":
+        reader = Reader(effects={f"B {CANARY}.kfx": stop})
+    else:
+        monkeypatch.setattr(cover_sheet.cover_sheet_page, "render_proofs", stop)
+    try:
+        code, line, said = build(capfd, kindle, work, reader=reader)
+    except KeyboardInterrupt:                # would end the whole pytest run
+        pytest.fail("the interrupt came out of main")
+
+    assert code == 3
+    assert line == {"event": "cover_sheet_refused", "reason": "interrupted", "exit_code": 3}
     assert nothing_written(work)
     assert CANARY not in said_with_log(said, caplog)
 

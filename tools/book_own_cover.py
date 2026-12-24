@@ -78,12 +78,14 @@ class _BadCover(Exception):
 
 
 def clean_detail(value: str) -> tuple[str, bool]:
-    """THE cleaning rule for a title or an author: control characters go, and the length is cut.
+    """THE cleaning rule for a title or an author: control characters and U+FEFF go, and the length is cut.
 
     Returns the cleaned value and whether it changed. Cleaning a cleaned value changes nothing.
     """
-    # "Cs" (a lone half of a surrogate pair) cannot be written as UTF-8.
-    cleaned = "".join(c for c in value if unicodedata.category(c) not in ("Cc", "Cs"))[:MAX_DETAIL_CHARS]
+    # "Cs" (a lone half of a surrogate pair) cannot be written as UTF-8. U+FEFF (a byte-order mark left in a
+    # title) is a space to the page's script and not to Python, so the two would disagree on a value's ends.
+    cleaned = "".join(c for c in value
+                      if unicodedata.category(c) not in ("Cc", "Cs") and c != "\ufeff")[:MAX_DETAIL_CHARS]
     return cleaned, cleaned != value
 
 

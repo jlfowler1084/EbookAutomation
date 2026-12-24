@@ -419,6 +419,7 @@ def rows_as(change) -> dict:
     (changed_row(own=None), "bad_value:own"),
     (changed_row(title=None), "bad_value:title"),
     (changed_row(title=f"{CANARY}\t"), "bad_value:title"),
+    (changed_row(title=f"\ufeff{CANARY}"), "bad_value:title"),
     (changed_row(author="x" * (MAX_DETAIL_CHARS + 1)), "bad_value:author"),
     (changed_row(author="\udc80"), "bad_value:author"),
     (without("title", row=True), "bad_value:title"),
@@ -541,6 +542,7 @@ TABLE = [
     "", "  spaced  ", "a\tb\r\nc", "\x00\x1f\x7f\x80\x9f", "\xa0kept inside\xa0here\xa0", "lone \ud800 and \udfff",
     "\ud83d\x01\ude00", "pair \U0001F600", "x" * 499 + "\U0001F600\U0001F600", "\U0001F600" * 600,
     "\t" * 10 + "z" * 600, "a" * 499 + " b", "Zoë’s [1] \"Road\" <b> & 'co'", "e\u0301 \u2028 \u200b mid\ufeffdle",
+    "\ufeff Title", "Ti\ufefftle", "Title \ufeff", " \ufeff Title \ufeff ", "\ufeff", "Title\xa0\ufeff",
 ]
 
 
@@ -602,19 +604,20 @@ def contents(folder: Path) -> dict[str, bytes]:
 def test_guess_records_ticks_and_marks_and_writes_the_page_again(capfd, caplog, kindle, work):
     caplog.set_level(logging.DEBUG)
     folder = build(kindle, work, FOUR)
-    code, line, said = guess(capfd, work, "--poor", "c001=slip", "c002=blank", "--poor", "c004=slip",
-                             "--look", "c003=unsure")
+    code, line, said = guess(capfd, work, "--poor", "c001=slip", "--poor", "c002=blank",
+                             "--look", "c004=unsure")
     assert code == 0
     assert line == {
-        "event": "cover_sheet_guessed", "sheet": folder.name, "poor": 3, "look": 1,
-        "by_reason": {"slip": 2, "blank": 1, "text_page": 0, "other": 0},
+        "event": "cover_sheet_guessed", "sheet": folder.name, "poor": 2, "look": 1,
+        "by_reason": {"slip": 1, "blank": 1, "text_page": 0, "other": 0},
         "by_mark": {"title_page": 0, "unsure": 1}, "exit_code": 0}
     assert json.loads((folder / "guess.json").read_text(encoding="utf-8")) == {
         "schema": "cover-sheet-guess/1", "sheet": folder.name,
-        "poor": {"c001": "slip", "c002": "blank", "c004": "slip"}, "look": {"c003": "unsure"}}
+        "poor": {"c001": "slip", "c002": "blank"}, "look": {"c004": "unsure"}}
     page = page_of(folder)
-    assert [page.ticked(row_id) for row_id in page.cards] == [True, True, True, True]
-    assert "Look at this one: unsure." in page.cards["c003"]
+    # c003 holds no cover: the tool ticked it, and the guess may not name it.
+    assert [page.ticked(row_id) for row_id in page.cards] == [True, True, True, False]
+    assert "Look at this one: unsure." in page.cards["c004"]
     assert sorted(contents(folder)) == ["guess.json", "rows.json", "sheet.html"]
     said += "\n".join(record.getMessage() for record in caplog.records)
     for secret in (CANARY, "Ann Smith", "Bo Li", "Dry Rivers", ".kfx"):
@@ -672,6 +675,21 @@ def test_a_refused_guess_says_a_code_and_changes_nothing(capfd, kindle, work, ar
     assert CANARY not in said
 
 
+@pytest.mark.parametrize("arguments", [
+    ["--poor", "c003=other"], ["--look", "c003=unsure"],                            # no cover in the file
+    ["--poor", "c005=blank"], ["--look", "c005=unsure"],                            # could not be read
+    ["--poor", "c001=slip", "c003=other"],
+])
+def test_a_guess_about_a_row_without_a_picture_is_refused(capfd, kindle, work, arguments):
+    folder = build(kindle, work, {**FOUR, "E Broken.kfx": details(state="unreadable:timeout")})
+    guess(capfd, work, "--poor", "c002=blank")
+    before = contents(folder)
+    code, line, _ = guess(capfd, work, *arguments)
+    assert code == 2
+    assert line == {"event": "cover_sheet_refused", "reason": "no_picture", "exit_code": 2}
+    assert contents(folder) == before
+
+
 def test_a_guess_after_the_answers_were_taken_is_refused(capfd, kindle, work):
     folder = build(kindle, work, FOUR)
     (folder / "answers.json").write_text("{}", encoding="utf-8")
@@ -694,10 +712,16 @@ def test_a_guess_in_a_work_folder_inside_a_git_work_tree_is_refused(capfd, tmp_p
 
 
 @pytest.mark.parametrize("failing", ["guess.json", "sheet.html"])
-def test_a_guess_that_cannot_be_written_leaves_the_old_files(capfd, kindle, work, monkeypatch, failing):
+@pytest.mark.parametrize("guessed_before", [True, False], ids=["second_guess", "first_guess"])
+def test_a_guess_that_cannot_be_written_leaves_the_old_files(
+        capfd, caplog, kindle, work, monkeypatch, failing, guessed_before):
+    caplog.set_level(logging.DEBUG)
     folder = build(kindle, work, FOUR)
-    guess(capfd, work, "--poor", "c002=blank")
+    if guessed_before:
+        guess(capfd, work, "--poor", "c002=blank")
     before = contents(folder)
+    assert ("guess.json" in before) is guessed_before
+    caplog.clear()
     real = os.replace
 
     def replace(source, target):
@@ -708,5 +732,36 @@ def test_a_guess_that_cannot_be_written_leaves_the_old_files(capfd, kindle, work
     monkeypatch.setattr(cover_sheet.os, "replace", replace)
     code, line, said = guess(capfd, work, "--poor", "c001=slip")
     assert (code, line["reason"]) == (3, "error")
-    assert contents(folder) == before
-    assert CANARY not in said
+    assert contents(folder) == before      # every file: no guess.json of a first guess, and no *.writing-*
+    said += "".join(record.getMessage() + str(record.exc_info or "") for record in caplog.records)
+    for secret in (CANARY, *FOUR):
+        assert secret not in said
+
+
+# --------------------------------------------------------------------------- replacing files
+
+def test_the_first_failure_is_raised_when_an_earlier_file_cannot_be_put_back(tmp_path, caplog, monkeypatch):
+    (tmp_path / "a").write_bytes(b"old a")
+    (tmp_path / "b").write_bytes(b"old b")
+    real_move, moves, real_write = cover_sheet._move, [], Path.write_bytes
+
+    def move(source, target, **kwargs):
+        moves.append(target)
+        if len(moves) == 2:
+            raise OSError("first")
+        real_move(source, target, **kwargs)
+
+    def write_bytes(path, data):
+        if path.name == "a":               # not "a.writing-...": only the putting back
+            raise OSError("second")
+        return real_write(path, data)
+
+    monkeypatch.setattr(cover_sheet, "_move", move)
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    with pytest.raises(OSError, match="first"):
+        cover_sheet.replace_files(tmp_path, {"a": b"new a", "b": b"new b"})
+
+    assert "an earlier file of the sheet could not be put back" in [r.getMessage() for r in caplog.records]
+    assert sorted(path.name for path in tmp_path.iterdir() if path.name in ("a", "b")) == ["a", "b"]
+    assert (tmp_path / "b").read_bytes() == b"old b"
+    assert not list(tmp_path.glob("*.writing-*"))

@@ -29,7 +29,8 @@ ANSWERS_FILE_NAME = "cover-sheet-{sheet}-answers.json"
 REASON_WORDS = {"slip": "a library slip", "blank": "a blank page", "text_page": "a page of plain text",
                 "other": "other"}
 MARK_WORDS = {"title_page": "a plain title page", "unsure": "unsure"}
-_LEFT_OUT_WORDS = {"changed": "it changed while it was read (written again, or removed)"}
+_LEFT_OUT_WORDS = {"changed": "it changed while it was read (written again, or removed)",
+                   "not_opened": "it could not be opened (another program was using it)"}
 
 PROOF_PER_PAGE = 20
 PROOF_COLUMNS = 5
@@ -98,18 +99,16 @@ def _render_page(rows: Sequence[Mapping], sheet_dir: Path) -> Image.Image:
 ANSWERS_JS = r"""
 "use strict";
 
-// The rule of Python's clean_detail: control characters and lone surrogate halves go, and the length is
-// cut, counted in code points. Then the ends are trimmed.
-function cleanDetailTo(value, limit) {
+// The rule of Python's clean_detail: control characters, lone surrogate halves and U+FEFF go, and the
+// length is cut, counted in code points. Then the ends are trimmed. (trim() takes U+FEFF for a space and
+// Python's strip() does not, so it may not stay in a value.)
+function cleanDetail(value, start) {
   var kept = Array.from(String(value)).filter(function (ch) {
     var code = ch.codePointAt(0);
-    return !(code <= 0x1f || (code >= 0x7f && code <= 0x9f) || (code >= 0xd800 && code <= 0xdfff));
+    return !(code <= 0x1f || (code >= 0x7f && code <= 0x9f) || (code >= 0xd800 && code <= 0xdfff) ||
+             code === 0xfeff);
   });
-  return kept.slice(0, limit).join("").trim();
-}
-
-function cleanDetail(value, start) {
-  return cleanDetailTo(value, start.limit);
+  return kept.slice(0, start.limit).join("").trim();
 }
 
 function inOrder(keys, values) {
@@ -213,6 +212,7 @@ _PAGE_JS = r"""
     return Array.from(bytes, function (b) { return b.toString(16).padStart(2, "0"); }).join("");
   }
   var pageId = hexId();
+  var lastSaved = 0;
 
   function gather() {
     return start.rows.map(function (row) {
@@ -238,8 +238,12 @@ _PAGE_JS = r"""
   }
 
   function newAnswers() {
-    return buildAnswers(start, gather(), { saved: new Date().toISOString(), save_id: hexId(), page_id: pageId,
-                                           based_on: basedOn, looked_at_all: lookedAll.checked });
+    // Saves of one open page are told apart by their time, so a clock that was set back may not put a
+    // later save before an earlier one.
+    lastSaved = Math.max(Date.now(), lastSaved);
+    return buildAnswers(start, gather(), { saved: new Date(lastSaved).toISOString(), save_id: hexId(),
+                                           page_id: pageId, based_on: basedOn,
+                                           looked_at_all: lookedAll.checked });
   }
 
   function save() {
@@ -250,9 +254,16 @@ _PAGE_JS = r"""
     document.body.appendChild(link);
     link.click();
     link.remove();
-    basedOn = answers.save_id;
+    // basedOn stays what this page started from. The page cannot tell whether the file was written (a
+    // download can be cancelled), and a save that names a file that does not exist goes back to nothing.
     savedState = state();
-    message.textContent = "Saved as " + start.file_name + ". If no file appeared, use Show my answers as text.";
+    message.textContent = "Saved as " + start.file_name + ". Check that the file is in your Downloads folder " +
+      "before you close this page. If it is not, use Show my answers as text.";
+  }
+
+  function hideText() {
+    shown.hidden = true;
+    shown.value = "";
   }
 
   function showText() {
@@ -293,7 +304,10 @@ _PAGE_JS = r"""
       savedState = state();
       count();
       choose();
+      hideText();
       message.textContent = "Your saved answers are loaded.";
+    }, function () {
+      message.textContent = "That file could not be read. Nothing was changed.";
     });
   }
 
@@ -318,8 +332,14 @@ _PAGE_JS = r"""
   document.addEventListener("keydown", function (event) {
     if (event.key === "Escape") { closeLarge(); }
   });
+  // The text that is shown holds the answers as they were: it goes as soon as one is changed. Choosing a
+  // view or a file to load changes no answer.
+  function isAnswer(target) { return target.name !== "show" && target.id !== "load-file"; }
   document.addEventListener("change", function (event) {
-    if (event.target.name === "show") { choose(); } else { count(); }
+    if (event.target.name === "show") { choose(); } else if (isAnswer(event.target)) { count(); hideText(); }
+  });
+  document.addEventListener("input", function (event) {
+    if (isAnswer(event.target)) { hideText(); }
   });
   byId("save").addEventListener("click", save);
   byId("show-text").addEventListener("click", showText);
@@ -385,6 +405,12 @@ def _data_block(state: dict) -> str:
     return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
+def starts_ticked(row: Mapping, guess: Mapping) -> bool:
+    """True for a row that is ticked before Joe sees it: its file holds no cover, or the guess calls its
+    cover poor."""
+    return row["state"] == "no_cover" or row["id"] in guess.get("poor", {})
+
+
 def _start_state(record: Mapping, guess: Mapping, answers: Mapping | None) -> dict:
     taken = {row["id"]: row for row in answers["rows"]} if answers else {}
     rows = []
@@ -392,7 +418,7 @@ def _start_state(record: Mapping, guess: Mapping, answers: Mapping | None) -> di
         if answers:
             values = taken[row["id"]]
         else:
-            values = {"replace": row["state"] == "no_cover" or row["id"] in guess.get("poor", {}),
+            values = {"replace": starts_ticked(row, guess),
                       "title": row["title"] or "", "author": row["author"] or "", "own": row["own"]}
         rows.append({"id": row["id"], "replace": values["replace"], "title": values["title"],
                      "author": values["author"], "own": values["own"], "file": row["file"]})

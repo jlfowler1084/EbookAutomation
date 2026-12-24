@@ -164,8 +164,9 @@ def test_a_filled_in_title_is_usable_and_corrected_and_a_handle_author_is_not_us
     assert (line["ticked_with_year"], line["ticked_before_1970"]) == (2, 1)
 
 
-def test_the_guess_and_the_marks_are_counted(capfd, work, downloads, folder):
-    guess(capfd, work, "--poor", "c001=slip", "c002=blank", "--look", "c004=title_page", "c003=unsure")
+def test_the_guess_and_the_marks_are_counted(capfd, kindle, work, downloads):
+    folder = build(kindle, work, {**BOOKS, "E Extra.kfx": details("Fields", "Di Ray")})
+    guess(capfd, work, "--poor", "c001=slip", "c002=blank", "--look", "c004=title_page", "c005=unsure")
     put(downloads / name_of(folder), answers(folder, ticks=("c001", "c004")))
     _, line, _ = take(capfd, work, downloads)
     assert line["ticked_by_reason"] == {"slip": 1, "blank": 0, "text_page": 0, "other": 0}
@@ -454,6 +455,51 @@ def test_a_save_that_never_loaded_the_earlier_answers_is_refused(capfd, work, do
     assert code == 0 and taken(folder)["save_id"] == SAVE_B
 
 
+def test_of_two_saves_of_one_page_at_one_time_the_newer_file_is_taken(capfd, work, downloads, folder):
+    put(downloads / name_of(folder), answers(folder, ticks=("c001",)), age=60)
+    put(downloads / name_of(folder, " (1)"), answers(folder, save=SAVE_B, ticks=("c002",)))
+    code, _, _ = take(capfd, work, downloads)
+    assert code == 0 and taken(folder)["save_id"] == SAVE_B
+
+
+@pytest.mark.parametrize("earlier_written", [False, True], ids=["download_cancelled", "both_written"])
+def test_a_later_save_of_a_page_written_from_taken_answers_is_taken(
+        capfd, work, downloads, folder, earlier_written):
+    put(downloads / name_of(folder), answers(folder), age=60)
+    take(capfd, work, downloads)
+    # The page does not chain its saves: B and C both go back to A, the save the page was written from.
+    if earlier_written:
+        put(downloads / name_of(folder, " (1)"),
+            answers(folder, save=SAVE_B, page=PAGE_B, based_on=SAVE_A, minute=1), age=30)
+    put(downloads / name_of(folder, " (2)"),
+        answers(folder, save=SAVE_C, page=PAGE_B, based_on=SAVE_A, minute=2, ticks=("c001",)))
+    code, _, _ = take(capfd, work, downloads)
+    assert code == 0 and taken(folder)["save_id"] == SAVE_C
+
+
+def test_the_earlier_of_two_saves_of_one_page_is_refused_after_a_take(capfd, work, downloads, folder):
+    put(downloads / name_of(folder), answers(folder), age=60)
+    take(capfd, work, downloads)
+    put(downloads / name_of(folder, " (1)"),
+        answers(folder, save=SAVE_B, page=PAGE_B, based_on=SAVE_A, minute=2), age=30)
+    c = put(downloads / name_of(folder, " (2)"),
+            answers(folder, save=SAVE_C, page=PAGE_B, based_on=SAVE_A, minute=1, ticks=("c001",)))
+    assert_refused(capfd, work, downloads, folder, "not_based_on_last", "--file", str(c))
+
+
+def test_answers_for_an_older_sheet_go_into_that_sheet(capfd, kindle, work, downloads):
+    older = build(kindle, work, BOOKS)
+    newer = build(kindle, work, BOOKS, now=DAY_NS + 10**12)
+    untouched = everything(newer)
+    put(downloads / name_of(older), answers(older, ticks=("c001",)))
+
+    code, line, _ = take(capfd, work, downloads)
+
+    assert (code, line["sheet"]) == (0, older.name)
+    assert taken(older)["save_id"] == SAVE_A
+    assert everything(newer) == untouched
+
+
 def test_a_file_that_fails_the_check_is_no_save(capfd, work, downloads, folder):
     put(downloads / name_of(folder), answers(folder, save=SAVE_B, page=PAGE_B))
     put(downloads / name_of(folder, " (1)"), b"not json", age=60)
@@ -513,6 +559,12 @@ def second_take_while_a_rename_fails(capfd, work, downloads, folder, monkeypatch
 
     Returns the second take's exit code and line, and the sheet as it was before it.
     """
+    said_in_log: list[str] = []
+    handler = logging.Handler()
+    handler.emit = lambda record: said_in_log.append(record.getMessage() + str(record.exc_info or ""))
+    level = cover_sheet.logger.level
+    cover_sheet.logger.addHandler(handler)
+    cover_sheet.logger.setLevel(logging.DEBUG)
     put(downloads / name_of(folder), answers(folder, ticks=("c001",)), age=60)
     take(capfd, work, downloads)
     # c001 is on the first take's page, and these answers call it Joe's own book.
@@ -527,8 +579,12 @@ def second_take_while_a_rename_fails(capfd, work, downloads, folder, monkeypatch
         real(source, target)
 
     monkeypatch.setattr(cover_sheet.os, "rename", rename)
-    code, line, said = take(capfd, work, downloads)
-    assert CANARY not in said
+    try:
+        code, line, said = take(capfd, work, downloads)
+    finally:
+        cover_sheet.logger.removeHandler(handler)
+        cover_sheet.logger.setLevel(level)
+    assert said_in_log and CANARY not in said + "".join(said_in_log)
     return code, line, before
 
 
@@ -547,7 +603,7 @@ def test_new_ticked_pages_that_cannot_be_put_in_place_leave_no_earlier_page_stan
     code, line, _ = second_take_while_a_rename_fails(
         capfd, work, downloads, folder, monkeypatch,
         lambda source, target: failing[0] and target.name == "ticked")
-    assert (code, line["reason"]) == (3, "error")
+    assert (code, line["reason"]) == (3, "ticked_pages_failed")
     assert taken(folder)["save_id"] == SAVE_B              # the answers are recorded
     assert not [path for path in folder.iterdir() if path.name.startswith("ticked")]
 
@@ -555,6 +611,32 @@ def test_new_ticked_pages_that_cannot_be_put_in_place_leave_no_earlier_page_stan
     code, line, _ = take(capfd, work, downloads)
     assert (code, line["ticked_proof_pages"]) == (0, 1)
     assert [path.name for path in (folder / "ticked").iterdir()] == ["ticked-01.png"]
+
+
+def test_a_first_take_that_cannot_be_written_leaves_the_sheet_as_it_was(
+        capfd, caplog, work, downloads, folder, monkeypatch):
+    caplog.set_level(logging.DEBUG)
+    put(downloads / name_of(folder), answers(folder, ticks=("c001",)))
+    page = (folder / "sheet.html").read_bytes()
+    real, moved = os.replace, []
+
+    def replace(source, target):
+        moved.append(Path(target).name)
+        if len(moved) == 2:                # answers.json is in place, the page is not
+            raise OSError(f"cannot write {CANARY}")
+        real(source, target)
+
+    monkeypatch.setattr(cover_sheet.os, "replace", replace)
+    caplog.clear()
+    said = assert_refused(capfd, work, downloads, folder, "error", code=3)
+
+    assert moved == ["answers.json", "sheet.html"]
+    assert not (folder / "answers.json").exists() and not (folder / "ticked").exists()
+    assert (folder / "sheet.html").read_bytes() == page
+    assert not [path for path in folder.iterdir()
+                if ".writing-" in path.name or path.name.startswith("ticked")]
+    said += "".join(record.getMessage() + str(record.exc_info or "") for record in caplog.records)
+    assert CANARY not in said
 
 
 def test_the_happy_path_says_no_name_title_or_author(capfd, caplog, work, downloads, folder):

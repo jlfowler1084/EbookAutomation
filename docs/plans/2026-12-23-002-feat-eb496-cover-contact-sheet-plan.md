@@ -320,6 +320,7 @@ sequenceDiagram
 | `no_cover` | The file holds a title or an author, and no cover | A grey tile, "no cover in the file" | By the tool |
 | `unreadable:<code>` | Calibre gave back nothing of the file's own, or its cover does not decode | A tile with the code | No |
 | `changed` | The file changed while it was read | Named in a list at the foot of the page; not a row | - |
+| `not_opened` | Another program held the file (added after the review) | Named in the same list; not a row; `build --new` tries it again | - |
 
 Exit codes of every command: 0 done; 1 done, and something needs a look (rows that could not be read,
 files left out, answers saved without "I looked at every cover"); 2 refused, with a fixed code, and
@@ -697,6 +698,25 @@ run, not skipped; `tools/verify-manifest.ps1` passes with the new entries.
   the command: `--downloads DIR`.
 - The files the real browser saved for the sheet of invented rows were taken by the command: the
   numbered copy as the newest, the older one refused by name without `--replace`.
+
+**After the review (2026-12-23).** Twelve reviewers read Units 1 to 4. What changed:
+- Every save of one open page names what the page started from, not the save before it. The page cannot
+  tell whether a download was written, and a save that named a cancelled one went back to nothing. Saves
+  of one page go back to each other by the page's mark and their time, and that time never goes back,
+  even when the clock does.
+- `guess` refuses a word on a row without a picture (`no_picture`). The tool ticks such a row itself, and
+  a guess on it had been counted a second time.
+- `build --new` also takes the files the newest sheet left out. A file another program holds is left out
+  as `not_opened`; before, such a file was never tried again.
+- `take` says `ticked_pages_failed` (exit 3) when the answers are recorded and the ticked pages are not;
+  it said `error`. A command stopped by hand says `interrupted`.
+- U+FEFF is removed from a title or an author on both sides. The script's `trim()` takes it for a space
+  and Python's `strip()` does not, so an untouched title had counted as corrected.
+- The text under "Show my answers as text" goes as soon as an answer changes. A file that cannot be read
+  on load says so. After a save the page says where the file went, and what to do if it is not there.
+- The page's own code is run under Node against a stand-in page (`tests/test_cover_sheet_page_script.py`).
+- Left for Joe: whether own marks and `--own` carry over to a later sheet, whether an overruled save is
+  remembered, and whether the page asks him to confirm that the file was written.
 
 - [ ] **Unit 5: The first sheet**
 
