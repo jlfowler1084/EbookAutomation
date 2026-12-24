@@ -38,8 +38,9 @@ local). Joe asked for the ticket and the start of the work on 2026-12-24.
 - R4. The Summa series gets the same phonemes through the shared code as through its own wrapper, for all
   277 modules.
 - R5. No book text and nothing from the copyrighted sources enters this repository.
-- R6. A lexicon never makes a word worse: a rule that would change a word it was not written for changes
-  nothing. (Added in planning; see the measurement below.)
+- R6. A lexicon does not change a word that only sounds like the one it was written for. (Added in planning; see
+  the measurement below, and the known limit under the guard.)
+- R7. Kokoro audiobooks get the shared fixes by default.
 
 ## Scope Boundaries
 
@@ -69,9 +70,11 @@ local). Joe asked for the ticket and the start of the work on 2026-12-24.
 
 ### Measured While Planning (2026-12-24)
 
-- The Summa lexicon run over 23 ordinary books (5.75 million characters): 2,512 words put right, and 108
-  places changed where the rule's word is not there. 39 of them are "can't" read as "Kant": the two sound
-  the same to espeak. The series avoids this by keeping "can't" out of its scripts. A book cannot.
+- The Summa lexicon run over 23 ordinary books (5.75 million characters), each change read against its word:
+  about 3,400 words put right; 473 changes by rules that suit only the Summa (a word with two readings, of which
+  the series uses one: "uses", "proceeds", "permit"); 156 changes where the rule's word is not there at all, most of
+  them "can't" read as "Kant". The first kind of fault is kept out of the shared file, the second is what the guard
+  stops. (An earlier version of this plan gave 2,512 and 108; those figures counted matches, not changes.)
 - The tokenizer loads without the voice model in under a second, so a check needs no model.
 
 ### Institutional Learnings
@@ -83,15 +86,20 @@ local). Joe asked for the ticket and the start of the work on 2026-12-24.
 
 - **The guard (R6).** For each piece of text, an entry applies only when its phoneme pattern matches no more
   often than its word stands in that piece. More matches than words means some other word sounds the same,
-  so the piece keeps espeak's reading and the place is reported. Fewer matches is harmless: those that
-  match are the word.
+  so the piece keeps espeak's reading and the place is reported. Fewer matches: those are mended, and `--check`
+  still reports the word that was missed. **Known limit:** the guard counts, it does not look at positions. When a
+  piece has the word in a form the sound pattern misses and a sound-alike as well, the counts agree and the
+  sound-alike is changed. The shared file's patterns therefore allow quotation marks, brackets and dashes beside a
+  word.
 - **The lexicon is given, never assumed, by the Python tool** (R3). The PowerShell command passes the shared
   file named in `config/settings.json` (`kokoro.lexicon`), so audiobooks get the fixes by default. An empty
   value turns it off, and a missing file is a warning, not a failed audiobook.
-- **`--lexicon` may be given more than once.** A series gives the shared file and then its own; an entry in a
-  later file replaces one for the same word.
-- **The shared file holds the single-word entries only.** The phrase entries mend sentences of the Summa and
-  stay there. This also serves R5.
+- **One `--lexicon` file.** A new series starts from a copy of the shared file. (Several files with replacement
+  rules were planned and dropped in review: more code, for a series that does not exist.)
+- **The shared file holds what is right in any book.** Entries for words with two readings, and the phrase
+  entries that mend sentences of the Summa, stay in the series. This also serves R5.
+- **Another lexicon means a new render.** Finished chapters of a book that was started with another lexicon are
+  rendered again, so a book never mixes two readings. `--repause` and `--stitch-only` refuse `--lexicon`.
 - **The Summa keeps its own complete file.** Its audio must not change when the shared file does.
 - **A new file for the lexicon, `tools/kokoro_lexicon.py`.** `kokoro_synth.py` is near 800 lines, and the
   lexicon needs nothing from it.
@@ -106,22 +114,22 @@ local). Joe asked for the ticket and the start of the work on 2026-12-24.
 
 ### Deferred to Implementation
 
-- Which single-word entries are too particular for the shared file (headings-only entries such as "IT").
+- Which entries are too particular for the shared file. (Settled: 167 of 206 are in it; the 17 words with two
+  readings, "IT" and "US" in headings and the Summa's phrase rules are not.)
 
 ## Output Structure
 
     .claude/skills/custom-book/
-      SKILL.md                      the loop, the table of series, what needs Joe's word
+      SKILL.md                      the loop, the table of series, the state file, what needs Joe's word
       references/audio-track.md     scripts, checks, render, phone
       references/kindle-course.md   chapters, build, review, send
       references/pronunciation.md   how to find and mend a misread word
-      references/state-file.md      the shape of a state file, and a blank one
     tools/kokoro_lexicon.py
     config/kokoro_lexicon.json
 
 ## Implementation Units
 
-- [ ] **Unit 1: The lexicon in the shared renderer**
+- [x] **Unit 1: The lexicon in the shared renderer**
 
 **Goal:** `--lexicon FILE` applies pronunciation fixes, with the guard.
 
@@ -134,7 +142,7 @@ local). Joe asked for the ticket and the start of the work on 2026-12-24.
 - Modify: `tools/kokoro_synth.py`
 - Test: `tests/test_kokoro_lexicon.py`
 
-**Approach:** Load and validate one or more files; wrap the loaded tokenizer's `phonemize`; count what was
+**Approach:** Load and validate the file; wrap the loaded tokenizer's `phonemize`; count what was
 applied and what was held back. Pieces are planned on the count taken before the rewrites. The log names the
 counts at the end of a render, and an over-long piece is an error, as in the wrapper today.
 
@@ -144,7 +152,7 @@ counts at the end of a render, and an over-long piece is an error, as in the wra
 
 **Test scenarios:**
 - Happy path: an entry whose word is in the piece rewrites the sound once for each time it stands there.
-- Happy path: two files, the second with the same word: the second's reading is used.
+- Edge case: a book started with another lexicon is rendered again; with the same one it is resumed.
 - Edge case: "can't" with no "Kant" in the piece: unchanged, and counted as held back.
 - Edge case: "Kant" and "can't" in one piece: unchanged, and reported.
 - Edge case: a word in capitals, as in a heading, is found.
@@ -158,7 +166,7 @@ counts at the end of a render, and an over-long piece is an error, as in the wra
 
 **Verification:** The existing pause tests pass unchanged.
 
-- [ ] **Unit 2: `--check`**
+- [x] **Unit 2: `--check`**
 
 **Goal:** One command says what a lexicon does to a script, in seconds and without the model.
 
@@ -197,19 +205,25 @@ several scripts, needs no output folder and loads only the tokenizer.
 
 **Approach:** First compare, for every piece of all 277 modules, the sounds from the old wrapper with those
 from the shared code. Then switch, and render one chapter of a finished module into a scratch folder. The
-switch waits until the shared code is on master, because the wrapper imports it from the main tree.
+switch waits until the shared code is on master, because the wrapper imports it from the main tree. It is a change
+in the Summa's own repository, not in the pull request. The wrapper keeps its flags, and its log keeps the line
+`lexicon rewrites applied`, which `render_mod.ps1` reads.
 
 **Test scenarios:**
 - Integration: 277 of 277 modules, no piece differs.
 - Integration: one chapter rendered again is byte for byte the WAV on disk.
+- Integration: one `render_mod.ps1` run and one with `-Repause` on a finished module, both into a RESULT line
+  without faults.
 
 **Verification:** Both comparisons pass, and the module gate gives the same result on a finished module.
+**Before the switch (2026-12-24):** through the shared code, 277 modules, 19,650 pieces, none differs; all 6 chapters
+of `Summa_1_Q033_The_Father` rendered again are byte for byte the WAVs on disk.
 
-- [ ] **Unit 4: `Invoke-KokoroTTS` passes the shared lexicon**
+- [x] **Unit 4: `Invoke-KokoroTTS` passes the shared lexicon**
 
 **Goal:** Audiobooks get the fixes without a flag.
 
-**Requirements:** R2, R3
+**Requirements:** R2, R3, R7
 
 **Dependencies:** Unit 1
 
@@ -230,7 +244,7 @@ switch waits until the shared code is on master, because the wrapper imports it 
 
 **Requirements:** R1, R5
 
-**Dependencies:** Units 1 to 4 (the skill names their commands)
+**Dependencies:** Units 1, 2 and 4 (the skill names their commands; it does not depend on what is inside the wrapper)
 
 **Files:**
 - Create: the files under `.claude/skills/custom-book/`
@@ -239,14 +253,20 @@ switch waits until the shared code is on master, because the wrapper imports it 
 **Approach:** The skill holds the method, the state file holds where a series stands: what it is, Joe's
 decisions with their dates, the standing rules or where they are, what is done, the next step and whether it
 needs his word, and what waits for him. What a series already has written down (`game_plan.md`, `design.md`)
-is linked, not copied. The long session notes shrink to pointers only after their content is in the series'
-repository.
+is linked, not copied. `references/audio-track.md` gives a new series the whole way from a script to the phone: its
+folder, a local repository without a remote, ignore rules for book text, its lexicon and pauses files, the render
+command, the MP3 step, and phone delivery on Joe's word.
+
+**Notes to shrink:** `summa-audio-series.md` (101 KB) and `kokoro-pronunciation-lexicon.md` (42 KB) in the assistant's
+notes. Their content goes into the Summa's repository and is committed before anything is shortened.
 
 **Test scenarios:**
 - A fresh agent given only the skill and the Summa's state file names the next section, that it needs Joe's
   word, and the commands of one module from check to phone.
 - The same for the Spanish course and its next chapter.
-- The same agent, asked to start a new audio series, names the first three steps and what to ask Joe.
+- A fresh agent, asked to start a new audio series, gives the whole way to the first module on the phone, and what to
+  ask Joe on the way.
+- Two agents without the skill get the same questions first, for comparison. No tester may open the session notes.
 - No text of a source book is in the skill.
 
 **Verification:** The three answers are right without any other file being named by the tester.
@@ -270,14 +290,14 @@ repository.
 - **Callers of the renderer:** `Invoke-KokoroTTS`, and through it `Invoke-EbookPipeline` when the TTS engine is
   `kokoro`; the Summa's wrapper. Nobody else imports `kokoro_synth`.
 - **Changed by default:** new Kokoro audiobooks read the shared file's words differently. Finished audiobooks
-  do not change; a resumed render mixes both readings from the chapter where it goes on.
+  do not change; an unfinished one that is started again is rendered from its beginning.
 - **Unchanged:** Balabolka audiobooks, pauses, piece plans, the Kindle route.
 
 ## Risks & Dependencies
 
 | Risk | Mitigation |
 |---|---|
-| The guard changes a Summa module | All 277 compared before the switch (Unit 3) |
+| The shared code changes a Summa module | All 277 compared before the switch (Unit 3) |
 | A shared entry is wrong for some book | The guard, `--check`, and an empty setting to turn it off |
 | Another session edits the Summa's files at the same time | Tell that session before Unit 3; the series' repository shows any change |
 | Notes are lost when they shrink | Content goes into the series' repository and is committed first |
