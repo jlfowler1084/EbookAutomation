@@ -3442,18 +3442,39 @@ function Merge-ToKindle {
 
 # Have Calibre's ebook-meta write a book's details to an OPF file. Called with &, not Start-Process: the output files
 # of Start-Process are released a moment after the program ends, so they could not be deleted (24 of 80, EB-475).
+# With -CoverPath the same run writes the cover the book holds to that file (EB-496), and nothing when a Kindle file
+# holds none. Not so for an EPUB: Calibre 9.9 draws the first page of one without a cover and gives that, with or
+# without --disallow-rendered-cover. Send-ToKindle asks only a KFX for its cover.
 function Export-EbookOpf {
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$OpfPath)
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$OpfPath, [string]$CoverPath)
     $calibreDir = Split-Path (Resolve-ProjectPath (Get-EbookConfig).paths.calibre) -Parent
     $reader = Join-Path $calibreDir $(if ($IsLinux -or $IsMacOS) { 'ebook-meta' } else { 'ebook-meta.exe' })
-    & $reader $Path "--to-opf=$OpfPath" *> $null
+    $cover = if ($CoverPath) { "--get-cover=$CoverPath", '--disallow-rendered-cover' } else { @() }
+    & $reader $Path "--to-opf=$OpfPath" @cover *> $null
+}
+
+# EB-496: what kind of picture a file is, by its first bytes: '.jpg', '.png', or $null for anything else. Calibre takes
+# the kind of a cover from its file's name, so a cover read out of a book is named by what it is.
+function Get-EbookPictureExtension {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Path)
+
+    $head = [byte[]]::new(8)
+    $stream = [System.IO.File]::OpenRead($Path)
+    try { $read = $stream.Read($head, 0, $head.Length) } finally { $stream.Dispose() }
+    if ($read -ge 3 -and $head[0] -eq 0xFF -and $head[1] -eq 0xD8 -and $head[2] -eq 0xFF) { return '.jpg' }
+    if ($read -eq 8 -and [System.Convert]::ToHexString($head) -eq '89504E470D0A1A0A') { return '.png' }
+    return $null
 }
 
 # EB-475: the title and author a book file holds itself. $null when the file cannot be read or does not name its title.
 # Two authors come as "A & B", which is how Calibre takes them back.
+# With -CoverPath the cover the file holds is written there by the same run of ebook-meta (EB-496), whatever the answer
+# is; a book without a cover leaves no file. The caller removes it.
 function Get-EbookOwnDetails {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Path)
+    param([Parameter(Mandatory)][string]$Path, [string]$CoverPath)
 
     # Calibre fills a missing title and author from the file name, so it gets a copy whose name says nothing.
     $copy = Get-EbookTempPath -Prefix 'own_details' -Extension ([System.IO.Path]::GetExtension($Path))
@@ -3461,7 +3482,9 @@ function Get-EbookOwnDetails {
     try {
         Copy-Item -LiteralPath $Path -Destination $copy -ErrorAction Stop
         # From an OPF file, not from the lines it prints: those come in the console's code page.
-        Export-EbookOpf -Path $copy -OpfPath $opf
+        $cover = @{}
+        if ($CoverPath) { $cover.CoverPath = $CoverPath }
+        Export-EbookOpf -Path $copy -OpfPath $opf @cover
         if (-not (Test-Path -LiteralPath $opf)) { return $null }
 
         $xml = [System.Xml.XmlDocument]::new()
@@ -3714,46 +3737,83 @@ function Send-ToKindle {
             $emailFile = $InputFile
             $ownDetails = $null
             if ($EmailFormat -eq 'EPUB' -and $fileExt -eq 'KFX') {
-                # The KFX's own title and author, for an EPUB made from it here (EB-475): the kept HTML names no author,
-                # and Calibre turns the KFX's into "Last, First".
-                $ownDetails = Get-EbookOwnDetails -Path $InputFile
-                $detailArgs = ''
-                if ($ownDetails) {
-                    $detailArgs = " --title `"$($ownDetails.Title -replace '"', "'")`""
-                    if ($ownDetails.Authors) { $detailArgs += " --authors `"$($ownDetails.Authors -replace '"', "'")`"" }
-                }
                 $stem = [System.IO.Path]::GetFileNameWithoutExtension($InputFile)
-                $dir = Split-Path $InputFile -Parent
-                $epubCandidate = Get-ChildItem -Path $dir -Filter "$stem*.epub" -File -ErrorAction SilentlyContinue |
-                                 Sort-Object LastWriteTime -Descending | Select-Object -First 1
-                if ($epubCandidate) {
-                    $emailFile = $epubCandidate.FullName
-                    Write-EbookLog "SendToKindle: found EPUB for email: $($epubCandidate.Name)"
-                } else {
-                    $intermediatesDir = Join-Path $dir '.intermediates'
-                    $htmlCandidate = Get-ChildItem -Path $intermediatesDir -Filter "${stem}*_kindle.html" -File -ErrorAction SilentlyContinue |
-                                     Select-Object -First 1
-                    if ($htmlCandidate) {
-                        Write-EbookLog "SendToKindle: generating EPUB from intermediate HTML..."
-                        $epubFile = Join-Path $dir "$stem.epub"
-                        $calibreExe = Resolve-ProjectPath $cfg.paths.calibre
-                        $epubArgs = "`"$($htmlCandidate.FullName)`" `"$epubFile`" --input-encoding utf-8"
-                        $epubArgs += $detailArgs
-                        Start-Process -FilePath $calibreExe -ArgumentList $epubArgs -NoNewWindow -Wait
-                        if (Test-Path -LiteralPath $epubFile) {
-                            $emailFile = $epubFile
-                        } else {
-                            Write-EbookLog "SendToKindle: EPUB generation from HTML failed" -Level WARN
+                # The folder in full: a file named without its folder has none to join a name to.
+                $dir = Split-Path (Convert-Path -LiteralPath $InputFile) -Parent
+                # This book's EPUB and its saved HTML, each by its exact name (EB-496). Found by the start of the name,
+                # the EPUB of a book whose name begins with this one's was mailed in its place, and so was the
+                # compressed copy an earlier send left there, with the cover the book had then.
+                $epubBeside = Join-Path $dir "$stem.epub"
+                $hasEpub = Test-Path -LiteralPath $epubBeside -PathType Leaf
+                # An EPUB built here gets the cover the KFX holds (EB-496). It comes out of the run that reads the KFX's
+                # details, into a temp file that is gone again on every way out. That file is moved and deleted without
+                # cmdlets: -WhatIf would skip them.
+                $coverRead = if ($hasEpub) { $null } else { Get-EbookTempPath -Prefix 'send_cover' -Extension '.img' }
+                $coverFile = $null
+                try {
+                    # The KFX's own title and author, for an EPUB made from it here (EB-475): the kept HTML names no
+                    # author, and Calibre turns the KFX's into "Last, First".
+                    $ownDetails = if ($coverRead) { Get-EbookOwnDetails -Path $InputFile -CoverPath $coverRead }
+                                  else { Get-EbookOwnDetails -Path $InputFile }
+                    $detailArgs = ''
+                    if ($ownDetails) {
+                        $detailArgs = " --title `"$($ownDetails.Title -replace '"', "'")`""
+                        if ($ownDetails.Authors) { $detailArgs += " --authors `"$($ownDetails.Authors -replace '"', "'")`"" }
+                    }
+                    if ($hasEpub) {
+                        $emailFile = $epubBeside
+                        Write-EbookLog "SendToKindle: found EPUB for email: $stem.epub"
+                    } else {
+                        if (Test-Path -LiteralPath $coverRead -PathType Leaf) {
+                            # A cover never stops a mail: a file that cannot be opened or renamed is left out.
+                            try {
+                                $kind = Get-EbookPictureExtension -Path $coverRead
+                                if ($kind) {
+                                    $named = [System.IO.Path]::ChangeExtension($coverRead, $kind)
+                                    [System.IO.File]::Move($coverRead, $named)
+                                    $coverFile = $named
+                                    $detailArgs += " --cover `"$coverFile`""   # after the title and the authors
+                                } else {
+                                    Write-EbookLog "SendToKindle: the cover the Kindle file holds is neither a JPEG nor a PNG; the mail copy is built without it" -Level WARN
+                                }
+                            } catch {
+                                Write-EbookLog "SendToKindle: the cover read from the Kindle file could not be used ($($_.Exception.GetType().Name)); the mail copy is built without it" -Level WARN
+                            }
+                        } elseif ($ownDetails) {
+                            Write-EbookLog "SendToKindle: the Kindle file holds no cover of its own; the mail copy is built without one"
+                        } elseif (-not $WhatIfPreference) {
+                            # -WhatIf reads nothing, so it has nothing to say. Otherwise the file could not be read,
+                            # or it names no title: no details come back for either.
+                            Write-EbookLog "SendToKindle: no details and no cover could be read from the Kindle file; the mail copy is built without a cover" -Level WARN
+                        }
+                        $htmlKept = Join-Path (Join-Path $dir '.intermediates') "${stem}_kindle.html"
+                        if (Test-Path -LiteralPath $htmlKept -PathType Leaf) {
+                            Write-EbookLog "SendToKindle: generating EPUB from intermediate HTML..."
+                            $epubFile = Join-Path $dir "$stem.epub"
+                            $calibreExe = Resolve-ProjectPath $cfg.paths.calibre
+                            $epubArgs = "`"$htmlKept`" `"$epubFile`" --input-encoding utf-8"
+                            $epubArgs += $detailArgs
+                            Start-Process -FilePath $calibreExe -ArgumentList $epubArgs -NoNewWindow -Wait
+                            if (Test-Path -LiteralPath $epubFile) {
+                                $emailFile = $epubFile
+                            } else {
+                                Write-EbookLog "SendToKindle: EPUB generation from HTML failed" -Level WARN
+                            }
+                        }
+                        if ($emailFile -eq $InputFile) {
+                            Write-EbookLog "SendToKindle: no EPUB or intermediate HTML available. Attempting KFX->EPUB (quality may vary)" -Level WARN
+                            Write-EbookLog "SendToKindle: for best quality, re-run pipeline with -EmailToKindle" -Level WARN
+                            $calibreExe = Resolve-ProjectPath $cfg.paths.calibre
+                            $epubFile = Join-Path $dir "$stem.epub"
+                            $lossyArgs = "`"$InputFile`" `"$epubFile`"$detailArgs"
+                            Start-Process -FilePath $calibreExe -ArgumentList $lossyArgs -NoNewWindow -Wait
+                            if (Test-Path -LiteralPath $epubFile) { $emailFile = $epubFile }
                         }
                     }
-                    if ($emailFile -eq $InputFile) {
-                        Write-EbookLog "SendToKindle: no EPUB or intermediate HTML available. Attempting KFX->EPUB (quality may vary)" -Level WARN
-                        Write-EbookLog "SendToKindle: for best quality, re-run pipeline with -EmailToKindle" -Level WARN
-                        $calibreExe = Resolve-ProjectPath $cfg.paths.calibre
-                        $epubFile = [System.IO.Path]::ChangeExtension($InputFile, '.epub')
-                        $lossyArgs = "`"$InputFile`" `"$epubFile`"$detailArgs"
-                        Start-Process -FilePath $calibreExe -ArgumentList $lossyArgs -NoNewWindow -Wait
-                        if (Test-Path -LiteralPath $epubFile) { $emailFile = $epubFile }
+                }
+                finally {
+                    foreach ($left in $coverRead, $coverFile) {
+                        if ($left) { try { [System.IO.File]::Delete($left) } catch { } }
                     }
                 }
             }

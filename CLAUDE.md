@@ -1161,6 +1161,21 @@ recorded conversions it found the right file for 5, none for 77 and a QA report 
   the library already holds, so the next try would fail.
 - Tests mock `Start-Process`. For a live check, set the module's `$script:ModuleRoot` to a folder with a stand-in
   `tools/send_to_kindle.py`; a Calibre library path must be under 75 characters.
+- An EPUB that `Send-ToKindle -Email` builds for a KFX, from the saved HTML or from the KFX itself, gets the cover the
+  KFX holds (EB-496). `Get-EbookOwnDetails -CoverPath` has the same run of `ebook-meta` write it to a temp file, which is
+  named `.jpg` or `.png` by its first bytes (Calibre takes a cover's kind from the file's name) and given to Calibre as
+  `--cover`, after the title and the authors. A cover of another kind, or one that cannot be opened, is left out with
+  a WARN: a cover never stops a mail. The file is gone on every way out, before the mail step.
+- The EPUB beside a KFX is `<stem>.epub` and the saved HTML `<stem>_kindle.html`, each by its exact name. Found by the
+  start of the name, another book's EPUB was mailed (`<stem> - Part 2.epub`), or the `<stem>_compressed.epub` that an
+  earlier send left there, with the cover the book had then. Known limit, as before: an EPUB that an earlier send built
+  stays beside the KFX and is mailed again as it is, also after a new conversion that wrote no EPUB.
+- `ebook-meta --get-cover` on an EPUB that declares no cover writes a drawing of its first page (Calibre 9.9, with or
+  without `--disallow-rendered-cover`); a KFX or an AZW3 without a cover writes no file. So only a Kindle file is asked
+  for its cover, and whether an EPUB holds one is read from its OPF.
+- `-WhatIf` reaches every cmdlet the function calls, `Copy-Item` in `Get-EbookOwnDetails` included, so under it no
+  details and no cover are read. A temp file that must be gone under `-WhatIf` too is removed with
+  `[System.IO.File]::Delete`, not with `Remove-Item`.
 
 ## Cover contact sheet (EB-496, stage 1)
 `tools/cover_sheet.py` shows the cover each converted book itself holds, so that Joe can tick the poor ones. It changes
@@ -1239,9 +1254,10 @@ counts `take` prints. Joe's decisions for them
 
 ## Cover change (EB-496, stage 2)
 Stage 2 gives a converted book a better cover without an image model: Joe's own picture, the front cut out of a jacket,
-or the published cover. Built so far (2026-12-24): the picture rule, the lookup's core and its rehearsal. Not built:
-changing a Kindle file and putting it back, the result sheet, the mail copy's cover, and `find`, the lookup with Joe's
-own titles. **Nothing here has sent a title of his or changed a book of his.**
+or the published cover. Built so far (2026-12-24): the picture rule, the lookup's core and its rehearsal, and the cover
+of a mail copy built at send time (in `Send-ToKindle`; see "Book Metadata System"). Not built: changing a Kindle file
+and putting it back, the result sheet, and `find`, the lookup with Joe's own titles. **Nothing here has sent a title
+of his or changed a book of his.** The mail copy's cover reaches Joe's own sends once the tree he sends from has it.
 - **Each real step needs Joe's go:** the first change to real Kindle files, and the lookup with his titles. A rehearsal
   run sends requests to the real book sites: his go of 2026-12-24 covers three runs, and two are used.
 - `tools/cover_picture.py` is the one rule for a file that may become a cover (`check`): a JPEG or a PNG of one frame,
