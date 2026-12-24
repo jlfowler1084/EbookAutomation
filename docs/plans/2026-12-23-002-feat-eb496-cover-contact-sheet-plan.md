@@ -281,7 +281,7 @@ enough; the wait is 60 s plus 0.25 s a MB; a year is in some files and absent in
 Nothing here is in the repository.
 
     %LOCALAPPDATA%\EbookAutomation\cover-sheet\
-      20261223-1\                  one folder a sheet; the id is the date and that day's count here
+      20261223-1\                  one folder a sheet; the id is the date and the day's next number here
         rows.json                  the rows as shown: id, file name, digests, stored details, state;
                                    the Kindle folder they were read from, and when
         covers\c001.jpg ...        one picture a cover, written by this tool
@@ -444,7 +444,7 @@ once to see its test fail.
 **Verification:** The probe's results stand in this plan. All scenarios pass, the integration cases among
 them and not skipped. The Pester file passes with the new cases.
 
-- [ ] **Unit 2: `build`: the rows, the covers and the proof pages**
+- [x] **Unit 2: `build`: the rows, the covers and the proof pages**
 
 **Goal:** `cover_sheet.py build` reads the Kindle folder and writes a sheet folder with the rows, their
 covers and the proof pages.
@@ -541,8 +541,11 @@ folder writes three pictures that open and one proof page.
 - At the foot: the files that were left out, by name, with the reason.
 - "Save my answers" saves `cover-sheet-<sheet id>-answers.json`: a schema name, the sheet id, the digest
   of the rows, the time, what the page started from, a mark of this open page, whether "I looked at
-  every cover" is set, and for every row its tick, the tick it started with, title, author and own-book
-  mark. "Show my answers as text" gives the same text to copy, for a browser that saves nothing.
+  every cover" is set, and for every row its tick, title, author and own-book mark. The tick a row
+  started with is not repeated there: `take` reads it from `guess.json` and `rows.json`. "Show my
+  answers as text" gives the same text to copy, for a browser that saves nothing.
+- The check of an answers file is written in this unit, beside the script that makes one, so that what
+  the page writes and what the reader accepts are one definition. Unit 4's `take` calls it.
   "Load my saved answers" reads an earlier saved file of this sheet and goes on from it.
 - Leaving the page with unsaved changes asks first.
 - The function that builds the answers object is plain script with no page access, kept as one text in
@@ -551,7 +554,8 @@ folder writes three pictures that open and one proof page.
 - `guess [--sheet ID] --poor ID=REASON ... --look ID=MARK ...`: the reasons are `slip`, `blank`,
   `text_page` and `other`; the marks are `title_page` and `unsure`. Without `--sheet` it is the newest
   sheet. It replaces the sheet's earlier guess and writes the page again. It refuses an id the sheet
-  does not have, a word not on the lists, and a sheet whose answers were already taken.
+  does not have, an id that is on no proof page (the session cannot have seen that cover), a word not on
+  the lists, and a sheet whose answers were already taken.
 
 **Patterns to follow:** `safe_cell` and `unimported_rows` in `tools/book_filer/intake_sheet.py` (escape
 every cell; do not lose what Joe typed);
