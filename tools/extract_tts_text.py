@@ -1735,6 +1735,30 @@ def _inject_heading_ids(html, log=None):
     return html, registry
 
 
+def _take_out_escaped_links(html, log):
+    """Take escaped ``<a href="...">text</a>`` markup out of the book's text and keep the text (SCRUM-301).
+
+    The markup is the extractor's own: extract_with_pdfminer_html writes a PDF's links into the text, and
+    _html_escape, which keeps only <sup>, <em> and <strong>, escapes them. Left in, a reader sees the markup.
+    Run it before the notes are linked (EB-497): in a PDF whose note numbers are links back to the text, a note
+    begins with the markup and not with its number, and the note linker does not see it.
+    """
+    taken = 0
+
+    def _text_only(m):
+        nonlocal taken
+        taken += 1
+        return m.group(1)
+    # Not inside <pre>: a code listing may show link markup, and it stays as printed (EB-363).
+    html = _apply_outside_code(html, lambda chunk: re.sub(
+        r'&lt;a href="[^"]*"&gt;(.*?)&lt;/a&gt;', _text_only, chunk, flags=re.DOTALL))
+    if taken:
+        # Collapse double spaces left by stripped tag boundaries
+        html = _apply_outside_code(html, lambda chunk: re.sub(r'  +', ' ', chunk))   # not in <pre> (EB-363)
+        log(f"  Stripped {taken} escaped <a href> markup instances (SCRUM-301)")
+    return html
+
+
 def _resolve_internal_links(html, heading_registry, log):
     """Replace internal link placeholders with resolved heading anchor IDs.
 
@@ -1743,32 +1767,8 @@ def _resolve_internal_links(html, heading_registry, log):
     anchor on the target page.  Unresolvable links are stripped (tag removed,
     text preserved).
 
-    Also strips escaped <a href="...">text</a> markup that PyMuPDF / pdfminer
-    emit when source PDFs (typically Markdown→HTML→PDF authored) embed
-    literal anchor markup as visible text characters. Without this pass the
-    markup surfaces as literal `<a href="...">label</a>` strings in
-    KFX/browser output (SCRUM-301).
+    No link reaches it today: the text's links are escaped, and _take_out_escaped_links has taken them out.
     """
-    # Strip escaped anchor markup unconditionally — independent of internal
-    # cross-reference placeholders. PyMuPDF/pdfminer can emit this markup on
-    # books that have no #__goto_page_ placeholders at all (SCRUM-301).
-    _escaped_stripped = 0
-    def _strip_escaped_link(m):
-        nonlocal _escaped_stripped
-        _escaped_stripped += 1
-        return m.group(1)
-    # Not inside <pre>: a code listing may show link markup, and it stays as printed (EB-363).
-    html = _apply_outside_code(html, lambda chunk: re.sub(
-        r'&lt;a href="[^"]*"&gt;(.*?)&lt;/a&gt;',
-        _strip_escaped_link,
-        chunk,
-        flags=re.DOTALL,
-    ))
-    if _escaped_stripped:
-        # Collapse double spaces left by stripped tag boundaries
-        html = _apply_outside_code(html, lambda chunk: re.sub(r'  +', ' ', chunk))   # not in <pre> (EB-363)
-        log(f"  Stripped {_escaped_stripped} escaped <a href> markup instances (SCRUM-301)")
-
     if '#__goto_page_' not in html:
         return html
 
@@ -1789,8 +1789,8 @@ def _resolve_internal_links(html, heading_registry, log):
     html = re.sub(r'href="#__goto_page_(\d+)"', _resolve, html)
 
     # Remove <a> tags with empty href (unresolvable internal links from the
-    # resolver above) — keep the text. Escaped variants are already handled
-    # by the generalized strip above.
+    # resolver above) — keep the text. Escaped variants are already gone
+    # (_take_out_escaped_links).
     html = re.sub(r'<a href="">(.*?)</a>', r'\1', html, flags=re.DOTALL)
 
     # Strip <a> tags from inside heading elements — Calibre's TOC XPath
@@ -13794,6 +13794,69 @@ def _link_endnotes(html, log):
     return best_result
 
 
+# ── EB-439: notes under one "Notes" heading, numbered again from 1 for each chapter ──────────
+# An entry begins a paragraph ("12. Text" or "12 Text", also in italics) or stands inside one that several notes
+# were read into ("... 12. Text").
+_COLLECTED_NOTE_PAT = re.compile(r'(\d{1,4})(?:\.(?=\s)|(?=\s+[A-Za-z"\u201c<]))')
+
+
+def _collected_note_entries(html, start, end):
+    """The note entries between two places, in order: dicts with 'pos' and 'end' (of the number and its full stop),
+    'num', and 'opens' (it begins its paragraph).
+
+    A number inside a paragraph is no entry when the nearest one that opens a paragraph, before or after it, has the
+    same number and no note 1 stands between: the date "29. November" in note 28, before note 29.  A 1 is always kept:
+    it may be the next chapter's first note."""
+    entries = []
+    for para in re.compile(r'<p>(?:<em>)?(.*?)</p>', re.DOTALL).finditer(html, start, end):
+        rest = para.start(1)
+        first = _COLLECTED_NOTE_PAT.match(html, rest, para.end(1))
+        if first:
+            entries.append({'pos': first.start(), 'end': first.end(), 'num': int(first.group(1)), 'opens': True})
+            rest = first.end()
+        for m in _NOTE_INLINE_PAT.finditer(html, rest, para.end(1)):
+            entries.append({'pos': m.start(1), 'end': m.end(1) + 1, 'num': int(m.group(1)), 'opens': False})
+
+    def _has_rival(k, step):
+        j = k + step
+        while 0 <= j < len(entries) and not entries[j]['opens'] and entries[j]['num'] != 1:
+            j += step
+        return 0 <= j < len(entries) and entries[j]['opens'] and entries[j]['num'] == entries[k]['num']
+    return [e for k, e in enumerate(entries)
+            if e['opens'] or e['num'] == 1 or not (_has_rival(k, -1) or _has_rival(k, 1))]
+
+
+def _pair_collected_notes(html, notes_heading, notes_end, log):
+    """Link the references before the "Notes" heading to notes that are numbered again for each chapter.
+
+    One anchor for each number, as for notes numbered once, led the reference 3 of every chapter to the first
+    chapter's note 3.  Here references and entries are matched all at once and in order (as in a book read by OCR,
+    EB-468), and only a pair that every best match has is linked: no link is better than a wrong one.  The text stays
+    as printed.  Returns None when the notes are numbered once.
+    """
+    entries = _collected_note_entries(html, notes_heading.end(), notes_end)
+    if sum(run[0]['opens'] for run in _note_entry_runs(entries)) < _NOTE_RUN_MIN_RUNS:
+        return None
+    from ocr_page_layout import _sure_pairs
+    refs = list(re.compile(r'<sup>(\d{1,4})</sup>').finditer(html, 0, notes_heading.start()))
+    pairs = _sure_pairs([(m.start(), int(m.group(1))) for m in refs], [(e['pos'], e['num']) for e in entries])
+    changes = []
+    for count, (i, k) in enumerate(pairs.items(), start=1):
+        ref, entry = refs[i], entries[k]
+        uid = f"{count}_{entry['num']}"
+        changes.append((ref.start(), ref.end(),
+                        f'<sup><a id="noteref_{uid}" href="#endnote_{uid}">{ref.group(1)}</a></sup>'))
+        changes.append((entry['pos'], entry['end'],
+                        f'<a id="endnote_{uid}"></a><a href="#noteref_{uid}">{html[entry["pos"]:entry["end"]]}</a>'))
+    parts, done = [], 0
+    for start, end, text in sorted(changes):
+        parts += [html[done:start], text]
+        done = end
+    log(f"  Notes numbered again for each chapter: {len(pairs)} of {len(refs)} references linked, each to its own "
+        f"chapter's note (EB-439)")
+    return ''.join(parts) + html[done:]
+
+
 def _link_endnotes_collected(html, log):
     """
     Strategies 1 and 2 for endnote linking: collected or per-chapter endnotes.
@@ -13825,6 +13888,10 @@ def _link_endnotes_collected(html, log):
         notes_end_match = re.search(r'<h[1-6][^>]*>', html[notes_start:])
         notes_end = notes_start + notes_end_match.start() if notes_end_match else len(html)
 
+        by_chapter = _pair_collected_notes(html, notes_match, notes_end, log)
+        if by_chapter is not None:
+            return by_chapter
+
         body_html = html[:notes_match.start()]
         notes_section = html[notes_start:notes_end]
         after_notes = html[notes_end:]
@@ -13843,7 +13910,7 @@ def _link_endnotes_collected(html, log):
                     f'<a href="#noteref_{num}">{num}.</a>{m.group(2)}')
 
         notes_linked = re.sub(
-            r'<p>(?:<em>)?(\d{1,4})\.\s*(.)', _add_anchor, notes_section)
+            r'<p>(?:<em>)?(\d{1,4})\.(\s*.)', _add_anchor, notes_section)
 
         def _add_anchor2(m):
             num = m.group(1)
@@ -13949,7 +14016,7 @@ def _link_endnotes_collected(html, log):
             return f'<p><a id="endnote_{uid}"></a><a href="#noteref_{uid}">{num}.</a>{m.group(2)}'
 
         # Pass 1: N. format (number + period)
-        notes_linked = re.sub(r'<p>(\d{1,4})\.\s*(.)', _make_anchor, notes_part)
+        notes_linked = re.sub(r'<p>(\d{1,4})\.(\s*.)', _make_anchor, notes_part)
 
         def _make_anchor2(m, _ch_id=ch_id, _notes=chapter_notes, _refs=chapter_refs):
             num = m.group(1)
@@ -14115,7 +14182,7 @@ _NOTE_RUN_END_SLACK = 1      # a run of notes may run on past its references' la
 _NOTE_RUN_MIN_RUNS = 2       # a block "numbered again for each chapter" has at least two runs
 _NOTE_FALLBACK_BELOW = 0.2   # the fallback runs when the bounded pass linked under this share of references
 
-_NOTE_PARA_START_PAT = re.compile(r'<p>(?:<em>)?(\d{1,4})\.(?=\s)')
+_NOTE_PARA_START_PAT = re.compile(r'<p>(<em>)?(\d{1,4})\.(?=\s)')
 _NOTE_INLINE_PAT = re.compile(r'(?<!\d)\s(\d{1,4})\.(?=\s)')
 
 
@@ -14194,9 +14261,9 @@ def _pair_back_of_book_notes(html, sups, log):
     block = html[block_start:]
     found = []
     for m in _NOTE_PARA_START_PAT.finditer(block):
-        found.append({'pos': m.start(), 'num': int(m.group(1)), 'kind': 'para',
+        found.append({'pos': m.start(), 'num': int(m.group(2)), 'kind': 'para', 'em': m.group(1) or '',
                       'start': block_start + m.start(), 'end': block_start + m.end() + 1,
-                      'digit_end': block_start + m.end(1)})
+                      'digit_end': block_start + m.end(2)})
     para_ends = [(p.start(), p.end()) for p in re.finditer(r'<p>.*?</p>', block, re.DOTALL)]
     for ps, pe in para_ends:
         first = _NOTE_PARA_START_PAT.match(block, ps)
@@ -14389,11 +14456,12 @@ def _link_inline_note_paragraphs(html, total_sups, log):
             f'<sup><a id="noteref_{uid}" href="#footnote_{uid}">'
             f'{num}</a></sup>'))
 
-        # Note entry: <p>N. → add anchor
+        # Note entry: <p>N. → add anchor.  A note that opens in italics keeps them, after its number (EB-497)
         note_end = best.end()
+        opening = '<em>' if best.group(0).startswith('<p><em>') else ''
         replacements.append((best.start(), note_end,
             f'<p><a id="footnote_{uid}"></a>'
-            f'<a href="#noteref_{uid}">{num}.</a> '))
+            f'<a href="#noteref_{uid}">{num}.</a> {opening}'))
 
     # Second pass: scan within already-matched footnote paragraphs for
     # inline-joined entries (pdfminer merge artifact).
@@ -14475,7 +14543,7 @@ def _link_inline_note_paragraphs(html, total_sups, log):
                 if tok['kind'] == 'para':
                     replacements.append((tok['start'], tok['end'],
                         f'<p><a id="footnote_{uid}"></a>'
-                        f'<a href="#noteref_{uid}">{num}.</a> '))
+                        f'<a href="#noteref_{uid}">{num}.</a> {tok["em"]}'))
                 else:
                     replacements.append((tok['start'], tok['start'],
                         f'<a id="footnote_{uid}"></a>'
@@ -15562,6 +15630,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
     html = re.sub(r'\s+(</strong>)\s*', r'\1 ', html)
     # Belt-and-suspenders: collapse double spaces in text content between tags
     html = _collapse_double_spaces_outside_code(html)
+    html = _take_out_escaped_links(html, log)       # before the notes are linked (EB-497)
 
     if _ocr_layout is not None:     # also with no note linked (EB-468): the linker below would only guess
         log("\n-- STEP 2b: Notes are linked by the OCR page layout -")
@@ -15723,6 +15792,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                         html = re.sub(r'\s+(</em>)\s*', r'\1 ', html)
                         html = re.sub(r'\s+(</strong>)\s*', r'\1 ', html)
                         html = _collapse_double_spaces_outside_code(html)
+                        html = _take_out_escaped_links(html, log)       # EB-497, as in STEP 2
                         if not skip_footnotes:
                             html = _link_endnotes(html, log)
                         html = html.replace(_ENTRY_NUMBER_KEPT, '')
