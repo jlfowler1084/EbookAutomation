@@ -30,6 +30,15 @@ ticket: EB-496
 > hold as written: the lookup command (Problem Frame, R3, R19), the ISBN route (R3) and a page of the
 > source (R6). Each is marked "Planning (2026-12-24)" where it stands.
 
+> **Joe's answers on the plan (2026-12-24, his words: "proceed with recommendations and then the
+> rehearsal").** The plan's six recommendations stand. (1) After a lookup pass the session reads the
+> fetched covers on a new sheet by his rule, and a picture that is no actual cover is put back.
+> (2) "The year agrees" is the same year. (3) The rehearsal has his go; the first real pass and the
+> real lookup are asked for when they are due. (4) Old copies on the Kindle are his to delete, and
+> nothing is mailed for him. (5) The lookup asks Google Books and Open Library directly, not through
+> Calibre (R19 is changed below). (6) The invented test book is mailed twice more, with smaller
+> covers, to find the smallest cover that still looks right.
+
 ## Problem Frame
 
 `Convert-ToKindle` takes page 1 of a PDF as the book's cover, and an EPUB's own cover (EB-180). It never
@@ -204,11 +213,13 @@ are under *Stage 1 result*.
   **Planning (2026-12-24):** the lookup asks Google Books for the editions of a title, and Open Library
   and Google Books for the cover of the edition that matched, through Calibre's own plugins. No ISBN
   is sent, because no book has one. A rehearsal with invented queries writes down every host that was
-  contacted before any real title is sent. Open for Joe (the plan's question 5): whether the tool may
-  ask the same two services directly instead of through Calibre. The same titles go to the same
-  sites; a throttled answer can then no longer pass for "none found". Until he says so, it is
-  Calibre's plugins. After a lookup pass a full sheet is built, and the fetched covers on it are
-  read by his rule like any cover (R21): what a book site holds as a cover can be a first page.
+  contacted before any real title is sent. After a lookup pass a full sheet is built, and the
+  fetched covers on it are read by his rule like any cover (R21): what a book site holds as a cover
+  can be a first page.
+  **Changed by Joe (2026-12-24):** the tool asks the same two services directly, not through
+  Calibre. The same titles and authors go to the same sites, with no key and no contact address. A
+  throttled answer can then no longer pass for "none found". So the first sentence of R19 now
+  reads: the published lookup is the only request the tools make that leaves the home network.
 - R20. The part that talks to the image server (taking the node, the request, the cleanup, the record)
   can be used without the cover logic, so the later work on pictures inside books starts from it. The
   rules on taking the node, on never sending again and on the key live inside that part, so a later
@@ -288,14 +299,16 @@ are under *Stage 1 result*.
 - **Mail is the route (Joe, after the review).** His converted books reach the Kindle by mail. The copy
   that matters is therefore the mailed EPUB: a cover put into the Kindle file alone would change nothing
   he sees (R25).
-- **Old copies on the Kindle are Joe's to delete (the session's recommendation, 2026-12-24; Joe may
-  strike it).** A book mailed again is a second copy, so nothing this work does can change a copy
+- **Old copies on the Kindle are Joe's to delete (Joe, 2026-12-24, on the session's
+  recommendation).** A book mailed again is a second copy, so nothing this work does can change a copy
   that is already on the Kindle. The cover job changes the files here and lists the books that were
   sent before. Joe deletes an old copy and mails the book again when he wants its new cover. Nothing
   is mailed for him (R16).
-- **Calibre does the lookup.** It is installed and needs no key. Planning (2026-12-24): through its
-  plugins, one edition at a time, not through its one-shot command. Whether the tool may ask the
-  same sites directly is put to Joe (R19).
+- **The lookup asks the book sites directly (Joe, 2026-12-24).** The first choice was Calibre's
+  lookup: it is installed and needs no key. Planning found that its one-shot command cannot do what
+  R3 and R5 ask, and that its Google Books plugin drops a throttled edition without saying so. The
+  tool therefore asks Google Books and Open Library itself, one edition at a time, still without a
+  key (R19).
 - **Generation is attended (review).** The node rests with a model loaded, a claim stops it at once, and
   its status cannot tell a resting model from a working one. So R17 can only be kept by asking Joe.
   With Joe there, no secret has to be stored (R24).
@@ -319,7 +332,8 @@ are under *Stage 1 result*.
   trade and academic books, with pass marks fixed before the run.
 - Not verified: that a cover under 1,000 px on its long side looks poor in the Kindle library. That
   floor is the bookshop's rule for books on sale. The plan measures the covers that were kept as
-  good, and asks Joe for two more mails of the invented test book (its question 6).
+  good, and Joe looks at two more mails of the invented test book, with covers 500 and 700 px high
+  (his yes of 2026-12-24).
 - Read in Calibre's source (2026-12-24): `ebook-meta --cover` exits 0 whether or not it wrote, writes
   all of a file's details back (filled from the file name where the file has none), and writes in
   place. The plan therefore sets a cover on a copy under a neutral name, and checks the copy before
