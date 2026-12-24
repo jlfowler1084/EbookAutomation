@@ -13922,7 +13922,7 @@ def _link_endnotes(html, log, note_links=()):
     """
     Link <sup> footnote references in body text to endnotes/footnotes.
     The routes, in the order they are tried; the first that links over 20% of the references wins, else the best one:
-      0. The PDF's own links from its note numbers to its notes (note_links, from _read_note_links; EB-503)
+      0. What the PDF says of its marks and notes, by links or by narrow type (note_links, from _read_note_marks; EB-503)
       1. Collected endnotes: single "Notes" heading at the back
       4. Footnote-div footnotes: entries inside <div class="footnotes"> blocks
       5. Notes "12. text" anywhere: footnotes, after each chapter or at the back
@@ -13967,15 +13967,45 @@ def _letters_and_figures(text):
     return ''.join(c for c in unicodedata.normalize('NFKD', text).casefold() if c.isalnum())
 
 
+def _page_characters(page):
+    """The text of a PyMuPDF page, a line break behind each line, and the box of every character and of its line."""
+    import pymupdf
+    chars, boxes, rows = [], [], []
+    for block in page.get_text('rawdict', flags=pymupdf.TEXTFLAGS_TEXT)['blocks']:
+        for line in block.get('lines', ()):
+            for char in (c for span in line['spans'] for c in span['chars']):
+                chars.append(char['c'])
+                boxes.append(char['bbox'])
+                rows.append(line['bbox'])
+            chars.append('\n')
+            boxes.append(None)
+            rows.append(None)
+    return ''.join(chars), boxes, rows
+
+
+def _on_one_spot(boxes, i, k):
+    """Whether the signs i and k begin on one spot.  Only the last such sign counts: a scan's text layer had a stray "1 "
+    or "* " under the mark 2 (EB-506)."""
+    return bool(boxes[i] and boxes[k]) and abs(boxes[k][0] - boxes[i][0]) < (boxes[k][2] - boxes[k][0]) / 4
+
+
+def _stands_behind_a_word(text, boxes, first):
+    """Whether the number that begins at `first` stands right behind a word or a sign, as a note's mark does.
+    "chapter 7" and "[7]" do not."""
+    end = first
+    while end and _on_one_spot(boxes, end - 1, first):
+        end -= 1
+    return bool(re.match(r'[^\s(\[{]', text[max(0, end - 1):end]))
+
+
 def _read_note_links(pdf_path, log):
     """The links of a PDF that lead from a number in its text to the note with that number (EB-503).
 
     Dicts in the order of the pages: 'page' and 'num' of the reference, 'before' (the letters and figures before it on
-    its page), 'attached' (it stands right behind a word or a sign, as a note's mark does; "chapter 7" and "[7]" do not),
-    'note_page', and 'behind' (those behind the number at the link's target).  A link from words, back to the text, or to
-    a place where no line begins with its number is none.  The number is read by the characters under the link: a raised
-    21 behind the figure 3000 is one word "300021" to PyMuPDF.  Of the signs that begin on one spot only the last one
-    counts: a scan's text layer had a stray "1 " or "* " under the mark 2 (EB-506).
+    its page), 'attached' (_stands_behind_a_word), 'note_page', and 'behind' (those behind the number at the link's
+    target).  A link from words, back to the text, or to a place where no line begins with its number is none.  The
+    number is read by the characters under the link: a raised 21 behind the figure 3000 is one word "300021" to PyMuPDF.
+    Of the signs that begin on one spot only the last one counts (_on_one_spot).
     """
     if not str(pdf_path).lower().endswith('.pdf'):
         return []
@@ -13987,21 +14017,7 @@ def _read_note_links(pdf_path, log):
     found = []
     try:
         with pymupdf.open(pdf_path) as doc:
-            @lru_cache(maxsize=16)
-            def page_chars(index):
-                """The text of a page, a line break behind each line, and the box of every character and of its line."""
-                chars, boxes, rows = [], [], []
-                for block in doc[index].get_text('rawdict', flags=pymupdf.TEXTFLAGS_TEXT)['blocks']:
-                    for line in block.get('lines', ()):
-                        for char in (c for span in line['spans'] for c in span['chars']):
-                            chars.append(char['c'])
-                            boxes.append(char['bbox'])
-                            rows.append(line['bbox'])
-                        chars.append('\n')
-                        boxes.append(None)
-                        rows.append(None)
-                return ''.join(chars), boxes, rows
-
+            page_chars = lru_cache(maxsize=16)(lambda index: _page_characters(doc[index]))
             for page in doc:
                 for link in page.get_links():
                     to, rect = link.get('to'), link['from']
@@ -14016,16 +14032,9 @@ def _read_note_links(pdf_path, log):
                     number = re.fullmatch(r'\W*(\d{1,4})\W*', ''.join(text[i] for i in under), re.ASCII)
                     if not number:
                         continue
-
-                    def on_one_spot(i, k):
-                        return boxes[i] and abs(boxes[k][0] - boxes[i][0]) < (boxes[k][2] - boxes[k][0]) / 4
-
                     figures = under[number.start(1):number.end(1)]
-                    own = [i for i, after in zip(figures, figures[1:]) if not on_one_spot(i, after)] + figures[-1:]
+                    own = [i for i, after in zip(figures, figures[1:]) if not _on_one_spot(boxes, i, after)] + figures[-1:]
                     num, first = ''.join(text[i] for i in own), own[0]
-                    word_end = first
-                    while word_end and on_one_spot(word_end - 1, first):
-                        word_end -= 1
                     note_text, note_boxes, note_rows = page_chars(link['page'])
                     at_target = [m for m in re.finditer(r'(?m)^[^\w\n]*(\d{1,4})(?!\d)', note_text)
                                  if m[1] == num and _stands_at(note_rows[m.start(1)], to.y)]
@@ -14035,7 +14044,7 @@ def _read_note_links(pdf_path, log):
                     found.append({
                         'page': page.number + 1, 'num': int(num),
                         'before': _letters_and_figures(text[max(0, first - 200):first])[-_NOTE_LINK_WORDS:],
-                        'attached': bool(re.match(r'[^\s(\[{]', text[max(0, word_end - 1):word_end])),
+                        'attached': _stands_behind_a_word(text, boxes, first),
                         'note_page': link['page'] + 1,
                         'behind': _letters_and_figures(note_text[note.end():note.end() + 200])[:_NOTE_LINK_WORDS]})
     except Exception as e:
@@ -14047,6 +14056,84 @@ def _read_note_links(pdf_path, log):
 def _stands_at(row, target_y):
     """Whether a link to target_y can open the line with this box: the target is in the line or up to two lines above."""
     return row[3] > target_y - 1 and row[1] < target_y + 2 * (row[3] - row[1])
+
+
+# ── EB-507: the marks of a scan whose text layer gives every letter one height ───────────────
+_NARROW_FIGURE = 0.86        # a mark is at most so wide against the usual figure (marks up to 0.85, others from 0.87)
+_NARROW_MARKS_LEAST = 20     # fewer than this in a book are no sign ...
+_NARROW_MARKS_SHARE = 0.9    # ... nor are they when fewer than so many of its narrow figures have a footnote
+
+
+def _read_narrow_note_marks(pdf_path, log):
+    """The note marks that a scan's text layer sets as high as the text but narrow, each with the footnote on its page.
+
+    A scanner's software put down its text in one height and fitted the width to the print, so a raised mark looks like
+    any figure ("river.1") but is narrower than the usual one.  Such a figure right behind a word is a mark when a line
+    lower on the page begins with its number; the lowest such line is the footnote, the others belong to a list in the
+    text.  A book writes its footnotes one way, "1 Text" or "1. Text": where the lowest line is written another way, it is
+    a list or a subheading too, and the footnote's own number was lost.  The marks of a page count up: of two that do not,
+    neither is taken ("chapter 16, I will" read as "16,1 will").
+
+    Dicts as _read_note_links gives them.  None for a book in which narrow figures mostly mean something else.
+    """
+    if not str(pdf_path).lower().endswith('.pdf'):
+        return []
+    from collections import Counter, defaultdict
+    from statistics import median
+    usual, pages = defaultdict(list), []
+    try:
+        import pymupdf
+        with pymupdf.open(pdf_path) as doc:
+            for page in doc:
+                text, boxes, _ = _page_characters(page)
+                width = {m.start(): (boxes[m.start()][2] - boxes[m.start()][0])
+                         / max(0.01, boxes[m.start()][3] - boxes[m.start()][1]) for m in re.finditer('[0-9]', text)}
+                for i, share in width.items():
+                    usual[text[i]].append(share)
+                notes = [(m[1], boxes[m.start(1)][1], m[2], text[m.end():m.end() + 200])
+                         for m in re.finditer(r'(?m)^[^\w\n]*([0-9]{1,3})(?![0-9])([.)]?)(?=.*[^\W\d_])', text)]
+                figures = []
+                for m in re.finditer(r'(?<![0-9])[0-9]{1,3}(?![0-9])', text):
+                    printed_next = re.compile(r'\S|$').search(text, m.end()).start()    # a wide space tells nothing
+                    if (_stands_behind_a_word(text, boxes, m.start())
+                            and not _on_one_spot(boxes, m.end() - 1, printed_next)):
+                        below = [(top, way, behind) for num, top, way, behind in notes
+                                 if num == m[0] and top > boxes[m.start()][3]]
+                        _, way, behind = max(below, default=(0, '', ''))
+                        figures.append(([(text[i], width[i]) for i in range(*m.span())], way, {
+                            'page': page.number + 1, 'num': int(m[0]),
+                            'before': _letters_and_figures(text[max(0, m.start() - 200):m.start()])[-_NOTE_LINK_WORDS:],
+                            'attached': True, 'note_page': page.number + 1,
+                            'behind': _letters_and_figures(behind)[:_NOTE_LINK_WORDS]}))
+                pages.append(figures)
+    except ImportError:
+        return []
+    except Exception as e:
+        log(f"  [WARN] The type of the PDF's note marks could not be read: {e}")
+        return []
+
+    usual = {figure: median(shares) for figure, shares in usual.items()}
+    narrow = [[(way, mark) for signs, way, mark in figures
+               if all(share <= _NARROW_FIGURE * usual[sign] for sign, share in signs)] for figures in pages]
+    ways = Counter(way for page in narrow for way, mark in page if len(mark['behind']) >= _NOTE_LINK_AGREE)
+    found = [[mark for way, mark in page if len(mark['behind']) >= _NOTE_LINK_AGREE and ways[way] == max(ways.values())]
+             for page in narrow]
+    with_note = sum(map(len, found))
+    if with_note < _NARROW_MARKS_LEAST or with_note < _NARROW_MARKS_SHARE * sum(map(len, narrow)):
+        return []
+    marks = [mark for page in found for k, mark in enumerate(page)
+             if all(other['num'] < mark['num'] for other in page[:k])
+             and all(other['num'] > mark['num'] for other in page[k + 1:])]
+    log(f"  {len(marks)} footnote marks told by their narrow type, each with the footnote on its page (EB-507)")
+    return marks
+
+
+def _read_note_marks(pdf_path, log):
+    """The note marks of a PDF and where their notes are: by its own links (EB-503), and by narrow type (EB-507) where
+    no link names that number on the page."""
+    links = _read_note_links(pdf_path, log)
+    linked = {(link['page'], link['num']) for link in links}
+    return links + [mark for mark in _read_narrow_note_marks(pdf_path, log) if (mark['page'], mark['num']) not in linked]
 
 
 def _pages_and_words(html):
@@ -14088,9 +14175,9 @@ def _best_place(places, page, near, least):
 def _raise_linked_marks(html, note_links, log):
     """Raise the note numbers that a PDF links to a note and that stand in the text as plain figures (EB-506).
 
-    The type does not tell them: a scan's text layer gives every letter one size, or the raised number is as large as the
-    small type before it.  The link does, by the words before it.  Nothing is raised where they do not agree or fit two
-    places.
+    The size of the type does not tell them: a scan's text layer gives every letter one height, or the raised number is as
+    large as the small type before it.  The link does, or the narrow type (EB-507), by the words before the number.
+    Nothing is raised where they do not agree or fit two places.
     """
     from collections import defaultdict
     links = [link for link in note_links if link['attached'] and len(link['before']) >= _PLAIN_MARK_AGREE]
@@ -14106,7 +14193,7 @@ def _raise_linked_marks(html, note_links, log):
         if mark and not html.endswith('<sup>', 0, mark.start()):
             marks.add(mark.span(1))
     if marks:
-        log(f"  {len(marks)} note numbers that the PDF links stood in the text as plain figures; raised (EB-506)")
+        log(f"  {len(marks)} note numbers stood in the text as plain figures; raised (EB-506)")
     parts, done = [], 0
     for start, end in sorted(marks):
         if start >= done:       # not the 1 of a 21 that is raised already
@@ -14117,7 +14204,7 @@ def _raise_linked_marks(html, note_links, log):
 
 def _link_notes_by_the_pdf(html, note_links, log):
     """
-    Strategy 0: link each reference to the note that the PDF's own link names (EB-503).
+    Strategy 0: link each reference to the note that the PDF's own link names (EB-503), or its narrow mark (EB-507).
 
     A reference is the raised number of the link on its page, a note the number on the link's target page, raised or
     not, at the start of a paragraph or inside one.  Which one it is, the words tell: those before the reference, those
@@ -14132,8 +14219,8 @@ def _link_notes_by_the_pdf(html, note_links, log):
     for m in re.finditer(r'<sup>(\d{1,4})</sup>', html):
         if int(m[1]) in wanted:
             refs[int(m[1])].append((m, pages_of(m.start()), words(max(0, m.start() - 900), m.start())[::-1]))
-    for m in re.finditer(r'\b(\d{1,4})(?=[\s.<)\]])', html):
-        if int(m[1]) in wanted:
+    for m in re.finditer(r'(?s)<h[1-6]\b.*?</h[1-6]>|\b(\d{1,4})(?=[\s.<)\]])', html):     # no heading is a note (EB-507)
+        if m[1] and int(m[1]) in wanted:
             numbers[int(m[1])].append((m, pages_of(m.start()), words(m.end(), m.end() + 900)))
 
     pairs = {}
@@ -14146,7 +14233,7 @@ def _link_notes_by_the_pdf(html, note_links, log):
     marks = {ref.start(1) for ref, _ in pairs.values()}
     pairs = {pos: (ref, note) for pos, (ref, note) in pairs.items() if note.start() not in marks}
     breaks = {_paragraph_break(html, note.start()) for _, note in pairs.values()} - {None}
-    log(f"  The PDF's own links: {len(pairs)} of {len(note_links)} from a number to its note are linked, "
+    log(f"  By the PDF's links and marks: {len(pairs)} of {len(note_links)} numbers are linked to their notes, "
         f"{len(breaks)} notes begin a paragraph of their own (EB-503)")
     return _mark_entry_pairs(
         html, [(ref, {'pos': note.start(), 'end': note.end() + html.startswith('.', note.end()), 'num': int(note[1])})
@@ -15739,7 +15826,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
         log("\n-- STEP 2b: Notes are linked by the OCR page layout -")
     elif not skip_footnotes:
         log("\n-- STEP 2b: Linking footnote references to endnotes ---")
-        html = _link_endnotes(html, log, _read_note_links(pdf_path, log))
+        html = _link_endnotes(html, log, _read_note_marks(pdf_path, log))
     else:
         log("\n-- STEP 2b: Skipping endnote linking (--skip-footnotes) ---")
     html = html.replace(_ENTRY_NUMBER_KEPT, '')
@@ -15897,7 +15984,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                         web_links = []
                         html = _take_out_escaped_links(html, log, web_links)    # EB-497, as in STEP 2
                         if not skip_footnotes:
-                            html = _link_endnotes(html, log, _read_note_links(pdf_path, log))
+                            html = _link_endnotes(html, log, _read_note_marks(pdf_path, log))
                         html = html.replace(_ENTRY_NUMBER_KEPT, '')
                         html = _put_in_web_links(html, web_links, log)
 

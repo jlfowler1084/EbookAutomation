@@ -185,6 +185,13 @@ def test_a_reference_is_never_taken_for_a_note() -> None:
     assert _led(out) == [("river", "1", "Parish book, first")]
 
 
+def test_a_number_in_a_heading_is_no_note() -> None:
+    """EB-507: "Later years 3. The new mill" was linked as note 3 and cut in two."""
+    html = (_page(1, "Then it was sold.<sup>3</sup>") + _page(2, "The years went on.")
+            + '<h2 id="heading_1">Later years 3. The new mill</h2>\n' + FILL)
+    assert _by_the_pdf(html, [_link(1, 3, "Then it was sold.", 2, "The new mill")]) == html
+
+
 def test_two_references_to_one_note_both_lead_to_it() -> None:
     html = (_page(1, "The mill stood by the river.<sup>1</sup> It burned twice.<sup>1</sup>")
             + _page(8, "<sup>1</sup> Parish book, first shelf."))
