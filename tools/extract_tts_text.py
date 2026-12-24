@@ -13871,8 +13871,9 @@ def _link_endnotes(html, log):
 
 
 # ── EB-439: notes under one "Notes" heading, numbered again from 1 for each chapter ──────────
-# An entry begins a paragraph ("12. Text" or "12 Text", also in italics) or stands inside one that several notes
-# were read into ("... 12. Text").
+# An entry begins a paragraph ("12. Text" or "12 Text", also in bold or italics) or stands inside one that several
+# notes were read into ("... 12. Text").
+_NOTE_OPENS = r'<p>(?:<strong>)?(?:<em>)?'      # what may stand before the number of a note; bold: EB-501
 _COLLECTED_NOTE_PAT = re.compile(r'(\d{1,4})(?:\.(?=\s)|(?=\s+[A-Za-z"\u201c<]))')
 
 
@@ -13884,7 +13885,7 @@ def _collected_note_entries(html, start, end):
     same number and no note 1 stands between: the date "29. November" in note 28, before note 29.  A 1 is always kept:
     it may be the next chapter's first note."""
     entries = []
-    for para in re.compile(r'<p>(?:<em>)?(.*?)</p>', re.DOTALL).finditer(html, start, end):
+    for para in re.compile(_NOTE_OPENS + r'(.*?)</p>', re.DOTALL).finditer(html, start, end):
         rest = para.start(1)
         first = _COLLECTED_NOTE_PAT.match(html, rest, para.end(1))
         if first:
@@ -13986,7 +13987,7 @@ def _link_endnotes_collected(html, log):
                     f'<a href="#noteref_{num}">{num}.</a>{m.group(2)}')
 
         notes_linked = re.sub(
-            r'<p>(?:<em>)?(\d{1,4})\.(\s*.)', _add_anchor, notes_section)
+            _NOTE_OPENS + r'(\d{1,4})\.(\s*.)', _add_anchor, notes_section)
 
         def _add_anchor2(m):
             num = m.group(1)
@@ -13995,7 +13996,7 @@ def _link_endnotes_collected(html, log):
             endnote_numbers.add(num)
             if num not in referenced:
                 return m.group(0)
-            # Preserve <p> or <p><em> prefix before the number
+            # Preserve the tags before the number
             full = m.group(0)
             num_idx = full.index(num)
             prefix = full[:num_idx]
@@ -14003,7 +14004,7 @@ def _link_endnotes_collected(html, log):
                     f'<a href="#noteref_{num}">{num}.</a> {m.group(2)}')
         # N + space + letter/quote/tag (handles <p>N Text and <p><em>N Text)
         notes_linked = re.sub(
-            r'<p>(?:<em>)?(\d{1,4})\s+([A-Za-z"\u201c<])',
+            _NOTE_OPENS + r'(\d{1,4})\s+([A-Za-z"\u201c<])',
             _add_anchor2, notes_linked)
 
         if endnote_numbers:
@@ -14257,7 +14258,7 @@ _NOTE_PAIRS_MIN = 10         # so many pairs (or half of a short text's referenc
 _NOTE_PAIRS_SHARE = 0.1      # ... and this share of the references, tell a book's notes from figures that happen to fit
 _FOOTNOTE_BOOK_SHARE = 0.75  # footnotes: the pages give at least this share of the pairs that the order gives
 
-_NOTE_PARA_START_PAT = re.compile(r'<p>(<em>)?(\d{1,4})\.(?=\s)')
+_NOTE_PARA_START_PAT = re.compile(r'(<p>(?:<strong>)?)(<em>)?(\d{1,4})\.(?=\s)')
 _NOTE_INLINE_PAT = re.compile(r'(?<!\d)\s(\d{1,4})\.(?=\s)')
 _NUMBER_NOT_TEXT_PAT = re.compile(r'\s*\d+[.,\-\u2013]')     # behind "N. ": the "10." of "9. 10. text"
 
@@ -14287,18 +14288,20 @@ def _note_entry_runs(tokens):
 
 
 def _numbered_notes(html):
-    """Every "N." that may begin a note, in order: dicts with 'pos', 'num', 'opens' (it begins its paragraph, "<p>N. "),
-    and 'printed', 'start', 'end' and 'em' of what _mark_note_pairs replaces.  Several notes are often read into one paragraph,
-    also behind the end of a note that began on the page before.  A note has a text: no other number with its own stop
-    follows, as in an index ("3. 5. 7, 9."), a date ("Aug. 5. 1919, ...") or a note that was left empty.  None is 0."""
+    """Every "N." that may begin a note, in order: dicts with 'pos', 'num', 'opens' (the "<p>" or "<p><strong>" of the
+    paragraph it begins, else empty), and 'printed', 'start', 'end' and 'em' of what _mark_note_pairs replaces.  Several
+    notes are often read into one paragraph, also behind the end of a note that began on the page before.  A note has a
+    text: no other number with its own stop follows, as in an index ("3. 5. 7, 9."), a date ("Aug. 5. 1919, ...") or a
+    note that was left empty.  None is 0."""
     found = []
     for para in re.compile(r'<p>.*?</p>', re.DOTALL).finditer(html):
         first = _NOTE_PARA_START_PAT.match(html, para.start())
         if first:
-            found.append({'pos': first.start(), 'num': int(first.group(2)), 'opens': True, 'em': first.group(1) or '',
-                          'printed': first.group(2), 'start': first.start(), 'end': first.end() + 1})
+            found.append({'pos': first.start(), 'num': int(first.group(3)), 'opens': first.group(1),
+                          'em': first.group(2) or '', 'printed': first.group(3), 'start': first.start(),
+                          'end': first.end() + 1})
         for m in _NOTE_INLINE_PAT.finditer(html, first.end() if first else para.start(), para.end()):
-            found.append({'pos': m.start(1), 'num': int(m.group(1)), 'opens': False, 'em': '',
+            found.append({'pos': m.start(1), 'num': int(m.group(1)), 'opens': '', 'em': '',
                           'printed': m.group(1), 'start': m.start(1), 'end': m.end(1) + 2})
     return [note for note in found if note['num'] and not _NUMBER_NOT_TEXT_PAT.match(html, note['end'])]
 
@@ -14312,7 +14315,7 @@ def _mark_note_pairs(html, pairs):
                         f'<sup><a id="noteref_{uid}" href="#footnote_{uid}">{ref.group(1)}</a></sup>'))
         # A note that opens in italics keeps them, after its number (EB-497)
         changes.append((note['start'], note['end'],
-                        f'{"<p>" if note["opens"] else ""}<a id="footnote_{uid}"></a>'
+                        f'{note["opens"]}<a id="footnote_{uid}"></a>'
                         f'<a href="#noteref_{uid}">{note["printed"]}.</a> {note["em"]}'))
     parts, done = [], 0
     for start, end, text in sorted(changes):
@@ -14429,7 +14432,7 @@ def _link_inline_note_paragraphs(html, total_sups, log):
         log("  No unlinked superscripts found")
         return html
     notes = _numbered_notes(html)
-    paragraphs = sum(note['opens'] for note in notes)
+    paragraphs = sum(bool(note['opens']) for note in notes)
     if paragraphs < _NOTE_PARAS_MIN:
         log(f"  Only {paragraphs} <p>N. entries — too few for inline linking")
         return html

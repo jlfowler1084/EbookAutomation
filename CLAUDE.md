@@ -819,7 +819,7 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   Phoenix 1 to 8, now 5, Pegis 1 to 9, Wilson 1 to 3; EB-434). Where the headings stand no longer matters to the notes
   (EB-450; see "Note entries").
 
-## Note entries (EB-428, EB-440, EB-450, EB-497, EB-439)
+## Note entries (EB-428, EB-440, EB-450, EB-497, EB-439, EB-501)
 - One-line note entries in a row (EB-428): in note contexts only (the footnote zone, or type more than 0.75 pt smaller
   than the body, from `_book_text_metrics`), a line that starts with the next note number followed by a letter, quote
   or bracket, at the notes' left edge, after a line that ends short, starts a new paragraph
@@ -836,7 +836,7 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   - Under a tenth of the references there are no notes. Where the numbers fit two chapters equally well, neither is linked
     (one chapter's notes are missing), unless exactly one note stands before the next reference with the same number.
   - A number with another one behind it is no note: an index ("3. 5. 7, 9."), a date ("Aug. 5. 1919,"), an empty note.
-  - 50-book kit: Mexico 713 of 714 references (593 before, 41 of them back into an earlier chapter), knock 523 (27), codex 93
+  - 50-book kit: Mexico 713 of 714 references (593 before, 41 of them back into an earlier chapter), knock 523 (27; now 1,032, EB-501), codex 93
     (0), Versluis 548 (544), Wilsonianism 121 (94), unholy 36 (14, most of them wrong), r06 36 (29), genesis6 4,058 (4,060).
     Books with footnotes: block1 1,007, all on their own page or the next (1,477, of them 903 far away; about 9 right ones
     are lost), Schurer 287 (253).
@@ -858,6 +858,16 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
 - A count of links says nothing about where they lead: with EB-497 alone, Return of the Gods had 178 links, to 11 notes.
   Compare the pages, or the chapter's run. To change the rule, add an invented book to
   `tests/test_eb439_collected_notes_by_chapter.py` first.
+- Notes in bold (EB-501). `<p><strong>12. text` is a note like a plain or italic one (`_NOTE_OPENS`,
+  `_NOTE_PARA_START_PAT`). Before, such notes were not seen: their references stayed open, or went to the next numbered
+  list. knock, with two notes of three in bold: 1,032 of 1,269 references linked (523 before). 17 links had been wrong (into
+  the text, the epilogue's notes or the bibliography): 5 now reach their own note, 12 are open. The bold stays. "298."
+  alone on a bold line is the end of a page reference. To change this, add a case to `tests/test_eb501_notes_in_bold.py`.
+- When references reach another chapter's notes, look first for why their own notes were not seen. The matcher
+  (`_sure_pairs`) was measured for this (EB-501): in the 13 books whose lists of notes can be told apart (5 read by OCR, 8
+  from a text layer) no chapter reaches another one's list, now that knock's bold notes are seen. Its point for "the count
+  begins again in both" decides 36 links in the OCR books, all right; without it they are lost, so it stays. With one chapter's notes taken out, wrong links follow in 75 of 123
+  trials, with or without the point (70): it does not cause them.
 - A numbered paragraph that no reference points to stays as printed (EB-457, `_link_endnotes_collected`). It had become
   a note whose link back led nowhere (572 links on the 50-book kit, now 0), and it may be no note at all: an index entry
   that begins with a year. Every reference that had a link keeps it.
