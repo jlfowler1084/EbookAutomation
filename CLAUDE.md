@@ -819,7 +819,7 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   Phoenix 1 to 8, now 5, Pegis 1 to 9, Wilson 1 to 3; EB-434). Where the headings stand no longer matters to the notes
   (EB-450; see "Note entries").
 
-## Note entries (EB-428, EB-440, EB-450, EB-497, EB-439, EB-501, EB-502)
+## Note entries (EB-428, EB-440, EB-450, EB-497, EB-439, EB-501, EB-502, EB-503)
 - One-line note entries in a row (EB-428): in note contexts only (the footnote zone, or type more than 0.75 pt smaller
   than the body, from `_book_text_metrics`), a line that starts with the next note number followed by a letter, quote
   or bracket, at the notes' left edge, after a line that ends short, starts a new paragraph
@@ -879,8 +879,19 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
 - No note link leads nowhere, and no id stands twice (EB-502): `note_link_faults` in `tools/test_pipeline.py`, checked by
   `validate_html` and `tests/validate_against_baseline.py`. Footnote blocks (Strategy 4) set the anchor also in a note in
   italics or bold (kass had 2 dead links). Notes numbered once: a note cited again gets the id `noteref_N_2`.
-- Open (EB-503): Decline of the West has none of its some 1,200 notes linked. They stand by chapter under "Notes - Volume 1"
-  and "Notes - Volume 2", begin with a raised number and end in "[Return]"; the PDF's own links name each one's note.
+- A PDF's own links decide before any other route (Strategy 0, EB-503: `_read_note_links`, `_link_notes_by_the_pdf`), where they
+  lead from a number in the text to the line that begins with it. The 60 letters and figures before the number find the
+  reference in the converted book, those behind the number at the target find the note. No link where they do not agree or fit
+  two places. A linked note that stands inside the paragraph of another begins a paragraph of its own, as printed.
+  - The number is read by the characters under the link: PyMuPDF's words join a raised 21 to a figure before it ("300021").
+  - 50-book kit: 3 PDFs have such links, the other 47 books are byte for byte the same. Decline of the West 1,213 references
+    linked (0 before), 5 open: three have no link in the PDF, one link leads to the next note, one note's text is damaged.
+    genesis6 4,059 (4,058): two new, one corrected, one wrong one gone (the book prints 14 where note 15 is meant, and the PDF
+    has no link there). Return of the Gods 179, as before. Of the 4,057 pairs that the order of the numbers had given in
+    genesis6 and the links name as well, 4,056 are the same.
+  - Not read: links that name only a page (knock, someAuthor) and links from a note back to its reference (Versluis, Oil Kings).
+    A number that the book does not raise gets no link (EB-506: Israelology's footnotes, 28 of genesis6).
+  - To change a rule, add an invented page to `tests/test_eb503_notes_by_the_pdfs_links.py` first.
 
 ## Links of a PDF (EB-498)
 A PDF's links to the web are links in the Kindle file; its links to its own pages are not (Joe's decision 2026-12-23: the

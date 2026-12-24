@@ -548,8 +548,8 @@
     },
     "toc_entries": 89,
     "toc_max_depth": 3,
-    "footnote_linked_pairs": 0,
-    "footnote_unlinked": 2382,
+    "footnote_linked_pairs": 1213,
+    "footnote_unlinked": 19,
     "h2_headings": [
       "Decline of the West",
       "INTRODUCTION",
@@ -1037,6 +1037,18 @@
           "toc_entries"
         ],
         "reason": "The links of a PDF to its own pages no longer pass through the text as markup. Return of the Gods: h1 54 -> 13 (10 parts, epilogue, notes, about the author), h2 61 -> 53 (52 numbered chapters and the contents), h3 335 -> 387; each chapter had stood in the contents list two or three times, its number, its title and both. Decline: h2 20 -> 18, h3 69 -> 70, the two \"Volume\" lines of its link page are no longer headings; blockquotes 17 -> 19 came with EB-504, inside the tolerance. Chapter openings (Oil Kings 5, Python 2, Atomic Habits 2, Return of the Gods 1): the check skips a paragraph that holds a line break, and the markup had left one in the first paragraph, so the second was recorded; now it is the first. em_tags Oil Kings 4,227 -> 3,276, Atomic Habits 574 -> 564: broken italic runs are whole. standalone_page_numbers Oil Kings 1 -> 0: \"256\", a page reference in its notes, falls under the older rule for a number alone in a paragraph (EB-212)."
+      },
+      {
+        "ticket": "EB-503",
+        "date": "2026-12-24",
+        "books": [
+          "Decline of the West"
+        ],
+        "fields": [
+          "footnote_linked_pairs",
+          "footnote_unlinked"
+        ],
+        "reason": "The PDF's own links from its note numbers to its notes now decide which note a reference leads to. Decline of the West: 0 -> 1213 references linked; its notes begin with a raised number, which had counted as an unlinked reference too, so the unlinked ones fall from 2382 to 19 (13 of them exponents and formulas, one the number of a note whose reference stands in a heading)."
       }
     ]
   }
