@@ -773,6 +773,11 @@ copies; the chain's original is kept, the change is journaled, and it can be und
   from there into every EPUB built at send time and every new conversion. That goes to Joe with
   the probe's numbers, because R12 names the Kindle file.
 - The unit works on a book: its Kindle file and, when there is one, the EPUB beside it.
+- Whether an EPUB holds a cover is read from its OPF (the picture it declares as its cover), never
+  from `ebook-meta --get-cover`: for an EPUB without one, Calibre 9.9 writes a drawing of the first
+  page, even with `--disallow-rendered-cover` (found in Unit 7). The probe's count of EPUBs that
+  hold a cover goes by the OPF. A comparison with a picture is safe either way: a drawn page is
+  not that picture.
 - Keep: copy the file in pieces to a temp name in `kept\`, hash the copy, refuse on a mismatch, write
   it through to disk, then rename it to `<sha256><ext>`. A kept file that is already there is hashed
   again before every change and must still have its digest (`kept_changed`). An EPUB's "before" is
@@ -1168,7 +1173,7 @@ result sheet.
 
 ### Phase B: the cover reaches the Kindle and stays
 
-- [ ] **Unit 7: A mail copy built at send time carries the book's cover**
+- [x] **Unit 7: A mail copy built at send time carries the book's cover**
 
 **Goal:** `Send-ToKindle -Email` never mails a changed book without its cover, and never another
 book's EPUB.
@@ -1196,9 +1201,36 @@ effect for his sends only once the tree he sends from has it, which waits for EB
   the neutral copy. It is one process a send, as today, and the existing mocks of `Export-EbookOpf`
   stay valid.
 - The cover file is a module temp file (`Get-EbookTempPath`) and is removed on every way out.
-  `Send-ToKindle` has no `finally` today; the build and the send go inside one.
-- The `-WhatIf` question comes after the EPUB is built, as today. So the cover is read under
-  `-WhatIf` too, and removed again.
+  `Send-ToKindle` had no `finally`; the reading and the build are inside one now.
+- As built (2026-12-24):
+  - The `finally` closes round the reading and the build, not round the send. The cover's file is of
+    no use once the EPUB is built, so it is gone before the mail step starts.
+  - Under `-WhatIf` nothing is read. `-WhatIf` reaches every cmdlet the function calls, and
+    `Get-EbookOwnDetails` makes its neutral copy with `Copy-Item`: no copy, no details, no cover.
+    The plan had said the cover is read under `-WhatIf` and removed again. The cover's own file is
+    moved and deleted by .NET calls, which `-WhatIf` does not skip, so it cannot be left behind
+    either way; one test writes a cover under `-WhatIf` to show it.
+  - Calibre takes the kind of a `--cover` file from its name. The cover is read into a file named
+    `.img`, told by its first bytes (`Get-EbookPictureExtension`: JPEG or PNG) and renamed. Any other
+    kind, an empty file included, is left out with a WARN, and the EPUB is built without it.
+  - Four log lines tell the cases apart: no cover in the Kindle file (INFO); a cover of another
+    kind (WARN); a cover file that cannot be opened or renamed (WARN); no details and no cover (WARN),
+    which is a Kindle file that could not be read, or one that names no title. None of them stops the
+    mail. Under `-WhatIf` nothing is said about a cover.
+  - A Kindle file named without its folder (`Send-ToKindle Book.kfx` from inside the folder) is
+    taken by its full path. Both reviewers found that the first version mailed nothing for such a
+    name, where the old code had still found the EPUB beside it.
+  - A damaged cover does not stop the build: the installed Calibre builds the EPUB, with exit 0,
+    from a JPEG cut off after its header and from three bytes of one (tried on an invented page).
+  - When an EPUB lies beside the Kindle file no cover is read at all: that EPUB carries its own.
+  - The match by exact name also ends a second fault. An earlier send that had to shrink the EPUB
+    leaves `<stem>_compressed.epub` beside it (`tools/email_to_kindle.py`), and as the newer file
+    that copy was the one mailed the next time, with the cover the book had then.
+  - **Found with the installed Calibre (9.9), and it bears on Units 2 and 4:** `ebook-meta
+    --get-cover` on an EPUB that declares no cover writes a drawing of the book's first page
+    (1240 x 1752), with or without `--disallow-rendered-cover`. A KFX or an AZW3 without a cover
+    writes no file. So `Send-ToKindle` asks only a Kindle file for its cover, the live tests use an
+    AZW3 as the stand-in for one, and whether an EPUB holds a cover is read from its OPF.
 - A Kindle file with no cover of its own builds its EPUB as today, and the log says so.
 - Only a `.kfx` gets an EPUB built at send time, as today. An `.azw3` given to `Send-ToKindle -Email`
   is refused as before; its mail copy is the EPUB a conversion with `-EmailToKindle` leaves beside
@@ -1219,7 +1251,15 @@ effect for his sends only once the tree he sends from has it, which waits for EB
 - Edge case: only `<stem> - Part 2_kindle.html` is among the saved files: it is not used, and the
   EPUB is built from the Kindle file.
 - Edge case: the Kindle file has no cover: the EPUB is built without `--cover`, with one log line.
-- Edge case: `-WhatIf`: nothing is mailed, and the temp cover is gone.
+- Edge case: `-WhatIf`: nothing is mailed and nothing is left in the temp folder. A second case has
+  the reader write a cover under `-WhatIf` all the same: it is gone afterwards.
+- Added while building: a PNG cover is named `.png`; a name with brackets finds its EPUB, and its
+  saved HTML, as a literal name; `<stem>.epub` is mailed and not a newer `<stem>_compressed.epub`;
+  a cover that is a GIF, or an empty file, is left out with a WARN; no cover is read when an EPUB
+  lies beside the Kindle file, or when the book given is an EPUB; Calibre cannot be started: the
+  temp cover is gone.
+- Integration, with the installed Calibre: an AZW3 with a cover gives it where it is asked for, and
+  an EPUB built with that file as `--cover` declares a cover; an AZW3 without one writes no file.
 - Error path: reading the cover fails: the send goes on without `--cover`, with a WARN, and still
   returns as before.
 - Error path: Calibre's build fails: the temp cover is gone.
@@ -1228,6 +1268,18 @@ effect for his sends only once the tree he sends from has it, which waits for EB
 **Verification:**
 - The existing Pester cases pass unchanged: none relies on the match by the start of a name, and
   none puts an EPUB beside a `.kfx`. `ebook-meta` still runs once a send.
+- As built: 56 cases in the file (32 before); all 26 Pester files of the project pass. Each new
+  guard in the module was broken once and the file run. The first round caught 24 of 26 and showed
+  two that no case held (the saved HTML of a name with brackets; no cover read when an EPUB lies
+  beside). With cases for both, and for what the review found, 33 of 33 are caught.
+- Reviewed by two readers (correctness, and one that tries to break it). Mended: the name without
+  a folder, the wording of the last warning, the warning under `-WhatIf`.
+- **Left as it is, and it was so before:** an EPUB that an earlier send built stays beside the
+  Kindle file and is mailed the next time, as it is. A cover change (Unit 4) changes that EPUB with
+  the Kindle file, so the two agree. A new conversion that writes no EPUB does not: the next send
+  mails the old EPUB, old text and all. `Invoke-EbookPipeline` already passes over an EPUB that is
+  older than its Kindle file (EB-481); `Send-ToKindle` itself does not. Not this unit's to change
+  ("nothing else about the send changes"); told to Joe as a fault found on the way.
 
 - [ ] **Unit 8: A chosen cover stays when the book is converted again**
 
