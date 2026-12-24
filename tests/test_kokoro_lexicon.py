@@ -226,6 +226,25 @@ def test_a_piece_at_the_length_where_the_library_cuts_it_is_too_long(fake, monke
     assert "too long" in caplog.text
 
 
+def test_a_chapter_with_a_piece_too_long_is_not_kept_as_done(fake, monkeypatch, tmp_path, caplog):
+    """The same command again would otherwise resume it, end with 0 and never name the fault."""
+    padded = write_lexicon(tmp_path / "pad.json", {**PLATO, "ipa": "p" * 600})
+    render = ("--input", book(tmp_path, TEXT), "--output-dir", tmp_path / "out", "--lexicon", padded, "--stitch")
+    monkeypatch.setattr(ks, "stitch_to_m4b", lambda *a: pytest.fail("a book with a fault must not be put together"))
+    for _ in range(2):
+        caplog.clear()
+        assert run_main(monkeypatch, *render) == 1
+        assert "too long" in caplog.text
+
+
+@pytest.mark.parametrize("phonemes", [
+    "", "a", "a" * 508, "a" * 509, "a" * 508 + ".", "a" * 700, "ab, " * 126, "ab, " * 130,
+    '"no," sɛd hiː. ' * 30, '"no," sɛd hiː. ' * 34, '"no!" ' * 85, "a. " + "b" * 507, "b" * 507 + " a."])
+def test_the_count_of_the_librarys_own_cuts(phonemes):
+    kokoro_onnx = pytest.importorskip("kokoro_onnx")
+    assert ks.library_cuts(phonemes) == len(kokoro_onnx.Kokoro._split_phonemes(None, phonemes))
+
+
 def test_another_lexicon_does_not_resume_the_chapters_of_the_last(fake, monkeypatch, tmp_path, lexicon):
     """A resumed book would otherwise keep the old readings in its finished chapters, without a word."""
     render = ("--input", book(tmp_path, TEXT), "--output-dir", tmp_path / "out")
@@ -314,10 +333,43 @@ def test_check_works_without_a_lexicon(no_model, monkeypatch, tmp_path, capsys):
     assert re.search(r"Plato\s+plɑto", capsys.readouterr().out)
 
 
+def test_check_faults_a_script_that_has_nothing_to_render(no_model, monkeypatch, tmp_path, capsys):
+    assert run_main(monkeypatch, "--check", "--input", book(tmp_path, "ONLY A HEADING")) == 1
+    assert "no chapters" in capsys.readouterr().out
+
+
+def test_a_missing_library_is_named_with_the_way_to_install_it(monkeypatch, tmp_path, lexicon, caplog):
+    monkeypatch.setitem(sys.modules, "kokoro_onnx", None)
+    monkeypatch.setitem(sys.modules, "kokoro_onnx.tokenizer", None)
+    with pytest.raises(SystemExit) as stop:
+        run_main(monkeypatch, "--check", "--input", book(tmp_path, "HEADING ONE\n\nPlato wrote."), "--lexicon", lexicon)
+    assert stop.value.code == 1
+    assert "install-kokoro.ps1" in caplog.text
+
+
+# ── --say ───────────────────────────────────────────────────────────────────
+
+def test_say_shows_the_sounds_before_and_after_the_lexicon(no_model, monkeypatch, lexicon, capsys):
+    assert run_main(monkeypatch, "--say", "Plato spoke.", "They can go.", "--lexicon", lexicon) == 0
+    out = capsys.readouterr().out
+    assert sounds("Plato spoke.") in out and "pleɪto spoke." in out
+    assert out.count(sounds("They can go.")) == 1       # the lexicon changes nothing: said once
+
+
+def test_say_names_a_word_that_was_held_back(no_model, monkeypatch, lexicon, capsys):
+    assert run_main(monkeypatch, "--say", "Kant says you can't know it.", "--lexicon", lexicon) == 0
+    assert "held back" in capsys.readouterr().out
+
+
+def test_say_needs_no_lexicon(no_model, monkeypatch, capsys):
+    assert run_main(monkeypatch, "--say", "Plato spoke.") == 0
+    assert sounds("Plato spoke.") in capsys.readouterr().out
+
+
 # ── The shared lexicon ──────────────────────────────────────────────────────
 
 # Words with two readings. A series can agree to use one of them; an ordinary book uses both.
-TWO_READINGS = {"advocate", "animate", "constructs", "convicts", "determinate", "inserts", "perfects", "permit",
+TWO_READINGS = {"advocate", "animate", "constructs", "convicts", "determinate", "inserts", "interrupt", "perfects", "permit",
                 "permits", "predicate", "presents", "proceeds", "recall", "recalls", "regress", "remit", "uses"}
 
 
@@ -328,15 +380,22 @@ def test_the_shared_lexicon_loads_and_fixes_no_word_with_two_readings():
     assert not [w for w in words if "heading" in w]     # "IT" and "US" in capitals are words of their own
 
 
+PLURALS = {"Epicureans", "Manichees"}
+
+
 def test_the_shared_lexicon_against_the_real_tokenizer():
-    """Each entry finds its own word as espeak says it, in quotation marks and brackets too. "I can't" keeps its sound."""
+    """Each entry finds its own word as espeak says it: beside a quotation mark or a bracket, before a vowel, as a possessive."""
     pytest.importorskip("kokoro_onnx")
     tokenizer = ks.load_tokenizer()
     shared = lx.load_lexicon(SHARED)
     lx.require_known_sounds(shared, tokenizer.vocab)
     silent = []
     for entry in shared:
-        for text in (f"They speak of {entry.word} here.", f'He said "{entry.word}" twice.', f"One of them ({entry.word})."):
+        texts = [f"They speak of {entry.word} here.", f'He said "{entry.word}" twice.', f"One of them ({entry.word}).",
+                 f"They speak of {entry.word} again."]
+        if entry.word[0].isupper():
+            texts.append(f"They speak of {entry.word}{chr(39) if entry.word in PLURALS else chr(39) + 's'} book.")
+        for text in texts:
             done = lx.rewrite(text, tokenizer.phonemize(text, "en-us"), [entry])
             if done.applied != {entry.word: 1}:
                 silent.append(text)
@@ -352,7 +411,11 @@ def shared_reading(text: str) -> tuple[str, lx.Rewrite]:
 @pytest.mark.parametrize("text", [
     "I can't do that today.",
     "The proceeds of the sale pay for building permits.", "The convicts presents their uses.",
-    "The US economy needs it.", "They used to bend iron."])
+    "The US economy needs it.", "They used to bend iron.",
+    "The Kant-Laplace theory can't explain it.", "Post-Kant thought can't return.",
+    "She bought a book of job interview questions.", "An interrupt handler must be short.",
+    "She was born in Birmingham, England.", "Mr. Gilson locked the shop.", "John Barth wrote it.",
+    "President Aquino signed the constitution.", "Marion Davies sang.", "Judas's kiss and Judah's crown."])
 def test_the_shared_lexicon_leaves_an_ordinary_sentence_alone(text):
     raw, done = shared_reading(text)
     assert done.phonemes == raw
@@ -371,3 +434,12 @@ def test_the_shared_lexicon_never_changes_cant_for_kant(text):
 def test_used_to_be_is_mended_at_the_end_of_a_sentence_too(text):
     raw, done = shared_reading(text)
     assert done.applied == {"used to be": 1}
+
+
+@pytest.mark.parametrize("text, word", [
+    ("They read Karl Barth again.", "Karl Barth"), ("Thomas of Aquino's book.", "of Aquino"),
+    ("They read Etienne Gilson again.", "Etienne Gilson"), ("He read the Book of Job.", "Book of Job"),
+    ("THE BOOK OF JOB", "Book of Job")])
+def test_a_narrowed_entry_still_mends_what_it_is_for(text, word):
+    raw, done = shared_reading(text)
+    assert done.applied == {word: 1}

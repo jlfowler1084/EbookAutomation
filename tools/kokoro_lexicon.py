@@ -61,7 +61,7 @@ class Tally:
     """What a lexicon did over every piece of a render."""
     applied: Counter = field(default_factory=Counter)
     held: Counter = field(default_factory=Counter)
-    grown: list[tuple[str, int, int]] = field(default_factory=list)   # (text, sounds before, sounds after)
+    grown: list[tuple[str, str, str]] = field(default_factory=list)   # (text, sounds before, sounds after)
 
 
 def _compile(pattern: str, flags: int, where: str) -> re.Pattern:
@@ -147,7 +147,7 @@ def applied(tokenizer, entries: Sequence[Entry]) -> Iterator[Tally]:
         tally.applied.update(done.applied)
         tally.held.update(done.held)
         if len(done.phonemes) > len(before):
-            tally.grown.append((text, len(before), len(done.phonemes)))
+            tally.grown.append((text, before, done.phonemes))
         return done.phonemes
 
     tokenizer.phonemize = phonemize
