@@ -819,7 +819,7 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   Phoenix 1 to 8, now 5, Pegis 1 to 9, Wilson 1 to 3; EB-434). Where the headings stand no longer matters to the notes
   (EB-450; see "Note entries").
 
-## Note entries (EB-428, EB-440, EB-450, EB-497, EB-439, EB-501, EB-502, EB-503)
+## Note entries (EB-428, EB-440, EB-450, EB-497, EB-439, EB-501, EB-502, EB-503, EB-506)
 - One-line note entries in a row (EB-428): in note contexts only (the footnote zone, or type more than 0.75 pt smaller
   than the body, from `_book_text_metrics`), a line that starts with the next note number followed by a letter, quote
   or bracket, at the notes' left edge, after a line that ends short, starts a new paragraph
@@ -884,13 +884,20 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   reference in the converted book, those behind the number at the target find the note. No link where they do not agree or fit
   two places. A linked note that stands inside the paragraph of another begins a paragraph of its own, as printed.
   - The number is read by the characters under the link: PyMuPDF's words join a raised 21 to a figure before it ("300021").
-  - 50-book kit: 3 PDFs have such links, the other 47 books are byte for byte the same. Decline of the West 1,213 references
-    linked (0 before), 5 open: three have no link in the PDF, one link leads to the next note, one note's text is damaged.
+  - 50-book kit: 4 PDFs have such links (Israelology: EB-506), the other 46 books are the same. Decline of the West 1,213
+    references linked (0 before), 5 open: three have no link in the PDF, one link leads to the next note, one note is damaged.
     genesis6 4,059 (4,058): two new, one corrected, one wrong one gone (the book prints 14 where note 15 is meant, and the PDF
     has no link there). Return of the Gods 179, as before. Of the 4,057 pairs that the order of the numbers had given in
     genesis6 and the links name as well, 4,056 are the same.
   - Not read: links that name only a page (knock, someAuthor) and links from a note back to its reference (Versluis, Oil Kings).
-    A number that the book does not raise gets no link (EB-506: Israelology's footnotes, 28 of genesis6).
+  - A linked number that stands in the text as a plain figure is raised first (EB-506, `_raise_linked_marks`). The type does
+    not tell such a mark: a scan's text layer gives every letter one size (Israelology), or the mark is as large as the small
+    type before it (genesis6). The link does, by at least 12 letters and figures before it, all the same. Only a number that
+    stands right behind a word or a sign is a mark; "chapter 7" and "[7]" are not. Signs that begin on the mark's own spot do
+    not count: that text layer has a stray "1 " or "* " under many a mark 2. They stay in the text.
+  - Israelology 470 of 479 linked (0 before), genesis6 4,085 of 4,087 (4,059); the other 48 books are byte for byte the same.
+    Each of the 497 raised marks was read, none is a year or a verse. Left: some 640 of Israelology's footnotes, for which the
+    PDF has no readable link.
   - To change a rule, add an invented page to `tests/test_eb503_notes_by_the_pdfs_links.py` first.
 
 ## Links of a PDF (EB-498)

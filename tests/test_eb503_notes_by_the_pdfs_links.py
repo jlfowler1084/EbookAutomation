@@ -5,6 +5,10 @@ shape, so none of the notes was linked. The PDF's own links name the note of eve
 and the words before it give the reference in the converted book, the words behind the number at the link's target give
 the note. Only a pair whose words agree is linked.
 
+EB-506: a number that such a link names can stand in the converted text as a plain figure ("river.7"). A scan's text layer
+gives every letter one size, or the raised number is as large as the small type before it. Behind the words that stand
+before it in the PDF it is raised, and then linked as any other.
+
 Every book here is invented.
 """
 from __future__ import annotations
@@ -34,10 +38,10 @@ def _key(text: str) -> str:
     return "".join(c for c in text.casefold() if c.isalnum())
 
 
-def _link(page: int, num: int, before: str, note_page: int, behind: str) -> dict:
+def _link(page: int, num: int, before: str, note_page: int, behind: str, attached: bool = True) -> dict:
     """A note link as _read_note_links gives it."""
-    return {"page": page, "num": num, "before": _key(before)[-ett._NOTE_LINK_WORDS:], "note_page": note_page,
-            "behind": _key(behind)[:ett._NOTE_LINK_WORDS]}
+    return {"page": page, "num": num, "before": _key(before)[-ett._NOTE_LINK_WORDS:], "attached": attached,
+            "note_page": note_page, "behind": _key(behind)[:ett._NOTE_LINK_WORDS]}
 
 
 def _run(html: str, links: list[dict], route=None) -> str:
@@ -73,7 +77,7 @@ def _page(number: int, *paragraphs: str) -> str:
 def _book(note_pages: str) -> str:
     """Two chapters that both count their notes from 1; the second one's reference 2 could not be read."""
     return (_page(1, "The mill stood by the river.<sup>1</sup> It burned twice.<sup>2</sup> Then it was sold.<sup>3</sup>")
-            + FILL + _page(2, "The bridge was built of oak.<sup>1</sup> It fell in a flood.2 A new one came.<sup>3</sup>")
+            + FILL + _page(2, "The bridge was built of oak.<sup>1</sup> It fell in a flood.z A new one came.<sup>3</sup>")
             + FILL + note_pages)
 
 
@@ -228,7 +232,92 @@ def test_without_links_nothing_changes() -> None:
     assert ett._link_endnotes(html, _quiet) == ett._link_endnotes(html, _quiet, [])
 
 
-# ---- 4. reading the links of a PDF ---------------------------------------------------------------------------------
+# ---- 4. EB-506: numbers that stand in the text as plain figures ----------------------------------------------------
+
+RIVER = "The mill stood by the river."
+
+
+def _raised(html: str, *links: dict) -> str:
+    out = ett._raise_linked_marks(html, list(links), _quiet)
+    assert re.sub("</?sup>", "", out) == re.sub("</?sup>", "", html), "nothing but the raising may change"
+    return out
+
+
+@pytest.mark.parametrize(("printed", "raised"), [
+    ("The mill stood by the river.7 It burned in 7 days.", "The mill stood by the river.<sup>7</sup> It burned in 7 days."),
+    ("<em>The mill stood by the river.7</em> It", "<em>The mill stood by the river.<sup>7</sup></em> It"),
+    ("The mill stood by <em>the river.</em>7 It", "The mill stood by <em>the river.</em><sup>7</sup> It"),
+    ("The mill stood by the river.” 7 It", "The mill stood by the river.” <sup>7</sup> It"),
+])
+def test_a_plain_figure_behind_the_words_of_the_link_is_raised(printed: str, raised: str) -> None:
+    link = _link(1, 7, RIVER, 1, "Parish book, first shelf.")
+    assert _raised(_page(1, printed), link) == _page(1, raised)
+
+
+def test_a_mark_behind_a_figure_is_taken_off_it() -> None:
+    html = _page(1, "In that spring the mill had 300021 sacks, 21 of them wet.")
+    out = _raised(html, _link(1, 21, "In that spring the mill had 3000", 1, "Parish book, first shelf."))
+    assert out == html.replace("300021", "3000<sup>21</sup>")
+
+
+def test_no_figure_is_raised_twice() -> None:
+    """A second link that covers only the last figure of the number."""
+    html = _page(1, "The mill stood by the river.21 It burned twice.")
+    out = _raised(html, _link(1, 21, RIVER, 1, "Parish book, first shelf."),
+                  _link(1, 1, RIVER + "2", 1, "Deed in the town hall."))
+    assert out == html.replace("21", "<sup>21</sup>")
+
+
+@pytest.mark.parametrize("html", [
+    _page(1, "The mill stood by the river.75 boats lay there."),                    # the first figure of a number
+    _page(1, "The mill stood by the river.<sup>7</sup> They saw a river.7"),        # raised already
+    _page(1, "The mill stood by the river.7 And: The mill stood by the river.7"),   # two places
+    _page(4, "The mill stood by the river.7"),                                      # another page
+    _page(1, "They came to a river.7"),                                             # other words
+    _page(1, "The mill stood by the river.8"),                                      # another number
+    _page(1, "The mill stood by the river.") + '<h2 id="7">Boats</h2>\n',           # the figure of a tag
+    _page(1, "The mill stood by the river.&#7;"),                                   # the figure of a sign
+])
+def test_no_other_figure_is_raised(html: str) -> None:
+    assert _raised(html, _link(1, 7, RIVER, 1, "Parish book, first shelf.")) == html
+
+
+def test_the_first_figures_of_a_long_number_are_no_mark() -> None:
+    html = _page(1, "The mill stood by the river.18835 boats lay there.")
+    assert _raised(html, _link(1, 1883, RIVER, 1, "Parish book, first shelf.")) == html
+
+
+def test_a_linked_number_that_stands_apart_is_no_mark() -> None:
+    html = _page(1, "How the mill was built is told in chapter 7 of the book.")
+    link = _link(1, 7, "How the mill was built is told in chapter", 1, "The building of the mill", attached=False)
+    assert _raised(html, link) == html
+
+
+def test_too_few_words_before_a_number_are_no_sign() -> None:
+    """The mark is among the first words of its page."""
+    html = _page(1, "the river.7 It burned twice.")
+    assert _raised(html, _link(1, 7, "the river.", 1, "Parish book, first shelf.")) == html
+    html = _page(1, "stood by the river.7 It burned twice.")
+    assert "<sup>7</sup>" in _raised(html, _link(1, 7, "stood by the river.", 1, "Parish book, first shelf."))
+
+
+def test_plain_marks_of_a_book_without_raised_figures_are_linked() -> None:
+    html = (_page(1, "The mill stood by the river.1 It burned twice.1 2 Then it was sold.",
+                  "1 Parish book, first shelf.", "2 Deed in the town hall.")
+            + _page(2, "The bridge was built of oak.1", "1 Letter of the miller."))
+    links = [_link(1, 1, RIVER, 1, "Parish book, first shelf. 2 Deed"),
+             _link(1, 2, RIVER + "1 It burned twice.1", 1, "Deed in the town hall."),
+             _link(2, 1, "The bridge was built of oak.", 2, "Letter of the miller.")]
+    said: list[str] = []
+    out = ett._link_endnotes(html, said.append, links)
+    assert note_link_faults(out) == ([], [])
+    assert _key(_plain(out)) == _key(_plain(html))
+    assert [(num, note) for _, num, note in _led(out)] == [
+        ("1", "Parish book, first"), ("2", "Deed in the"), ("1", "Letter of the")]
+    assert any("3 note numbers" in m and "EB-506" in m for m in said)
+
+
+# ---- 5. reading the links of a PDF ---------------------------------------------------------------------------------
 
 LINES = [("The mill had 3000", "21", "sacks and a wheel of oak"), ("and it burned twice", "22", "in one summer"),
          ("", "23", "which nobody forgot")]
@@ -270,11 +359,11 @@ def _pdf(path: Path) -> Path:
 
 
 def test_the_links_from_a_number_to_its_note_are_read(tmp_path) -> None:
-    """The raised 21 stands against the figure 3000, and the PDF gives both as one word."""
+    """The raised 21 stands against the figure 3000, and the PDF gives both as one word. The 23 opens a line."""
     links = ett._read_note_links(str(_pdf(tmp_path / "book.pdf")), _quiet)
     before = ["".join(LINES[0][:1]), "".join(LINES[0]) + LINES[1][0], "".join(LINES[0]) + "".join(LINES[1])]
     behind = ["".join(num + words for num, words in NOTES[k:])[2:] for k in range(3)]
-    assert links == [_link(2, 21 + k, before[k], 4, behind[k]) for k in range(3)]
+    assert links == [_link(2, 21 + k, before[k], 4, behind[k], attached=k < 2) for k in range(3)]
 
 
 def test_a_footnotes_link_back_up_its_page_is_no_note_link(tmp_path) -> None:
@@ -288,7 +377,7 @@ def test_a_footnotes_link_back_up_its_page_is_no_note_link(tmp_path) -> None:
         page.insert_link({"kind": fitz.LINK_GOTO, "from": area, "page": 0, "to": fitz.Point(72, target.y0)})
     doc.save(tmp_path / "book.pdf")
     assert ett._read_note_links(str(tmp_path / "book.pdf"), _quiet) == [
-        _link(1, 5, "The mill stood by the river", 1, "Letter of the miller.")]
+        _link(1, 5, "The mill stood by the river", 1, "Letter of the miller.", attached=False)]
 
 
 @pytest.mark.parametrize(("under", "at_target", "is_one"), [
@@ -309,7 +398,7 @@ def test_a_note_link_leads_from_a_number_to_a_line_that_begins_with_it(tmp_path,
     notes.insert_text((72, at_target[0]), at_target[1], fontsize=11)
     doc.save(tmp_path / "book.pdf")
     assert ett._read_note_links(str(tmp_path / "book.pdf"), _quiet) == (
-        [_link(1, 7, "see page", 2, "boats lay there.")] if is_one else [])
+        [_link(1, 7, "see page", 2, "boats lay there.", attached=False)] if is_one else [])
 
 
 def test_the_number_nearest_to_the_links_target_is_the_note(tmp_path) -> None:
@@ -324,7 +413,60 @@ def test_the_number_nearest_to_the_links_target_is_the_note(tmp_path) -> None:
         notes.insert_text((72, 93 + 14 * k), words, fontsize=11)
     doc.save(tmp_path / "book.pdf")
     assert ett._read_note_links(str(tmp_path / "book.pdf"), _quiet) == [
-        _link(1, 2, "They built an altar.", 2, "Letter of the miller.")]
+        _link(1, 2, "They built an altar.", 2, "Letter of the miller.", attached=False)]
+
+
+def _one_mark(path: Path, *text: tuple[float, float, str, float], area: str, note: str, note_size: float = 11,
+              to_y: float = 74) -> list[dict]:
+    """The note links of a book with this text on page 1, a link on `area` (its last place), and one note on page 2."""
+    doc = fitz.open()
+    for _ in range(2):
+        doc.new_page()
+    for x, y, words, size in text:
+        doc[0].insert_text((x, y), words, fontsize=size, fontname="tiro")
+    doc[0].insert_link({"kind": fitz.LINK_GOTO, "from": doc[0].search_for(area)[-1], "page": 1,
+                        "to": fitz.Point(72, to_y)})
+    num, words = note.split(" ", 1)
+    doc[1].insert_text((72, 100), num, fontsize=note_size, fontname="tiro")
+    doc[1].insert_text((76, 100), words, fontsize=11, fontname="tiro")
+    doc.save(path)
+    doc.close()
+    return ett._read_note_links(str(path), _quiet)
+
+
+@pytest.mark.parametrize(("to_y", "is_one"), [(74, True), (40, False)])
+def test_a_target_is_near_by_the_height_of_the_line_not_of_its_small_number(tmp_path, to_y, is_one) -> None:
+    """EB-506: the link leads two lines above the note, whose number is 4 pt high."""
+    links = _one_mark(tmp_path / "book.pdf", (72, 100, "The mill stood by the river.7", 11), area="7",
+                      note="7 Parish book, first shelf.", note_size=4, to_y=to_y)
+    assert links == ([_link(1, 7, "The mill stood by the river.", 2, "Parish book, first shelf.")] if is_one else [])
+
+
+@pytest.mark.parametrize("stray", ["1", "*"])
+def test_a_stray_sign_on_the_spot_of_the_mark_is_not_part_of_the_number(tmp_path, stray) -> None:
+    """EB-506: a scan's text layer had the 1 of the first note once more under the mark 2 of the second, or a star, and
+    behind it a space on the same spot."""
+    words = "The mill stood by the river."
+    x = 72 + fitz.get_text_length(words, fontname="tiro", fontsize=11)
+    links = _one_mark(tmp_path / "book.pdf", (72, 100, words, 11), (x, 100, stray, 11), (x, 100, " ", 8),
+                      (x, 100, "2", 8), area="2", note="2 Parish book, first shelf.")
+    assert links == [_link(1, 2, words + stray, 2, "Parish book, first shelf.")]
+
+
+def test_a_number_of_two_figures_is_read_whole(tmp_path) -> None:
+    links = _one_mark(tmp_path / "book.pdf", (72, 100, "The mill stood by the river.12", 11), area="12",
+                      note="2 Parish book, first shelf.")
+    assert links == []
+
+
+@pytest.mark.parametrize(("words", "attached"), [
+    ("The mill stood by the river.7", True), ("The mill stood by the river7", True), ("The river (the mill)7", True),
+    ("The mill stood by the river 7", False), ("The mill stood by the river [7]", False),
+    ("The mill stood by the river (7)", False), ("7", False)])
+def test_a_mark_stands_right_behind_a_word_or_a_sign(tmp_path, words, attached) -> None:
+    """EB-506: "Chapter 7" and "[7]" can be linked too, and are no note marks."""
+    links = _one_mark(tmp_path / "book.pdf", (72, 100, words, 11), area="7", note="7 Parish book, first shelf.")
+    assert [link["attached"] for link in links] == [attached]
 
 
 def test_a_file_that_cannot_be_read_gives_no_links_and_a_warning(tmp_path) -> None:
@@ -341,10 +483,11 @@ def test_only_a_pdf_is_read(tmp_path) -> None:
     assert ett._read_note_links(str(book.rename(tmp_path / "book.epub")), _quiet) == []
 
 
-# ---- 5. a whole book -----------------------------------------------------------------------------------------------
+# ---- 6. a whole book -----------------------------------------------------------------------------------------------
 
-def _whole_book(path: Path) -> Path:
-    """Two chapters of three pages, two notes a page, the numbers from 1 in each; the notes by chapter at the back."""
+def _whole_book(path: Path, mark: float = 7, rise: float = 4) -> Path:
+    """Two chapters of three pages, two notes a page, the numbers from 1 in each; the notes by chapter at the back.
+    mark, rise: the type size of the note numbers, and how far they stand above the line."""
     doc = fitz.open()
     places = []
 
@@ -363,17 +506,17 @@ def _whole_book(path: Path) -> Path:
                                            "all along the river and up into the hills, and they wrote",
                                            "down what they found in the book of the parish, where")):
                     write(page, 72, y + 14 * k, words)
-                last = write(page, 72, y + 42, f"it can be read by any man who asks for day {n * 5 + block}.")
+                last = write(page, 72, y + 42, f"it can be read by any man who asks for shelf {'abcdefghijklmno'[n * 5 + block]}.")
                 if block < 2:
                     num = 2 * n + block + 1
-                    places.append((name, num, page.number, write(page, last.x1, y + 38, str(num), 7)))
+                    places.append((name, num, page.number, write(page, last.x1, y + 42 - rise, str(num), mark)))
     notes = {}
     for name in ("Mills", "Bridges"):
         page = doc.new_page()
         write(page, 72, 80, f"Notes to {name}", 14, "tibo")
         for num in range(1, 7):
             y = 110 + 18 * num
-            own = write(page, 72, y - 4, str(num), 7)
+            own = write(page, 72, y - rise, str(num), mark)
             write(page, own.x1 + 3, y, f"{name} book of the parish, leaf {num * 7}, where the count is given. [Return]")
             notes[name, num] = (page.number, y - 12)
     for name, num, page, area in places:
@@ -384,8 +527,13 @@ def _whole_book(path: Path) -> Path:
     return path
 
 
-def test_a_converted_book_links_every_reference_to_the_note_its_pdf_names(tmp_path) -> None:
-    pdf = _whole_book(tmp_path / "book.pdf")
+@pytest.mark.parametrize(("mark", "rise"), [
+    (7, 4),
+    (11, 0),    # EB-506: a text layer in one size
+    (11, 4),    # EB-506: raised, but as large as the words before it (a quotation in small type, "C.E." in small capitals)
+])
+def test_a_converted_book_links_every_reference_to_the_note_its_pdf_names(tmp_path, mark, rise) -> None:
+    pdf = _whole_book(tmp_path / "book.pdf", mark, rise)
     said: list[str] = []
     ett.process_kindle_html(str(pdf), str(tmp_path / "book.html"), said.append, no_cache=True, extract_images=False)
     out = (tmp_path / "book.html").read_text(encoding="utf-8")
