@@ -13804,11 +13804,12 @@ def process_pdf(input_path, output_path, log, chapter_hints_path=None,
 def _link_endnotes(html, log):
     """
     Link <sup> footnote references in body text to endnotes/footnotes.
-    Handles four styles:
+    The routes, in the order they are tried; the first that links over 20% of the references wins, else the best one:
       1. Collected endnotes: single "Notes" heading at the back
-      2. Per-chapter endnotes: note clusters after each chapter (numbering restarts)
-      3. Per-page footnotes: inline note paragraphs near their references
       4. Footnote-div footnotes: entries inside <div class="footnotes"> blocks
+      5. Notes "12. text" anywhere: footnotes, after each chapter or at the back
+      3. Per-page footnotes: a raised number before the note, near its reference
+      2. Notes after each chapter that the others do not know: "12 Text", or few of them
     Creates bidirectional links: body → endnote and endnote → body.
     A numbered paragraph that no reference points to stays as printed (EB-457): it may be no note at all (a year or a
     page number at the start of an index entry), and its link back would lead nowhere.
@@ -13819,54 +13820,16 @@ def _link_endnotes(html, log):
 
     total_sups = len(re.findall(r'<sup>\d{1,4}</sup>', html))
 
-    # Try strategies 1 and 2 (collected / per-chapter endnotes)
-    result = _link_endnotes_collected(html, log)
-
-    # Check if enough superscripts were linked
-    remaining = len(re.findall(r'<sup>\d{1,4}</sup>', result))
-    linked_count = total_sups - remaining
-    if total_sups == 0 or linked_count / total_sups > 0.2:
-        return result
-
-    # Strategies 1/2 linked <20% — try footnote-div linking on original HTML
-    log(f"  Strategies 1-2 linked only {linked_count}/{total_sups} (<20%)"
-        f" — trying footnote-div linking")
-    best_result = result
-    best_linked = linked_count
-
-    result4 = _link_footnote_divs(html, total_sups, log)
-    remaining4 = len(re.findall(r'<sup>\d{1,4}</sup>', result4))
-    linked4 = total_sups - remaining4
-    if linked4 > best_linked:
-        best_result = result4
-        best_linked = linked4
-
-    if total_sups > 0 and best_linked / total_sups > 0.2:
-        return best_result
-
-    # Try Strategy 5: inline note paragraphs (proximity-based <p>N. text)
-    log(f"  Strategies 1-4 best: {best_linked}/{total_sups} (<20%)"
-        f" — trying inline note paragraphs")
-    result5 = _link_inline_note_paragraphs(html, total_sups, log)
-    remaining5 = len(re.findall(r'<sup>\d{1,4}</sup>', result5))
-    linked5 = total_sups - remaining5
-    if linked5 > best_linked:
-        best_result = result5
-        best_linked = linked5
-
-    if total_sups > 0 and best_linked / total_sups > 0.2:
-        return best_result
-
-    # Try Strategy 3: per-page footnotes (<p><sup>N</sup>)
-    log(f"  Strategies 1-5 best: {best_linked}/{total_sups} (<20%)"
-        f" — trying per-page footnotes")
-    result3 = _link_per_page_footnotes(html, total_sups, log)
-    remaining3 = len(re.findall(r'<sup>\d{1,4}</sup>', result3))
-    linked3 = total_sups - remaining3
-    if linked3 > best_linked:
-        best_result = result3
-        best_linked = linked3
-
+    best_result, best_linked = html, 0
+    for route in (_link_endnotes_collected, _link_footnote_divs, _link_inline_note_paragraphs,
+                  _link_per_page_footnotes, _link_notes_by_chapter):
+        result = route(html, total_sups, log)
+        linked_count = total_sups - len(re.findall(r'<sup>\d{1,4}</sup>', result))
+        if linked_count > best_linked:
+            best_result, best_linked = result, linked_count
+        if total_sups == 0 or best_linked / total_sups > 0.2:
+            break
+        log(f"  Best so far: {best_linked}/{total_sups} references linked (<20%)")
     return best_result
 
 
@@ -13903,6 +13866,23 @@ def _collected_note_entries(html, start, end):
             if e['opens'] or e['num'] == 1 or not (_has_rival(k, -1) or _has_rival(k, 1))]
 
 
+def _mark_entry_pairs(html, pairs):
+    """Link each (reference, entry) both ways: a match of <sup>N</sup> and a dict with 'pos', 'end' and 'num'.  The text
+    stays as printed.  Every pair has an id of its own (EB-502)."""
+    changes = []
+    for count, (ref, entry) in enumerate(pairs, start=1):
+        uid = f"{count}_{entry['num']}"
+        changes.append((ref.start(), ref.end(),
+                        f'<sup><a id="noteref_{uid}" href="#endnote_{uid}">{ref.group(1)}</a></sup>'))
+        changes.append((entry['pos'], entry['end'],
+                        f'<a id="endnote_{uid}"></a><a href="#noteref_{uid}">{html[entry["pos"]:entry["end"]]}</a>'))
+    parts, done = [], 0
+    for start, end, text in sorted(changes):
+        parts += [html[done:start], text]
+        done = end
+    return ''.join(parts) + html[done:]
+
+
 def _pair_collected_notes(html, notes_heading, notes_end, log):
     """Link the references before the "Notes" heading to notes that are numbered again for each chapter.
 
@@ -13917,33 +13897,16 @@ def _pair_collected_notes(html, notes_heading, notes_end, log):
     from ocr_page_layout import _sure_pairs
     refs = list(re.compile(r'<sup>(\d{1,4})</sup>').finditer(html, 0, notes_heading.start()))
     pairs = _sure_pairs([(m.start(), int(m.group(1))) for m in refs], [(e['pos'], e['num']) for e in entries])
-    changes = []
-    for count, (i, k) in enumerate(pairs.items(), start=1):
-        ref, entry = refs[i], entries[k]
-        uid = f"{count}_{entry['num']}"
-        changes.append((ref.start(), ref.end(),
-                        f'<sup><a id="noteref_{uid}" href="#endnote_{uid}">{ref.group(1)}</a></sup>'))
-        changes.append((entry['pos'], entry['end'],
-                        f'<a id="endnote_{uid}"></a><a href="#noteref_{uid}">{html[entry["pos"]:entry["end"]]}</a>'))
-    parts, done = [], 0
-    for start, end, text in sorted(changes):
-        parts += [html[done:start], text]
-        done = end
     log(f"  Notes numbered again for each chapter: {len(pairs)} of {len(refs)} references linked, each to its own "
         f"chapter's note (EB-439)")
-    return ''.join(parts) + html[done:]
+    return _mark_entry_pairs(html, [(refs[i], entries[k]) for i, k in pairs.items()])
 
 
-def _link_endnotes_collected(html, log):
+def _link_endnotes_collected(html, total_sups, log):
     """
-    Strategies 1 and 2 for endnote linking: collected or per-chapter endnotes.
+    Strategy 1: collected endnotes under a "Notes" heading.
     Returns the (possibly modified) HTML.
     """
-    if '<sup>' not in html:
-        log("  No <sup> tags found — skipping endnote linking")
-        return html
-
-    # ── Strategy 1: Collected endnotes under a "Notes" heading ────────
     # Search h1-h6 headings for notes-related keywords (case-insensitive).
     # Use [^>]* to match heading tags with id/class attributes.
     # Only match headings whose primary purpose is a notes section, not
@@ -13977,8 +13940,9 @@ def _link_endnotes_collected(html, log):
         referenced = set(re.findall(r'<sup>(\d{1,4})</sup>', body_html))
         def _add_anchor(m):
             num = m.group(1)
+            again = num in endnote_numbers      # the first one is the note: a link opens the first place with its id
             endnote_numbers.add(num)
-            if num not in referenced:
+            if again or num not in referenced:
                 return m.group(0)
             full = m.group(0)
             num_idx = full.index(num)
@@ -14009,134 +13973,64 @@ def _link_endnotes_collected(html, log):
 
         if endnote_numbers:
             linked = [0]
+            cited = {}      # how often each number was linked: a note cited again gets a second id (EB-502)
             def _link_sup(m):
                 num = m.group(1)
                 if num in endnote_numbers:
                     linked[0] += 1
-                    return f'<sup><a id="noteref_{num}" href="#endnote_{num}">{num}</a></sup>'
+                    cited[num] = cited.get(num, 0) + 1
+                    own = num if cited[num] == 1 else f"{num}_{cited[num]}"
+                    return f'<sup><a id="noteref_{own}" href="#endnote_{num}">{num}</a></sup>'
                 return m.group(0)
 
             body_linked = re.sub(r'<sup>(\d{1,4})</sup>', _link_sup, body_html)
             log(f"  Endnotes parsed: {len(endnote_numbers)}, linked: {linked[0]}")
             return body_linked + html[notes_match.start():notes_start] + notes_linked + after_notes
         else:
-            log("  No endnote entries parsed in Notes section — "
-                "falling through to Strategy 2")
+            log("  No endnote entries parsed in Notes section")
+    return html
 
-    # ── Strategy 2: Per-chapter endnotes (detect note clusters) ───────
-    log("  No Notes heading found — scanning for per-chapter endnote clusters")
 
-    # Split into chapter sections at CHAPTER-LEVEL headings only.
-    # Numbered chapters ("1 The State...", "Chapter 2..."), Introduction, Conclusion,
-    # Epilogue, Appendix, Bibliography, Index — but NOT sub-section headings like
-    # "How Civil Society..." which are mid-chapter h2/h3 breaks.
-    _chapter_pat = re.compile(
-        r'<h([1-6])[^>]*>([^<]*(?:\d+\s|Chapter|Introduction|Conclusion|Epilogue|'
-        r'Appendix|Bibliography|Index|Abbreviation|Acknowledgment|CONTENTS|'
-        r'Contents|Preface|Foreword|Prologue)[^<]*)</h\1>',
-        re.IGNORECASE)
-    chapter_splits = list(_chapter_pat.finditer(html))
-    if not chapter_splits:
-        log("  No chapter headings — skipping endnote linking")
-        return html
+# ── EB-502: notes after each chapter ─────────────────────────────────────────────────────────
+# Numbered chapters ("1 The State...", "Chapter 2...") and the parts beside them, not a heading inside a chapter.
+_CHAPTER_HEADING_PAT = re.compile(
+    r'<h([1-6])[^>]*>([^<]*(?:\d+\s|Chapter|Introduction|Conclusion|Epilogue|'
+    r'Appendix|Bibliography|Index|Abbreviation|Acknowledgment|CONTENTS|'
+    r'Contents|Preface|Foreword|Prologue)[^<]*)</h\1>',
+    re.IGNORECASE)
+_CHAPTER_NOTE_PAT = re.compile(_NOTE_OPENS + r'(\d{1,4})(?:\.(?=\s)|(?=\s+[A-Z"\u201c<]))')
 
-    sections = []
-    for i, m in enumerate(chapter_splits):
-        sec_end = chapter_splits[i + 1].start() if i + 1 < len(chapter_splits) else len(html)
-        heading = re.sub(r'<[^>]+>', '', m.group()).strip()
-        sections.append((m.start(), sec_end, heading))
 
-    total_notes = 0
-    total_linked = 0
-    result_parts = []
-    last_end = 0
+def _link_notes_by_chapter(html, total_sups, log):
+    """
+    Strategy 2: notes after each chapter, also without a full stop ("12 Text").
 
-    for sec_start, sec_end, heading in sections:
-        section_html = html[sec_start:sec_end]
-
-        # Find note paragraphs: <p> starting with number + period or space
-        note_matches = list(re.finditer(
-            r'<p>(\d{1,4})(?:\.\s|\s+(?=[A-Z"\u201c<]))', section_html))
-        if len(note_matches) < 3:
-            result_parts.append(html[last_end:sec_end])
-            last_end = sec_end
+    A chapter's notes begin at three numbered paragraphs in a row; its references stand before them.  Both are matched
+    all at once and in order, as in the other routes, and only a sure pair is linked.  Before EB-502 every raised figure
+    of the chapter got the one note with its number: dates, and the numbers printed before other notes, among them.
+    """
+    log("  Trying notes after each chapter (Strategy 2)")
+    refs = list(re.finditer(r'<sup>(\d{1,4})</sup>', html))
+    starts = [m.start() for m in _CHAPTER_HEADING_PAT.finditer(html)]
+    pairs = []
+    for start, end in zip(starts, starts[1:] + [len(html)]):
+        notes = [{'pos': m.start(1), 'end': m.end(), 'num': int(m.group(1))}
+                 for m in _CHAPTER_NOTE_PAT.finditer(html, start, end)]
+        steps = [after['num'] - note['num'] for note, after in zip(notes, notes[1:])]
+        first = next((k for k, two in enumerate(zip(steps, steps[1:]))
+                      if all(1 <= step <= _NOTE_RUN_MAX_GAP for step in two)), None)
+        if first is None:
             continue
-
-        # Find start of note cluster: 3+ sequential numbered paragraphs
-        cluster_start = None
-        for j in range(len(note_matches) - 2):
-            n1 = int(note_matches[j].group(1))
-            n2 = int(note_matches[j + 1].group(1))
-            n3 = int(note_matches[j + 2].group(1))
-            if n1 < n2 <= n1 + 3 and n2 < n3 <= n2 + 3:
-                cluster_start = note_matches[j].start()
-                break
-        if cluster_start is None:
-            result_parts.append(html[last_end:sec_end])
-            last_end = sec_end
-            continue
-
-        body_part = section_html[:cluster_start]
-        notes_part = section_html[cluster_start:]
-
-        # Make chapter-scoped unique IDs (sanitize heading for use in id)
-        ch_id = re.sub(r'[^a-zA-Z0-9]', '', heading[:15])
-        chapter_notes = set()
-        chapter_refs = set(re.findall(r'<sup>(\d{1,4})</sup>', body_part))
-
-        def _make_anchor(m, _ch_id=ch_id, _notes=chapter_notes, _refs=chapter_refs):
-            num = m.group(1)
-            _notes.add(num)
-            if num not in _refs:
-                return m.group(0)
-            uid = f'{_ch_id}_{num}'
-            return f'<p><a id="endnote_{uid}"></a><a href="#noteref_{uid}">{num}.</a>{m.group(2)}'
-
-        # Pass 1: N. format (number + period)
-        notes_linked = re.sub(r'<p>(\d{1,4})\.(\s*.)', _make_anchor, notes_part)
-
-        def _make_anchor2(m, _ch_id=ch_id, _notes=chapter_notes, _refs=chapter_refs):
-            num = m.group(1)
-            if num in chapter_notes:
-                return m.group(0)
-            _notes.add(num)
-            if num not in _refs:
-                return m.group(0)
-            uid = f'{_ch_id}_{num}'
-            return (f'<p><a id="endnote_{uid}"></a>'
-                    f'<a href="#noteref_{uid}">{num}.</a> {m.group(2)}')
-
-        # Pass 2: N Capital format (number + space + uppercase/quote)
-        notes_linked = re.sub(
-            r'<p>(\d{1,4})\s+([A-Z"\u201c<])', _make_anchor2, notes_linked)
-
-        ch_linked = [0]
-        def _link_ch(m, _ch_id=ch_id, _notes=chapter_notes, _cnt=ch_linked):
-            num = m.group(1)
-            if num in _notes:
-                _cnt[0] += 1
-                uid = f'{_ch_id}_{num}'
-                return f'<sup><a id="noteref_{uid}" href="#endnote_{uid}">{num}</a></sup>'
-            return m.group(0)
-
-        body_linked = re.sub(r'<sup>(\d{1,4})</sup>', _link_ch, body_part)
-
-        total_notes += len(chapter_notes)
-        total_linked += ch_linked[0]
-
-        result_parts.append(html[last_end:sec_start])
-        result_parts.append(body_linked + notes_linked)
-        last_end = sec_end
-
-    if last_end < len(html):
-        result_parts.append(html[last_end:])
-
-    if total_notes == 0:
-        log("  No endnote clusters found — skipping")
+        notes = notes[first:]
+        own = [ref for ref in refs if start <= ref.start() < notes[0]['pos']]
+        found = _pairs_in_order([(ref.start(), int(ref.group(1))) for ref in own],
+                                [(note['pos'], note['num']) for note in notes])
+        pairs += [(own[i], notes[k]) for i, k in sorted(found.items())]
+    if not _enough_note_pairs(pairs, refs):
+        log(f"  No notes after the chapters: only {len(pairs)} of {len(refs)} raised figures fit a numbered paragraph")
         return html
-
-    log(f"  Per-chapter endnotes: {total_notes} notes, {total_linked} superscripts linked")
-    return ''.join(result_parts)
+    log(f"  Notes after each chapter: {len(pairs)} of {len(refs)} references linked")
+    return _mark_entry_pairs(html, pairs)
 
 
 def _link_footnote_divs(html, total_sups, log):
@@ -14164,21 +14058,16 @@ def _link_footnote_divs(html, total_sups, log):
         return html
 
     # Parse each block to find numbered entries.
-    # Accept: <p>N. text, <p>N text (where text starts with letter/quote)
-    # Also accept: <p><em>N. text</em> (italic-wrapped footnote bodies)
-    entry_pat = re.compile(r'<p>(?:<em>)?(\d{1,4})(?:\.\s*|\s+(?=[A-Za-z"\u201c<]))')
+    # Accept: <p>N. text, <p>N text (where text starts with letter/quote), also in bold or italics
+    entry_pat = re.compile(r'(<p>(?:<strong>)?)(<em>)?(\d{1,4})(?:\.\s*|\s+(?=[A-Za-z"\u201c<]))')
 
-    # Build a list of (block_index, entry_number, entry_abs_pos) tuples
+    # Build a list of (block_index, block, {entry number: its match}) tuples
     # Also track which blocks are "valid" (have at least one numbered entry)
     valid_blocks = []
     for bi, block in enumerate(blocks):
-        div_content = block.group(1)
         entries = {}
-        for em in entry_pat.finditer(div_content):
-            num = em.group(1)
-            if num not in entries:
-                # Absolute position of this <p>N entry in the full HTML
-                entries[num] = block.start(1) + em.start()
+        for entry in entry_pat.finditer(html, block.start(1), block.end(1)):
+            entries.setdefault(entry.group(3), entry)
         if entries:
             valid_blocks.append((bi, block, entries))
 
@@ -14215,17 +14104,12 @@ def _link_footnote_divs(html, total_sups, log):
                 replacements.append((abs_start, abs_end,
                     f'<sup><a id="noteref_{uid}" href="#footnote_{uid}">'
                     f'{num}</a></sup>'))
-                # Footnote entry replacement: add anchor at the <p>N entry
-                entry_abs = entries[num]
-                # Find the <p>N pattern at that position to replace
-                fn_m = re.match(r'<p>(\d{1,4})(\.?\s*)', html[entry_abs:])
-                if fn_m:
-                    fn_end = entry_abs + fn_m.end()
-                    replacements.append((entry_abs, fn_end,
-                        f'<p><a id="footnote_{uid}"></a>'
-                        f'<a href="#noteref_{uid}">{num}.</a> '))
-                # Remove this entry so it's not matched again
-                del entries[num]
+                # Footnote entry replacement: add anchor at the <p>N entry; pop, so it's not matched again.
+                # An entry that opens in italics had got none, and its reference led nowhere (EB-502).
+                entry = entries.pop(num)
+                replacements.append((entry.start(), entry.end(),
+                    f'{entry.group(1)}<a id="footnote_{uid}"></a>'
+                    f'<a href="#noteref_{uid}">{num}.</a> {entry.group(2) or ""}'))
 
     if counter[0] == 0:
         log("  No footnote pairs matched via div strategy")
