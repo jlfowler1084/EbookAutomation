@@ -60,7 +60,8 @@
     "speed": 1.0,
     "model_dir": "tools\\kokoro-models",
     "device": "auto",
-    "stitch_m4b": true
+    "stitch_m4b": true,
+    "lexicon": "config\\kokoro_lexicon.json"
   },
   "scheduler": {
     "interval_minutes": 15,
