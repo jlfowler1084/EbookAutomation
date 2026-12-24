@@ -163,6 +163,8 @@
   {"word": "latria", "say": "luh-TRY-uh, the worship owed to God alone (Kokoro says LAT-ree-uh)", "text_pattern": "\\blatria\\b", "phoneme_pattern": "(?<![^\\s\"“”(—])lˈætɹiə(?=[\\s,.;:!?)\"“”—…]|$)", "ipa": "lətɹˈaɪə"},
   {"word": "supererogation", "say": "soo-per-err-uh-GAY-shun (Kokoro says soo-per-rih-ruh-GAY-shun)", "text_pattern": "\\bsupererogation\\b", "phoneme_pattern": "(?<![^\\s\"“”(—])sˌuːpɚɹɪɹəɡˈeɪʃən(?=[\\s,.;:!?)\"“”—…]|$)", "ipa": "sˌuːpɚɹˌɛɹəɡˈeɪʃən"},
   {"word": "dulia", "say": "doo-LY-uh, the honour owed to a human superior, to match latria (Kokoro says DOO-lee-uh)", "text_pattern": "\\bdulia\\b", "phoneme_pattern": "(?<![^\\s\"“”(—])dˈuːliə(?=[\\s,.;:!?)\"“”—…]|$)", "ipa": "duːlˈaɪə"},
-  {"word": "Cato", "say": "KAY-toh (Kokoro says KAH-toh; also covers Cato's: only the stem is rewritten)", "text_pattern": "\\bCato\\b", "phoneme_pattern": "(?<![^\\s\"“”(—])k[ˈˌ]?ɑːɾoʊ(?=z?(?:[\\s,.;:!?)\"“”—…]|$))", "ipa": "kˈeɪɾoʊ"}
+  {"word": "Cato", "say": "KAY-toh (Kokoro says KAH-toh; also covers Cato's: only the stem is rewritten)", "text_pattern": "\\bCato\\b", "phoneme_pattern": "(?<![^\\s\"“”(—])k[ˈˌ]?ɑːɾoʊ(?=z?(?:[\\s,.;:!?)\"“”—…]|$))", "ipa": "kˈeɪɾoʊ"},
+  {"word": "incest", "say": "IN-sest, stress on the first syllable (Kokoro says in-SEST; also covers incest's)", "text_pattern": "\\b[Ii]ncest\\b", "phoneme_pattern": "(?<![^\\s\"“”(—])ɪnsˈɛst(?=s?(?:[\\s,.;:!?)\"“”—…]|$))", "ipa": "ˈɪnsɛst"},
+  {"word": "Isotta Nogarola", "say": "ee-ZOT-ta noh-ga-ROH-la, the scholar of Verona (Kokoro says EYE-sotta; only the stem is rewritten, so the possessive is covered)", "text_pattern": "\\bIsotta Nogarola\\b", "phoneme_pattern": "(?<![^\\s\"“”(—])[ˈˌ]?aɪs[ˈˌ]?ɑːɾə n[ˈˌ]?ɑːɡɚɹˈoʊl(?=[əɚ])", "ipa": "iːzˈɑːtə nˌoʊɡəɹˈoʊl"}
  ]
 }
