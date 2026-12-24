@@ -14245,34 +14245,21 @@ def _link_footnote_divs(html, total_sups, log):
     return result
 
 
-# ── EB-427: notes in one block at the back, numbered again from 1 for each chapter ──────────
-# A note is looked for only up to the next h1/h2 (EB-179/EB-211), so a book that has its chapters and its
-# notes at the back links almost nothing.  The fallback pairs the k-th run of references with the k-th run of
-# notes.  A run is a stretch of numbering that goes up; a chapter's start makes it go down.  They are paired only
-# when both sides have the same number of runs and each pair ends on (almost) the same number; otherwise the
-# bounded result stays.  Pairing by run, and not by "the next unused note with this number", keeps one missed
-# reference from shifting every later chapter onto the wrong notes.
+# ── Notes that begin with their number and a full stop, "12. text" ──────────────────────────
+# Footnotes, notes after each chapter, or notes at the back, numbered through the book or again from 1 for each
+# chapter.  _link_inline_note_paragraphs (EB-440, EB-450) links them by the order of all the numbers together, and
+# _pair_collected_notes (EB-439) those under one "Notes" heading.  A run is a stretch of numbering that goes up.
 _NOTE_RUN_MAX_GAP = 3        # a note may follow the one before it by up to this many numbers (some are lost)
 _NOTE_RUN_RESTART_MAX = 3    # a run of notes starts at a number this small or smaller
-_NOTE_RUN_END_SLACK = 1      # a run of notes may run on past its references' last number by this much
 _NOTE_RUN_MIN_RUNS = 2       # a block "numbered again for each chapter" has at least two runs
-_NOTE_FALLBACK_BELOW = 0.2   # the fallback runs when the bounded pass linked under this share of references
+_NOTE_PARAS_MIN = 20         # fewer numbered paragraphs than this are no notes
+_NOTE_PAIRS_MIN = 10         # so many pairs (or half of a short text's references), ...
+_NOTE_PAIRS_SHARE = 0.1      # ... and this share of the references, tell a book's notes from figures that happen to fit
+_FOOTNOTE_BOOK_SHARE = 0.75  # footnotes: the pages give at least this share of the pairs that the order gives
 
 _NOTE_PARA_START_PAT = re.compile(r'<p>(<em>)?(\d{1,4})\.(?=\s)')
 _NOTE_INLINE_PAT = re.compile(r'(?<!\d)\s(\d{1,4})\.(?=\s)')
-
-
-def _split_runs(items):
-    """Split (position, number) items into runs: a new run starts where the numbering goes down."""
-    runs, cur = [], []
-    for item in items:
-        if cur and item[1] < cur[-1][1]:
-            runs.append(cur)
-            cur = []
-        cur.append(item)
-    if cur:
-        runs.append(cur)
-    return runs
+_NUMBER_NOT_TEXT_PAT = re.compile(r'\s*\d+[.,\-\u2013]')     # behind "N. ": the "10." of "9. 10. text"
 
 
 def _note_entry_runs(tokens):
@@ -14299,352 +14286,172 @@ def _note_entry_runs(tokens):
     return runs
 
 
-def _notes_blocks_by_chapter(note_starts, sup_starts):
-    """EB-451: the places where a block of notes, numbered again for each chapter, stands.
-
-    note_starts: (position, number) of the "<p>N. " entries, in order; sup_starts: positions of the references.
-    Returns [(start of the block, start of its last run)].  Notes at the foot of the page or after their chapter
-    have their references before each run.  In a block at the back one run comes straight after the other, so
-    there are next to no references between their starts: fewer than half as many as the run has notes (a few
-    raised figures are misread inside notes).
-    """
-    import bisect
-    runs = _note_entry_runs([{'pos': pos, 'num': num} for pos, num in note_starts])
-    blocks, start = [], None
-    for run, after in zip(runs, runs[1:] + [None]):
-        here = run[0]['pos']
-        if after is not None:
-            between = bisect.bisect_left(sup_starts, after[0]['pos']) - bisect.bisect_left(sup_starts, here)
-            if between * 2 < len(run):
-                start = here if start is None else start
-                continue
-        if start is not None:
-            blocks.append((start, here))
-            start = None
-    return blocks
-
-
-def _pair_back_of_book_notes(html, sups, log):
-    """Pair references with the notes of one block at the back, run by run.
-
-    sups: the <sup>N</sup> matches of the book.  Returns [(sup match, note token)] or None when the book has no
-    such block, or when its runs of references and of notes do not match.  A token is a dict: 'num', 'kind'
-    ('para' for "<p>N. ", 'inline' for "N. " inside a paragraph), and the spans the link markup needs.
-    """
-    if not sups:
-        return None
-    block_start = sups[-1].end()
-    block = html[block_start:]
+def _numbered_notes(html):
+    """Every "N." that may begin a note, in order: dicts with 'pos', 'num', 'opens' (it begins its paragraph, "<p>N. "),
+    and 'printed', 'start', 'end' and 'em' of what _mark_note_pairs replaces.  Several notes are often read into one paragraph,
+    also behind the end of a note that began on the page before.  A note has a text: no other number with its own stop
+    follows, as in an index ("3. 5. 7, 9."), a date ("Aug. 5. 1919, ...") or a note that was left empty.  None is 0."""
     found = []
-    for m in _NOTE_PARA_START_PAT.finditer(block):
-        found.append({'pos': m.start(), 'num': int(m.group(2)), 'kind': 'para', 'em': m.group(1) or '',
-                      'start': block_start + m.start(), 'end': block_start + m.end() + 1,
-                      'digit_end': block_start + m.end(2)})
-    para_ends = [(p.start(), p.end()) for p in re.finditer(r'<p>.*?</p>', block, re.DOTALL)]
-    for ps, pe in para_ends:
-        first = _NOTE_PARA_START_PAT.match(block, ps)
-        floor = first.end() if first else ps
-        for m in _NOTE_INLINE_PAT.finditer(block, floor, pe):
-            found.append({'pos': m.start(1), 'num': int(m.group(1)), 'kind': 'inline',
-                          'start': block_start + m.start(1), 'end': block_start + m.end(1) + 2,
-                          'digit_end': block_start + m.end(1)})
-    found.sort(key=lambda t: t['pos'])
+    for para in re.compile(r'<p>.*?</p>', re.DOTALL).finditer(html):
+        first = _NOTE_PARA_START_PAT.match(html, para.start())
+        if first:
+            found.append({'pos': first.start(), 'num': int(first.group(2)), 'opens': True, 'em': first.group(1) or '',
+                          'printed': first.group(2), 'start': first.start(), 'end': first.end() + 1})
+        for m in _NOTE_INLINE_PAT.finditer(html, first.end() if first else para.start(), para.end()):
+            found.append({'pos': m.start(1), 'num': int(m.group(1)), 'opens': False, 'em': '',
+                          'printed': m.group(1), 'start': m.start(1), 'end': m.end(1) + 2})
+    return [note for note in found if note['num'] and not _NUMBER_NOT_TEXT_PAT.match(html, note['end'])]
 
-    ref_runs = _split_runs([(sm.start(), int(sm.group(1))) for sm in sups])
-    note_runs = _note_entry_runs(found)
-    if len(note_runs) < _NOTE_RUN_MIN_RUNS:
-        log(f"  Run pairing: {len(note_runs)} run(s) of notes after the last reference — no block of notes "
-            f"numbered again for each chapter")
-        return None
-    if len(ref_runs) != len(note_runs):
-        log(f"  Run pairing: runs differ ({len(ref_runs)} of references, {len(note_runs)} of notes) — "
-            f"keeping the chapter-bounded result")
-        return None
-    for k, (rr, nr) in enumerate(zip(ref_runs, note_runs), start=1):
-        ref_last, note_last = rr[-1][1], nr[-1]['num']
-        if not ref_last <= note_last <= ref_last + _NOTE_RUN_END_SLACK:
-            log(f"  Run pairing: run {k} of references ends on {ref_last}, its notes on {note_last} — "
-                f"keeping the chapter-bounded result")
-            return None
 
-    by_pos = {sm.start(): sm for sm in sups}
-    pairs = []
-    for rr, nr in zip(ref_runs, note_runs):
-        free = {}
-        for tok in nr:
-            free.setdefault(tok['num'], []).append(tok)
-        for pos, num in rr:
-            if free.get(num):
-                pairs.append((by_pos[pos], free[num].pop(0)))
+def _mark_note_pairs(html, pairs):
+    """Link each (reference, note) both ways: a match of <sup>N</sup> and a dict of _numbered_notes."""
+    changes = []
+    for count, (ref, note) in enumerate(pairs, start=1):
+        uid = f"fn5_{count}"
+        changes.append((ref.start(), ref.end(),
+                        f'<sup><a id="noteref_{uid}" href="#footnote_{uid}">{ref.group(1)}</a></sup>'))
+        # A note that opens in italics keeps them, after its number (EB-497)
+        changes.append((note['start'], note['end'],
+                        f'{"<p>" if note["opens"] else ""}<a id="footnote_{uid}"></a>'
+                        f'<a href="#noteref_{uid}">{note["printed"]}.</a> {note["em"]}'))
+    parts, done = [], 0
+    for start, end, text in sorted(changes):
+        parts += [html[done:start], text]
+        done = end
+    return ''.join(parts) + html[done:]
+
+
+def _enough_note_pairs(pairs, refs):
+    return bool(pairs) and len(pairs) >= max(_NOTE_PAIRS_SHARE * len(refs), min(_NOTE_PAIRS_MIN, len(refs) / 2))
+
+
+def _pairs_in_order(refs, notes):
+    """{index of a reference: index of its note} for references and notes, (position, number), matched all at once and
+    in order; only a pair that every best match has (ocr_page_layout._sure_pairs, EB-468).
+
+    That gives a point for "the count begins again in both", which decides between two chapters when the notes of one
+    are missing: the first would get the second one's notes.  A mark that no note answers, before each reference 1,
+    takes the point away, and neither chapter is linked."""
+    from ocr_page_layout import _sure_pairs
+    marks, index = [], []
+    for i, (pos, num) in enumerate(refs):
+        if num == 1:
+            marks.append((pos, -1))
+            index.append(None)
+        marks.append((pos, num))
+        index.append(i)
+    return {index[m]: k for m, k in _sure_pairs(marks, notes).items()}
+
+
+def _pair_footnotes_by_page(refs, notes, page_of):
+    """Pair references with the notes of their own page; those behind the last one that has its note there, with the
+    notes that the next page prints before its own (EB-440).  Arguments and result as in _pairs_in_order."""
+    from collections import defaultdict
+    refs_on, notes_on = defaultdict(list), defaultdict(list)
+    for i, (pos, _) in enumerate(refs):
+        refs_on[page_of(pos)].append(i)
+    for k, (pos, _) in enumerate(notes):
+        notes_on[page_of(pos)].append(k)
+    pairs = {}
+
+    def _pair(some_refs, some_notes):
+        found = _pairs_in_order([refs[i] for i in some_refs], [notes[k] for k in some_notes])
+        pairs.update((some_refs[i], some_notes[k]) for i, k in found.items())
+    pages = [page for page in sorted(refs_on) if page]      # 0: before the first page anchor
+    for page in pages:
+        _pair(refs_on[page], notes_on[page])
+    own = dict(pairs)
+    for page in pages:
+        last = max((i for i in refs_on[page] if i in own), default=-1)
+        first = min((own[i] for i in refs_on.get(page + 1, ()) if i in own), default=len(notes))
+        _pair([i for i in refs_on[page] if i > last], [k for k in notes_on[page + 1] if k < first])
     return pairs
+
+
+def _pairs_by_next_reference(refs, notes, pairs):
+    """Pairs for references that _pairs_in_order left open because the numbers fit two places equally well: a numbered
+    bibliography behind the last notes lets every chapter's references go one block of notes further on.  Where exactly
+    one note with the number stands before the next reference with it, and between the notes already paired, it is that
+    one.  The last reference with a number has no such sign and stays as it is: its notes may be missing."""
+    from collections import defaultdict
+    numbered = defaultdict(list)
+    for k, (_, num) in enumerate(notes):
+        numbered[num].append(k)
+    before = [len(notes)] * len(refs)       # the note of the next paired reference
+    until = [0] * len(refs)                 # the next reference with the same number, 0 for none
+    following, seen = len(notes), {}
+    for i in range(len(refs) - 1, -1, -1):
+        pos, num = refs[i]
+        before[i], until[i] = following, seen.get(num, 0)
+        following, seen[num] = pairs.get(i, following), pos
+    last, only = -1, {}
+    for i, (pos, num) in enumerate(refs):
+        if i in pairs:
+            last = pairs[i]
+            continue
+        fit = [k for k in numbered[num] if last < k < before[i] and pos < notes[k][0] < until[i]]
+        if len(fit) == 1:
+            only[i] = fit[0]
+    # In order among themselves as well
+    some_refs, some_notes = sorted(only), sorted(set(only.values()))
+    found = _pairs_in_order([refs[i] for i in some_refs], [notes[k] for k in some_notes])
+    return {some_refs[i]: some_notes[k] for i, k in found.items() if only[some_refs[i]] == some_notes[k]}
+
+
+def _pair_notes_in_order(refs, notes, page_of):
+    """Pair references and notes whatever pages and chapters lie between (EB-450).  A note stands among others: one
+    with no other paired note on its page or the pages beside it is a numbered paragraph of the text."""
+    from collections import Counter
+    pairs = _pairs_in_order(refs, notes)
+    pairs.update(_pairs_by_next_reference(refs, notes, pairs))
+    on_page = Counter(page_of(notes[k][0]) for k in pairs.values())
+    return {i: k for i, k in pairs.items()
+            if sum(on_page[page_of(notes[k][0]) + step] for step in (-1, 0, 1)) > 1}
 
 
 def _link_inline_note_paragraphs(html, total_sups, log):
     """
-    Strategy 5: Proximity-based linking for inline <p>N. text footnotes.
+    Strategy 5: notes that begin with their number and a full stop, "<p>N. text" or "... N. text" inside a paragraph.
 
-    Academic commentaries often place footnotes as <p>N. citation text</p>
-    inline near the body <sup>N</sup> reference, without any structural
-    separator.  This strategy matches each body reference to the nearest
-    forward <p>N. entry with the same number.
+    References and notes are paired page by page (_pair_footnotes_by_page) and all at once in order
+    (_pair_notes_in_order).  A book with footnotes is one where the pages give nearly as many pairs as the order, or
+    more; only these are linked then: a figure without a note on its page or the next is a verse number, or its note
+    could not be read.  Any other book, with its notes after each chapter or at the back, is linked in order.
 
-    Two-phase matching (EB-179): before the main greedy loop, pre-scan each
-    note paragraph for inline-joined entries (N. text embedded inside a longer
-    merged paragraph).  When a body <sup>N</sup> has both a standalone <p>N.
-    candidate and an inline-joined candidate within the same chapter scope, the
-    inline-joined match is preferred.  This prevents restart-numbered footnotes
-    from being mis-linked to the wrong chapter's standalone entry, freeing the
-    inner-loop pass to reclaim the correct inline-joined link.
-
-    Validation: only activates when the HTML contains enough potential
-    footnote entries (>=20) that pair with body superscripts.
+    Both look at all numbers together.  Giving each reference the next free note with its number does not: one note
+    that could not be read shifts all that follow, into the next chapter or back into the one before (EB-440, EB-450).
     """
+    import bisect
+    from ocr_page_layout import _MOST_MATCHES
     log("  Trying inline-note-paragraph linking (Strategy 5)")
-
-    sup_pat = re.compile(r'<sup>(\d{1,4})</sup>')
-    all_sups = list(sup_pat.finditer(html))
-    if not all_sups:
+    sups = list(re.finditer(r'<sup>(\d{1,4})</sup>', html))
+    if not sups:
         log("  No unlinked superscripts found")
         return html
-
-    # Find all <p>N. text entries (potential footnote paragraphs)
-    # Also accept: <p><em>N. text</em> (italic-wrapped footnote bodies)
-    note_pat = re.compile(r'<p>(?:<em>)?(\d{1,4})\.\s')
-    all_notes = list(note_pat.finditer(html))
-    if len(all_notes) < 20:
-        log(f"  Only {len(all_notes)} <p>N. entries — too few for inline linking")
+    notes = _numbered_notes(html)
+    paragraphs = sum(note['opens'] for note in notes)
+    if paragraphs < _NOTE_PARAS_MIN:
+        log(f"  Only {paragraphs} <p>N. entries — too few for inline linking")
         return html
 
-    # Build a lookup: for each number, list of note positions (sorted)
-    from collections import defaultdict
-    notes_by_num = defaultdict(list)
-    for nm in all_notes:
-        notes_by_num[nm.group(1)].append(nm)
+    refs = [(m.start(), int(m.group(1))) for m in sups]
+    listed = [(note['pos'], note['num']) for note in notes]
+    page_starts = [m.start() for m in re.finditer(r'<a id="page_\d+"', html)]
+    if (len(refs) + sum(num == 1 for _, num in refs)) * len(listed) > _MOST_MATCHES:    # as in _pairs_in_order
+        log(f"  [WARN] {len(refs)} references and {len(listed)} numbered notes are too many to pair in order: only "
+            "footnotes can be linked")
 
-    # ── EB-179: Two-phase pre-scan ────────────────────────────────────────────
-    # Build chapter boundary positions from h1/h2 headings.  A body sup must
-    # not be linked across a chapter boundary.
-    _ch_boundary_pat = re.compile(r'<h[12][^>]*>', re.IGNORECASE)
-    _chapter_boundaries = [m.start() for m in _ch_boundary_pat.finditer(html)]
-
-    import bisect
-
-    def _same_chapter(pos1, pos2):
-        """True when no h1/h2 heading falls strictly between pos1 and pos2."""
-        lo, hi = min(pos1, pos2), max(pos1, pos2)
-        # Binary search to check if any boundary lies inside (lo, hi)
-        idx = bisect.bisect_right(_chapter_boundaries, lo)
-        return idx >= len(_chapter_boundaries) or _chapter_boundaries[idx] >= hi
-
-    def _chapter_end_window(pos):
-        """Characters from pos to the start of the next chapter (or end of HTML).
-
-        EB-211: replaces the static WINDOW=40000 limit so that books like
-        Mexico Illicit — where body→note-cluster gaps reach 50k–120k chars —
-        are fully covered.  The floor of 40000 preserves behaviour for short
-        chapters where the old static window was already sufficient.
-        """
-        idx = bisect.bisect_right(_chapter_boundaries, pos)
-        if idx < len(_chapter_boundaries):
-            return max(_chapter_boundaries[idx] - pos, 40000)
-        return max(len(html) - pos, 40000)
-
-    # Pre-scan every note paragraph for inline-joined entries.
-    # An inline-joined entry is a "N. text" pattern embedded inside a note
-    # paragraph that starts with a different number (pdfminer merge artifact).
-    # Stored as: inline_joined[num_str] -> list of para_start positions (sorted)
-    # so the main loop can check whether a better in-chapter match exists.
-    inline_inner_pre = re.compile(r'(?<!\d)\s(\d{1,4})\.\s')
-    inline_joined = defaultdict(list)  # num -> sorted list of para_start positions
-    for nm in all_notes:
-        para_end = html.find('</p>', nm.start())
-        if para_end == -1:
-            continue
-        para_body = html[nm.end():para_end]
-        for im in inline_inner_pre.finditer(para_body):
-            inline_joined[im.group(1)].append(nm.start())
-    # ── end pre-scan ──────────────────────────────────────────────────────────
-
-    # ── EB-451: after the last heading the window is the rest of the book ─────
-    # So the last chapter's reference 1 finds the first "1." of a block of notes at the back: the first
-    # chapter's.  Of such a block only the last run can be the last chapter's.  A note on the reference's own
-    # page is a footnote, whatever numbered list follows it.
-    _page_starts = [m.start() for m in re.finditer(r'<a id="page_\d+"', html)]
-    _note_blocks = _notes_blocks_by_chapter([(nm.start(), int(nm.group(1))) for nm in all_notes],
-                                            [sm.start() for sm in all_sups])
-
-    def _note_of_another_chapter(ref_pos, note_pos):
-        """True when the note stands in a block that begins after the reference, but not in its last run."""
-        if not any(ref_pos < start <= note_pos < last_run for start, last_run in _note_blocks):
-            return False
-        return not _page_starts or (bisect.bisect_right(_page_starts, ref_pos)
-                                    != bisect.bisect_right(_page_starts, note_pos))
-
-    counter = 0
-    not_theirs = 0
-    replacements = []
-    used_notes = set()
-
-    for sm in all_sups:
-        num = sm.group(1)
-        if num not in notes_by_num:
-            continue
-        pos = sm.start()
-        window = _chapter_end_window(pos)  # EB-211: dynamic per-chapter window
-        # Find nearest forward note entry with same number
-        best = None
-        for nm in notes_by_num[num]:
-            if id(nm) in used_notes:
-                continue
-            if nm.start() > pos and nm.start() - pos <= window:
-                best = nm
-                break
-        if best is None:
-            continue
-        if _note_of_another_chapter(pos, best.start()):
-            not_theirs += 1
-            continue
-
-        # ── EB-179: prefer inline-joined over standalone ──────────────────────
-        # If the best standalone candidate crosses a chapter boundary OR there
-        # is an inline-joined candidate for the same number within the same
-        # chapter, skip this standalone match so the inner loop can claim the
-        # inline-joined entry instead.
-        if num in inline_joined:
-            best_crosses_boundary = not _same_chapter(pos, best.start())
-            # Check whether any inline-joined para is in-chapter and forward
-            has_inline_in_chapter = any(
-                p > pos and p - pos <= window and _same_chapter(pos, p)
-                for p in inline_joined[num]
-            )
-            if has_inline_in_chapter and (best_crosses_boundary
-                    or not _same_chapter(pos, best.start())):
-                # Defer this sup to the inner-loop pass
-                continue
-        # ── end EB-179 guard ──────────────────────────────────────────────────
-
-        counter += 1
-        used_notes.add(id(best))
-        uid = f"fn5_{counter}"
-
-        # Body ref: <sup>N</sup> → linked
-        replacements.append((sm.start(), sm.end(),
-            f'<sup><a id="noteref_{uid}" href="#footnote_{uid}">'
-            f'{num}</a></sup>'))
-
-        # Note entry: <p>N. → add anchor.  A note that opens in italics keeps them, after its number (EB-497)
-        note_end = best.end()
-        opening = '<em>' if best.group(0).startswith('<p><em>') else ''
-        replacements.append((best.start(), note_end,
-            f'<p><a id="footnote_{uid}"></a>'
-            f'<a href="#noteref_{uid}">{num}.</a> {opening}'))
-
-    # Second pass: scan within already-matched footnote paragraphs for
-    # inline-joined entries (pdfminer merge artifact).
-    # Example: <p>...102. text. 103. more text. 104. last text.</p>
-    # The paragraph start (102.) was matched above; 103. and 104. are embedded
-    # inline and need their own anchor targets.
-    inline_inner_pat = re.compile(r'(?<!\d)\s(\d{1,4})\.\s')
-    used_sups = {sm.start() for sm in all_sups
-                 if any(r[0] == sm.start() for r in replacements)}
-    sup_by_num = defaultdict(list)
-    for sm in all_sups:
-        if sm.start() not in used_sups:
-            sup_by_num[sm.group(1)].append(sm)
-    for nm in all_notes:
-        if id(nm) not in used_notes:
-            continue
-        # Find the closing </p> for this paragraph
-        para_end = html.find('</p>', nm.start())
-        if para_end == -1:
-            continue
-        para_body = html[nm.end():para_end]
-        para_body_offset = nm.end()
-        for im in inline_inner_pat.finditer(para_body):
-            inline_num = im.group(1)
-            if inline_num not in sup_by_num or not sup_by_num[inline_num]:
-                continue
-            # Find nearest unused body sup before this note paragraph
-            note_pos = nm.start()
-            note_window = _chapter_end_window(note_pos)  # EB-211: dynamic window
-            best_sup = None
-            for candidate in sup_by_num[inline_num]:
-                if candidate.start() < note_pos and note_pos - candidate.start() <= note_window:
-                    best_sup = candidate
-                    break
-            if best_sup is None:
-                # Also allow sups that are after the note if within window
-                for candidate in sup_by_num[inline_num]:
-                    if candidate.start() >= note_pos and candidate.start() - note_pos <= note_window:
-                        best_sup = candidate
-                        break
-            if best_sup is None:
-                continue
-            counter += 1
-            uid = f"fn5_{counter}"
-            sup_by_num[inline_num].remove(best_sup)
-            used_sups.add(best_sup.start())
-            # Body ref replacement
-            replacements.append((best_sup.start(), best_sup.end(),
-                f'<sup><a id="noteref_{uid}" href="#footnote_{uid}">'
-                f'{inline_num}</a></sup>'))
-            # Inline anchor: insert before the digit inside the paragraph
-            inline_abs = para_body_offset + im.start(1)
-            replacements.append((inline_abs, inline_abs,
-                f'<a id="footnote_{uid}"></a>'
-                f'<a href="#noteref_{uid}">'))
-            inline_abs_end = para_body_offset + im.end(1)
-            replacements.append((inline_abs_end, inline_abs_end + 2,
-                f'.</a> '))
-
-    if not_theirs:
-        log(f"  {not_theirs} reference(s) left without a link: the nearest note with their number stands in a "
-            f"block of notes numbered again for each chapter, in another chapter's run (EB-451)")
-
-    # ── EB-427: notes in one block at the back, numbered again for each chapter ──
-    # The bounded pass cannot reach such a block.  When it linked under 20% of the references, pair the
-    # references with the block run by run (see _pair_back_of_book_notes) and keep the larger result.
-    if total_sups and counter < _NOTE_FALLBACK_BELOW * total_sups:
-        paired = _pair_back_of_book_notes(html, all_sups, log)
-        if paired and len(paired) > counter:
-            log(f"  Run pairing: {len(paired)} references paired with their own chapter's notes "
-                f"(the chapter-bounded pass linked {counter})")
-            replacements = []
-            for counter_i, (sm, tok) in enumerate(paired, start=1):
-                uid = f"fn5_{counter_i}"
-                num = sm.group(1)
-                replacements.append((sm.start(), sm.end(),
-                    f'<sup><a id="noteref_{uid}" href="#footnote_{uid}">'
-                    f'{num}</a></sup>'))
-                if tok['kind'] == 'para':
-                    replacements.append((tok['start'], tok['end'],
-                        f'<p><a id="footnote_{uid}"></a>'
-                        f'<a href="#noteref_{uid}">{num}.</a> {tok["em"]}'))
-                else:
-                    replacements.append((tok['start'], tok['start'],
-                        f'<a id="footnote_{uid}"></a>'
-                        f'<a href="#noteref_{uid}">'))
-                    replacements.append((tok['digit_end'], tok['digit_end'] + 2,
-                        '.</a> '))
-            counter = len(paired)
-
-    if counter == 0:
-        log("  No inline footnote pairs matched")
+    def page_of(pos):
+        return bisect.bisect_right(page_starts, pos)
+    pairs, where = _pair_notes_in_order(refs, listed, page_of), "in order (EB-450)"
+    by_page = _pair_footnotes_by_page(refs, listed, page_of)
+    if len(by_page) >= _FOOTNOTE_BOOK_SHARE * len(pairs):
+        pairs, where = by_page, "on their own page or the next (EB-440)"
+    if not _enough_note_pairs(pairs, refs):
+        log(f"  No notes: only {len(pairs)} of {len(refs)} raised figures belong together with a numbered paragraph")
         return html
-
-    # Apply replacements in a single forward pass
-    replacements.sort(key=lambda x: x[0])
-    parts = []
-    prev_end = 0
-    for start, end, new_text in replacements:
-        parts.append(html[prev_end:start])
-        parts.append(new_text)
-        prev_end = end
-    parts.append(html[prev_end:])
-    result = ''.join(parts)
-
-    log(f"  Inline note paragraphs: {counter} pairs linked")
-    return result
+    log(f"  Inline note paragraphs: {len(pairs)} of {len(refs)} references linked, {where}")
+    return _mark_note_pairs(html, [(sups[i], notes[k]) for i, k in sorted(pairs.items())])
 
 
 def _link_per_page_footnotes(html, total_sups, log):

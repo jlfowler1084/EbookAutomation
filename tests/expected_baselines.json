@@ -62,8 +62,8 @@
     },
     "toc_entries": 46,
     "toc_max_depth": 3,
-    "footnote_linked_pairs": 593,
-    "footnote_unlinked": 121,
+    "footnote_linked_pairs": 713,
+    "footnote_unlinked": 1,
     "h2_headings": [
       "Contents",
       "Acknowledgments",
@@ -1000,6 +1000,18 @@
           "em_tags"
         ],
         "reason": "Notes whose numbers are links in the PDF are found, and notes numbered again for each chapter link to their own chapter's note (EB-497, EB-439). Return of the Gods: 0 -> 179 linked, 179 -> 0 unlinked, and each agrees with the PDF's own link. Mexico: a note that opens in italics keeps its <em>, em_tags 934 -> 969 (35 closing tags had no opening tag); 931 -> 934 had moved before, inside the tolerance, and master (313999c) gives 934. The other eight books give the same figures as this file."
+      },
+      {
+        "ticket": "EB-450",
+        "date": "2026-12-23",
+        "books": [
+          "Mexico"
+        ],
+        "fields": [
+          "footnote_linked_pairs",
+          "footnote_unlinked"
+        ],
+        "reason": "References and notes are matched all together and in order, not each with the next free note of its number (EB-440, EB-450). Mexico: 593 -> 713 linked, 121 -> 1 unlinked. Before, 41 links led back into the notes of an earlier chapter and the references at the end of each chapter found no free note."
       }
     ]
   }
