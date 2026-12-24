@@ -22,6 +22,14 @@ ticket: EB-496
 > copies in the Kindle library, each once: a mailed cover shows, and a book mailed again arrives as a
 > second copy beside the first. Nothing is left to answer before the later stages are planned.
 
+> **Planned (2026-12-24).** The next stage is planned in
+> `docs/plans/2026-12-24-001-feat-eb496-cover-change-stage-2-plan.md`: everything that needs no image
+> model. That is the change to a Kindle file and its mail copy, the undo, the result sheet, Joe's own
+> picture, the front cut out of a jacket picture, and the published lookup. Generated covers are a
+> stage of their own after it. Planning read Calibre's source and found three things here that do not
+> hold as written: the lookup command (Problem Frame, R3, R19), the ISBN route (R3) and a page of the
+> source (R6). Each is marked "Planning (2026-12-24)" where it stands.
+
 ## Problem Frame
 
 `Convert-ToKindle` takes page 1 of a PDF as the book's cover, and an EPUB's own cover (EB-180). It never
@@ -53,6 +61,10 @@ chose covers as the first target. This document is about covers only.
 - **Calibre can find published covers.** Its `fetch-ebook-metadata` is installed and saves a cover by
   ISBN or by title and author. No new service or key is needed. By default it asks Google, Google
   Images, Amazon, Edelweiss and Open Library. Google Images returns any picture that fits the words.
+  **Planning (2026-12-24):** on the installed Calibre 9.9 this command cannot be held to book sites
+  for the cover, it ends the same way for "none found" and "could not ask", and it merges editions
+  into one answer, so its year says nothing about its cover. The plan asks Calibre's Google Books and
+  Open Library plugins instead, one edition at a time.
 - **Mail does not carry a replaced cover.** A conversion with `-EmailToKindle` makes an EPUB with the
   cover of that moment. `Send-ToKindle -Email` on a Kindle file with no EPUB beside it builds one from
   the saved HTML, with no cover at all.
@@ -126,11 +138,15 @@ are under *Stage 1 result*.
   falls through to title and author. A match by title and author counts only when its year agrees with
   the book's own (Joe, 2026-12-24). One that does not agree is treated as none found (R5), so the
   cover is generated.
+  **Planning (2026-12-24):** no Kindle file carries an ISBN (only `calibre` and `mobi-asin`
+  identifiers), so the ISBN route is not built in stage 2. It is added when a converted book has one.
 - R4. The way the match was made (ISBN, or title and author only) is recorded with the cover.
 - R5. A cover is generated only when the lookup answered and found none. A lookup that could not be
   made (no connection, a refusal, a timeout) leaves the book unchanged with that reason.
 - R6. The command also takes Joe's own choice in place of the search: a look by name, a page of the
   book's own source, or a picture file of his.
+  **Planning (2026-12-24):** stage 2 takes a picture file. A page of the source is given as a picture
+  file for now, because no Kindle file names its source. A look by name comes with generated covers.
 - R23. Any cover is checked before it is applied, whether fetched, generated or Joe's own file. It
   decodes fully as a JPEG or PNG, it is neither too small to serve as a cover nor beyond a stated size,
   and it is written out again by this project's code. A fetched file that fails is treated as a lookup
@@ -183,6 +199,10 @@ are under *Stage 1 result*.
   machine and out of the repository. One thing besides the lookup leaves this machine: the covers the
   session looks at for the first guess (R21), and again on the pages of the ticked rows. Joe's own books
   are on neither.
+  **Planning (2026-12-24):** the lookup asks Google Books for the editions of a title, and Open Library
+  and Google Books for the cover of the edition that matched, through Calibre's own plugins. No ISBN
+  is sent, because no book has one. A rehearsal with invented queries writes down every host that was
+  contacted before any real title is sent.
 - R20. The part that talks to the image server (taking the node, the request, the cleanup, the record)
   can be used without the cover logic, so the later work on pictures inside books starts from it. The
   rules on taking the node, on never sending again and on the key live inside that part, so a later
@@ -267,7 +287,8 @@ are under *Stage 1 result*.
   that is already on the Kindle. The cover job changes the files here and lists the books that were
   sent before. Joe deletes an old copy and mails the book again when he wants its new cover. Nothing
   is mailed for him (R16).
-- **Calibre does the lookup.** It is installed and needs no key.
+- **Calibre does the lookup.** It is installed and needs no key. Planning (2026-12-24): through its
+  plugins, one edition at a time, not through its one-shot command.
 - **Generation is attended (review).** The node rests with a model loaded, a claim stops it at once, and
   its status cannot tell a resting model from a working one. So R17 can only be kept by asking Joe.
   With Joe there, no secret has to be stored (R24).
@@ -286,7 +307,12 @@ are under *Stage 1 result*.
   route, mail, and R25 has to work with or after its fix.
 - EB-494's report refuses when the converter's code changes between its scored runs. Cover work that
   touches the extractor (for R6's page option, say) waits for its last run.
-- Not verified: that Calibre's lookup finds a cover for a useful share of these books.
+- Not verified: that Calibre's lookup finds a cover for a useful share of these books. The plan's
+  Unit 9 measures it with invented queries before any real title is sent.
+- Read in Calibre's source (2026-12-24): `ebook-meta --cover` exits 0 whether or not it wrote, writes
+  all of a file's details back (filled from the file name where the file has none), and writes in
+  place. The plan therefore sets a cover on a copy under a neutral name, and checks the copy before
+  it takes the book's place.
 - Tried once (2026-12-23): Calibre's `ebook-meta --cover` changed the cover inside a copy of one small
   Kindle file, and the cover read back from the file was the new picture, byte for byte. Not checked: a
   large book, a book that came out by the AZW3 fallback, and the book's text after the change.
@@ -382,6 +408,15 @@ For stage 1, the contact sheet: none.
 
 ### Deferred to Planning
 
+**Planning (2026-12-24)** answered these in the stage-2 plan: how a cover gets into a Kindle file,
+what identifies a book from one conversion to the next, which sites the lookup asks and what a
+blocked lookup looks like, what "the year agrees" means (the same year), the front cover inside a
+jacket picture, which changed books were sent before, and the form of the result sheet. How often a
+match by title and author is wrong is not measured ahead: the result sheet shows Joe each published
+match beside the book's own details. Left for the plan of generated covers: the looks and their
+prompts, the type, how a subject and era are read, the stack descriptor, where the image-server part
+lives, and whether the job hands the node back.
+
 - [Affects R12, R13][Technical] How a new cover gets into an existing Kindle file: a change to the
   file's cover alone (it worked on one small file), or a full conversion from the source. A new conversion from
   the saved HTML is not possible (see the Problem Frame).
@@ -418,5 +453,8 @@ For stage 1, the contact sheet: none.
 
 ## Next Steps
 
-Stage 1 is done, and questions 1 to 3 are answered. -> `/ce:plan` for the next stage. A later sheet
+Stage 1 is done, questions 1 to 3 are answered, and stage 2 is planned
+(`docs/plans/2026-12-24-001-feat-eb496-cover-change-stage-2-plan.md`). -> `/ce:work` on that plan.
+A real change to a Kindle file, the rehearsal of the lookup and the lookup itself each wait for
+Joe's go. Generated covers are planned after the plan's Unit 10 has given its counts. A later sheet
 is recorded by the rule with `take --by-rule`.

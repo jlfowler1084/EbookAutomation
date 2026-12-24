@@ -1,0 +1,1359 @@
+---
+title: "feat: EB-496 stage 2, a new cover goes into a converted book and comes out again"
+type: feat
+status: active
+date: 2026-12-24
+deepened: 2026-12-24
+origin: docs/brainstorms/2026-12-23-eb496-cover-replacement-requirements.md
+ticket: EB-496
+---
+
+# feat: EB-496 stage 2, a new cover goes into a converted book and comes out again
+
+## Overview
+
+Stage 1 made the sheet, and 43 of the 86 books the session looked at are ticked for a new cover. This
+plan builds everything that needs no image model: a checked picture goes into a book's Kindle file and
+into its mail copy, the old files are kept and one command puts them back byte for byte, a result
+sheet says what happened to every ticked book, the chosen cover stays when the book is converted
+again, and the published cover is looked for through Calibre with the year check Joe asked for.
+Generated covers (the looks, the type, the R9700 rules, the Bitwarden key) are stage 3, a plan of its
+own, sized by what the lookup leaves over (see origin:
+`docs/brainstorms/2026-12-23-eb496-cover-replacement-requirements.md`).
+
+The work lands in three phases, each useful alone and each a pull request. Unit 7 depends on none
+of the others and is best landed first, as a small pull request of its own (see *Phased Delivery*):
+
+| Phase | What it gives | Units |
+|---|---|---|
+| A | A cover goes in and comes out: the picture rule, the file change with its undo, Joe's own picture, the front cut out of a jacket picture, the result sheet. First real pass: the four books whose picture already holds the real front cover. | 1 to 6 |
+| B | The cover reaches the Kindle and stays: the mail copy built at send time carries it, and a new conversion keeps it. | 7, 8 |
+| C | The published cover: a rehearsal that measures what Calibre's lookup returns, then the lookup on the real sheet. Its counts size stage 3. | 9, 10 |
+
+## Problem Frame
+
+Joe's rule (2026-12-23, extended 2026-12-24) replaces every cover that is not an actual cover image.
+The books reach his Kindle by mail, and the mailed copy is an EPUB made apart from the Kindle file, so
+a cover has to reach both. He chose "apply all, undo later": no cover is shown to him first, which is
+safe only when the undo is exact. He also decided that a published match by title and author counts
+only when the year agrees, and that a book mailed again is his to tidy on the Kindle (the session's
+recommendation of 2026-12-24, which he may strike).
+
+What planning found that the origin document did not know (2026-12-24, all read in the source of the
+installed Calibre 9.9 or in this repository):
+
+- **The one-shot lookup command cannot do what R3 and R5 ask.** `fetch-ebook-metadata` on Calibre 9.9
+  ignores the plugin limit for the cover download, so it cannot be held to book sites. It ends the
+  same way for "nothing found" and "could not ask". Its one answer merges editions: the year is the
+  earliest of them and the cover may be another edition's, so a year check on it proves nothing.
+- **`ebook-meta --cover` does more than set a cover.** It exits 0 whether or not it wrote. It writes
+  all of the file's details back, filled from the file name where the file has none. It writes in
+  place. A Kindle file with no cover at all gets none, without an error. An AZW3 cover must fit the
+  bytes of the old one and is squeezed until it does. A KFX is decoded and written whole.
+- **A mail copy built at send time has no cover, and stays.** `Send-ToKindle -Email` on a Kindle file
+  with no EPUB beside it builds one from the saved HTML with title and author only, and leaves it
+  there for every later send. It also picks an existing EPUB, and the saved HTML, by the start of
+  the name, so a book can go out as another book's EPUB.
+- **A new conversion takes page 1 again**, and nothing maps a Kindle file to its source.
+- **Nobody records what was mailed.** Only the daily logs name the files the pipeline mailed.
+
+## Requirements Trace
+
+Requirements are the origin's. "Stage 3" means the plan for generated covers.
+
+- **R2** (a command replaces the cover of one named book, or of several): `offer`, `apply` and `undo`
+  take rows or file names. Units 3, 4.
+- **R3, R4, R5** (published cover first, through Calibre's lookup; by title and author only when the
+  year agrees; the kind of match recorded; generated only when the lookup answered and gave no cover
+  that may be used, which by R3 includes a year that does not agree; a lookup that could not be made
+  leaves the book unchanged): Units 9, 10. **The ISBN route is not built:** no
+  Kindle file carries an ISBN (stage 1's probe found only `calibre` and `mobi-asin` identifiers). It
+  is added when a book has one.
+- **R6** (Joe's own choice): a picture file of his, Unit 3. A page of the book's own source is served
+  the same way for now: the page saved as a picture and given as a file, because no Kindle file
+  records its source. A look by name is stage 3.
+- **R23** (every cover is checked and written out again by this project's code): Unit 1, used by every
+  source. A fetched picture that fails leaves the book unchanged with the reason, as R23 asks. A
+  broken file is `could_not_ask:picture` and is asked again later. A sound picture that is too small
+  is `too_small` and is not asked again by itself: the answer would be the same.
+- **R21, R26** (the session looks at every cover but those of Joe's own books; a sheet can be made
+  again for the books converted since): stage 1's, and kept. A changed file keeps its time stamp, so
+  it does not come back as a new book, and a file that any sheet marks as his own is treated as his
+  own by every command here.
+- **R12** (applied at once, no approval step): Unit 4. `apply` follows `offer` or `find` with nothing
+  between.
+- **R13** (the old files kept where no conversion writes; one command puts them back byte for byte):
+  Units 2, 4. The "cover picture" of R13 is the copy in `data/covers/`. A conversion saves the cover
+  it used there (the chosen one too, Unit 8) and no code reads it, so it needs no keeping. The book's
+  own old cover is inside the kept file.
+- **R14** (a chosen cover stays when the book is converted again): Unit 4's journal is the record,
+  Unit 8 makes `Convert-ToKindle` read it.
+- **R15** (a result sheet for every ticked book: old cover, new cover, source, or the reason): Unit 5.
+- **R16** (nothing is sent to the Kindle): no unit sends. The result sheet lists what was mailed
+  before, as far as the logs know.
+- **R19** (what leaves this machine): the lookup of Units 9 and 10 is the only request. It asks Google
+  Books and Open Library through Calibre's own plugins and nothing else (see *Key Technical
+  Decisions*). The covers the session looks at are those of R21, by row.
+- **R22** (a missing or placeholder title or author is never looked up): Unit 10, by stage 1's rule.
+- **R25** (a book mailed after the change arrives with the new cover; the sheet names old copies):
+  Unit 4 changes an EPUB that lies beside the Kindle file, Unit 7 makes an EPUB built at send time
+  carry the Kindle file's cover, Unit 5 names the books mailed before. Until Unit 7 is in the tree
+  Joe sends from, only a changed book with an EPUB beside it arrives with its new cover; the result
+  sheet says which books those are.
+- **R27** (Joe's own books get no lookup): Unit 10 skips them; Unit 3 takes his own picture for them.
+  Their covers are on no page the session opens.
+- **Stage 3, not here:** R7 to R11 (looks, type, cleanup, sample sheet, provenance), R17 and R24 (the
+  R9700 rules and the key), R20 (the reusable image-server part), the generated half of R27. R18 (no
+  paid service) holds here because nothing here draws.
+- **Success criteria served:** one command replaces one book's cover and touches no other; putting a
+  book back gives the same file byte for byte; a converted-again book keeps its cover; the sheet
+  accounts for every ticked book. "A real changed book, mailed, shows its new cover" is Joe's look
+  after Unit 6.
+
+## Scope Boundaries
+
+- No image model, no generated cover, no type set on a picture. A book the lookup cannot serve is
+  left unchanged with its reason until stage 3.
+- No software judges a cover. The picture rule checks that a file is a sound picture of a usable
+  size, not what it shows.
+- Nothing is mailed and nothing is copied to a Kindle.
+- No Kindle file's title, author or other details are changed. A change that would alter them is
+  refused.
+- No new conversion of any book. A cover goes into the file that is there.
+- No spine is found by a rule. For the three jackets and the small cover on a white page, the session
+  names the part to cut, on a proof with a ruled grid.
+- Files of bench and test runs are never changed: the tool works only in the Kindle folder it is
+  given, on rows of a sheet made from that folder.
+- No upgrade of Calibre. Version 9.21 mends the lookup command and brings Amazon's covers back, but an
+  upgrade changes the converter under EB-494's runs. It is the first thing to weigh if Unit 9 shows a
+  poor yield (see *Alternative Approaches Considered*).
+- None of the seven files of `_compute_pipeline_hash` in `tools/extract_tts_text.py` is touched, so
+  EB-494's scored runs are not disturbed. `module/EbookAutomation.psm1` is not among them.
+
+### Deferred to Separate Tasks
+
+- **Stage 3, generated covers:** its own `/ce:plan`, after Unit 10's counts. The origin's open
+  questions on the looks, the type, how a book's subject and era are read, the stack descriptor for
+  the provenance record, where the image-server part lives (Joe's decision) and whether the job hands
+  the node back all go with it.
+- **The ISBN route of R3** and an ISBN checksum: when a converted book carries an ISBN.
+- **A page of the source as a command option** (`--page N` with the source file): when Joe first
+  wants it. Until then the page is given as a picture file.
+- **The two older defects** the origin names (the 12-digit ISBN pattern, the pooled pictures folder
+  beside the saved HTML): tickets of their own. The second is on the mail route: an EPUB built at send
+  time from the saved HTML loses the book's pictures, with or without this work.
+- **A record of what was mailed:** today only the logs know. A proper send record is not part of this
+  work.
+- **`append_record` in `tools/book_filer/journal.py`** adds a line to a journal whose last line was
+  cut off by a crash without mending it, which makes the line after it unreadable. The filer's
+  journal has the same fault as this stage's would have had. This stage mends its own journal before
+  it adds to it; the filer's is a ticket of its own.
+- **A direct `Send-ToKindle -Email` still mails an EPUB that is older than its Kindle file.** Only
+  the pipeline passes such a file by. It is stale text, not a cover fault, and is not changed here.
+
+## Context & Research
+
+### Relevant Code and Patterns
+
+- `tools/book_own_cover.py`: `read_own` reads a file's own details and cover with `ebook-meta` on a
+  copy under a neutral name (`--to-opf --get-cover --disallow-rendered-cover`), judged by the files
+  written, never by the exit code. `run_calibre` starts Calibre under a time limit and stops the whole
+  process tree. `find_ebook_meta` finds the program. `is_missing_title` and `is_missing_author` are
+  R22's rule. `_rewrite_picture` shrinks to 1,000 px for the sheet, so the full-size cover needs a
+  reader of its own.
+- `tools/cover_sheet.py`: the row (`id`, `file`, `bytes`, `mtime_ns`, `sha256`, `title`, `author`,
+  `year`, `own`, `cover_sha256`), `find_sheet`, `Refused`, `_emit`, `_check_work_folder` (a work folder
+  inside the Kindle folder or a git tree is refused), `_move` (five tries on a held file). Row ids
+  belong to one sheet. `replace_files` holds file contents in memory and is not for Kindle files of
+  hundreds of megabytes. The stage-1 plan asks a later stage to "compare each file's SHA-256 with the
+  row's before it changes anything".
+- `tools/cover_sheet_page.py`: `render_proofs` makes contact pages of 20 tiles by row id and leaves
+  own rows out.
+- `tools/book_filer/journal.py` (`append_record`, written through to disk; `read_records`, which
+  bears a torn last line), `tools/book_filer/actuate.py` (intent written before the act, commit
+  after; `undo_apply` restores only when the file's digest is the one the journal names, then hashes
+  again), `tools/book_filer/move.py` (`sha256_file`, fixed outcome codes such as `file_in_use`).
+- `module/EbookAutomation.psm1`, `Convert-ToKindle`: the cover is page 1 by `pdf2image` to a temp
+  file, or an EPUB's own cover; it goes to Calibre as `--cover`; `-ProduceEpub` writes
+  `<output name>.epub` with the same cover; the temp cover is removed in `finally`; the output name is
+  known long before Calibre runs; the source's SHA-256 is computed after it.
+- `module/EbookAutomation.psm1`, `Send-ToKindle -Email` for a `.kfx`: the newest file matching
+  `"$stem*.epub"`; else an EPUB built from `.intermediates\<stem>*_kindle.html` with title and author
+  only, left beside the Kindle file; else `ebook-convert` from the Kindle file. `Get-EbookOwnDetails`
+  already reads a file's own details through `ebook-meta` on a neutral copy.
+  `Invoke-EbookPipeline -EmailToKindle` ignores an EPUB older than its Kindle file.
+- The mail line in the daily log (`logs/ebook-automation-YYYY-MM-DD.log`):
+  `SendToKindle: EMAIL SUCCESS -- '<file name>' sent to <address> (Ns)`.
+- `Invoke-CalibreStep`, `Get-CalibreTimeLimit`, `Stop-EbookProcessTree`: Calibre under a time limit in
+  PowerShell. `Get-EbookTempPath` names every temp file of the module.
+- Tests: `tests/test_cover_sheet_build.py` and its siblings (their own fixture points `LOCALAPPDATA` at
+  a temp folder, Calibre is a stand-in passed to `main`), `tests/Send-ToKindle.Email.Tests.ps1`
+  (`InModuleScope`, `Mock Start-Process`, `$TestDrive`), `tests/test_module_export_parity.py`,
+  `tools/verify-manifest.ps1` with `feature-manifest.json`.
+
+### Institutional Learnings
+
+- `docs/solutions/eb375-book-filer-actuator-first-apply-2026-06-07.md`: the journal first. Intent
+  before the act, commit after; undo follows what is on disk and hashes again; fail closed; no hard
+  delete; an explicit root, never a default to the real library; the journal outside the library and
+  outside any work tree.
+- `docs/solutions/measurement-harness-null-equals-null-false-agreement-2026-12-12.md`: no answer is
+  never agreement. A missing year, a failed lookup and an empty lookup are three codes.
+- `docs/solutions/eb366-preregistered-local-model-pilot-on-private-files-2026-12-11.md`: ids must not
+  come from titles; fill one row of every sheet by hand before the real run.
+- `docs/solutions/best-practices/a-page-that-hands-a-file-back-to-a-tool-2026-12-23.md`: prove that
+  each guard bites by breaking it once; test the sequences, not only the steps.
+- `docs/solutions/pictures-of-a-scanned-book-are-cut-from-the-scan-by-rule-2026-12-18.md` and
+  `docs/solutions/join-ordinary-books-to-test-a-rule-for-one-rare-book-2026-12-23.md`: invented
+  pictures must be dark where the real ones are; build the rare specimen (a jacket) from common ones
+  (two front covers side by side).
+- Calibre writes its errors to stdout and exits 0 on failures that matter here. Read the result back.
+- `docs/solutions/` has nothing yet on `ebook-meta` as a writer, on Calibre's lookup or on mail
+  delivery. This stage's `ce:compound` fills that.
+
+### External References
+
+- Calibre 9.9.0 source (github.com/kovidgoyal/calibre, tag v9.9.0), read for this plan:
+  `src/calibre/ebooks/metadata/sources/cli.py` (the plugin limit reaches `identify` only),
+  `sources/covers.py`, `sources/google.py` (capabilities: identify; a clean empty answer falls back to
+  a web search), `sources/openlibrary.py` (a cover by ISBN from `covers.openlibrary.org`, 404 when
+  there is none), `sources/base.py` (`identify` returns nothing, or an error text),
+  `src/calibre/ebooks/metadata/cli.py` and `meta.py` (what `ebook-meta` writes, and the title taken
+  from the file name), `src/calibre/customize/ui.py` (a failed write is one line on stderr, exit 0).
+  Calibre's changelog: the plugin limit for covers is mended in 9.21.0.
+- `ebook-polish --help` of the installed Calibre: "Changes the cover specified in the e-book. If no
+  cover is present, or the cover is not properly identified, inserts a new cover." It works on EPUB
+  and AZW3, not on KFX, and writes a new file.
+- `calibre-debug -e script.py -- args` runs a script inside Calibre, with its plugins.
+- Open Library covers API: openlibrary.org/dev/docs/api/covers.
+- Amazon's personal documents: every mailed document is a new entry in the library; there is no
+  replace. The thumbnail comes from the cover the EPUB declares. KDP's guidance asks for at least
+  1,000 px on a cover's long side and recommends 2,560 by 1,600.
+
+## Key Technical Decisions
+
+- **Calibre sets the cover, on a copy, and the tool believes only what it reads back.** The change is
+  made on a working copy under a neutral name in a temp folder (no `.opf` beside it, which
+  `ebook-meta` would read). The copy must then pass four checks before it replaces the book: it opens;
+  its own title, author and year read the same as before, by stage 1's reader; the cover read back is
+  the offered picture (the same bytes, or the same pixel size with a small stated difference); and its
+  text is the same (an EPUB's other members byte for byte; a Kindle file by Calibre's conversion to
+  plain text, before and after). A copy that fails is thrown away and the book is not touched.
+  *Why:* the writer reports success when it wrote nothing, and "apply all" has no human look.
+- **The writer per format is fixed by a probe, and the checks do not depend on it.** `ebook-meta
+  --cover` for KFX (the only way in) and by default for EPUB (tried on 2026-12-24, byte for byte).
+  `ebook-polish --cover` where `ebook-meta` cannot serve: an AZW3 whose cover comes back squeezed, an
+  EPUB with no cover to replace. Unit 2 begins with the probe on scratch copies.
+- **A book and its mail copy are one change.** When `<stem>.epub` lies beside the Kindle file, both
+  working copies are made and checked before either file is swapped, and the journal holds one intent
+  and one commit for the pair. When the Kindle file cannot take the cover, the EPUB is not tried.
+  When the EPUB's swap fails after the Kindle file's, the Kindle file is put back at once. *Why:* a
+  new cover in the Kindle file with the old one in the EPUB would mail the old cover, and two commits
+  leave a crash between them that nothing would notice.
+- **A changed file keeps its old time stamp.** A cover change is no new conversion. The intent line
+  records each file's time stamp, and it is set on the new file before the swap, so no crash can
+  leave a changed file with today's time. *Why:* stage 1's `build --new` lists the files written
+  since the last sheet (R26: the books converted since), and a changed book must not come back as a
+  new one: a mark "my own book" does not carry to a later sheet, so his book's cover could land on a
+  page the session opens. The order in time of a Kindle file and its EPUB, which the pipeline goes
+  by, also stays as it was.
+- **The original of a chain is kept, and only it.** A chain is a row of changes to one file in which
+  each starts from the bytes the one before left, with no undo between. Before a chain's first change
+  the file is copied to `kept\<sha256><ext>`, written through to disk before it gets that name,
+  written once and never changed. A second replace keeps nothing more: `undo` goes back to the
+  chain's original. A book converted again starts a new chain, so `undo` never brings back an older
+  conversion's text. Kept files are never deleted by this stage.
+- **A journal carries every change, and it is the only record.** After the checks, an intent line
+  (both files' digests before and after, their time stamps, the picture) is written through to disk;
+  then the swap; then a new hash of what is live; then the commit line. A command that finds an open
+  intent settles it first, by the live digests: both files as before means nothing happened; both as
+  the intent's "after" means it did; the Kindle file changed and the EPUB not means the Kindle file
+  is put back from `kept\`; anything else is `changed:file` and waits for a look. A last line cut off
+  by a crash is removed before anything is added. The cover a new conversion takes, and whether a
+  candidate was withdrawn, are read from the journal too; no second file can drift from it.
+- **A swap never overwrites.** The new file is written through to disk under a temp name in the
+  book's folder. The live file is renamed aside, the aside file is hashed and must be the "before",
+  and only then is the new file renamed to the book's name; no step may land on an existing name. A
+  file that turned out to be something else is renamed back and reported `changed:file`. The aside
+  file is removed only after the commit, and only because `kept\` holds the same bytes. `undo` swaps
+  the same way. *Why:* Calibre writes straight to a book's name, and an overwrite would destroy a
+  conversion that finished between the last hash and the swap.
+- **A change is refused unless the file is the one that was looked at.** The live file's SHA-256 must
+  equal the sheet row's, or the journal's last committed "after" for that file. Otherwise
+  `changed:file`, and the way on is a new sheet. An EPUB has no row: its "before" is its digest when
+  it was kept.
+- **`undo` withdraws the choice first, then puts the files back exactly where it can.** The
+  withdrawal line is written before any file moves, so a conversion that asks in between gets no
+  chosen cover, and a later `apply` or `find` without that row named passes the candidate by. When
+  the live file is the journal's "after", the kept file is put back and hashed. When it is the chain's
+  original already, that is `already_back`. When it is neither (the book was converted again, say),
+  the file is left alone and the row is `changed:file` with exit 1. Not covered: a conversion that
+  had already taken the cover when the undo began.
+- **An EPUB that was not there when the chain began is set aside by `undo`.** Joe mails a changed book,
+  the send builds `<stem>.epub` with the new cover and leaves it. Its original state is "none", so
+  `undo` moves it out of the Kindle folder into the work folder, and the next send builds a fresh one
+  from the put-back Kindle file. A second replace changes such an EPUB like any mail copy. *Why:*
+  left where it is, it would be mailed with the cover that was just undone.
+- **State belongs to the file; a row is only how a book is named.** Journal, candidates and chosen
+  covers are kept by Kindle folder and full file name: `X.kfx` and `X.azw3` are two files. Only the
+  question a conversion asks (`chosen`, Unit 8) counts a name without its extension. A book is named
+  by `--row` with its sheet, or by `--file NAME`, looked up in the sheets, newest first; every
+  command that names a book takes both forms. A file name is a bare name inside the Kindle folder
+  given, never a path. Row ids start again on every sheet, so once there are two sheets `--row`
+  needs `--sheet`. A candidate remembers the sheet, the row and the file's digest it was made for.
+  A file on no sheet is refused (`not_on_a_sheet`): the sheet is made again first (R26). *Why:* the
+  row holds the digest and the details a change is checked against, the session never needs a
+  title, and the same row id on a later sheet can be another book.
+- **A book that any sheet marks as Joe's own is his own here.** Stage 1 does not carry the mark from
+  one sheet to the next, and a newer row for the same file may lack it. So a file is own for the
+  lookup and for every page the session opens when any sheet in the work folder marks that folder and
+  file name as own (the `SB_` name, `--own`, or his mark). Only Joe's word lifts it.
+- **A candidate is checked against the sheet again when it is applied.** A found cover goes in only
+  while its row is still ticked (`not_ticked`) and, when it was found by the sheet's own title,
+  author and year, while those are still the sheet's (`changed:details`). A cover found by details
+  Joe gave on the command, and a cover offered by name, need neither.
+- **A cut is made from the book's first cover.** When the book was changed before, the part is cut
+  from the kept original's cover, never from a cut already applied.
+- **One picture rule for every source (R23).** JPEG or PNG only, one frame, within a stated count of
+  pixels and bytes, decoded in full, turned upright by its own orientation mark, flattened onto white,
+  written out as a plain 8-bit RGB JPEG with nothing carried over. Refused: a landscape picture, a
+  near-uniform one, and one under 1,000 px on its long side (KDP's own minimum). Never enlarged; made
+  smaller above 2,560 px. The floor is a named constant. Unit 10 reports how many covers were refused
+  as too small, by size band, and lowering the floor is Joe's call after he has seen such a cover on
+  the Kindle.
+- **The lookup asks through Calibre's plugins, one edition at a time.** A small script run inside
+  Calibre (`calibre-debug -e`) calls the Google Books plugin's `identify`, which returns each edition
+  with its own year and ISBN, and fetches a cover only for an edition that passed the match, by that
+  edition's own identifiers. The cover has two routes, both Calibre's own: Open Library by the
+  edition's ISBN, and the Google Books plugin's cover for that edition. The rehearsal measures each;
+  a route that gives nothing usable there is left out, and where both serve, the one that gave the
+  larger pictures is asked first. The script stops the Google plugin's fallback to a general web
+  search: when the plugin reaches for it, Google Books answered "none", and no search engine is
+  asked. It fails closed: the search module's own query function is replaced by one that raises, and
+  the answer says whether the fallback was stopped. The script is tied to the plugin versions it was
+  written against and refuses (`calibre_changed`) on others. *Why:* it is still Calibre's lookup
+  (R3, R19), it asks book sites only, it tells "none" from "could not ask" (R5), and year and cover
+  belong to one edition.
+- **The match is ours, and it errs towards "none".** Title: the same words after folding case,
+  accents and punctuation, where a subtitle may be missing on either side. Author: every family name
+  of the book's author is among the edition's authors. Year: the same year (Joe's rule; the plan's
+  reading of "agrees"). The book's year is the one its Kindle file carries. For a scan that can be
+  the scan's year, and then no edition agrees and the cover is generated, which is the safe side.
+  Unit 10 reports how many more a year either side would have matched.
+- **Every lookup outcome has one consequence.**
+
+  | Outcome | What happens to the book |
+  |---|---|
+  | `found` | the cover is applied (R3, R12) |
+  | `none_found`, `year_differs`, `no_year`, `no_cover` | left for a generated cover, stage 3 (R3, R5) |
+  | `too_small` (a sound picture under the floor) | left unchanged with the reason; not generated, and not asked again unless named (R23) |
+  | `could_not_ask:<code>` (a broken picture file is `could_not_ask:picture`) | left unchanged with the reason; asked again on a later run (R5, R23) |
+  | `not_asked` (the run ended early, `blocked`) | left unchanged; asked on the next run |
+  | `details_missing`, `own` | never asked; left unchanged (R22, R27) |
+
+  Outcomes are kept, so a later run asks only what could not be asked. When several editions pass
+  the match, the first in the order Google Books gave them whose cover passes the picture rule is
+  taken, and at most three covers are fetched for a book. They are editions of one title, author and
+  year, so any of them is that book's published cover.
+- **A chosen cover is known by the book's file name in the Kindle folder, and by its source once a
+  conversion has shown it.** The journal's commit holds folder, full file name and picture. A
+  conversion that writes that name into that folder, with either Kindle extension, uses the picture,
+  whatever cover its source brings, and a line with the source's SHA-256 is added; from then on the
+  same source is recognised under another output name too. A different source under the same name
+  does not get the cover. A bench run or a harness run in a work tree writes into another folder and
+  never matches; a harness run in the main tree writes real Kindle files, and they keep their chosen
+  cover. **Not covered:** a book whose first conversion after the change already has a corrected
+  title or author. Neither its name nor its source is known then, and page 1 comes back; the cover
+  is given again by name (`offer`, `apply`). Unit 8 looks at whether the conversion's own records
+  can name a Kindle file's source when the cover is applied, which would close this.
+- **Everything the tool keeps is outside the repository and outside the Kindle folder:**
+  `%LOCALAPPDATA%\EbookAutomation\cover-change\` (`EBOOK_COVER_CHANGE_DIR`, `--work-dir`), refused
+  inside a git tree or the Kindle folder, as stage 1's. Stdout is one JSON line of counts, row ids and
+  fixed codes. No title, author, file name or path is printed or logged, on either stream: an
+  unexpected error becomes the code `error` with the error's type name only, a wrong argument
+  becomes `usage` without its value, and what a Calibre child prints is thrown away. Paths in `kept\`
+  and `pictures\` are built from 64-digit digests only.
+- **One command at a time, and a killed run blocks nothing.** The lock is held on an open file by
+  the operating system, which lets go of it when the process ends. A second command is refused
+  (`busy`); a lock file nobody holds is taken over, and open intents are settled first. `chosen`, the
+  question a conversion asks, reads without the lock and adds its one line only when it gets the lock
+  at once.
+- **Serial work, one implementer, four pull requests.** Units 1 to 6 and 8 to 10 each build on the
+  one before. Unit 7 depends on none of them and may land at any point; it is worth landing early
+  (see *Phased Delivery*). There are no parallel streams to map.
+
+## Open Questions
+
+### Decided by Joe
+
+- Published cover first, generated otherwise; apply all, undo later; mail is the route (2026-12-23).
+- Everything that is not an actual cover image is replaced, the three whole jackets too; a match by
+  title and author needs the year and is then applied without a look; no first pages on the sheet;
+  later sheets go by the rule (2026-12-23, 2026-12-24).
+- The session looks at every cover but those of the books he compiled himself (2026-12-23).
+- A mailed cover shows, and a book mailed again is a second copy (his look, 2026-12-24).
+
+### For Joe, none of which stops the building
+
+1. **The new covers and the session.** R19 names what the session sees: the covers of the sheet, by
+   row, never his own books'. A part cut from such a cover is the same picture, so the session opens
+   the cut proofs. The result sheet is for Joe alone; the session opens no page of it and never opens
+   a picture file of his. A later sheet shows the cover a book then carries, as R21 says, and that
+   includes a cover that was fetched, or one he gave as a picture file for a book that is not his
+   own. A book whose cover the session should not see is marked as his own.
+2. **"The year agrees" means the same year.** The first lookup reports what a year either side would
+   add; he can widen it then.
+3. **His go is needed three times:** before the first real covers change (Unit 6, four books), before
+   the rehearsal sends invented queries for well-known old titles (Unit 9), and before the lookup
+   sends the titles and authors of up to 33 of his books to Google Books (Unit 10). A lookup on a
+   later sheet needs his go again. Before he gives it he can read on the sheet's page what will be
+   sent: each ticked row's title and author, exactly as shown there (R22).
+4. **Old copies on the Kindle are his to delete** (recorded as the session's recommendation).
+
+### Resolved During Planning
+
+- **How a cover gets into an existing Kindle file (origin, deferred):** by Calibre's metadata writer on
+  a copy, with the four checks. A new conversion is not possible from the saved HTML and no file names
+  its source.
+- **What identifies a book from one conversion to the next (origin, deferred):** the file name in the
+  Kindle folder, and the source's SHA-256 once learned. Bench conversions never match; harness
+  conversions into the real folder keep the cover.
+- **Which sites the lookup asks (origin, deferred):** Google Books for the editions; for the cover of
+  the matched edition, Open Library by its ISBN and Google Books by its own id, as far as the
+  rehearsal shows each to serve. Google Images, Amazon and Edelweiss are not asked. The rehearsal
+  writes down every host that was contacted, so that R19 can name them.
+- **What a blocked lookup looks like:** the plugin's `identify` returns an error text. That is
+  `could_not_ask`; three in a row end the run (`blocked`).
+- **How often a match by title and author is wrong (origin, deferred):** not measured ahead. The
+  session cannot read a title, so it cannot judge a match. The result page shows Joe, for every
+  published cover, the edition's own title, author and year beside the book's, so a wrong match
+  shows at a glance, and `undo` takes it back.
+- **What "the year agrees" means (origin, deferred):** the same year, against the year the Kindle file
+  carries.
+- **The front cover inside a jacket picture (origin, deferred):** cut by fractions the session names
+  on a ruled proof, for four books. No rule finds a spine.
+- **Which changed books were sent before (origin, deferred):** the files the daily logs name in a mail
+  line. A book that reached the Kindle another way is not known, and the sheet says so.
+- **The result sheet's form:** one local page for Joe. Pages of it by row for the session were
+  planned and are left out: before a lookup they would show only cut covers, which the session has
+  seen on the cut proofs.
+- **Does anything read `data/covers/`?** No. Conversion writes it and nothing uses it.
+- **May `Send-ToKindle` match the mail copy by the exact name?** Yes. Every writer of these EPUBs
+  uses `<stem>.epub`; the prefix match only adds the risk of another book's file.
+
+### Deferred to Implementation
+
+- **Which writer serves AZW3, and an EPUB without a cover:** the probe of Unit 2 tries `ebook-meta` and
+  `ebook-polish` on scratch copies and the checks decide.
+- **Whether a file with no title or no author of its own can take a cover without gaining one.**
+  `ebook-meta` writes a title from the file name and "Unknown" for a missing author. Stage 1's reader
+  takes "Unknown" for "none", so the comparison must not let that hide a change a later reader would
+  see. If the probe shows the details change, such a file is refused (`details_changed`) until a
+  writer is found that leaves them.
+- **How long the text comparison of a large Kindle file takes.** The probe times the smallest, a middle
+  and the largest file (745.6 MB). The default is to compare every file.
+- **What covers Calibre's plugins return, and how large.** Unit 9's rehearsal measures Open Library by
+  ISBN and the Google plugin's own cover download, which 9.9 carries but does not offer as a source.
+  Only what the rehearsal shows to work is used.
+- **The stated difference allowed between an offered picture and the one read back** (a KFX writer may
+  encode it again): set from the probe's numbers.
+- **How far back the daily logs reach**, which bounds "mailed before".
+
+## Output Structure
+
+    tools/
+      cover_picture.py        # the picture rule: check, write out, cut, compare
+      cover_file.py           # one file: keep, change on a copy, check, replace, put back; the journal
+      cover_change.py         # the command: offer, apply, undo, result, chosen, find
+      cover_result_page.py    # the result sheet for Joe
+      cover_lookup.py         # the match rule and the outcome codes of a lookup
+      cover_lookup_calibre.py # the script Calibre runs: editions from Google Books, a cover by edition
+    tests/
+      test_cover_picture.py
+      test_cover_file.py
+      test_cover_change_offer.py
+      test_cover_change_apply.py
+      test_cover_change_result.py
+      test_cover_change_chosen.py
+      test_cover_lookup.py
+      test_cover_change_find.py
+      Send-ToKindle.Email.Tests.ps1          # extended
+      Convert-ToKindle.ChosenCover.Tests.ps1
+
+    %LOCALAPPDATA%\EbookAutomation\cover-change\     (never in the repository)
+      journal.jsonl      # intent, commit and withdrawal lines; the chosen covers are read from it
+      kept\              # each chain's original, named by SHA-256, written once
+      set_aside\         # EPUBs built after a change, moved here by undo
+      pictures\          # every checked picture, named by SHA-256
+      candidates.json    # per Kindle file: the picture offered or found, how, and each lookup's outcome
+      cut\               # ruled proofs and cut proofs, by row (the session may open these)
+      result\<sheet>\    # result.html, for Joe only
+      lock
+
+## High-Level Technical Design
+
+> *This illustrates the intended approach and is directional guidance for review, not implementation
+> specification. The implementing agent should treat it as context, not code to reproduce.*
+
+```mermaid
+flowchart TB
+    S[Stage 1 sheet: rows and answers] --> O1[offer --picture: Joe's file]
+    S --> O2[offer --cut: part of the book's own cover]
+    S --> F[find: Calibre's plugins, edition by edition]
+    O1 --> P{Picture rule}
+    O2 --> P
+    F -- an edition matches, year too --> P
+    F -- none, or year differs, or no year --> G[Left for stage 3]
+    F -- could not ask --> U[Unchanged, with the reason]
+    P -- passes --> C[Candidate in candidates.json]
+    P -- fails --> U
+    C --> A[apply]
+    A --> K[Keep the chain's original]
+    K --> W[Working copy: Calibre sets the cover]
+    W --> V{Opens? Details the same? Cover is the picture? Text the same?}
+    V -- no --> U
+    V -- yes --> J[One journal intent; swap the Kindle file and the EPUB beside it; hash; one commit]
+    J --> R[The journal says: this file keeps this cover]
+    J --> T[result: old, new, source, mailed before]
+    U --> T
+    G --> T
+    T --> Z[undo: the kept file back, byte for byte]
+```
+
+A book's file, as the journal and the folder show it:
+
+| State | How it is known | `apply` | `undo` |
+|---|---|---|---|
+| As on the sheet | live digest is the row's; no journal line | allowed | nothing to do |
+| Changed by this tool | live digest is the last committed "after" | allowed (a second replace) | puts the kept file back |
+| Half done | an intent line without its commit | settled first, by the live digest | settled first |
+| Changed by something else | live digest is neither | `changed:file` | file left; chosen cover withdrawn; `changed:file` |
+| Put back | a withdrawal line after the last commit; live digest is the chain's first "before" | only when the row is named | `already_back` |
+
+Exit codes, as in stage 1: 0 done; 1 done, but something needs a look (a row left unchanged with its
+code); 2 refused, nothing written; 3 usage, configuration or infrastructure.
+
+## Implementation Units
+
+### Phase A: a cover goes in and comes out
+
+- [ ] **Unit 1: The picture rule**
+
+**Goal:** One place decides whether a file may serve as a cover, and writes it out as this project's
+own JPEG.
+
+**Requirements:** R23; R6 (the cut of a book's own cover).
+
+**Dependencies:** None.
+
+**Files:**
+- Create: `tools/cover_picture.py`
+- Test: `tests/test_cover_picture.py`
+
+**Approach:**
+- `check` takes bytes and returns the written-out JPEG with its pixel size and SHA-256, or a fixed
+  code: `not_a_picture`, `several_frames`, `too_large`, `too_small`, `landscape`, `blank`, `broken`.
+- Only JPEG and PNG are opened. The pixel count is read before decoding and capped (stage 1's 40
+  million); the input's bytes are capped too. The picture is then decoded in full.
+- Written out: upright by its own orientation mark, 8-bit RGB, transparency flattened onto white,
+  nothing carried over from the source file, long side at most 2,560 px, never enlarged.
+- `cut` takes a picture and four fractions (left, top, right, bottom) and returns the part, which
+  then goes through `check` like any other.
+- `same_picture` says whether two pictures are the same: equal bytes, or equal pixel size and a mean
+  difference under a stated bound. Unit 2's read-back check uses it.
+- `ruled` draws a numbered grid of tenths over a picture, for the cut proof.
+
+**Patterns to follow:** `_rewrite_picture` and `MAX_COVER_PIXELS` in `tools/book_own_cover.py`.
+
+**Test scenarios:**
+- Happy path: a 1,600 x 2,560 JPEG comes back as a JPEG of the same pixels with a digest; a PNG with
+  transparency comes back as RGB on white.
+- Happy path: `cut` of a picture made of two different covers side by side, right half, gives the
+  right cover's pixels.
+- Edge case: a long side of exactly 1,000 px passes and 999 px is `too_small`; a picture of 4,000 px
+  is made smaller to 2,560 px; one of 1,200 px is not enlarged.
+- Edge case: a JPEG with an orientation mark of a quarter turn comes out upright with width and
+  height exchanged, and carries no such mark.
+- Edge case: a square picture passes; one wider than high is `landscape`.
+- Error path: a GIF, a WebP, a text file and an empty file are `not_a_picture`; a JPEG cut off in
+  mid-file is `broken`; an animated PNG is `several_frames`; a picture whose header claims more than
+  the pixel cap is `too_large` without being decoded; a plain white picture and a plain black one are
+  `blank`.
+- Edge case: `same_picture` is true for a picture and itself saved again at high quality, false for
+  two different covers of the same size, false for the same cover at another size.
+
+**Verification:**
+- Every refusal is a fixed code, no input makes the function raise, and the output of `check` passes
+  `check` again unchanged in size.
+
+- [ ] **Unit 2: One file changed, and put back**
+
+**Goal:** A cover goes into one book, its Kindle file and the EPUB beside it, by way of checked
+copies; the chain's original is kept, the change is journaled, and it can be undone byte for byte.
+
+**Requirements:** R12, R13; R25 (the EPUB beside the file).
+
+**Dependencies:** Unit 1.
+
+**Files:**
+- Create: `tools/cover_file.py`
+- Modify: `tools/book_own_cover.py` (the file's cover at full size, beside the shrunk one)
+- Test: `tests/test_cover_file.py`
+
+**Approach:**
+- **First, a probe**, on scratch copies of real files from the main tree's Kindle folder (read only;
+  it prints counts, sizes, seconds and codes, never a name or a title): the smallest file, a middle
+  one, the largest, an AZW3 if there is one, a file with no author of its own, one with no title, and
+  an EPUB from beside a Kindle file. For each: set a cover with `ebook-meta`, and with `ebook-polish`
+  where it applies; read details and cover back; compare the text; time each step. It also counts how
+  many Kindle files have `<stem>.epub` beside them and how many of those EPUBs hold a cover, and it
+  gives, by row id, the pixel size of the cover inside each of Unit 6's four books and whether an
+  EPUB lies beside it. That shows early whether a cut can pass the floor and which of the four can
+  be mailed with its new cover. The results fix the writer per format, the time limits and the
+  stated picture difference, and are written into this plan.
+- The unit works on a book: its Kindle file and, when there is one, the EPUB beside it.
+- Keep: copy the file in pieces to a temp name in `kept\`, hash the copy, refuse on a mismatch, write
+  it through to disk, then rename it to `<sha256><ext>`. A kept file that is already there is hashed
+  again before every change and must still have its digest (`kept_changed`). An EPUB's "before" is
+  its digest at this moment; when no EPUB lies there, the chain records "none".
+- Change: copy to a temp folder under a neutral name, run the writer under a time limit scaled to the
+  file's size, with the whole process tree stopped at the limit.
+- Check the copy: it opens; title, author and year are as before; the cover read back is the picture
+  (`same_picture`); the text is the same. Codes: `not_opened`, `details_changed`,
+  `no_cover_to_replace`, `cover_degraded`, `text_changed`, `timeout`.
+- Swap, once every copy of the book has passed: one intent line for the book (folder, file names,
+  digests before and after, time stamps, picture, kind). Then, per file: the new file under a temp
+  name in the book's own folder with an extension no book has, hashed, its time stamp set to the
+  original's, written through to disk; the live file renamed aside; the aside file hashed against
+  the "before"; the new file renamed to the book's name. Then a new hash of what is live, and one
+  commit line. A held file is tried again for about two seconds, then `file_in_use`.
+- Put back: the withdrawal line first. Then, only when the live digest is the last committed "after",
+  the kept file is swapped in the same way with its old time stamp. A live file that is the chain's
+  original already is `already_back`. A Kindle file that is gone is put back from `kept\`. An EPUB
+  whose original state is "none" is moved to `set_aside\` in the work folder.
+- Settle, at the start of every command and under the lock: a last journal line cut off by a crash is
+  removed; every open intent is closed by the live digests (see *Key Technical Decisions*); an aside
+  file is renamed back when its book's name is free, and removed only when the book is live and
+  `kept\` holds the aside file's bytes; temp files of this tool are cleared.
+- The journal: `tools/book_filer/journal.py` is imported the way `tools/cover_sheet.py` imports that
+  package. Its `append_record` adds to a file whose last line was cut off without mending it first,
+  so the cut is this unit's own step.
+- Space: refused (`no_space`) when the work folder or the Kindle folder has less room than the file
+  needs twice over.
+
+**Execution note:** Start with the probe. Then write the journal's sequences as failing tests before
+the code that makes them pass.
+
+**Patterns to follow:** `tools/book_filer/journal.py`, `tools/book_filer/actuate.py` (`undo_apply`),
+`read_own` and `run_calibre` in `tools/book_own_cover.py`.
+
+**Test scenarios:**
+- Happy path: an invented EPUB with a cover, a stand-in writer that sets it: after the change the
+  live file's digest is the journal's "after", the kept file's digest is the "before", the cover read
+  back is the picture, and the file's time stamp is the one it had.
+- Error path: a kept file whose bytes were altered since: the next change of that book is refused
+  (`kept_changed`) and the live file is untouched.
+- Happy path: change, then put back: the live file's bytes and time stamp are those of the start, and
+  the kept file is still there.
+- Edge case: change twice with two pictures, then put back: the file is the first original, and only
+  one file was kept.
+- Edge case: two different books with identical bytes share one kept file, and both can be put back.
+- Error path: a writer that exits 0 and writes nothing gives `cover_degraded` or
+  `no_cover_to_replace`, and the live file is untouched.
+- Error path: a writer that changes the title gives `details_changed`; one that changes a text member
+  gives `text_changed`; one that never returns is stopped at the limit and gives `timeout`. In each
+  the live file's digest is unchanged and no intent line was written.
+- Error path: the live file differs from the expected digest before the change: `changed:file`,
+  nothing kept, nothing written.
+- Error path: the live file is held open: `file_in_use` after the tries, and the temp file is gone.
+- Error path: another program writes the book's name between the last hash and the swap (a stand-in
+  does it at that step): its file is still there afterwards, byte for byte, the row is
+  `changed:file`, and nothing was committed.
+- Integration: the run is broken off after the intent line and before the swap: the next run finds
+  the file as before and closes the intent as not done. Broken off after the swap and before the
+  commit: the next run finds the "after" digest and commits, and the file's time stamp is the
+  original's. With a third digest: `changed:file`, and nothing is touched.
+- Integration: broken off with the live file renamed aside and the book's name free: the next run
+  renames it back and closes the intent as not done.
+- Integration, a book with an EPUB: broken off after the Kindle file's swap and before the EPUB's:
+  the next run puts the Kindle file back from `kept\`, both files are as at the start, and the
+  journal names no chosen cover. Broken off during that putting back: the run after it finishes it.
+- Integration: a journal whose last line is cut off in mid-line: the next run removes the piece, and
+  two more runs each add their lines and read the whole journal.
+- Integration: a run killed while it held the lock: the next command takes the lock over and settles.
+- Integration: put back when the live file is no longer the "after": refused, file untouched. Put
+  back twice: the second is `already_back` and writes nothing. Put back with a kept file whose bytes
+  were altered: refused (`kept_changed`), the live file untouched.
+- Integration: put back broken off after the withdrawal line: the journal names no chosen cover, and
+  the next put back finishes the files.
+- Integration: change, a new file with other bytes takes the book's name, change again, put back:
+  the file put back is the second file, not the first.
+- Integration: change a book with no EPUB, an EPUB then appears beside it, put back: the EPUB is in
+  `set_aside\` and no longer in the book's folder. Change again in place of putting back: the EPUB
+  carries the second picture, and a put back after that sets it aside.
+- Edge case: a temp file left in the book's folder by a broken run is gone after the next run, and no
+  file with a book's extension was removed.
+- Edge case: the kept file and the new file are written through to disk before they get their names
+  (the stand-in for the disk records the order).
+- Integration, with Calibre installed (`EB496_LIVE=1`): an invented EPUB and an AZW3 made from an
+  invented page take a cover through the real writer and pass the real checks; the EPUB's other
+  members are byte for byte the same.
+
+**Verification:**
+- After any sequence of change, change again, put back, and a break at any step, a book's Kindle
+  file and its EPUB are both the chain's originals or both copies that passed all four checks, and the
+  journal says which. No file that this tool did not write was ever overwritten.
+- Each of the four checks is shown to bite by a writer that breaks exactly that one.
+
+- [ ] **Unit 3: `offer`: Joe's own picture, and the front cut out of a book's own cover**
+
+**Goal:** A picture that needs no lookup becomes the candidate cover of a named book.
+
+**Requirements:** R2, R6, R23, R27.
+
+**Dependencies:** Units 1, 2 (the full-size cover reader).
+
+**Files:**
+- Create: `tools/cover_change.py` (the command frame, `offer`)
+- Test: `tests/test_cover_change_offer.py`
+
+**Approach:**
+- `offer --row ID [--sheet S] --picture FILE`, or `--file NAME` in place of the row. The picture goes
+  through the rule; a pass is stored in `pictures\` and recorded in `candidates.json` with its kind
+  (`own_choice`). Any row may be named, ticked or not: naming it is the instruction (R2). Joe's own
+  books may be named.
+- `offer --row ID --cut-proof` writes `cut\<sheet>-<row>-grid.png`: the book's own cover at full
+  size with the ruled grid, and prints the cover's pixel size. `offer --row ID --cut L,T,R,B` cuts
+  that cover, checks the part, records it (`cut`), prints the part's pixel size, and writes
+  `cut\<sheet>-<row>-cut.png` with the whole and the part side by side. Both are refused for an own
+  book (`not_on_proofs`): the session opens these pages. A book is own when any sheet marks its file
+  so. Each call writes its row's pages anew and removes the older ones of that row. For a book
+  changed before, the cover is the kept original's.
+- A cover inside a Kindle file can be much smaller than the page it was made from. A part under the
+  floor is refused (`picture:too_small`) and never enlarged; that book then waits for the lookup.
+- A new offer for a book replaces the earlier candidate. A candidate remembers the sheet, the row and
+  the file's digest, so `apply` can tell that it was made for the file that is there.
+- The frame: one JSON line, the exit codes of stage 1, the lock, the work-folder check, the sheet and
+  row lookup (`--sheet` is needed once there are two sheets), `--kindle-dir` and `--work-dir`.
+
+**Patterns to follow:** `main`, `_emit`, `Refused`, `find_sheet` and `_check_work_folder` in
+`tools/cover_sheet.py`.
+
+**Test scenarios:**
+- Happy path: a sound picture for a ticked row: the line names the row and `offered`, a file named by
+  its digest is in `pictures\`, and `candidates.json` holds row, kind and both digests.
+- Happy path: `--cut 0.5,0,1,1` on a row whose cover is two covers side by side records the right
+  half and writes the cut proof.
+- Edge case: a second offer for the same row replaces the first; the first picture file stays.
+- Edge case: `--file NAME` finds the row on the newest sheet that has it; a name on two sheets takes
+  the newer.
+- Edge case: two sheets that both have a row `c003`, for two different books: `--row c003` alone is
+  refused (`usage`), and with `--sheet` it names that sheet's book.
+- Edge case: a cut on a book that was changed before is made from the kept original's cover, and the
+  line's pixel size is that cover's part.
+- Error path: a picture the rule refuses: exit 2 with `picture:<code>`, nothing recorded.
+- Error path: `unknown_sheet`, `unknown_id`, `not_on_a_sheet`, `no_file` (the picture path), fractions
+  out of range or the wrong way round (`usage`), a cut that leaves a part under the floor
+  (`picture:too_small`).
+- Error path: `--cut` or `--cut-proof` on an own row: `not_on_proofs`, no file written in `cut\`. The
+  same for a file that only an older sheet marks as own.
+- Edge case: a second `--cut-proof` for a row leaves one grid page of that row, the new one.
+- Error path: a picture path that cannot be read gives `no_file`, and neither stream holds the path;
+  an error nobody foresaw gives `error` with the type's name and nothing of a book.
+- Error path: a second command while the lock is held: `busy`, exit 2.
+- Edge case: no line printed holds the picture's path, the file's name or a title.
+
+**Verification:**
+- A candidate exists only for a picture that passed the rule, and nothing in the Kindle folder was
+  read except the one book's cover.
+
+- [ ] **Unit 4: `apply` and `undo`**
+
+**Goal:** Every candidate is put into its book and its mail copy; any book can be put back.
+
+**Requirements:** R2, R12, R13, R14 (the record), R25, R16.
+
+**Dependencies:** Units 2, 3.
+
+**Files:**
+- Modify: `tools/cover_change.py` (`apply`, `undo`)
+- Test: `tests/test_cover_change_apply.py`
+
+**Approach:**
+- `apply [--row ID ... | --file NAME ...] [--sheet S] [--rehearse]`: every book with a candidate
+  that is not withdrawn, or the books named. For each: the candidate was made for the file that is
+  there (else `changed:file`); a found cover's row is still ticked, and, when it was found by the
+  sheet's own details, still has them (else `not_ticked`, `changed:details`); the Kindle file's
+  working copy and, when `<stem>.epub` lies beside it, the EPUB's are both made and checked; then
+  the Kindle file is swapped, then the EPUB.
+- A book and its mail copy have one outcome. An EPUB whose copy fails its check leaves both untouched
+  (`mail_copy:<code>`). An EPUB whose swap fails after the Kindle file's puts the Kindle file back
+  at once, and nothing is committed. A Kindle file that cannot take the cover ends the book there;
+  its EPUB is not tried.
+- `--rehearse` does everything up to the checked copies and swaps nothing. It is the dry run on the
+  real folder and gives the same codes. It costs a second run of the writer, and it earns that on a
+  real pass: the session can run it without Joe's go, so his go is asked with the outcome known.
+- The commit line is the record of the chosen cover: Unit 8 reads it. Nothing else is written for it.
+- `undo --row ID ... | --file NAME ... | --all`: per book, the withdrawal line, then the Kindle file
+  and the EPUB put back with their old time stamps. A file that is no longer the journal's "after"
+  is left (`changed:file`), or is the original already (`already_back`); the chosen cover is
+  withdrawn all the same. An EPUB that was not there when the chain began is set aside
+  (`epub_set_aside`). Whether a candidate is withdrawn is read from the journal, not from
+  `candidates.json`.
+- The line gives counts by code and the row ids per code. Exit 0 when every book named was changed
+  (or put back); 1 when some were left with a code; 2 only when nothing at all was written and
+  nothing could start (`no_candidates`, `busy`).
+
+**Patterns to follow:** `take_answers` and `_record_answers` in `tools/cover_sheet.py` for the shape
+of a command that records and reports.
+
+**Test scenarios:**
+- Happy path: three rows with candidates: three Kindle files changed, three journal commits, each
+  naming folder, file and picture, exit 0.
+- Happy path: a row with an EPUB beside it: both files carry the picture, and both have the time
+  stamps they had.
+- Happy path: `--rehearse`: the same codes, no file in the Kindle folder changed in bytes or time, and
+  no journal line.
+- Edge case: `--row` names one of three candidates: only that book changes.
+- Edge case: a row whose candidate is already the file's cover: reported `already_applied`, nothing
+  written.
+- Error path: the EPUB's copy fails its check: neither file changes, `mail_copy:<code>`, exit 1, and
+  the other rows are still done.
+- Error path: the EPUB is held open at its swap: the Kindle file is back as it was, byte for byte,
+  the row is `mail_copy:file_in_use`, the journal holds no commit, and `chosen` names no cover.
+- Error path: the Kindle file's copy fails (`no_cover_to_replace`): the EPUB beside it is not opened.
+- Error path: the Kindle file changed since the offer: `changed:file`, the book untouched.
+- Error path: a found cover whose row was unticked since is `not_ticked`; one whose title was
+  corrected since is `changed:details`; a cover offered by name for an unticked row is applied, and
+  so is one found by a title given on the command.
+- Edge case: `--file NAME` on `apply` and on `undo` names the same book as its row does.
+- Error path: a book named `"<stem> 2.epub"` lies beside `<stem>.kfx`: it is not taken for its mail
+  copy.
+- Edge case: one row of three is `changed:file` in a plain `apply`: two books change, exit 1, and the
+  line does not say that nothing was written.
+- Integration: apply, undo: the Kindle file and the EPUB are byte for byte and to the time stamp as
+  at the start, and the journal's last word on the book is the withdrawal.
+- Integration: apply, undo, a plain `apply`: the withdrawn candidate is passed by. `apply --row`
+  with that row applies it again.
+- Integration: apply, an undo broken off after its withdrawal line with `candidates.json` not yet
+  written, a plain `apply`: the candidate is passed by all the same.
+- Integration: apply, the file is then replaced by other bytes (a new conversion), undo: the file is
+  left, the chosen cover is withdrawn, the row is `changed:file`, exit 1.
+- Integration: apply, undo, undo: the second undo is `already_back` and writes nothing.
+- Integration: apply with picture A, offer and apply picture B, undo: the first original is back.
+- Integration: apply to a book with no EPUB, an EPUB then appears beside it, undo: the Kindle file is
+  back, the EPUB is in `set_aside\`, and the row carries `epub_set_aside`.
+- Integration: `undo --all` with one of three files held open: two put back, one `file_in_use`,
+  exit 1; a second `undo --all` finishes it.
+
+**Verification:**
+- One command changes one named book and no other file in the folder differs in bytes or time.
+- After `undo`, the folder's files, sizes, digests and time stamps are those of before `apply`.
+
+- [ ] **Unit 5: `result`: the sheet of what happened**
+
+**Goal:** One page tells Joe, for every ticked book, what its cover was, what it is, where the new
+one came from, or why nothing changed, and which changed books can be mailed now.
+
+**Requirements:** R15, R25, R16.
+
+**Dependencies:** Unit 4.
+
+**Files:**
+- Create: `tools/cover_result_page.py`
+- Modify: `tools/cover_change.py` (`result`)
+- Test: `tests/test_cover_change_result.py`
+
+**Approach:**
+- `result [--sheet S] [--log-dir DIR]` reads the sheet's rows and answers, `candidates.json` and the
+  journal, hashes each live file, and writes `result\<sheet>\result.html`. A book's state is what
+  the folder shows now: as applied, put back, changed since, or missing. The session opens no file
+  of this folder.
+- The page, for Joe: one entry per ticked row and per row changed by name. Old cover, new cover, the
+  source (his own picture; cut from the book's own cover; published, with the kind of match), or the
+  reason it was not changed, in plain words for each code.
+- Every value on the page that this tool's own code did not write is escaped: what comes from a
+  book, a file name, a log line, and later what a book site returned. The page holds no script, and
+  its policy line allows none and no load from the network.
+- Per changed book, the mail copy: an EPUB beside the file carries the new cover, so the book can be
+  mailed now (`mail_ready`); or none lies there, and the book is mailed only with Unit 7 in the tree
+  the send runs from. The page says why: the older send builds a mail copy without any cover and
+  leaves it beside the book.
+- Mailed before: the daily logs under `--log-dir` (default: the `logs` folder of the project that
+  owns the Kindle folder) are searched for mail lines that name the book's file. Such a book is
+  marked: an old copy is on the Kindle, it keeps its old cover and its reading place, and the new
+  cover shows on a copy mailed now. The page says once that a book sent another way is not known.
+- A foot: the room the kept files take, how to put a book back, and the EPUBs that `undo` set aside,
+  with where they lie.
+- The line: counts by source and by reason, the count mailed before, and the row ids that are
+  `mail_ready`.
+
+**Patterns to follow:** `tools/cover_sheet_page.py` (the page's escaping, and how it shows a cover
+beside a row).
+
+**Test scenarios:**
+- Happy path: a sheet with one row per outcome (own picture, cut, not changed for two reasons, put
+  back): the page has one entry each with the right words, and the line's counts match.
+- Happy path: a log with a mail line for one changed book's file: that entry is marked, the line says
+  one, and the address in the log line appears nowhere in the page or the line.
+- Edge case: a title, a file name and a log line with `<`, `&` and a quote are on the page as text
+  and make no element; the page holds no script element.
+- Edge case: a changed book with an EPUB beside it is `mail_ready` in the line and on the page; one
+  without is not, and the page says what to wait for.
+- Edge case: `result` writes nothing but `result.html` into its folder.
+- Edge case: a changed book whose live file has other bytes now is shown as changed since, and one
+  whose file is gone as missing; neither stops the page.
+- Edge case: no log folder, or logs with no mail line: nothing marked, and the page says the logs
+  know of none.
+- Edge case: a changed book whose file name differs from a mailed file only by a longer name is not
+  marked.
+- Error path: `unknown_sheet`; a sheet with no answers (`no_answers`).
+- Integration: after apply and undo of one row, the page shows it as put back, with its old cover in
+  both places.
+- Integration: after an undo that set an EPUB aside, the foot names it and the folder it is in.
+
+**Verification:**
+- Every ticked row of the sheet is on the page exactly once, and the counts in the line add up to the
+  ticked rows.
+
+- [ ] **Unit 6: The first real pass: four books**
+
+**Goal:** The three jackets and the small cover on a white page (`c018`, `c031`, `c047`, `c032`) get
+their own front cover, on the real folder, and Joe sees one of them on his Kindle.
+
+**Requirements:** R6, R12, R13, R15; the success criterion of a real changed book.
+
+**Dependencies:** Units 1 to 5 merged; Joe's go.
+
+**Files:**
+- Modify: `docs/brainstorms/2026-12-23-eb496-cover-replacement-requirements.md` (the result)
+
+**Approach:**
+- Run from this work tree with `--kindle-dir` on the main tree's folder. The main tree is not pulled.
+- The session makes the four ruled proofs, names the fractions, and looks at the four cut proofs.
+- A part that comes out under the floor is not applied and not enlarged. That book waits for the
+  lookup, and the pass reports how many of the four it could serve.
+- `apply --rehearse` on the four, then, on Joe's go, `apply`. Then `result`.
+- The folder's other files are compared before and after: names, sizes, digests, time stamps.
+- One of the four is put back and applied again, to see the undo on a real file.
+- What Joe does: he mails one changed book and looks. Nothing is mailed for him. The book he mails
+  is one that `result` names `mail_ready`: an EPUB with the new cover lies beside it. A changed book
+  without one is not mailed from a tree that lacks Unit 7, because the older send would build a mail
+  copy with no cover and leave it there. When none of the four is ready, his look waits for Unit 7
+  in the tree he sends from, and this unit still shows the change and the undo on real files.
+
+**Test expectation:** none -- an operation on real files, checked by the folder comparison and the
+result sheet.
+
+**Verification:**
+- The books served are changed and no other file is; the kept files' digests are the sheet's; the
+  put-back file equals its kept original; the result sheet lists 43 rows, with the changed ones
+  marked.
+
+### Phase B: the cover reaches the Kindle and stays
+
+- [ ] **Unit 7: A mail copy built at send time carries the book's cover**
+
+**Goal:** `Send-ToKindle -Email` never mails a changed book without its cover, and never another
+book's EPUB.
+
+**Requirements:** R25.
+
+**Dependencies:** None in code. It can land before Phase A, and that is the better order: Joe's
+look at a mailed book (Unit 6) needs it for every changed book that has no EPUB beside it. It takes
+effect for his sends only once the tree he sends from has it, which waits for EB-494's last run.
+
+**Files:**
+- Modify: `module/EbookAutomation.psm1` (`Send-ToKindle`, `Get-EbookOwnDetails` or a sibling)
+- Test: `tests/Send-ToKindle.Email.Tests.ps1`
+
+**Approach:**
+- The EPUB beside a Kindle file is `<stem>.epub`, and the saved HTML is `<stem>_kindle.html`, each by
+  its exact name. Today both are found by the start of the name (the HTML without any order), so a
+  book whose name begins with another book's name can be mailed as that one.
+- When an EPUB is built at send time (from the saved HTML, or from the Kindle file), the Kindle file's
+  own cover is read first and given to Calibre as `--cover`. It goes after `--title` and `--authors`,
+  which stay next to each other. Both ways of building get it, so neither depends on what the
+  conversion carries over.
+- The cover comes out of the run that already reads the file's own details: `Get-EbookOwnDetails` and
+  `Export-EbookOpf` take an optional cover path and add `--get-cover` to the same `ebook-meta` run on
+  the neutral copy. It is one process a send, as today, and the existing mocks of `Export-EbookOpf`
+  stay valid.
+- The cover file is a module temp file (`Get-EbookTempPath`) and is removed on every way out.
+  `Send-ToKindle` has no `finally` today; the build and the send go inside one.
+- The `-WhatIf` question comes after the EPUB is built, as today. So the cover is read under
+  `-WhatIf` too, and removed again.
+- A Kindle file with no cover of its own builds its EPUB as today, and the log says so.
+- Only a `.kfx` gets an EPUB built at send time, as today. An `.azw3` given to `Send-ToKindle -Email`
+  is refused as before; its mail copy is the EPUB a conversion with `-EmailToKindle` leaves beside
+  it, which Unit 4 changes.
+- Nothing else about the send changes: the title and author, the return value, the log lines.
+
+**Patterns to follow:** the EB-475 and EB-481 cases in `tests/Send-ToKindle.Email.Tests.ps1`.
+
+**Test scenarios:**
+- Happy path: a `.kfx` with saved HTML and no EPUB: Calibre is called with `--cover` and a path
+  under the module's temp folder, after `--title` and `--authors`, and that file is gone after the
+  call.
+- Happy path: a `.kfx` with no saved HTML and no EPUB: the EPUB built from the Kindle file gets the
+  same `--cover`.
+- Happy path: a `.kfx` with `<stem>.epub` beside it: that file is mailed and nothing is built.
+- Edge case: `<stem> - Part 2.epub` lies beside `<stem>.kfx` and `<stem>.epub` does not: nothing is
+  taken from the folder, and an EPUB is built.
+- Edge case: only `<stem> - Part 2_kindle.html` is among the saved files: it is not used, and the
+  EPUB is built from the Kindle file.
+- Edge case: the Kindle file has no cover: the EPUB is built without `--cover`, with one log line.
+- Edge case: `-WhatIf`: nothing is mailed, and the temp cover is gone.
+- Error path: reading the cover fails: the send goes on without `--cover`, with a WARN, and still
+  returns as before.
+- Error path: Calibre's build fails: the temp cover is gone.
+- Integration: no test sends a mail; the mail step is mocked as in the existing file.
+
+**Verification:**
+- The existing Pester cases pass unchanged: none relies on the match by the start of a name, and
+  none puts an EPUB beside a `.kfx`. `ebook-meta` still runs once a send.
+
+- [ ] **Unit 8: A chosen cover stays when the book is converted again**
+
+**Goal:** `Convert-ToKindle` uses the cover chosen for a book in place of page 1.
+
+**Requirements:** R14.
+
+**Dependencies:** Unit 4 (the journal's commit and withdrawal lines).
+
+**Files:**
+- Modify: `tools/cover_change.py` (`chosen`)
+- Modify: `module/EbookAutomation.psm1` (`Convert-ToKindle`, one private helper)
+- Modify: `feature-manifest.json`, `CLAUDE.md`
+- Test: `tests/test_cover_change_chosen.py`, `tests/Convert-ToKindle.ChosenCover.Tests.ps1`
+
+**Approach:**
+- `chosen --kindle-dir DIR --name FILE [--source-sha256 HEX]` answers with one line: use a picture,
+  and which, or use none, with the code. It reads the journal: a book's chosen cover is the picture
+  of its last commit, unless an undo came after. It matches by folder and name, or by folder and
+  source. The name counts without its extension: a conversion that falls back to AZW3 writes the
+  same name with another one. Two records under one such name with different pictures are no match
+  (`ambiguous`). A match by name for a book with no source on record adds a line with the source
+  given. A match by name for a book whose record names another source is no match (`other_source`).
+- The picture is hashed before it is handed out; one that no longer has its digest is not used
+  (`picture_changed`).
+- `Convert-ToKindle` asks once it knows its output name and has its cover (page 1 of a PDF, or an
+  EPUB's own), before Calibre runs, and only when the output folder is the Kindle folder of the
+  settings (`paths.kindle`, compared as full paths; without `-OutputDir` it is that folder). A
+  conversion answered from the cache writes no file and asks nothing.
+- The source's digest is computed today after Calibre, for the record beside the book. It is computed
+  once, before the question, and serves both. Python gets it in small letters. When it cannot be
+  computed, the question goes by name alone.
+- On "use", the picture is copied to a temp file of the module, and the copy takes the cover's place.
+  The Kindle file, a `-ProduceEpub` copy and the copy the conversion saves under `data/covers/` all
+  get it. The page-1 picture that the module made is removed then. An EPUB source's own cover file
+  stays where it is: the HTML may link it. The conversion never holds a path into the work folder,
+  so no cleanup of its own can remove a checked picture.
+- The log line is `Kindle: chosen cover used` or `Kindle: chosen cover not used reason=<code>`.
+- The helper is private and adds no parameter to `Convert-ToKindle`: the text above its `param`
+  block is near the limit that `tools/verify-manifest.ps1` checks. It follows `Get-EbookSourceRoute`:
+  a process with a time limit, which never throws and answers in fixed codes (`no_interpreter`,
+  `timeout`, `exit_N`, `unparseable`), with the tool's path and the time limit open to a test. The
+  last line is read as JSON, and a reason counts only in the shape of a code. It does not go through
+  `Invoke-LlmTargetCli`: that one has no time limit, and the EB-407 tests count its calls. Unlike
+  `Get-EbookSourceRoute`, it hands each value over as an argument of its own (the process's argument
+  list, in the `--name=value` form), never inside one built command line: a folder that ends in a
+  backslash, or a book name that starts with a dash or holds `$(`, must arrive as it is.
+- A failed or slow answer never stops a conversion: the book's own cover is used, with a WARN. The
+  existing Pester cases point `paths.kindle` at their output folder and have no Python, so the helper
+  answers `no_interpreter` in each of them, with that WARN and nothing else.
+- The file such a conversion writes is a new file. The journal does not follow it: `apply` and `undo`
+  see `changed:file`, and the way on is a new sheet.
+- The regression harnesses that convert into the main tree's Kindle folder (`tools/test_pipeline.py`,
+  `tools/batch_qa.py`) get a chosen cover like any other conversion into it. The benches write to
+  folders of their own and never ask.
+- PowerShell computes no rule: it passes the name and the source's digest and acts on the answer.
+
+**Patterns to follow:** `Get-EbookSourceRoute` (a helper process with a time limit and fixed codes);
+`tests/Convert-ToKindle.BookDetails.Tests.ps1` (asserting Calibre's arguments);
+`tests/Module.TempFiles.Tests.ps1` (reading a file inside the Calibre mock); `Get-EbookTempPath`.
+
+**Test scenarios:**
+- Happy path: a commit for folder and name: `chosen` answers "use" with the picture's path, and the
+  journal now holds a line with the source's digest.
+- Happy path: the same source under another output name: a match by source.
+- Edge case: a commit followed by an undo: no match. A second commit after it: a match, with the
+  second picture.
+- Edge case: the same name with another source's digest: `other_source`, no picture.
+- Edge case: another folder with the same name: no match. No journal at all: no match, exit 0.
+- Edge case: a commit for `<name>.kfx` and a question for `<name>.azw3`: a match. Commits for both
+  with different pictures: `ambiguous`, no picture.
+- Edge case: an EPUB source that brings its own cover and a chosen cover for its output name: the
+  chosen one is used, and the EPUB's own cover file is still where it was.
+- Error path: a journal that cannot be read: "use none" with `unreadable`, exit 3; a picture whose
+  bytes changed: `picture_changed`. The conversion's helper treats both as no chosen cover, with a
+  WARN.
+- Integration (Pester): with the helper answering "use", Calibre's arguments carry `--cover` with a
+  temp path whose bytes are the chosen picture's. At the end that temp file and the page-1 picture
+  are gone, and the picture in the work folder is still there.
+- Integration (Pester): with `-ProduceEpub`, the EPUB step gets the same cover.
+- Integration (Pester): an output folder that is not the Kindle folder: the helper is not called.
+- Integration (Pester): the helper running out of time: the conversion goes on with page 1 and one
+  WARN line.
+- Integration (Pester): a book name with `$(`, a backtick, a curly quote and a leading dash, and a
+  Kindle folder given with a backslash at its end: the stand-in tool receives each value exactly.
+- Integration (Pester): the record beside the book holds the same source digest as before the change,
+  and the source is hashed once.
+
+**Verification:**
+- A conversion into another folder behaves exactly as before, and `tests/Module.TempFiles.Tests.ps1`
+  and `tools/verify-manifest.ps1` still pass.
+
+### Phase C: the published cover
+
+- [ ] **Unit 9: The lookup's core, and a rehearsal that measures it**
+
+**Goal:** One edition-by-edition lookup through Calibre's plugins, with our match rule and fixed
+outcome codes; and numbers on what it returns, before any real title is sent.
+
+**Requirements:** R3, R4, R5, R19, R23.
+
+**Dependencies:** Unit 1. Joe's go for the rehearsal.
+
+**Files:**
+- Create: `tools/cover_lookup.py`, `tools/cover_lookup_calibre.py`
+- Test: `tests/test_cover_lookup.py`
+
+**Approach:**
+- `tools/cover_lookup_calibre.py` runs inside Calibre for one book: title, author and year in, one
+  JSON answer out. It calls the Google Books plugin's `identify` with the plugin's fallback to a web
+  search stopped, lists the editions with year, ISBNs and Google's id, and on request fetches a cover
+  for one edition. It reports the plugin versions and refuses others than those it was written for.
+- The script takes its question from a file and writes its answer to a file, both in a temp folder
+  that is removed on every way out. What the Calibre process prints is thrown away: the plugins log
+  the title and author they ask for. A fetched cover is handed over as a file, and its size is
+  checked against the byte limit before it is read.
+- Stopping the web search is tested, not trusted. The part of the script that does it is a function
+  of its own, and a unit test runs it against a stand-in plugin whose `identify` reaches for the
+  fallback: the stand-in search is never called, and the answer says the fallback was stopped.
+- The order of the work: the script and one raw run of the rehearsal come first. When the plugins
+  return nothing at all, the unit stops there and the gate below applies, before the rest is
+  written.
+- `tools/cover_lookup.py` holds everything that is ours: the match rule (title, author, year), the
+  order of editions tried (as returned, at most three covers fetched for a book), the picture rule on
+  what comes back, and the outcome: `found`, `too_small`, `no_cover`, `year_differs` (with whether a
+  year either side would have agreed), `none_found`, `could_not_ask:<code>`.
+- One Calibre process per book under a deadline, with the process tree stopped at it. A deadline
+  passed is `could_not_ask:timeout`. Nothing is asked twice in a run.
+- **The rehearsal**, on Joe's go: about ten invented queries for well-known titles long out of
+  copyright, with a year each, and one title and author made of nonsense that no book site can
+  match. It prints, per query, the code, the number of editions, and the pixel size of each cover
+  fetched, by each of the two cover routes; and once, the hosts that were contacted and whether each
+  was reached by `https`. The nonsense query must end in `none_found` with the fallback recorded as
+  stopped and no search engine among the hosts; otherwise the rehearsal fails and Unit 10 is not
+  built. Its numbers go into this plan, and the hosts into the origin's R19.
+- **A gate:** if the rehearsal returns no cover that passes the picture rule, Unit 10 is not built as
+  written. The numbers go to Joe with the choices: a lower floor after he has seen such a cover on the
+  Kindle, an upgrade of Calibre after EB-494's last run, or generated covers for all (stage 3).
+
+**Execution note:** The match rule is written test-first, on invented titles.
+
+**Patterns to follow:** `run_calibre` in `tools/book_own_cover.py`; the three-codes rule of
+`docs/solutions/measurement-harness-null-equals-null-false-agreement-2026-12-12.md`.
+
+**Test scenarios:**
+- Happy path (match): "The Oil Kings: How the U.S., Iran..." against "The oil kings" by the same
+  author in the same year matches; the same title by another author does not; the same title and
+  author a year later is `year_differs`, marked as within one year.
+- Edge case (match): accents, a leading article, an ampersand against "and", "Last, First" against
+  "First Last", two authors of whom the edition names one: each with its stated result.
+- Edge case: a book with no year is never asked; the caller gives it `no_year`.
+- Happy path (stand-in for Calibre): two editions, the second in the right year with a cover that
+  passes: `found`, with that edition's ISBN and year recorded and the kind `title_author_year`.
+- Error path: the stand-in answers with an error text: `could_not_ask:<code>`; it answers "none"
+  cleanly: `none_found`; it names an edition in the right year whose cover is missing: `no_cover`;
+  whose cover is 300 px high: `too_small`; whose cover is a broken file: `could_not_ask:picture`.
+- Error path: the stand-in reports another plugin version: `calibre_changed`, and nothing is asked.
+- Error path: the stand-in never answers: stopped at the deadline, `could_not_ask:timeout`.
+- Edge case: a fourth edition with a cover is not fetched after three tries.
+- Error path: a stand-in plugin whose `identify` reaches for the web search: the stand-in search is
+  not called, the answer records the fallback as stopped, and the outcome is `none_found`.
+- Error path: a cover file larger than the byte limit is not read: `could_not_ask:picture`.
+- Edge case: after a lookup, neither stream of our process holds the title or the author, also when
+  the stand-in child prints them.
+- Integration: no test opens a connection. Of the script that runs inside Calibre, the function that
+  stops the web search is tested with a stand-in; the rest is covered by the rehearsal alone, and
+  the test file says so.
+
+**Verification:**
+- Every path ends in exactly one of the fixed codes, and "none" is reported only when Google Books
+  answered and no edition matched.
+
+- [ ] **Unit 10: `find`, and the first lookup on the real sheet**
+
+**Goal:** Every ticked book that can be looked up is looked up once; the covers found are applied;
+the counts say how many books are left for stage 3.
+
+**Requirements:** R3, R4, R5, R22, R27, R12, R15.
+
+**Dependencies:** Units 4, 5, 9 and its gate. Joe's go.
+
+**Files:**
+- Modify: `tools/cover_change.py` (`find`)
+- Modify: `tools/cover_result_page.py` (the published source and the lookup's reasons)
+- Modify: `CLAUDE.md`, `feature-manifest.json`,
+  `docs/brainstorms/2026-12-23-eb496-cover-replacement-requirements.md` (the counts)
+- Test: `tests/test_cover_change_find.py`
+
+**Approach:**
+- `find [--sheet S] [--row ID ... | --file NAME ...] [--title T --author A --year Y]`: the ticked
+  rows without a candidate. Left out with a code and never asked: an own book (`own`, by any sheet's
+  mark), a missing or placeholder title or author by stage 1's rule (`details_missing`), no year
+  (`no_year`). The title and author are the sheet's answers; the three options override them for
+  one named book, on Joe's word, and the candidate records that it was found by details given on
+  the command. A book that is not ticked is ticked first, with `take --by-rule --tick`, on his word.
+- A pause between books; three `could_not_ask` in a row end the run (`blocked`), and the rows not
+  reached are `not_asked`. A row asked in an earlier run with a clean answer is not asked again
+  unless named.
+- A `found` picture becomes the book's candidate (`published`), with the edition's title, author,
+  ISBN and year and the kind of match. The result page shows them beside the book's own, for Joe.
+  They come from a book site: each is cut to a stated length, a year and an ISBN count only in their
+  digit shapes, and the page escapes them like any value it did not write. `find` changes no book:
+  `apply` follows.
+- The line: counts by code; of `too_small`, the count by size band; of `year_differs`, how many were
+  within one year; and the sum left for stage 3 (`none_found`, `no_cover`, `year_differs`,
+  `no_year`).
+- The first real run, on Joe's go: `find`, then `apply --rehearse`, `apply`, `result`. The counts go
+  into the origin document, and stage 3 is planned from them.
+
+**Patterns to follow:** `take_by_rule` in `tools/cover_sheet.py` for a command that works from the
+sheet's answers.
+
+**Test scenarios:**
+- Happy path: a sheet of six ticked rows and a stand-in lookup with one answer of each kind: one
+  candidate recorded, the line's counts are one each, exit 1 (rows left with a code).
+- Edge case: an own row, a row with a placeholder author and a row with no year are never passed to
+  the lookup, and the stand-in's call count shows it.
+- Edge case: a second `find` asks only the row that could not be asked before; `--row` asks a row
+  again whatever its last answer.
+- Edge case: `--title`, `--author` and `--year` without exactly one `--row`: `usage`.
+- Error path: three failures in a row: the run stops with `blocked`, the rows not reached are
+  `not_asked`, exit 1, and the next run asks them.
+- Edge case: a row that only an older sheet marks as own is `own` and is never passed to the lookup.
+- Edge case: an edition whose title and author hold markup: the result page shows them as text, and
+  an ISBN or a year that is not digits is left off the page.
+- Edge case: a cover found with `--title` given for a named row is applied although the sheet's title
+  differs.
+- Error path: the lock is held: `busy`. No Calibre: `no_calibre`, exit 3.
+- Integration: `find`, `apply`, `result` on the stand-in: the found row's book carries the picture,
+  and the result page names its source as published, by title, author and year.
+- Edge case: no line holds a title, an author or an ISBN.
+
+**Verification:**
+- Each ticked row has exactly one outcome, and the counts add up to the ticked rows.
+- On the real sheet: 43 rows accounted for, and the number left for stage 3 is written down.
+
+## System-Wide Impact
+
+- **Interaction graph:** `Convert-ToKindle` gains one question to a Python command before Calibre
+  runs, only for the real Kindle folder. `Send-ToKindle -Email` reads a Kindle file's cover when it
+  builds an EPUB, and finds the EPUB beside a file and its saved HTML by their exact names.
+  `Invoke-EbookPipeline` and `Invoke-ConvergeLoop` call both and get the same. The scheduled
+  pipeline task runs as the same user and so reads the same journal.
+- **Stage 1's sheet:** a changed file keeps its time stamp, so `build --new` does not list it and no
+  changed book comes back on a later sheet. A full `build` reads every file again and shows the
+  covers the books then carry, a fetched cover or a picture file of Joe's among them, as R21 says
+  for any book that is not his own; before one, Joe is asked which files are his own, as before
+  every build. A book converted again is a new file and is listed, as any conversion is, with its
+  chosen cover (Unit 8). A `build` that runs while a cover is
+  being changed leaves a file caught in the swap out and says so, as it does for any file that
+  changes while it is read; it is run again afterwards.
+- **Error propagation:** in Python every failure is a fixed code on one line; in PowerShell a failed
+  question about a chosen cover, or a failed read of a cover for the mail copy, is a WARN and the old
+  behaviour, never a failed conversion or a failed send.
+- **State lifecycle risks:** a change broken off at any step is settled from the journal and the
+  file's digest. `kept\` and `set_aside\` only grow; the result sheet says how large they are.
+  `candidates.json` is written through a temp file and a replace, and nothing is decided from it
+  alone. The journal only ever gains lines, each written through to disk; a last line cut off by a
+  crash is taken off before the next one is added.
+- **API surface parity:** the USB route of `Send-ToKindle` sends the Kindle file itself, which
+  carries the new cover. `-CoverImage` there is unchanged.
+- **Integration coverage:** the real writers on real formats are covered by the probe (Unit 2), the
+  rehearsal on the real folder (Unit 6) and, for EPUB and AZW3, the live tests. KFX cannot be made in
+  a test without Kindle Previewer and is covered by the probe and the first pass only.
+- **Unchanged invariants:** no Kindle file's text, title, author or identifiers; the pattern
+  database; what `data/covers/` is (a conversion saves the cover it used there, and nothing reads
+  it); the seven files of `_compute_pipeline_hash`; what `Send-ToKindle` returns
+  and logs; conversions into any folder but the configured Kindle folder.
+
+## Alternative Approaches Considered
+
+- **`fetch-ebook-metadata`, the command the origin had in mind.** Rejected for the three faults under
+  *Problem Frame*. It becomes usable for covers with Calibre 9.21.
+- **Asking Open Library or Google Books directly from Python.** Simpler to test, and it would give the
+  same answers. Rejected for now because R19 names Calibre's lookup as the only request; changing that
+  is Joe's word, not a planning choice.
+- **Upgrading Calibre now.** It mends the command and brings Amazon's large covers back through a
+  headless browser. Rejected for now: it changes the converter while EB-494 measures it, and it is a
+  larger change than this stage needs before the rehearsal has shown that the yield is poor.
+- **A new conversion of each book with `--cover`.** It would give a clean file in every format.
+  Rejected: the saved HTML cannot be converted again (pooled pictures), and no file names its source.
+- **Changing only the mail copy.** Joe sees only what is mailed. Rejected: the Kindle file is what the
+  sheet shows and what a later send builds from, so the two would disagree for ever.
+- **A rule that finds the spine of a jacket.** Rejected for four books; the session names the part.
+
+## Risks & Dependencies
+
+| Risk | Mitigation |
+|------|------------|
+| The writer reports success and wrote nothing, or wrote something else | The four checks on the copy; nothing replaces a book unchecked |
+| A KFX written whole comes back with changed text | Text compared before and after; the first original kept; undo exact |
+| A cover the session misjudged, or a wrong published match, replaces a good cover without a look | Undo per book; the result sheet shows Joe old and new side by side; the year rule |
+| A book of Joe's own reaches a page the session opens, or its title goes out in a lookup | A file that any sheet marks as his own is own for every command here; own rows on no cut proof; the session opens no result page and no picture file of his; a changed file keeps its time stamp and so does not come back as a new book |
+| The stop on Google's web-search fallback does not hold, and a title goes to a search engine | The script fails closed; a unit test runs the stop against a stand-in; the rehearsal's nonsense query must show it stopped, with no search engine among the hosts |
+| Text from a book site, or a title, runs as markup in the result page | Every value the tool did not write is escaped; the page holds no script and its policy allows none |
+| An EPUB built at a later send carries a cover that was undone | `undo` sets it aside; the next send builds a fresh one from the put-back file |
+| A power loss leaves a renamed file whose bytes never reached the disk | Kept files and new files are written through to disk before they get their names |
+| A conversion finishes a book's file in the instant before the swap | The swap never overwrites: the live file is renamed aside and hashed first |
+| The lookup returns only small covers on Calibre 9.9 | The rehearsal measures first; the gate before Unit 10; the choices go to Joe |
+| The Google plugin is blocked or changes | `could_not_ask`, never "none"; three in a row end the run; the script refuses other plugin versions |
+| A conversion or the scheduled task writes a book while `apply` replaces it | The digest check just before the replace, the new hash after it, `file_in_use`; the next run reports `changed:file` |
+| Kept originals fill the disk (files up to 745 MB) | A space check before each change; the result sheet shows the total; `EBOOK_COVER_CHANGE_DIR` moves the folder |
+| A changed book is mailed before Unit 7 is live in the main tree, and the older send leaves a mail copy without a cover beside it | `result` names the books that are `mail_ready`, and Joe mails one of those; Unit 7 can land first; a mail copy left without a cover is changed by the next `apply` like any EPUB beside the file |
+| The module change reaches the main tree only when it is pulled, which waits for EB-494 | Units 1 to 6 need no pull (they run from this work tree with `--kindle-dir`); the sheet states what is not live yet |
+| A title or a file name leaks into a line, a log or a proof | One JSON line of counts, ids and codes; nothing of a book on either stream, a Calibre child's output thrown away; tests assert both streams; own books on no proof |
+
+Dependencies: Calibre 9.9 with KFX Input 2.30.0 and KFX Output 2.19.0, as installed; stage 1's sheet
+`20261223-1` and its answers; Joe's go at Units 6, 9 and 10.
+
+## Phased Delivery
+
+- **Phase A** lands first because everything else rests on a safe change and an exact undo, and
+  because four books can be done with no lookup at all.
+- **Phase B** makes the change show on the Kindle for a book with no mail copy yet, and keeps it
+  through a new conversion. It is live for Joe once the main tree is pulled. Unit 7 of it stands
+  alone and is best landed first, as a small pull request of its own: until the tree Joe sends from
+  has it, a changed book without an EPUB beside it cannot be mailed with its new cover.
+- **Phase C** is last because it is the only part that sends anything out, and its second unit is
+  built only if the first shows that covers of a usable size come back.
+
+## Documentation / Operational Notes
+
+- `CLAUDE.md`: a section "Cover change (EB-496, stage 2)" beside stage 1's: the commands, the codes,
+  the work folder, what the session may open (`cut\` only, never `candidates.json`,
+  `journal.jsonl`, `result\`, `kept\`, `set_aside\` or `pictures\`), and that real runs need Joe's
+  go. Stage 1's section loses "not built".
+- `feature-manifest.json`: the new tools as critical files.
+- The origin document gets a dated note of what planning settled, and the counts after Units 6 and 10.
+- Real runs go from a work tree with `--kindle-dir`, or from the main tree once it is pulled. The
+  work folder is never inside either.
+- `ce:compound` after the last unit: `ebook-meta` as a writer, Calibre's lookup read from its source,
+  and the mail copy.
+
+## Sources & References
+
+- **Origin document:**
+  [docs/brainstorms/2026-12-23-eb496-cover-replacement-requirements.md](../brainstorms/2026-12-23-eb496-cover-replacement-requirements.md)
+- Stage 1's plan: `docs/plans/2026-12-23-002-feat-eb496-cover-contact-sheet-plan.md`
+- Related code: `tools/book_own_cover.py`, `tools/cover_sheet.py`, `tools/cover_sheet_page.py`,
+  `tools/book_filer/journal.py`, `tools/book_filer/actuate.py`, `module/EbookAutomation.psm1`
+  (`Convert-ToKindle`, `Send-ToKindle`, `Get-EbookOwnDetails`)
+- Related PRs: #342 (stage 1), #348 (`take --by-rule`)
+- External: Calibre 9.9.0 source and changelog (github.com/kovidgoyal/calibre);
+  manual.calibre-ebook.com (`ebook-meta`, `ebook-polish`, `fetch-ebook-metadata`, `calibre-debug`);
+  openlibrary.org/dev/docs/api/covers
