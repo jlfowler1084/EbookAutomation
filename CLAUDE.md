@@ -1026,10 +1026,47 @@ lines. Every other book comes out byte for byte as before.
   to 4.5, Wilson 21.7 to 3.1, Phoenix 82.4 to 45.1, ARC31 29.3 to 32.4 (its page 41: a running head now stands after the
   sentence). Six library books the rule was not made on: sentences cut in two 3,327 to 504, no real title lost.
 - Phoenix linked 581 notes (517 before), but most led to the first chapter's note of that number; now 358 (EB-439).
-- Not covered: hidden layers in several fonts (csapp, Kass, Origen: EB-482), headings that repeat ("Second Article") and are
-  dropped as running heads (EB-483), sentences cut in notes, and a list of plates, whose entries run together (EB-484).
+- Hidden layers in several fonts (csapp, Kass, Origen), and sentences cut in notes, are EB-482's (the next section). Not
+  covered: headings that repeat ("Second Article") and are dropped as running heads (EB-483), and a list of plates, whose
+  entries run together (EB-484).
 - To change a rule, add invented lines to `tests/test_fitted_ocr_layer.py` first, or a page to
   `tests/test_eb434_fitted_ocr_layer.py`, then compare the eight books.
+
+## Printed lines into paragraphs (EB-482)
+The extractor began a paragraph wherever the type changed from one line to the next: another size, bold, slanted, a line in
+the middle of the page. A hidden text layer in several fonts changes all that inside a sentence, and so does ordinary print
+(a short last line, a title in italics, a raised number). The pieces were then taken for headings. `tools/printed_lines.py`
+goes by the white space instead, in every PDF that `extract_with_pdfminer_html` lays out. The usual line distance and the
+lines that repeat are learnt from the whole book (`learn`), so the paragraphs are made after the page loop (`_group_lines`).
+- A line goes on with the paragraph above it (`goes_on`) when it stands at the usual distance under a full line, at the same
+  left edge, in type of about the same size. A sentence that stops in the middle and goes on in small letters needs no full
+  line. Bold type, a bullet, a number alone and a line that the book repeats begin something new. A note (EB-428), an entry of
+  a list (EB-463) and a column (EB-387) still begin a paragraph, and lines that made one before still do.
+- A line that shares its row with other text, or stands close under another line, is no heading (`no_heading`) unless its
+  type is larger than the text's or a bookmark names it: a table's cell, an operator, a piece of a sentence.
+- `rejoin_html_fragments` joins a sentence over the notes at the foot of its page, however long they are, and over a page
+  number that stands alone.
+- The number of a note goes over the page turn with its sentence, and says how many pages on it came from
+  (`_FROM_LATER_PAGE`, taken out once the notes are linked). The routes for footnotes (Strategies 3 and 4) look for its note
+  on that page, however much text stands between. A first version guessed instead: in monumental, whose notes count from 1 on
+  every page, 20 numbers led to the next page's note.
+- Strategies 4 and 5 are both tried, and the one that links more is taken (`_link_blocks_or_numbered_notes`): blocks of
+  footnotes on a third of the pages had been enough to stop there.
+- 50-book kit: five books are byte for byte the same, 45 change. Headings 9,112 to 6,636 (csapp 3,056 to 1,107), headings
+  that a sentence runs through 1,213 to 496, sentences cut in two 15,609 to 8,953 (6,286 of them in r04), note links 16,397
+  to 16,601 (Dionysius 532, 468 before; r09 904, 842; codex 166, 118). Every title that a bookmark gives and that was a
+  heading still is one. What goes out of the text is page numbers, "[Return]" labels in Decline, titles that stood there twice,
+  and pages of a printed contents list that had been glued to another page (Dionysius, r07).
+- Known costs: four short lines of text are lost. Two headings "Conclusion" of astrobiology now stand alone, and the older
+  rule for running heads drops them, as it had 11 of the 15 before (EB-483); a junk bookmark title overwrites two lines of
+  r05 (EB-448). Five right note links go in three poor scans (block1 2, Wilsonianism 2, Schurer 1), each beside a number that
+  the scan misreads. A section title right under a speck of the scan is no heading (csapp 3.4.1), nor is the second line of a few
+  titles (Israelology, Wilsonianism); "Appendix B" and its title are one heading in the Dead Sea calendar book. Not covered:
+  a second line that is set in and begins with a capital still begins a paragraph; code and the labels of figures in csapp
+  (some 560 headings); r04, whose text stands in a form object, where this route does not find it.
+- To change a rule, add invented lines to `tests/test_printed_lines.py` or a page to
+  `tests/test_eb482_lines_into_paragraphs.py` first, then compare whole books: read the headings that go, count the letters
+  (only page numbers and page heads may go), and look at where the note links lead.
 
 ## Joining split words (EB-462, EB-464, EB-474)
 `_fix_ligature_splits` (STEP 1c, `tools/extract_tts_text.py`) puts the pieces of split words back together ("fi gures",

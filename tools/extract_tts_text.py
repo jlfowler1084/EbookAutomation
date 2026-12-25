@@ -54,7 +54,7 @@ def _compute_pipeline_hash():
     for source in (here, here.with_name('ocr_page_layout.py'), here.with_name('ocr_double_pages.py'),
                    here.with_name('blank_pages.py'), here.with_name('fitted_ocr_layer.py'),
                    here.with_name('hidden_text.py'), here.with_name('scan_pictures.py'),
-                   here.with_name('ink_note_marks.py')):
+                   here.with_name('ink_note_marks.py'), here.with_name('printed_lines.py')):
         h.update(source.read_bytes())
     return h.hexdigest()[:16]
 
@@ -6390,6 +6390,21 @@ _COLUMN_NUMBER_KEPT = '<!--EB-387 number inside a column-->'
 # Marks an entry of a list that begins with a number ("1926 Law on ...") until the notes are linked: the linker takes a
 # paragraph that begins so for the note of that number. Then removed.
 _ENTRY_NUMBER_KEPT = '<!--EB-463 entry that begins with a number-->'
+# Stands behind a note number that came with the end of its sentence from a later page (rejoin_html_fragments), so many
+# pages on, until the notes are linked: its note is on that page.  Then removed.
+_FROM_LATER_PAGE = '<!--EB-482 pages on: %d-->'
+_FROM_LATER_PAGE_PAT = r'(?:<!--EB-482 pages on: (\d+)-->)?'
+_SIGNS_FOR_THE_LINKER = re.compile(r'<!--EB-(?:463|482) [^<>]*-->')
+
+
+def _tell_later_pages(text, pages_on):
+    """The text of a paragraph with _FROM_LATER_PAGE behind each of its last note numbers; `pages_on` has a number of
+    pages for each."""
+    marks = list(re.finditer(r'<sup>\d{1,4}</sup>', text))
+    for mark, pages in zip(reversed(marks), reversed(pages_on)):
+        if pages:
+            text = text[:mark.end()] + _FROM_LATER_PAGE % pages + text[mark.end():]
+    return text
 
 
 def _pages_in_two_columns(pdf_path, page_numbers=None):
@@ -6736,6 +6751,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
     except Exception as e:  # noqa: BLE001 - without boxes nothing is filtered
         log(f"  [WARN] Could not read the page boxes ({type(e).__name__}) - off-page text is kept")
         _visible_boxes = []
+    import printed_lines
     # EB-434: a scan's OCR layer fitted to the letter boxes has no line sizes of its own worth trusting.
     import fitted_ocr_layer
     try:
@@ -6758,6 +6774,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                               if _read_single_column else set())
     _column_pages = []
     _column_numbers_joined = 0
+    _page_lines = {}    # EB-482: {place in all_paras behind the page's marker: its lines, height and note breaks}
 
     for page_num, page_layout in enumerate(
             extract_pages(pdf_path, laparams=laparams, page_numbers=_pdfminer_page_numbers)):
@@ -6888,8 +6905,12 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                 # A digit is superscript when its font size < 80% of line's dominant size
                 # Bold/italic tags wrap spans that DIFFER from the line's dominant style
                 # <a> tags wrap hyperlinks detected from PDF link annotations (outermost)
+                # EB-482: a line in bold or slanted type gets a text with its own type tagged too ('styled'), for a
+                # paragraph that it shares with lines in plain type.
                 _variants = {}
-                for _as_code in ((True, False) if _code_chars is not None else (False,)):
+                for _variant in ((('code',) if _code_chars is not None else ()) + ('prose',)
+                                 + (('styled',) if dom_bold or dom_italic else ())):
+                    _as_code = _variant == 'code'
                     char_data_v = _code_chars if _as_code else char_data
                     sup_threshold = dominant_size * 0.8
                     page_links = pdf_links.get(pg, [])
@@ -6914,8 +6935,8 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                             ch_italic = dom_italic
 
                         # Only tag spans that differ from the dominant style
-                        want_em = ch_italic and not dom_italic
-                        want_strong = ch_bold and not dom_bold
+                        want_em = ch_italic and (_variant == 'styled' or not dom_italic)
+                        want_strong = ch_bold and (_variant == 'styled' or not dom_bold)
 
                         # Determine link state for this character
                         want_link = False
@@ -6999,9 +7020,10 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                     else:
                         text = re.sub(r'[\u00a0\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\t]+', ' ', text)
                         text = re.sub(r' +', ' ', text).strip()
-                    _variants[_as_code] = text
-                text = _variants[code_x0 is not None]
-                prose_text = _variants[False]
+                    _variants[_variant] = text
+                text = _variants['prose' if code_x0 is None else 'code']
+                prose_text = _variants['prose']
+                _fonts = [_c[2] for _c in char_data if _c[2] and _c[0].strip()] or ['']
                 is_bold = 'Bold' in dominant_font or 'bold' in dominant_font
                 is_italic = ('Italic' in dominant_font or 'italic' in dominant_font
                              or 'Oblique' in dominant_font or 'oblique' in dominant_font)
@@ -7011,6 +7033,8 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                 page_lines.append({
                     'text': text,
                     'prose_text': prose_text if code_x0 is not None else None,  # EB-435, see above
+                    'styled_text': _variants.get('styled'),                     # EB-482, see above
+                    'bold_ends': tuple('Bold' in _f or 'bold' in _f for _f in (_fonts[0], _fonts[-1])),
                     'font': dominant_font,
                     'font_name': dominant_font,  # EB-348: preserved for monospace detection
                     'size': dominant_size,
@@ -7080,69 +7104,22 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
 
         _note_edge_rows(page_lines)     # EB-458
 
-        # Group consecutive lines into paragraphs by font properties
-        _page_first_para = len(all_paras)
-        current_group = []
-        for li, ln in enumerate(page_lines):
-            _note_break = li in _note_breaks
-            if not current_group:
-                current_group.append(ln)
-                continue
-
-            prev = current_group[-1]
-
-            # Check if font properties match (same paragraph)
-            same_size = abs(ln['size'] - prev['size']) <= 0.5
-            same_bold = ln['bold'] == prev['bold']
-            same_italic = ln['italic'] == prev['italic']
-            same_align = ln['centered'] == prev['centered']
-
-            # Check vertical gap (paragraph break if gap > 1.5× font size)
-            vert_gap = prev['y0'] - ln['y0']  # positive = ln is below prev
-            line_height = max(prev['size'], ln['size'])
-            big_gap = vert_gap > line_height * 1.8
-            if big_gap and prev.get('_pitch') and ln.get('_pitch'):   # EB-434: the size says nothing about the gap
-                big_gap = vert_gap > fitted_ocr_layer.RUN_GAP * max(prev['_pitch'], ln['_pitch'])
-
-            # For heading-sized bold text, ignore centering differences
-            # (decorative chapter titles often mix centered/left-aligned lines)
-            is_heading_line = ln['bold'] and ln['size'] > 15
-            align_ok = same_align or is_heading_line
-
-            # Force paragraph break at footnote zone boundary
-            # pdfminer y-axis: y0=0 is bottom, page_height is top
-            # If previous line is in body zone and current crosses into footnote zone,
-            # break even if font properties match
-            footnote_threshold = page_height * 0.15
-            crossing_into_footnotes = (
-                prev['y0'] >= footnote_threshold and
-                ln['y0'] < footnote_threshold
-                and not (prev.get('_column_text') and ln.get('_column_text'))  # EB-387: a column goes on
-            )
-
-            if prev.get('_pitch') and ln.get('_pitch'):   # EB-434: running text; its edges say where a paragraph begins
-                align_ok = True
-                crossing_into_footnotes = False
-            if ln.get('_starts_paragraph'):
-                align_ok = False
-
-            if (same_size and same_bold and same_italic and align_ok and not big_gap and not crossing_into_footnotes
-                    and not _note_break
-                    and not ln.get('_starts_entry')     # EB-463: so does each entry of a list
-                    and not ln.get('_starts_column')):  # EB-387: the right column starts a paragraph
-                current_group.append(ln)
-            else:
-                # Flush current group as a paragraph
-                _flush_line_group(current_group, all_paras)
-                current_group = [ln]
-
-        if current_group:
-            _flush_line_group(current_group, all_paras)
-        if _column_pages and _column_pages[-1] == pg:
-            _column_numbers_joined += _join_lone_column_numbers(all_paras, _page_first_para)
-
+        _page_lines[len(all_paras)] = (pg, page_lines, page_height, _note_breaks)
         if pg % 50 == 0:
             log(f"  Extracted {pg}/{total_pages}+ pages...")
+
+    # EB-482: how far apart the lines of a paragraph stand is told by the whole book, so its paragraphs are made last.
+    _habits = printed_lines.learn(lines for _, lines, _, _ in _page_lines.values())
+    _markers, all_paras = all_paras, []
+    for _place, _marker in enumerate(_markers, start=1):
+        all_paras.append(_marker)
+        if _place not in _page_lines:
+            continue
+        pg, page_lines, page_height, _note_breaks = _page_lines[_place]
+        _page_first_para = len(all_paras)
+        _group_lines(page_lines, page_height, _note_breaks, _habits, all_paras)
+        if pg in _column_pages:
+            _column_numbers_joined += _join_lone_column_numbers(all_paras, _page_first_para)
 
     if pages_skipped > 0:
         log(f"  [WARN] Extraction completed with {pages_skipped} page(s) skipped due to timeout")
@@ -7561,10 +7538,77 @@ def _note_edge_rows(page_lines):
                 ln['_edge_row'] = facts
 
 
+def _group_lines(page_lines, page_height, note_breaks, habits, all_paras):
+    """Make paragraphs of the lines of a page: lines of one type, and lines that the printer set as one paragraph
+    (EB-482, tools/printed_lines.py). ``note_breaks``: the lines that begin the next note (EB-428)."""
+    import fitted_ocr_layer
+    import printed_lines
+    printed_lines.mark_rows(page_lines, habits)
+    current_group = []
+    for li, ln in enumerate(page_lines):
+        if not current_group:
+            current_group.append(ln)
+            continue
+
+        prev = current_group[-1]
+
+        # Check if font properties match (same paragraph)
+        same_size = abs(ln['size'] - prev['size']) <= 0.5
+        same_bold = ln['bold'] == prev['bold']
+        same_italic = ln['italic'] == prev['italic']
+        same_align = ln['centered'] == prev['centered']
+
+        # Check vertical gap (paragraph break if gap > 1.5× font size)
+        vert_gap = prev['y0'] - ln['y0']  # positive = ln is below prev
+        line_height = max(prev['size'], ln['size'])
+        big_gap = vert_gap > line_height * 1.8
+        if big_gap and prev.get('_pitch') and ln.get('_pitch'):   # EB-434: the size says nothing about the gap
+            big_gap = vert_gap > fitted_ocr_layer.RUN_GAP * max(prev['_pitch'], ln['_pitch'])
+
+        # For heading-sized bold text, ignore centering differences
+        # (decorative chapter titles often mix centered/left-aligned lines)
+        is_heading_line = ln['bold'] and ln['size'] > 15
+        align_ok = same_align or is_heading_line
+
+        # Force paragraph break at footnote zone boundary
+        # pdfminer y-axis: y0=0 is bottom, page_height is top
+        # If previous line is in body zone and current crosses into footnote zone,
+        # break even if font properties match
+        footnote_threshold = page_height * 0.15
+        crossing_into_footnotes = (
+            prev['y0'] >= footnote_threshold and
+            ln['y0'] < footnote_threshold
+            and not (prev.get('_column_text') and ln.get('_column_text'))  # EB-387: a column goes on
+        )
+
+        if prev.get('_pitch') and ln.get('_pitch'):   # EB-434: running text; its edges say where a paragraph begins
+            align_ok = True
+            crossing_into_footnotes = False
+        if ln.get('_starts_paragraph'):
+            align_ok = False
+
+        if ((same_size and same_bold and same_italic and align_ok and not big_gap and not crossing_into_footnotes
+                or printed_lines.goes_on(prev, ln, page_lines, habits))
+                and li not in note_breaks
+                and not ln.get('_starts_entry')     # EB-463: so does each entry of a list
+                and not ln.get('_starts_column')):  # EB-387: the right column starts a paragraph
+            current_group.append(ln)
+        else:
+            # Flush current group as a paragraph
+            _flush_line_group(current_group, all_paras)
+            current_group = [ln]
+
+    if current_group:
+        _flush_line_group(current_group, all_paras)
+
+
 def _flush_line_group(lines, all_paras):
-    """Helper: convert a group of lines with same font properties into a paragraph dict."""
+    """Helper: convert the lines of a paragraph into a paragraph dict."""
     if not lines:
         return
+    import printed_lines
+    printed = lines
+    lines, ends = printed_lines.one_paragraph(lines)
     # Join lines; a word broken by a hyphen is joined as printed (EB-382 D5): "chal-" + "lenge" ->
     # "challenge", "self-" + "made" -> "self-made". A code line carries its prose text too (EB-435), and this is
     # the text a paragraph has unless it is code.
@@ -7613,6 +7657,10 @@ def _flush_line_group(lines, all_paras):
         extra['_column_text'] = True
     if first.get('_starts_entry'):   # EB-463
         extra['_starts_entry'] = True
+    if printed_lines.no_heading(printed):    # EB-482
+        extra['_no_heading'] = True
+    if ends != (first['size'], first['size']):     # EB-482: the sizes of its first and last line, for the line they meet
+        extra['_first_size'], extra['_last_size'] = ends
     if all(ln.get('_set_apart') for ln in lines):   # EB-434
         extra['_set_apart'] = True
     elif any(ln.get('_pitch') for ln in lines):
@@ -7620,7 +7668,7 @@ def _flush_line_group(lines, all_paras):
     if any(ln.get('_inside') for ln in lines):
         extra['_inside_page'] = True
     if any(ln.get('_edge_row') for ln in lines):    # EB-458: _take_off_running_heads builds the paragraph again
-        extra['_edge_lines'] = lines
+        extra['_edge_lines'] = printed
     _sides = {ln.get('_column_side') for ln in lines}
     if len(_sides) == 1 and None not in _sides:
         extra['_column_side'] = _sides.pop()
@@ -7681,9 +7729,10 @@ def _join_lone_column_numbers(paras, start):
 _NUMBER_WORDS = (r'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|'
                  r'fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|'
                  r'first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|final')
+# A font's old-style figures may have codes for private use, U+E000 to U+F8FF (EB-482).
 _STRUCTURAL_LABEL_RE = re.compile(
     r'^(?i:chapter|part|book|volume)\s+'
-    r'(?:[IVXLCDM]+|\d{1,3}|(?i:(?:' + _NUMBER_WORDS + r')(?:-(?:' + _NUMBER_WORDS + r'))?))'
+    r'(?:[IVXLCDM]+|[\d\ue000-\uf8ff]{1,3}|(?i:(?:' + _NUMBER_WORDS + r')(?:-(?:' + _NUMBER_WORDS + r'))?))'
     r'\s*[.:]?$'
 )
 
@@ -7697,6 +7746,47 @@ def _is_structural_label(text):
     """
     text = text.strip()
     return bool(text) and text[0].isupper() and bool(_STRUCTURAL_LABEL_RE.match(text))
+
+
+_STOPS_IN_MID_SENTENCE = re.compile(r'[\w,;\-\u2013\u2014]\s*$')
+_PAGE_NUMBER_ALONE = re.compile(r'\W*\d{1,4}\W*')
+_TITLE_LETTERS = 200        # a page with fewer letters than this in a title's type is no page of text in that type
+
+
+def _without_tags(text):
+    return re.sub(r'<[^>]+>', '', text)
+
+
+def _is_note_below(para, below, body_size):
+    """Whether `below` is a note at the foot of the page on which the text `para` stops in mid-sentence (EB-482).  Notes
+    of 80 letters and more had kept the sentence from its end on the next page."""
+    text, size = _without_tags(para['text']), para.get('font_size', 0)
+    first_size = below.get('_first_size', below.get('font_size', 0))
+    if (_without_tags(below['text']).strip()[:1].islower()
+            and abs(first_size - para.get('_last_size', size)) <= 0.5):
+        return False            # its own sentence, in letters that a scan's text layer made smaller
+    return (below.get('page_number') == para.get('page_number')
+            and max(below.get('font_size', 0), first_size) < size - 0.7
+            and abs(size - body_size) <= 0.5
+            and not below.get('_starts_entry')
+            and not para.get('is_bold')
+            and bool(_STOPS_IN_MID_SENTENCE.search(text)))
+
+
+def _is_text_below(para_dicts, i, first, end):
+    """Whether what stands between the paragraph `i` and the next page is the page's text and no notes (EB-482): it stops
+    in mid-sentence as well, and the page has only a title's letters in the type of `i`.  A chapter's title over a text in
+    slightly smaller type had been joined to the next page's text."""
+    para, page = para_dicts[i], para_dicts[i].get('page_number')
+    below = [p['text'] for p in para_dicts[first:end] if p.get('text', '').strip() and p.get('page_number') == page]
+    if not below or not _STOPS_IN_MID_SENTENCE.search(_without_tags(below[-1])):
+        return False
+    above = 0
+    while i >= 0 and para_dicts[i].get('page_number') in (None, page):
+        if abs(para_dicts[i].get('font_size', 0) - para.get('font_size', 0)) <= 0.5:
+            above += len(para_dicts[i].get('text', ''))
+        i -= 1
+    return above < min(_TITLE_LETTERS, sum(map(len, below)))
 
 
 def rejoin_html_fragments(para_dicts, body_size, log):
@@ -7736,6 +7826,7 @@ def rejoin_html_fragments(para_dicts, body_size, log):
         # should not prevent merging of split body text.
         j = i + 1
         crossed = False
+        notes = None        # EB-482: the first of the notes looked past, which are looked at in their turn
         while j < len(para_dicts):
             cand = para_dicts[j]
             if cand.get('is_page_marker') or not cand.get('text', '').strip():
@@ -7761,6 +7852,12 @@ def rejoin_html_fragments(para_dicts, body_size, log):
             if cand.get('_is_a2_running_header'):
                 j += 1
                 continue
+            if (_is_note_below(a, cand, body_size) or notes and cand.get('page_number') == a.get('page_number')
+                    and _PAGE_NUMBER_ALONE.fullmatch(cand['text'])):         # or a page number below them
+                notes = notes or j
+                crossed = True
+                j += 1
+                continue
             break
         if j >= len(para_dicts):
             break
@@ -7769,9 +7866,10 @@ def rejoin_html_fragments(para_dicts, body_size, log):
 
         a_text = a['text'].rstrip()
         b_text = b['text'].strip()
+        a_plain, b_plain = (_without_tags(text).strip() or text for text in (a_text, b_text))
 
         if not a_text or not b_text:
-            i = j
+            i = notes or j
             continue
 
         # ── A chapter label on a line of its own is never merged (EB-383) ──
@@ -7779,22 +7877,31 @@ def rejoin_html_fragments(para_dicts, body_size, log):
         # at a numeral, and "Chapter II" before a short verse looks like a page
         # fragment; either weld hides the label from the "Chapter X" heading rule.
         if _is_structural_label(a_text) or _is_structural_label(b_text):
-            i = j
+            i = notes or j
+            continue
+
+        # ── A page number at the foot of its page begins no paragraph (EB-482) ──
+        if (_PAGE_NUMBER_ALONE.fullmatch(a_plain) and a.get('page_number') != b.get('page_number')
+                and not a.get('_column_text')):
+            i = notes or j
             continue
 
         # ── Code is never joined to what is around it (EB-435): its lines are its own ──
         if a.get('is_monospace') or b.get('is_monospace'):
-            i = j
+            i = notes or j
             continue
 
         # ── An entry of a list begins here (EB-463) ──
         # The entry before it ends in a number, which looks like a sentence cut in the middle.
         if b.get('_starts_entry'):
-            i = j
+            i = notes or j
             continue
 
         # ── Must be same font properties ──
-        same_size = abs(a.get('font_size', 0) - b.get('font_size', 0)) <= 0.5
+        # EB-482: of a paragraph in several sizes, the line that meets the other paragraph counts too
+        same_size = (abs(a.get('font_size', 0) - b.get('font_size', 0)) <= 0.5
+                     or abs(a.get('_last_size', a.get('font_size', 0))
+                            - b.get('_first_size', b.get('font_size', 0))) <= 0.5)
         same_bold = a.get('is_bold') == b.get('is_bold')
         same_italic = a.get('is_italic') == b.get('is_italic')
         # Allow italic mismatch for short page-boundary fragments where A
@@ -7808,23 +7915,23 @@ def rejoin_html_fragments(para_dicts, body_size, log):
         )
         same_font = same_size and same_bold and (same_italic or italic_mismatch_ok)
         if not same_font:
-            i = j
+            i = notes or j
             continue
 
         # ── Must be body-sized text (not headings) ──
         if abs(a.get('font_size', 0) - body_size) > 1.0:
-            i = j
+            i = notes or j
             continue
 
         # ── Skip if B looks like a heading ──
         if (b.get('is_all_caps') and len(b_text) < 100
                 and not b_text.endswith('.')):
-            i = j
+            i = notes or j
             continue
 
         # ── Detect whether A ends mid-sentence ──
         terminal = {'.', '!', '?', '\u201d', '\u2019', '"', "'", '\u2018', ')'}
-        a_last = a_text[-1]
+        a_last = a_plain[-1]
         a_ends_mid = a_last not in terminal
 
         # Also treat trailing prepositions/articles as mid-sentence
@@ -7837,8 +7944,8 @@ def rejoin_html_fragments(para_dicts, body_size, log):
             a_ends_mid = True
 
         # ── Detect whether B looks like a continuation ──
-        b_starts_lower = b_text[0].islower()
-        b_starts_continuation = b_text[0] in '.,;:)\u201d\u2019"\']\u2014\u2013'
+        b_starts_lower = b_plain[0].islower()
+        b_starts_continuation = b_plain[0] in '.,;:)\u201d\u2019"\']\u2014\u2013'
         b_is_short = len(b_text) < 150
 
         should_merge = False
@@ -7864,9 +7971,11 @@ def rejoin_html_fragments(para_dicts, body_size, log):
         # Over such a line, only a sentence that goes on on another page is joined.
         if crossed and not (b_starts_lower and a.get('page_number') != b.get('page_number')):
             should_merge = False
+        if should_merge and notes and _is_text_below(para_dicts, i, notes, j):
+            should_merge = False
 
-        # Don't merge if result would be absurdly long
-        if len(a_text) + len(b_text) > 5000:
+        # Don't merge if result would be absurdly long; a sentence that plainly goes on is joined all the same (EB-482)
+        if len(a_text) + len(b_text) > 5000 and not (a_ends_mid and b_starts_lower):
             should_merge = False
 
         # Don't merge if B starts uppercase, is > 200 chars, and there's a
@@ -7882,6 +7991,10 @@ def rejoin_html_fragments(para_dicts, body_size, log):
             a['text'] = joined if joined is not None else a_text + ' ' + b_text
             a['char_count'] = len(a['text'])
             a['line_count'] = a.get('line_count', 1) + b.get('line_count', 1)
+            a['_last_size'] = b.get('_last_size', b.get('font_size', 0))
+            pages_on = (b.get('page_number') or 0) - (a.get('page_number') or 0)
+            a['_notes_pages_on'] = (a.get('_notes_pages_on', [])
+                                    + [pages_on] * len(re.findall(r'<sup>\d{1,4}</sup>', b_text)))
             if a.get('_column_head') and not b.get('_column_head'):
                 # EB-387: a head welded to the text below it is no longer only a head, and a repeat of it must not
                 # take that text with it.
@@ -7893,7 +8006,7 @@ def rejoin_html_fragments(para_dicts, body_size, log):
             joins += 1
             # Don't advance i — check if more fragments follow
         else:
-            i = j
+            i = notes or j
 
     log(f"  Fragment rejoin: {joins} paragraphs merged")
     return para_dicts
@@ -9457,6 +9570,10 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
 
         # A paragraph looks like a heading if it's bold, or centered+short
         looks_like_heading = bold or (centered and char_count < 120)
+        # EB-482: a piece of a table or of the text, by where its line stands, unless its type is larger than the text's
+        amid_text = p.get('_no_heading') and size <= body_size + 0.5
+        if amid_text:
+            looks_like_heading = False
         display_override_em = False  # set by dedication guard
 
         # Check bookmark match first (authoritative for heading LEVEL)
@@ -9571,7 +9688,7 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         elif size > body_size and looks_like_heading:
             # Any other heading-like text larger than body → h3
             tag = 'h3'
-        elif bold and char_count < 100 and not text.endswith('.'):
+        elif bold and char_count < 100 and not text.endswith('.') and not amid_text:
             # Bold short text at body size → h3
             tag = 'h3'
 
@@ -9745,6 +9862,7 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             display_text = _COLUMN_NUMBER_KEPT + display_text
         elif tag == 'p' and p.get('_starts_entry') and re.match(r'(?:<[^>]+>)*\d', display_text):   # EB-463
             display_text = _ENTRY_NUMBER_KEPT + display_text
+        display_text = _tell_later_pages(display_text, p.get('_notes_pages_on', []))
 
         if tag == 'blockquote':
             # FIX: Split embedded attribution from blockquote text.
@@ -13927,6 +14045,7 @@ def _link_endnotes(html, log, note_links=()):
       1. Collected endnotes: single "Notes" heading at the back
       4. Footnote-div footnotes: entries inside <div class="footnotes"> blocks
       5. Notes "12. text" anywhere: footnotes, after each chapter or at the back
+         (both are tried, and the one that links more is taken: EB-482)
       3. Per-page footnotes: a raised number before the note, near its reference
       2. Notes after each chapter that the others do not know: "12 Text", or few of them
     Creates bidirectional links: body → endnote and endnote → body.
@@ -13947,8 +14066,7 @@ def _link_endnotes(html, log, note_links=()):
 
     total_sups = len(re.findall(r'<sup>\d{1,4}</sup>', html))
 
-    routes = [_link_endnotes_collected, _link_footnote_divs, _link_inline_note_paragraphs,
-              _link_per_page_footnotes, _link_notes_by_chapter]
+    routes = [_link_endnotes_collected, _link_blocks_or_numbered_notes, _link_per_page_footnotes, _link_notes_by_chapter]
     if note_links:
         routes.insert(0, lambda html, _, log: _link_notes_by_the_pdf(html, note_links, log))
     best_result, best_linked = html, 0
@@ -14612,6 +14730,13 @@ def _link_notes_by_chapter(html, total_sups, log):
     return _mark_entry_pairs(html, pairs)
 
 
+def _link_blocks_or_numbered_notes(html, total_sups, log):
+    """Strategy 4 or 5, whichever links more references (EB-482).  Blocks of footnotes on a third of the pages had been
+    enough to stop there, and the notes of the other pages stayed open."""
+    results = [route(html, total_sups, log) for route in (_link_footnote_divs, _link_inline_note_paragraphs)]
+    return min(results, key=lambda result: len(re.findall(r'<sup>\d{1,4}</sup>', result)))
+
+
 def _link_footnote_divs(html, total_sups, log):
     """
     Strategy 4: Link footnotes using <div class="footnotes"> structural markers.
@@ -14623,6 +14748,7 @@ def _link_footnote_divs(html, total_sups, log):
       2. Validates that the div contains numbered entries (filters out DRM/metadata)
       3. Extracts footnote numbers from entries
       4. Links <sup>N</sup> in the body section preceding each separator
+    A number that came from a later page with the end of its sentence has its note on that page (EB-482).
     """
     log("  Trying footnote-div linking (Strategy 4)")
 
@@ -14661,31 +14787,32 @@ def _link_footnote_divs(html, total_sups, log):
     counter = [0]
     replacements = []
 
-    for vi, (bi, block, entries) in enumerate(valid_blocks):
-        # Body section: from end of previous block (or start of file) to this separator
-        if bi > 0:
-            body_start = blocks[bi - 1].end()
-        else:
-            body_start = 0
-        body_end = block.start()  # position of the <hr>
-        body_html = html[body_start:body_end]
+    pages_of, _ = _pages_and_words(html)
+    entries_of = {bi: entries for bi, _, entries in valid_blocks}
+    entries_on = {}     # page: the entries of its blocks
+    for _, block, entries in valid_blocks:
+        entries_on.setdefault(pages_of(block.start())[0], []).append(entries)
 
-        # Find unlinked <sup>N</sup> in body section
-        sup_pat = re.compile(r'<sup>(\d{1,4})</sup>')
-        for sm in sup_pat.finditer(body_html):
-            num = sm.group(1)
-            if num in entries:
+    for bi, block in enumerate(blocks):
+        # Body section: from end of previous block (or start of file) to this separator
+        body_start = blocks[bi - 1].end() if bi > 0 else 0
+
+        for sup in re.compile(r'<sup>(\d{1,4})</sup>' + _FROM_LATER_PAGE_PAT).finditer(html, body_start, block.start()):
+            num, pages_on = sup.groups()
+            if pages_on:
+                own = entries_on.get(pages_of(sup.start())[0] + int(pages_on), [])
+            else:
+                own = [entries_of.get(bi, {})]
+            entry = next((entries.pop(num) for entries in own if num in entries), None)     # not matched again
+            if entry:
                 counter[0] += 1
                 uid = f"fndiv_{counter[0]}"
-                abs_start = body_start + sm.start()
-                abs_end = body_start + sm.end()
                 # Body ref replacement
-                replacements.append((abs_start, abs_end,
+                replacements.append((sup.start(), sup.end(),
                     f'<sup><a id="noteref_{uid}" href="#footnote_{uid}">'
                     f'{num}</a></sup>'))
-                # Footnote entry replacement: add anchor at the <p>N entry; pop, so it's not matched again.
+                # Footnote entry replacement: add anchor at the <p>N entry.
                 # An entry that opens in italics had got none, and its reference led nowhere (EB-502).
-                entry = entries.pop(num)
                 replacements.append((entry.start(), entry.end(),
                     f'{entry.group(1)}<a id="footnote_{uid}"></a>'
                     f'<a href="#noteref_{uid}">{num}.</a> {entry.group(2) or ""}'))
@@ -14927,12 +15054,13 @@ def _link_per_page_footnotes(html, total_sups, log):
 
     Each footnote number typically appears twice: once as a body reference
     (inline <sup>N</sup>) and once as the footnote text paragraph
-    (<p><sup>N</sup> note text).  Numbers restart per page.
+    (<p><sup>N</sup> note text).  Numbers restart per page.  A note on the page of its number is found however much
+    text lies between, also when the number came from a later page with the end of its sentence (EB-482).
     """
     log("  Trying per-page footnote linking (Strategy 3)")
 
     # Find all unlinked <sup>N</sup>
-    sup_pat = re.compile(r'<sup>(\d{1,4})</sup>')
+    sup_pat = re.compile(r'<sup>(\d{1,4})</sup>' + _FROM_LATER_PAGE_PAT)
     all_sups = list(sup_pat.finditer(html))
     if not all_sups:
         log("  No unlinked superscripts found")
@@ -14969,16 +15097,18 @@ def _link_per_page_footnotes(html, total_sups, log):
     counter = 0
     replacements = []
     used_footnotes = set()
+    pages_of, _ = _pages_and_words(html)
 
     for br in body_refs:
         num = br.group(1)
         br_pos = br.start()
+        page = pages_of(br_pos)[0] + int(br.group(2) or 0)
         best = None
         for ft in footnote_texts:
             if ft.start() in used_footnotes:
                 continue
             if ft.group(1) == num and ft.start() > br_pos \
-                    and ft.start() - br_pos <= 5000:
+                    and (pages_of(ft.start())[0] == page or not br.group(2) and ft.start() - br_pos <= 5000):
                 best = ft
                 break
         if best is None:
@@ -15984,7 +16114,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
         html = _link_endnotes(html, log, _read_note_marks(pdf_path, log))
     else:
         log("\n-- STEP 2b: Skipping endnote linking (--skip-footnotes) ---")
-    html = html.replace(_ENTRY_NUMBER_KEPT, '')
+    html = _SIGNS_FOR_THE_LINKER.sub('', html)
 
     html = _put_in_web_links(html, web_links, log)          # EB-498
 
@@ -16140,7 +16270,7 @@ def process_kindle_html(pdf_path, output_path, log, api_key=None, force_columns=
                         html = _take_out_escaped_links(html, log, web_links)    # EB-497, as in STEP 2
                         if not skip_footnotes:
                             html = _link_endnotes(html, log, _read_note_marks(pdf_path, log))
-                        html = html.replace(_ENTRY_NUMBER_KEPT, '')
+                        html = _SIGNS_FOR_THE_LINKER.sub('', html)
                         html = _put_in_web_links(html, web_links, log)
 
                         # Apply per-book corrections to remediated HTML (EB-73)
