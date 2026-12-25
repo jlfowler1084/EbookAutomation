@@ -18,6 +18,8 @@ A book is its Kindle file and, when one lies beside it, the EPUB that is mailed 
 * A file that another program holds never closes a change. The book gets its name back where that can be
   done, the change stays open in the journal, the outcome is ``file_in_use``, and the next run goes on from
   the files as they lie. While a change is open its book takes no other.
+* :func:`cover_for_conversion` tells a conversion which cover the file it is about to write gets (Unit 8;
+  R14). A ``seen`` line keeps with a changed file each source that a conversion showed for it.
 
 Nothing here prints or logs. An outcome is a fixed code; it never holds a title or a file name.
 The journal and the kept files hold file names and books: they live in the work folder, outside the
@@ -92,6 +94,11 @@ AS_APPLIED = "as_applied"       # how a book stands (see standing): it carries t
 NOT_BACK = "not_back"           # its cover was withdrawn, and the file carries it still
 CHANGED_SINCE = "changed_since"
 MISSING = "missing"
+USE = "use"                     # what a conversion is told (see cover_for_conversion): use the chosen cover,
+NO_RECORD = "no_record"         # or why not
+AMBIGUOUS = "ambiguous"
+OTHER_SOURCE = "other_source"
+SOURCE_HAS_COVER = "source_has_cover"
 
 _PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".svg", ".webp", ".jxr", ".bmp", ".tif", ".tiff", ".pdf")
 _PAGES = (".html", ".xhtml", ".htm")
@@ -348,6 +355,19 @@ class _Chain:
     ended: bool = False         # put back, or set aside
     withdrawn: bool = False
     reason: str | None = None   # why it was withdrawn, when the command said
+    seen: set[str] = field(default_factory=set)     # the sources a conversion showed for this file
+    at: int = 0                 # the journal line that gave the last word on its cover: the change's intent, or
+                                # the withdrawal (a put-back's intent where no line withdrew the cover)
+
+    @property
+    def live(self) -> bool:
+        """The cover stands: it was neither withdrawn nor put back."""
+        return not self.ended and not self.withdrawn
+
+    def sources(self) -> set[str]:
+        """Every source on record: those seen, and the one the pattern database named when the cover went in."""
+        named = self.record.get("source_sha256")
+        return self.seen | ({named} if named else set())
 
 
 @dataclass
@@ -361,8 +381,11 @@ class _State:
     def of(cls, records: list[dict]) -> _State:
         state = cls()
         intents = {r["seq"]: r for r in records if r.get("kind") == "intent"}
+        # A word dates from the line that gave it, not from the one that finished it: a change that was left
+        # open is committed by a later command.
+        said = {r["seq"]: line for line, r in enumerate(records) if r.get("kind") == "intent"}
         settled: set[int] = set()
-        for record in records:
+        for line, record in enumerate(records):
             kind = record.get("kind")
             if kind == "intent":
                 state.next_seq = max(state.next_seq, record["seq"] + 1)
@@ -370,21 +393,32 @@ class _State:
                 settled.add(record["seq"])
             elif kind == "commit" and record["seq"] in intents:
                 settled.add(record["seq"])
-                state._commit(intents[record["seq"]])
+                state._commit(intents[record["seq"]], said[record["seq"]])
             elif kind == "withdrawal":
                 chain = state.chains.get(_key(record["folder"], record["name"]))
                 if chain:
-                    chain.withdrawn, chain.reason = True, record.get("reason")
+                    chain.withdrawn, chain.reason, chain.at = True, record.get("reason"), line
+            elif kind == "seen":
+                chain = state.chains.get(_key(record["folder"], record["name"]))
+                if chain:
+                    chain.seen.add(record["source_sha256"])
         state.open = [intent for seq, intent in sorted(intents.items()) if seq not in settled]
         return state
 
-    def _commit(self, intent: dict) -> None:
+    def _commit(self, intent: dict, line: int = 0) -> None:
         folder = intent["folder"]
         if intent["op"] == "change":
             for entry in intent["files"]:
                 key = _key(folder, entry["name"])
+                before = self.chains.get(key)
                 self.chains[key] = _Chain(entry["original"], entry["after"], entry["size"], intent["picture"],
-                                          entry["mtime_ns"], folder, entry["name"], dict(intent.get("record") or {}))
+                                          entry["mtime_ns"], folder, entry["name"], dict(intent.get("record") or {}),
+                                          at=line)
+                # The sources seen for the file before stay with the same first file, and with a new file that
+                # the pattern database gives one of them as its source: the same book, converted again.
+                named = (intent.get("record") or {}).get("source_sha256")
+                if before and (before.original == entry["original"] or (named and named in before.seen)):
+                    self.chains[key].seen = set(before.seen)
                 self.afters.setdefault(entry["after"], set()).add(key)
         elif intent["op"] == "put_back":
             # The mail copy's row ends with its book's, also when no EPUB lay there to put back.
@@ -393,6 +427,8 @@ class _State:
                 chain = self.chains.get(_key(folder, name))
                 if chain:
                     chain.ended = True
+                    if not chain.withdrawn:     # an undo finished later says nothing new
+                        chain.at = line
         elif intent["op"] == "set_aside":
             chain = self.chains.get(_key(folder, intent["name"]))
             if chain:
@@ -441,6 +477,89 @@ def chosen(store: Store, folder: Path, name: str) -> str | None:
 def journal_lines(store: Store) -> int:
     """How many lines the journal holds. A command notes it to tell later what was written since."""
     return len(_records(store))
+
+
+@dataclass(frozen=True)
+class ForConversion:
+    """What a conversion does about the cover of the file it is about to write."""
+
+    code: str                   # use, or why no chosen cover is used
+    picture: str | None = None  # the digest of the picture to use
+    by: str | None = None       # what told that this is the book: its source, or its name
+    folder: str = ""            # the file of the record the answer came from,
+    name: str = ""
+    after: str = ""             # and the digest its change left: a source is noted for that change only
+    known: bool = False         # a conversion showed the source for that file before
+
+
+def _stem(name: str) -> str:
+    return os.path.normcase(os.path.splitext(name)[0])
+
+
+def cover_for_conversion(store: Store, folder: Path | str, name: str, *, source: str | None = None,
+                         brings_cover: bool = False) -> ForConversion:
+    """The cover chosen for the book that a conversion is about to write as ``name`` into ``folder``.
+
+    ``source`` is the SHA-256 of the file being converted, in small letters, when the conversion has it.
+    ``brings_cover``: that file holds a cover of its own (an EPUB), where a PDF has only its first page.
+
+    A book's chosen cover is the picture of its last change, unless it was withdrawn or put back. The
+    mail copy beside a book is no record of its own. Read without the lock; nothing is written.
+
+    * A cover that stands under the asked name stays with that file. The name is compared without its
+      ending: a conversion that falls back to AZW3 writes the same name with another. A source that
+      the record holds, seen or as a hint, makes it a match by source; one that it does not hold, and
+      that brings a cover of its own, keeps it (``source_has_cover``). Two such records with
+      different pictures are no answer (``ambiguous``).
+    * A record that saw its book come from another source is not this book's: it decides nothing here,
+      and where nothing else fits the answer is ``other_source``. A hint alone refuses nothing, because
+      the database can be behind.
+    * Where no cover stands under the name, what was done last decides, among the records of this name
+      and those that hold the source under any name. A cover put in is the book's, also under a new
+      title; one taken back gives none, whatever an older record holds.
+    """
+    def holds(chain: _Chain) -> bool:
+        return source in chain.sources()
+
+    where, stem, asked = _key(folder, name)[0], _stem(name), os.path.normcase(name)
+    here = [chain for (at, _), chain in _State.of(_records(store)).chains.items()
+            if at == where and not chain.name.lower().endswith(MAIL_SUFFIX)]
+    named = [chain for chain in here if _stem(chain.name) == stem]
+    own = [chain for chain in named if holds(chain) or not (source and chain.seen)]
+    standing = [chain for chain in own if chain.live]
+    if standing:
+        if len({chain.picture for chain in standing}) > 1:
+            return ForConversion(AMBIGUOUS)
+        chain = min(standing, key=lambda chain: os.path.normcase(chain.name) != asked)
+    else:
+        about = own + [chain for chain in here if holds(chain) and _stem(chain.name) != stem]
+        if not about:
+            # A cover that stands under the name, and none of it for this source: it is another book's.
+            return ForConversion(OTHER_SOURCE if any(chain.live for chain in named) else NO_RECORD)
+        chain = max(about, key=lambda chain: chain.at)
+        if not chain.live:
+            return ForConversion(NO_RECORD)
+    if brings_cover and not holds(chain):
+        return ForConversion(SOURCE_HAS_COVER)
+    return ForConversion(USE, chain.picture, "source" if holds(chain) else "name", chain.folder, chain.name,
+                         chain.after, source in chain.seen)
+
+
+def note_seen(store: Store, folder: Path | str, name: str, source: str, *, after: str,
+              io: Io | None = None) -> bool:
+    """Write down that a conversion showed ``source`` as the source of a changed file. Run under the lock.
+
+    ``after`` is the digest of the change the conversion was answered for (:class:`ForConversion`). False,
+    and nothing is written, when the file's record is no longer that change with its cover standing: the
+    answer was read without the lock, and another file may have taken the name since.
+    """
+    _mend(store, io or Io())
+    chain = _State.of(_records(store)).chains.get(_key(folder, name))
+    if chain is None or chain.after != after or not chain.live:
+        return False
+    if source not in chain.seen:
+        _append(store, {"kind": "seen", "folder": str(folder), "name": name, "source_sha256": source})
+    return True
 
 
 def withdrawn_since(store: Store, folder: Path, name: str, picture: str, since: int) -> bool:

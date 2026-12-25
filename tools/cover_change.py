@@ -6,6 +6,7 @@
     cover_change.py apply [--row ID ... | --file NAME ...] [--sheet S] [--rehearse]
     cover_change.py undo  (--row ID ... | --file NAME ... | --all) [--sheet S] [--not-a-cover]
     cover_change.py result [--sheet S] [--log-dir DIR]
+    cover_change.py chosen --kindle-dir=DIR --name=FILE --to=FILE [--source-sha256=HEX] [--source-brings-cover]
 
 ``offer`` makes a picture the candidate cover of one book of a contact sheet (``tools/cover_sheet.py``):
 a picture file of Joe's own, or a part cut out of the cover the book holds (the front of a jacket).
@@ -33,10 +34,24 @@ of a sheet and every book changed by name, the cover before and now, where it ca
 changed, whether the book can be mailed, and whether the daily logs say it was mailed before. A session
 opens no file of that folder.
 
-Every command first closes what a broken run left open (``settled`` in its line), ``result`` and
-``offer`` included: that can give a book its name back, or finish a change or an undo that was begun.
-A change that meets a file another program holds stays open (``file_in_use``) and is tried again by
-the next command.
+``chosen`` is asked by a conversion (``Convert-ToKindle``) that is about to write a file into the Kindle
+folder: does the book have a chosen cover? On "use" the picture is written to ``--to``, a new file the
+conversion names, and takes the place of page 1. The answer goes by the journal
+(``cover_file.cover_for_conversion``): the cover that stands under the file's name, compared without its
+ending, or, where none stands there, what was done last for that name and for the source being converted.
+No book is touched.
+
+* ``use: false`` comes with a ``reason``: ``no_record``, ``other_source`` (the book's source was seen, and
+  this is another file), ``source_has_cover`` (the source's own cover stays), ``ambiguous``, and, with exit 1,
+  ``picture_changed`` (the stored picture is not the one chosen).
+* A conversion that got a cover shows which source makes the book. That is noted in the journal
+  (``source``: ``noted``, ``known``, ``unknown`` without a digest, ``not_noted`` while another command
+  holds the work folder or has just changed the book; the cover is handed out all the same).
+
+Every command but ``chosen`` first closes what a broken run left open (``settled`` in its line),
+``result`` and ``offer`` included: that can give a book its name back, or finish a change or an undo that
+was begun. A change that meets a file another program holds stays open (``file_in_use``) and is tried
+again by the next command.
 
 Stdout is one JSON line of counts, row ids and fixed codes. No line and no log entry holds a title, an
 author, a file name or a path. The work folder holds file names and pictures: it is never inside a
@@ -57,6 +72,7 @@ import re
 import secrets
 import sqlite3
 import sys
+import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
@@ -95,6 +111,8 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 _CODE = re.compile(r"[a-z_:]{1,64}")    # a code this tool gives: never a title, a name or a path
 _PROOF_HEIGHT = 1_000
 _GAP = 24
+NOTE_TRIES = 8                          # a source is noted under the lock: tried for about two seconds
+NOTE_WAIT_S = 0.25
 _MAILED = re.compile(r"SendToKindle: EMAIL SUCCESS -- '(.+)' sent to ")      # the module's line for a mail that went
 _SOURCES_SQL = ("SELECT c.output_file_path, b.source_file_hash FROM conversions c JOIN books b ON b.id = c.book_id "
                 "WHERE c.output_file_path IS NOT NULL AND b.source_file_hash IS NOT NULL")
@@ -271,7 +289,7 @@ def find_book(sheets_dir: Path, *, sheet: str | None, row: str | None, file: str
             raise Refused("not_on_a_sheet", EXIT_REFUSED)
     (sheet_id, _, record), found = hits[-1]
     own = any(_same_name(found["file"], name) for _, folder, entry in records for name in _own_files(folder, entry))
-    return Book(sheet_id, found, Path(kindle_dir or record["kindle_dir"]), own)
+    return Book(sheet_id, found, Path(os.path.abspath(kindle_dir or record["kindle_dir"])), own)
 
 
 def details_digest(title: str, author: str, year: int | None) -> str:
@@ -906,6 +924,76 @@ def result(args: Any, tools: Tools) -> dict[str, Any]:
     return _with_settled(line, settled)
 
 
+# =========================================================================== chosen
+def _write_new(path: Path, data: bytes) -> None:
+    """Write a file that is not there yet: all of it, or nothing is left."""
+    try:
+        handle = open(path, "xb")  # noqa: SIM115 - closed below, and removed when the write fails
+    except FileExistsError:
+        raise Refused("usage") from None
+    try:
+        with handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        with contextlib.suppress(OSError):
+            path.unlink()
+        raise
+
+
+def _note_source(store: cover_file.Store, answer: cover_file.ForConversion, source: str) -> bool:
+    """Note the source a conversion showed for a book.
+
+    False when another command held the work folder all the while, or changed the book's record meanwhile.
+    """
+    for attempt in range(NOTE_TRIES):
+        try:
+            with cover_file.locked(store):
+                return cover_file.note_seen(store, answer.folder, answer.name, source, after=answer.after)
+        except cover_file.Refused as exc:
+            if exc.code != cover_file.BUSY:
+                return False
+            if attempt < NOTE_TRIES - 1:
+                time.sleep(NOTE_WAIT_S)
+        except OSError:
+            return False
+    return False
+
+
+def chosen(args: Any, tools: Tools) -> dict[str, Any]:
+    """Tell a conversion which cover the file it is about to write gets. Nothing left open is closed here."""
+    source = (args.source_sha256 or "").strip().lower() or None
+    if not _bare_name(args.name) or (source is not None and not _SHA256.fullmatch(source)):
+        raise Refused("usage")
+    work = Path(os.path.abspath(work_folder(args.work_dir)))
+    _check_work_folder(work, [args.kindle_dir])
+    store = cover_file.Store(work)
+    try:
+        answer = cover_file.cover_for_conversion(store, args.kindle_dir, args.name, source=source,
+                                                 brings_cover=args.source_brings_cover)
+    except cover_file.Refused as exc:
+        raise Refused(exc.code) from None
+    line: dict[str, Any] = {"event": "cover_chosen", "use": False}
+    if answer.code != cover_file.USE:
+        return {**line, "reason": answer.code, "exit_code": EXIT_OK}
+    try:
+        picture = (store.pictures / (f"{answer.picture}.jpg")).read_bytes()
+    except OSError:
+        picture = b""
+    if hashlib.sha256(picture).hexdigest() != answer.picture:
+        logger.warning("the stored picture of a chosen cover is not the one chosen: it is not handed out")
+        return {**line, "reason": "picture_changed", "exit_code": EXIT_LOOK}
+    _write_new(Path(args.to), picture)
+    if source is None:
+        noted = "unknown"
+    elif answer.known:
+        noted = "known"
+    else:
+        noted = "noted" if _note_source(store, answer, source) else "not_noted"
+    return {"event": "cover_chosen", "use": True, "by": answer.by, "source": noted, "exit_code": EXIT_OK}
+
+
 # =========================================================================== the command line
 class _Parser(ExitCodeParser):
     def error(self, message: str) -> None:
@@ -968,6 +1056,22 @@ def build_parser() -> _Parser:
                       help="the daily logs that say which books were mailed before (default: the logs folder of the "
                            "project that owns the Kindle folder); they are only read")
     _add_common(page)
+
+    asked = commands.add_parser(
+        "chosen", allow_abbrev=False, help="tell a conversion which cover the file it is about to write gets",
+        description="Asked by Convert-ToKindle before Calibre runs: has the book a chosen cover? On \"use\" the "
+                    "picture is written to --to. No book is touched. Give each value in the --name=value form: a "
+                    "file name may start with a dash. E.g. chosen --kindle-dir=F:\\kindle --name=Book.kfx "
+                    "--to=C:\\Temp\\cover_1.jpg")
+    asked.add_argument("--kindle-dir", required=True, metavar="DIR", help="the folder the conversion writes into")
+    asked.add_argument("--name", required=True, metavar="FILE", help="the name of the file it is about to write")
+    asked.add_argument("--to", required=True, metavar="FILE",
+                       help="where the picture is written on \"use\": a file that is not there yet")
+    asked.add_argument("--source-sha256", metavar="HEX", help="the SHA-256 of the file being converted")
+    asked.add_argument("--source-brings-cover", action="store_true",
+                       help="the file being converted holds a cover of its own (an EPUB)")
+    asked.add_argument("--work-dir", help=f"the work folder (default: {ENV_DIR}, else "
+                                          "%%LOCALAPPDATA%%\\EbookAutomation\\cover-change)")
     return parser
 
 
@@ -986,7 +1090,7 @@ def _add_common(command: Any) -> None:
 
 
 _COMMANDS: dict[str, Callable[[Any, Tools], dict[str, Any]]] = {"offer": offer, "apply": apply, "undo": undo,
-                                                                  "result": result}
+                                                                  "result": result, "chosen": chosen}
 
 
 def _emit(line: dict[str, Any]) -> int:

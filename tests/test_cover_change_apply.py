@@ -24,7 +24,7 @@ for folder in (str(TOOLS), str(Path(__file__).resolve().parent)):
 
 import cover_change  # noqa: E402
 import cover_file  # noqa: E402
-from cover_change_fakes import CANARY, OLD_TIME_NS, Crash, Shelf, killed_at, sha  # noqa: E402
+from cover_change_fakes import CANARY, OLD_TIME_NS, Crash, Shelf, hold, killed_at, pattern_db, sha  # noqa: E402
 from cover_file_fakes import FakeCalibre, book_bytes, picture  # noqa: E402
 
 ONE, TWO, THREE = f"{CANARY} One - A. Writer.kfx", f"{CANARY} Two - B. Writer.kfx", f"{CANARY} Three - C. Writer.kfx"
@@ -55,42 +55,12 @@ def mail_copy(shelf: Shelf, name: str = ONE, **details) -> Path:
     return shelf.book(Path(name).with_suffix(".epub").name, **{"text": "The mail copy.", **details})
 
 
-def hold(patch, *names: str) -> None:
-    """Another program holds these files open: they cannot be renamed."""
-    patch.setattr(cover_file, "HELD_TRIES", 2)
-    patch.setattr(cover_file, "HELD_WAIT_S", 0.01)
-    rename = cover_file.Io.rename
-
-    def held(self, source, target):
-        if Path(source).name in names:
-            raise PermissionError(13, "held")
-        rename(self, source, target)
-
-    patch.setattr(cover_file.Io, "rename", held)
-
-
 def stored_picture(shelf: Shelf, digest: str) -> bytes:
     return (shelf.work / "pictures" / (digest + ".jpg")).read_bytes()
 
 
 def intents(shelf: Shelf, op: str = "change") -> list[dict]:
     return [line for line in shelf.journal() if line["kind"] == "intent" and line["op"] == op]
-
-
-def pattern_db(path: Path, rows: list[tuple[str, str]], *, wal: bool = False) -> Path:
-    """A stand-in pattern database: each row is a converted file's path and its source's digest."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(path)
-    if wal:
-        connection.execute("PRAGMA journal_mode=WAL")
-    connection.execute("CREATE TABLE books (id INTEGER PRIMARY KEY, source_file_hash TEXT)")
-    connection.execute("CREATE TABLE conversions (id INTEGER PRIMARY KEY, book_id INTEGER, output_file_path TEXT)")
-    for index, (output, digest) in enumerate(rows, 1):
-        connection.execute("INSERT INTO books VALUES (?, ?)", (index, digest))
-        connection.execute("INSERT INTO conversions (book_id, output_file_path) VALUES (?, ?)", (index, output))
-    connection.commit()
-    connection.close()
-    return path
 
 
 def beside(path: Path) -> dict[str, tuple[str, int]]:

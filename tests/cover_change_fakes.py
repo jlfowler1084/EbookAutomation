@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -80,6 +81,36 @@ def as_it_lies(folder: Path) -> dict[str, tuple[str, int]]:
     return {path.name: (sha(path.read_bytes()), path.stat().st_mtime_ns) for path in folder.iterdir()}
 
 
+def hold(patch, *names: str) -> None:
+    """Another program holds these files open: they cannot be renamed."""
+    patch.setattr(cover_file, "HELD_TRIES", 2)
+    patch.setattr(cover_file, "HELD_WAIT_S", 0.01)
+    rename = cover_file.Io.rename
+
+    def held(self, source, target):
+        if Path(source).name in names:
+            raise PermissionError(13, "held")
+        rename(self, source, target)
+
+    patch.setattr(cover_file.Io, "rename", held)
+
+
+def pattern_db(path: Path, rows: list[tuple[str, str]], *, wal: bool = False) -> Path:
+    """A stand-in pattern database: each row is a converted file's path and its source's digest."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(path)
+    if wal:
+        connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("CREATE TABLE books (id INTEGER PRIMARY KEY, source_file_hash TEXT)")
+    connection.execute("CREATE TABLE conversions (id INTEGER PRIMARY KEY, book_id INTEGER, output_file_path TEXT)")
+    for index, (output, digest) in enumerate(rows, 1):
+        connection.execute("INSERT INTO books VALUES (?, ?)", (index, digest))
+        connection.execute("INSERT INTO conversions (book_id, output_file_path) VALUES (?, ?)", (index, output))
+    connection.commit()
+    connection.close()
+    return path
+
+
 class Shelf:
     """A Kindle folder, the sheets made of it, a work folder, and the commands run on them."""
 
@@ -91,6 +122,7 @@ class Shelf:
         self.store = cover_file.Store(self.work)
         self.asked: list[str] = []          # the names of the files whose cover was read
         self.built = 0
+        self.asks = 0
         self.said = ""
 
     def book(self, name: str, **details) -> Path:
@@ -134,9 +166,10 @@ class Shelf:
         return OwnDetails(state="cover" if cover else "no_cover", title=f"{CANARY} read title",
                           cover_data=cover if keep_cover else None)
 
-    def command(self, name: str, *argv: str, expect: int = 0) -> dict:
+    def command(self, name: str, *argv: str, expect: int = 0, sheets: bool = True) -> dict:
         """Run one command; its one line of output, with the exit code checked."""
-        code = cover_change.main([name, *argv, "--work-dir", str(self.work), "--sheet-dir", str(self.sheets)],
+        where = ["--work-dir", str(self.work), *(["--sheet-dir", str(self.sheets)] if sheets else [])]
+        code = cover_change.main([name, *argv, *where],
                                  reader=self.reader, find_meta=lambda config: Path("ebook-meta"), calibre=self.calibre)
         out, err = self.capsys.readouterr()
         self.said = out + err
@@ -162,6 +195,25 @@ class Shelf:
 
     def page(self, sheet: str) -> str:
         return (self.work / "result" / sheet / "result.html").read_text(encoding="utf-8")
+
+    def ask(self, name: str, *argv: str, source: str | None = None, kindle: Path | str | None = None,
+            to: Path | None = None, expect: int = 0) -> tuple[dict, Path]:
+        """Ask, as a conversion does, which cover the file it is about to write gets.
+
+        The line, and the place the conversion named for the picture: a new name in a temp folder of its own.
+        """
+        self.asks += 1
+        if to is None:
+            to = self.work.parent / "temp" / f"chosen-{self.asks}.jpg"
+            to.parent.mkdir(exist_ok=True)
+        more = [f"--source-sha256={source}"] if source else []
+        line = self.command("chosen", f"--kindle-dir={kindle or self.kindle}", f"--name={name}", f"--to={to}", *more,
+                            *argv, expect=expect, sheets=False)
+        return line, to
+
+    def seen(self) -> list[tuple[str, str]]:
+        """The sources that conversions showed, as the journal holds them: a record's file and a digest."""
+        return [(line["name"], line["source_sha256"]) for line in self.journal() if line["kind"] == "seen"]
 
     def found(self, row: str, data: bytes, *, sheet: str | None = None, found_by: str = "sheet",
               title: str | None = None) -> str:

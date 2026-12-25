@@ -847,6 +847,87 @@ function Get-EbookSourceRoute {
     }
 }
 
+# EB-496: whether Joe chose a cover for the book a conversion is about to write into the Kindle folder (stage 2,
+# Unit 8). Runs tools\cover_change.py chosen with a hard time limit; on "use" that tool writes the picture to -CopyTo.
+# Returns @{ Use; Reason; Failed }. Use only when the tool said so and the picture lies at -CopyTo. Reason is the tool's
+# code (no_record, other_source, source_has_cover, ambiguous, picture_changed, journal_unreadable, ...) or one of this
+# helper's (no_interpreter, timeout, exit_N, unparseable); it counts only in the shape of a code. Failed marks an answer
+# that deserves a WARN. It never throws and leaves no file at -CopyTo unless Use: a cover never stops a conversion.
+# Each value goes to the tool as an argument of its own, in the --name=value form, never inside one command line: a
+# book's name may start with a dash or hold "$(", and a folder may end in a backslash. No rule is computed here: the
+# tool decides. Convert-ToKindle is its only caller.
+function Get-EbookChosenCover {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$KindleDir,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$CopyTo,
+        [string]$SourceSha256,
+        [switch]$SourceBringsCover,
+        [ValidateRange(1, 3600)][int]$TimeoutSec = 60,
+        [string]$ToolPath
+    )
+    $answer = {
+        param($use, $reason, $failed)
+        if (-not $use) { try { [System.IO.File]::Delete($CopyTo) } catch { } }
+        [pscustomobject]@{ Use = [bool]$use; Reason = $reason; Failed = [bool]$failed }
+    }
+    $proc = $null
+    try {
+        $cfg = Get-EbookConfig
+        $python = if ($cfg.paths.python) { [string]$cfg.paths.python } else { 'python' }
+        if (-not $ToolPath) { $ToolPath = Join-Path (Join-Path $script:ModuleRoot 'tools') 'cover_change.py' }
+
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $python
+        foreach ($value in @($ToolPath, 'chosen', "--kindle-dir=$KindleDir", "--name=$Name", "--to=$CopyTo")) {
+            $psi.ArgumentList.Add($value)
+        }
+        if ($SourceSha256) { $psi.ArgumentList.Add("--source-sha256=$SourceSha256") }
+        if ($SourceBringsCover) { $psi.ArgumentList.Add('--source-brings-cover') }
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+        $psi.EnvironmentVariables['PYTHONIOENCODING'] = 'utf-8'
+
+        try { $proc = [System.Diagnostics.Process]::Start($psi) } catch { return (& $answer $false 'no_interpreter' $true) }
+        # Both streams are drained as they come, so a chatty stderr cannot fill its pipe and hang the child.
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $null = $proc.StandardError.ReadToEndAsync()
+        if (-not $proc.WaitForExit($TimeoutSec * 1000)) {
+            try { $proc.Kill($true) } catch { }
+            try { $null = $proc.WaitForExit(5000) } catch { }   # it must let go of its file before that is removed
+            return (& $answer $false 'timeout' $true)
+        }
+        $proc.WaitForExit()
+        $exit = $proc.ExitCode
+
+        # The tool prints one JSON line; whatever stands before it is not read.
+        $said = $null
+        if ($outTask.Wait(10000)) {
+            $last = @($outTask.Result -split "`r?`n" | Where-Object { $_.Trim() }) | Select-Object -Last 1
+            if ($last) { try { $said = $last | ConvertFrom-Json -ErrorAction Stop } catch { $said = $null } }
+        }
+        $reason = $null
+        if ($said -and $said.reason -is [string] -and $said.reason -cmatch '^[a-z_:]{1,64}$') { $reason = $said.reason }
+        if ($exit -eq 0 -and $said -and $said.use -is [bool]) {
+            if ($said.use) {
+                if (Test-Path -LiteralPath $CopyTo -PathType Leaf) { return (& $answer $true $null $false) }
+            } elseif ($reason) {
+                return (& $answer $false $reason $false)
+            }
+        }
+        if ($exit -ne 0) { return (& $answer $false $(if ($reason) { $reason } else { "exit_$exit" }) $true) }
+        return (& $answer $false 'unparseable' $true)
+    } catch {
+        return (& $answer $false 'unparseable' $true)
+    } finally {
+        if ($proc) { $proc.Dispose() }
+    }
+}
+
 # EB-479: what to log for a book that converts from its text layer when that text is a scan's own OCR, drawn so that
 # nobody sees it: -UseOCR reads the book again. EB-420 counted fewer wrong words that way in all 5 books measured, but
 # not a better book in every respect, so the route stays 'text' and the reader decides. $null when there is nothing to
@@ -2712,10 +2793,55 @@ else:
     # Always set language to English (can be made configurable later)
     $argString += " --language en"
 
-    # Add cover image if extracted
+    # EB-496: the source's SHA-256, taken once. The question below and the pattern database both go by it. By the
+    # file's literal name: read as a pattern, "Vol [1].pdf" gives no digest, or that of "Vol 1.pdf" beside it.
+    $sourceHash = ''
+    try { $sourceHash = (Get-FileHash -LiteralPath $InputFile -Algorithm SHA256 -ErrorAction Stop).Hash } catch { }
+
+    # EB-496: a cover Joe chose for this book takes the place of page 1, or of an EPUB's own (stage 2, Unit 8). It is
+    # asked for only when the book goes into the Kindle folder of the settings, the folder the cover tool knows its
+    # books by. The two are compared as full paths, without regard to case or a backslash at the end; a folder reached
+    # through a junction or a substituted drive letter is another one. An output folder given from the current
+    # location is read from PowerShell's location, as the rest of this function reads it, not from the process's.
+    $coverAnswer = $null
+    $kindleFolder = ''
+    $outFolder = ''
+    try {
+        $kindleFolder = [System.IO.Path]::GetFullPath((Resolve-ProjectPath $cfg.paths.kindle)).TrimEnd('\', '/')
+        $outFolder = [System.IO.Path]::GetFullPath(
+            $PSCmdlet.GetUnresolvedProviderPathFromPSPath($OutputDir)).TrimEnd('\', '/')
+    } catch { }
+    if ($kindleFolder -and $outFolder -ieq $kindleFolder) {
+        $chosenCopy = Get-EbookTempPath -Prefix 'ebook_chosen_cover' -Extension '.jpg'
+        $question = @{ KindleDir = $outFolder; Name = [System.IO.Path]::GetFileName($outFile); CopyTo = $chosenCopy }
+        if ($sourceHash) { $question.SourceSha256 = $sourceHash.ToLowerInvariant() }
+        # The source brings a cover of its own: the one the extractor found in an EPUB, or whatever a file holds
+        # that Calibre converts as it is (an EPUB given directly or after a failed extraction, a MOBI, a DOCX).
+        # This module cannot see into such a file, so it counts as bringing one; a PDF and a text file have none.
+        $convertedAsItIs = ($convertInput -eq $InputFile) -and ($ext -notin @('pdf', 'txt'))
+        if (($ext -eq 'epub' -and $coverImage) -or $convertedAsItIs) { $question.SourceBringsCover = $true }
+        $coverAnswer = Get-EbookChosenCover @question
+        if ($coverAnswer.Use) {
+            # The picture of page 1 that this module made is not needed. An EPUB's own cover file stays: the HTML may
+            # link it, and it goes with the work folder.
+            if ($ext -eq 'pdf' -and $coverImage -and (Test-Path -LiteralPath $coverImage)) {
+                Remove-Item -LiteralPath $coverImage -Force -ErrorAction SilentlyContinue
+            }
+            $coverImage = $chosenCopy
+            Write-EbookLog 'Kindle: chosen cover used'
+        } elseif ($coverAnswer.Failed) {
+            Write-EbookLog "Kindle: chosen cover not used reason=$($coverAnswer.Reason)" -Level WARN
+        } else {
+            Write-EbookLog "Kindle: chosen cover not used reason=$($coverAnswer.Reason)"
+        }
+    } else {
+        Write-EbookLog 'Kindle: chosen cover not asked for: the output folder is not the Kindle folder of the settings'
+    }
+
+    # Add the cover: the chosen one, page 1 of a PDF, or an EPUB's own
     if ($coverImage -and (Test-Path $coverImage)) {
         $argString += " --cover `"$coverImage`""
-        Write-EbookLog "Kindle: using extracted cover image"
+        Write-EbookLog "Kindle: using $(if ($coverAnswer -and $coverAnswer.Use) { 'the chosen' } else { 'extracted' }) cover image"
     }
 
     Write-EbookLog "Kindle: calibre args: $argString"
@@ -2966,11 +3092,8 @@ else:
                 $dbOutputSize = (Get-Item $outFile).Length
             }
 
-            # Get source file hash (SHA-256)
-            $dbSourceHash = ""
-            try {
-                $dbSourceHash = (Get-FileHash -Path $InputFile -Algorithm SHA256 -ErrorAction Stop).Hash
-            } catch { }
+            # The source's SHA-256, as taken before Calibre ran (EB-496)
+            $dbSourceHash = $sourceHash
 
             # Copy cover to persistent location before temp cleanup
             $dbCoverPath = ""

@@ -1487,7 +1487,7 @@ effect for his sends only once the tree he sends from has it, which waits for EB
   older than its Kindle file (EB-481); `Send-ToKindle` itself does not. Not this unit's to change
   ("nothing else about the send changes"); told to Joe as a fault found on the way.
 
-- [ ] **Unit 8: A chosen cover stays when the book is converted again**
+- [x] **Unit 8: A chosen cover stays when the book is converted again**
 
 **Goal:** `Convert-ToKindle` uses the cover chosen for a book in place of page 1.
 
@@ -1594,6 +1594,57 @@ effect for his sends only once the tree he sends from has it, which waits for EB
 **Verification:**
 - A conversion into another folder behaves exactly as before, and `tests/Module.TempFiles.Tests.ps1`
   and `tools/verify-manifest.ps1` still pass.
+
+**As built (2026-12-24):**
+- **The command.** `chosen --kindle-dir=DIR --name=FILE --to=FILE [--source-sha256=HEX]
+  [--source-brings-cover]` writes the picture to `--to`, a new file the conversion names, in place of
+  printing a path: the conversion never holds a path into the work folder. The line carries `by`
+  (`source` or `name`) and `source` (`noted`, `known`, `unknown`, `not_noted`). Codes beside the
+  planned ones: `no_record`; `journal_unreadable`, `usage`, `work_dir_refused`, `error` (exit 3);
+  `picture_changed` is exit 1. It closes nothing that a broken run left open, touches no book, and
+  takes the lock only to note a source (8 tries, a quarter of a second apart; `not_noted` after
+  that, and the cover goes out all the same). Where nothing was chosen it takes 0.17 s and makes no
+  work folder.
+- **The match is not the planned one.** The plan let a source on record decide before the name.
+  Three review rounds showed where that, and the first rework, went wrong (a cover taken back was
+  made up from another record of its source; a newer cover on a renamed file lost to the older
+  one; a dead record under the name stood in the way of the book's own cover). As built:
+  1. A cover that stands under the asked name stays with that file, unless its record saw another
+     source. It is a match by source when the record holds the source, else by name.
+  2. Where none stands there, what was done last decides, among the records of this name and those
+     that hold the source under any name: a cover put in is used, one taken back gives none.
+  3. Otherwise `other_source` when a cover stands under the name for another source, else
+     `no_record`.
+  A word dates from the journal line that gave it (a change's intent, a withdrawal), not from the
+  line that finished it: a change left open is committed by a later command. `ambiguous` is left
+  for two records under one name with different pictures, which the tool itself cannot write.
+- **The note.** A `seen` line goes only to the change the conversion was answered for (its digest
+  is checked under the lock). The seen sources stay with the book's first file, over a new cover
+  and an undo, and go over to a new file under the name when the pattern database names one of
+  them as that file's source. `source_has_cover` notes nothing.
+- **`undo` on a book that was converted again** answers `changed:file` and puts nothing back, but
+  it withdraws the cover: the next conversion keeps page 1.
+- **The conversion.** The source's digest is taken by the file's literal name: read as a pattern,
+  a name with square brackets had given the pattern database no digest, or that of the file beside
+  it. An output folder given from the current location is read from PowerShell's location, and the
+  tool gets the full path. A source that Calibre converts as it is (an EPUB given directly or after
+  a failed extraction, a MOBI, a DOCX) counts as bringing a cover; a PDF and a text file do not.
+  `find_book` makes the Kindle folder absolute, so a folder given to `apply` from the current
+  folder is the same folder to a conversion. `no_record` is logged at INFO. The existing Pester
+  cases log one more line and nothing else; `feature-manifest.json` needed no change (the helper is
+  private).
+- **Known limits, written down in `CLAUDE.md`.** The journal cannot tell that two records are one
+  book: a record under the asked name that saw no source answers for whatever is converted under
+  that name, and of two files of one source each keeps its own cover. A source that brings a cover
+  never becomes known by being converted, so without the database's word at `apply` its own cover
+  comes back with every conversion (the plan's rule; Joe's to change). A conversion the database
+  did not record can leave a hint that carries the seen sources to another book's new cover.
+- **Tests.** 69 cases in `tests/test_cover_change_chosen.py`, 47 in
+  `tests/Convert-ToKindle.ChosenCover.Tests.ps1`. Each guard was broken once and a test failed:
+  40 of 40 in the match, 17 of 17 in the command, 43 of 43 in the module. The mutation pass after
+  the first version found six guards no test held;
+  the reviewers found what it could not: faults in the order of the match, where every line was
+  covered and the rule itself was wrong.
 
 ### Phase C: the published cover
 
