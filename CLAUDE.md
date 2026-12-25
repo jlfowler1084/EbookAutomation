@@ -1156,23 +1156,33 @@ FIX 3 and the filter for frequent lines (`_mark_a2_running_headers`) counted how
 where it stands. So a book lost the title of a section that every chapter has ("Conclusion", "Second Article"), the numbers of
 its sections and lines of its code. Now the place decides (`_text_among_copies`), in books laid out by columns too.
 - A running head stands in the first two or last two printed rows and at one height on every page, within 3% of the page's
-  height. When a line's words stand in that place on more than half of their pages, only the copies elsewhere are text: the
-  title that the head repeats. Otherwise all copies are, also those that happen to open a page. A head that a speck of the
-  scan pushes into the third row is still one: the height tells it. A line whose place is not known counts as a head.
+  height. When a line's words stand in that place on more than half of their pages, two kinds of copies elsewhere are text:
+  those amid a page, and those that open or close one in type at least 1.2 times the heads' usual size, the title that the
+  head repeats (in the head's own type it is the head, printed at the foot of that page). Otherwise all copies are, also
+  those that happen to open a page. A head that a speck of the scan pushes into the third row is still one: the height tells
+  it. A line whose place is not known counts as a head.
+- A section title that always opens its page ("Summary") stands where a head does on every one of its pages. There EB-504's
+  rule for titles decides (`own_titles`), and copies on the pages of their own bookmarks do not say how large the head is.
 - A line with fewer than three letters is left to the old rule, for it is most often a speck or belongs to a figure. A line of
   code ("}") and numbers that count on (`_numbers_that_count_on`: "I", "II", "III") are text by the rule above.
 - `_height` and `_amid_page` say where a paragraph stands; the line builder and the column route set them. EB-434's own
   exception for sentences is gone, since this rule covers it.
-- 50-book kit: 25 books are byte for byte the same. The 25 others have 2,239 more lines and paragraphs (some 30,250
-  letters), and nothing that stood there is lost. Pegis has 375 article titles back, astrobiology 14 "Conclusion" where 1
-  stood, matthes 22 "Summary" and its file names, r07 and csapp code, Decline its section numbers, folio its scene
-  titles. h1 312 to 320, h2 1,440 to 1,476, h3 4,884 to 5,012. Note links: 16,600 of 16,601 are the same; the one that
-  went was a figure in csapp.
+- 50-book kit, the two rules for titles that open a page left out: 25 books are byte for byte the same. The 25 others have
+  2,239 more lines and paragraphs (some 30,250 letters), and nothing that stood there is lost. Pegis has 375 article
+  titles back, astrobiology 14 "Conclusion" where 1 stood, matthes 22 "Summary" and its file names, r07 and csapp code,
+  Decline its section numbers, folio its scene titles. h1 312 to 320, h2 1,440 to 1,476, h3 4,884 to 5,012. Note links:
+  16,600 of 16,601 are the same; the one that went was a figure in csapp.
+- Those two rules change 9 books more, and no note link: python has "Summary" at the end of all ten chapters (one before),
+  matthes and r07 have 7 and 21 section titles as h2 that were plain paragraphs, matthes 5 "Try It Yourself" that a heading
+  had overwritten, r06 its "Notes", kass the title of its introduction. The others are half-titles and title pages. Of
+  1,664 bookmark titles 18 are missing from their page (90 before EB-483): 8 are only page heads there, 9 are misread in the
+  scan or stand among the front lists of r09, one is a picture. h1 321, h2 1,513, h3 5,016.
 - Known costs: 49 of the new h3 are code and figure labels in csapp, which has some 560 of that kind already (EB-482). A
   chapter's "I" can stand in one block with the subtitle above it (Decline, 13 places). Left: code that stands at one height
   in the second row (r07, 9 lines), and signs in csapp whose type is not monospaced.
 - To change the rule, add an invented book to `tests/test_eb483_repeated_section_headings.py` first, then compare whole books
-  and read both what comes back and what goes.
+  and read both what comes back and what goes. Count too the bookmark titles that are missing from their own page: the first
+  version passed every other check, and only that count showed the titles that open a page.
 
 ## Titles in the back matter (EB-495)
 From the notes on, a paragraph that matches a bookmark was a heading only under a few words ("Notes", "Index"), because the

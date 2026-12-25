@@ -8146,13 +8146,13 @@ def _text_among_copies(copies, para_dicts):
 
     A running head stands in the first two or the last two rows of its page, and at one height throughout the book. The
     title of a section that every chapter has ("Conclusion") and a line of code stand anywhere. So when the words stand
-    in the head's place on more than half of their pages, only the copies elsewhere are text: the title that the head
-    repeats. Otherwise all are, also those that happen to open a page. A speck of the scan above a head makes it the
-    third row; it stands in its place all the same. A paragraph whose place is not known counts as a head.
+    in the head's place on more than half of their pages, only two kinds of copies elsewhere are text: those amid the
+    page, and those that open or close it in clearly larger type, the title that the head repeats. (In the head's own
+    type it is the head, printed at the foot of that page.) Otherwise all are, also those that happen to open a page. A
+    speck of the scan above a head makes it the third row; it stands in its place all the same. A paragraph whose place
+    is not known counts as a head.
     """
     amid = {i for i in copies if para_dicts[i].get('_amid_page')}
-    if not amid:
-        return set()
     heights = [para_dicts[i]['_height'] for i in copies if i not in amid and '_height' in para_dicts[i]]
     lowest = max(heights, key=lambda h: sum(h <= other <= h + _HEAD_HEIGHT for other in heights), default=None)
 
@@ -8164,9 +8164,11 @@ def _text_among_copies(copies, para_dicts):
 
     heads = [i for i in copies if in_heads_place(i)]
     head_pages, pages = ({para_dicts[i].get('page_number') for i in some} for some in (heads, copies))
-    if 2 * len(head_pages) <= len(pages):
+    if amid and 2 * len(head_pages) <= len(pages):
         return set(copies)
-    return amid - set(heads)
+    head_size = statistics.mode(para_dicts[i].get('font_size', 0) for i in heads)
+    larger = {i for i in copies if para_dicts[i].get('font_size', 0) >= _TITLE_OVER_HEADER * head_size}
+    return (amid | larger) - set(heads)
 
 
 def _numbers_that_count_on(para_dicts):
@@ -9438,9 +9440,12 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
     # words, the page heads repeat them, and the chapter's own title was dropped as one more copy. A copy in type
     # clearly larger than the text's and the header's is the title when it stands on the page of the bookmark with its
     # words, or, as the only such copy, directly under a chapter's number. Larger type alone is no sign: a scan's page
-    # heads differ in size, and Pegis has a hundred large ones under their page numbers.
+    # heads differ in size, and Pegis has a hundred large ones under their page numbers. The copies on the pages of
+    # their own bookmarks do not say how large the header is (EB-483): a section title that always opens its page
+    # ("Summary") has no other copies.
     own_titles = set()       # indices of such paragraphs
     if running_headers:
+        _bookmark_titles = {(bm.get('page'), _title_letters(bm['title'])) for bm in bookmarks or []}
         _header_of = {}      # index of the paragraph → the running header it is a copy of
         _header_sizes = {}   # running header → how often each type size
         for idx, p in enumerate(para_dicts):
@@ -9449,8 +9454,8 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
                 key = _running_header_key(text)
                 if key is not None:
                     _header_of[idx] = key
-                    _header_sizes.setdefault(key, Counter())[p.get('font_size', 0)] += 1
-        _bookmark_titles = {(bm.get('page'), _title_letters(bm['title'])) for bm in bookmarks or []}
+                    if (p.get('page_number'), _title_letters(text)) not in _bookmark_titles:
+                        _header_sizes.setdefault(key, Counter())[p.get('font_size', 0)] += 1
         _numbered = {}       # running header → its large copies directly under a number
         _under_number = False
         for idx, p in enumerate(para_dicts):
@@ -9462,7 +9467,7 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             size = p.get('font_size', 0)
             if idx in _header_of:
                 key, letters = _header_of[idx], _title_letters(text)
-                header_size = _header_sizes[key].most_common(1)[0][0]
+                header_size = _header_sizes[key].most_common(1)[0][0] if key in _header_sizes else 0
                 if len(letters) >= 3 and size >= _TITLE_OVER_HEADER * max(body_size, header_size):
                     if (p.get('page_number'), letters) in _bookmark_titles:
                         own_titles.add(idx)
