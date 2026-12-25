@@ -419,6 +419,33 @@ The 43, by what their cover shows:
   ticked the same way the next day (a second save, loaded from the first). No command made such a
   save then (the script is not in the repository); `take --by-rule` does since.
 
+## The first real pass (2026-12-24)
+
+On Joe's go ("go ahead with the 4 jacket cuts") the four books that hold their real front cover inside
+the picture got it as their cover: the three jackets (`c018`, `c031`, `c047`) and `c032`. All 4 could
+be served, and all are KFX files. The changes stand.
+
+| | Cut (left, top, right, bottom) | Pixels | Seen on the cut page |
+|---|---|---|---|
+| `c018` | 0.54, 0, 1, 1 | 1938 x 2560 | the front alone |
+| `c031` | 0.5438, 0.0311, 0.9762, 0.9689 | 1584 x 2560 | the source's watermark along the left edge |
+| `c047` | 0.51, 0, 1, 0.995 | 1617 x 2537 | a scan, with gloss at the hinge |
+| `c032` | 0.3493, 0.0513, 0.6480, 0.3781 | 741 x 1147 | small and a little soft |
+
+- **Only those four files changed.** All 4,564 files under the Kindle folder were compared by name,
+  size, digest and time stamp before and after, by a script of its own and not by the tool. The four
+  keep their time stamps and are 0.1 to 1.0 MB smaller.
+- **The undo was shown on each.** After `undo` the whole folder was as before, time stamps included,
+  and each book was byte for byte its kept original, the file the sheet was built from, and a copy
+  made outside the tool. Then the covers were put in again; the files came out as the first time.
+- Read back from the real files with Calibre, each book gives its own new picture, and its title,
+  author and other details are unchanged.
+- The four changes took 34 s, the undo 1 s.
+- The result sheet lists the 43 ticked books: 4 changed, 39 without a candidate.
+- No EPUB lies beside any of the four, so no mail copy was changed; `Send-ToKindle -Email` builds one with
+  the new cover. By the logs none of the four was mailed before. **Joe's look at one on his Kindle is
+  still to come**, and nothing is mailed for him.
+
 ## Outstanding Questions
 
 ### Resolve Before Planning
@@ -506,6 +533,6 @@ lives, and whether the job hands the node back.
 
 Stage 1 is done, questions 1 to 3 are answered, and stage 2 is planned
 (`docs/plans/2026-12-24-001-feat-eb496-cover-change-stage-2-plan.md`). -> `/ce:work` on that plan.
-A real change to a Kindle file, the rehearsal of the lookup and the lookup itself each wait for
+The first real pass is done (above) and the rehearsals passed. The lookup with real titles waits for
 Joe's go. Generated covers are planned after the plan's Unit 10 has given its counts. A later sheet
 is recorded by the rule with `take --by-rule`.
