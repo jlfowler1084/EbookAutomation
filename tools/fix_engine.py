@@ -77,12 +77,6 @@ _INDEX_HEADING_RE = re.compile(
     re.IGNORECASE
 )
 
-_SUBJECT_HEADING_RE = re.compile(
-    r'(?:subject\s+index|general\s+index|author\s+index|name\s+index|'
-    r'index\s+of\s+(?:names|subjects|authors|topics|proper\s+names))',
-    re.IGNORECASE
-)
-
 # Matches verse references like 1:3, 12.14-17, 3:5-6
 _VERSE_REF_RE = re.compile(
     r'\d{1,3}[.:]\d{1,3}(?:\s*[-\u2013\u2014]\s*\d{1,3})?'
@@ -93,6 +87,28 @@ _VERSE_REF_RE = re.compile(
 _SUBJECT_ENTRY_RE = re.compile(
     r'^[A-Z][a-zA-Z\s\'-]{2,},\s*\d'
 )
+
+
+# A paragraph of the HTML; not <pre>, which begins with the same letters
+_PARAGRAPH_RE = re.compile(r'(<p(?:\s[^>]*)?>)(.*?)</p>', re.DOTALL)
+
+# What may stand between two pieces of one line: white space and the marks of the pages (EB-514)
+_ONLY_PAGE_MARKS_RE = re.compile(r'(?:\s|<a id="page_[^"]*"></a>)*')
+
+# The anchor of a note, which its reference in the text links to
+_NOTE_ANCHOR_RE = re.compile(r'\bid="(?:endnote|footnote)_')
+
+# A line that stops behind a figure, or in the middle of a word: "325-", "cam-", "Pan-"
+_CUT_FIGURE_RE = re.compile(r'\d\s*[-\u2013\u2014]$')
+_CUT_WORD_RE = re.compile(r'([^\W\d_])[^\W\d_]*[-\u2013\u2014]$')
+
+# A line with a number of its own: a verse, a contents line, a note without a full stop ("26 The river"), and a note
+# with one ("12. See Baker"), which looks like a page number at the end of an entry ("184. See also Mills")
+_OWN_NUMBER_RE = re.compile(r'\d+\s+["\'(\[\u201c\u2018]?[^\W\d_]')
+_NOTE_NUMBER_RE = re.compile(r'\d{1,3}\.\s+\S')
+
+# Blocks that no step may touch: in code every space counts (EB-514)
+_KEPT_BLOCK_RE = re.compile(r'<(pre|script|style)\b.*?</\1>', re.DOTALL | re.IGNORECASE)
 
 
 # ---------------------------------------------------------------------------
@@ -378,251 +394,89 @@ def _has_index_content(paragraphs, start_idx):
             or (subject_hits >= 1 and numeric_fragments >= non_empty * 0.2))
 
 
-def fix_index_fragments(text, log):
-    """Reassemble fragmented index entries (scripture/subject indexes).
+def _index_start(paragraphs, log):
+    """Number of the first paragraph behind the heading of an index, or None. Only the last 60% of the book is looked at."""
+    for i in range(int(len(paragraphs) * 0.4), len(paragraphs) - 1):
+        if _INDEX_HEADING_RE.search(paragraphs[i]) and _has_index_content(paragraphs, i + 1):
+            log(f"  [fix] index_fragments: detected index region at paragraph {i} ({i}/{len(paragraphs)})")
+            return i + 1
+    return None
 
-    Detects index regions by requiring BOTH an index heading AND reference-dense
-    content, then merges:
-    1. Lines ending with - or dash followed by numeric continuation
-    2. Standalone short numeric fragments into parent entries
-    3. Verse reference continuations (short lines starting with digit)
 
-    Only operates within detected index regions to avoid false positives on
-    body text.
+def _joint(before, line):
+    """What stands between two paragraphs that are one line cut in two: a space, or nothing in the middle of a word or a
+    range of pages. None when the second is a line of its own (EB-514). Both without tags.
+
+    Only a line that stops short goes on: at a comma, with more page numbers or a year, or at a hyphen or dash behind a
+    word or a figure. That the line before holds a verse reference says nothing: it joined 2,227 notes, contents lines
+    and lines of an index of verses in the 50 kit books, nearly all wrongly.
     """
-    # Detect format: HTML uses <p> tags, TXT uses blank-line separation
-    is_html = '<p>' in text or '<p ' in text
+    if not before or not line:
+        return None
+    if before[-1] == ',':
+        # The end of a list of page numbers goes on with one also where "See also" stands behind it.
+        own = _OWN_NUMBER_RE.match(line) or (_NOTE_NUMBER_RE.match(line) and not before[-2:-1].isdigit())
+        return ' ' if re.match(r'\d', line) and len(line) < 40 and not own else None
+    if _CUT_FIGURE_RE.search(before):
+        return '' if re.match(r'\d', line) else None
+    word = _CUT_WORD_RE.search(before)
+    if word and (line[0].islower() or (before[-1] == '-' and word[1].isupper() and line[0].isupper())):
+        return ''
+    return None
 
-    if is_html:
-        return _fix_index_fragments_html(text, log)
-    else:
-        return _fix_index_fragments_txt(text, log)
+
+def fix_index_fragments(text, log):
+    """Put the pieces of index entries and book titles back together that stand as paragraphs of their own.
+
+    Works from the heading of the first index to the end of the book (_index_start); _joint decides.
+    """
+    is_html = '<p>' in text or '<p ' in text
+    text, fixes = (_fix_index_fragments_html if is_html else _fix_index_fragments_txt)(text, log)
+    if fixes:
+        log(f"  [fix] index_fragments: {fixes} fragments reassembled")
+    return text, fixes
 
 
 def _fix_index_fragments_txt(text, log):
-    """Index fragment reassembly for TXT format (blank-line separated paragraphs)."""
+    """Index fragments of a TXT, whose paragraphs stand between blank lines."""
     paragraphs = text.split('\n\n')
-    total_paras = len(paragraphs)
-    fixes = 0
+    start = _index_start(paragraphs, log)
+    if start is None:
+        return text, 0
 
-    # Only look in the last ~60% of the document (indexes are at the end)
-    # The heading+content dual check is the primary safeguard against false positives
-    search_start = max(0, int(total_paras * 0.4))
-
-    in_index = False
-    index_start = -1
-
-    i = search_start
-    while i < total_paras:
-        stripped = paragraphs[i].strip()
-
-        # Check if we're entering an index region
-        if not in_index:
-            if (_INDEX_HEADING_RE.search(stripped) or _SUBJECT_HEADING_RE.search(stripped)):
-                if i + 1 < total_paras and _has_index_content(paragraphs, i + 1):
-                    in_index = True
-                    index_start = i + 1
-                    log(f"  [fix] index_fragments: detected index region at paragraph {i} "
-                        f"({i}/{total_paras})")
-            i += 1
-            continue
-
-        # Inside an index region — apply reassembly rules
-
-        # Rule 1: Previous paragraph ends with - or dash -> merge with current
-        if (i > index_start and paragraphs[i - 1].strip()
-                and paragraphs[i - 1].strip()[-1] in '-\u2013\u2014'
-                and stripped):
-            paragraphs[i - 1] = paragraphs[i - 1].rstrip() + stripped
-            paragraphs[i] = ''
-            fixes += 1
-            i += 1
-            continue
-
-        # Rule 2: Current paragraph is just a short number/reference fragment
-        # e.g., "25.", "9-", "4-5", "17", "10-"
-        if stripped and re.match(r'^[\d.\-\u2013\u2014,\s]{1,8}$', stripped):
-            for j in range(i - 1, max(index_start - 1, -1), -1):
-                if paragraphs[j].strip():
-                    prev = paragraphs[j].rstrip()
-                    sep = '' if prev[-1] in '-\u2013\u2014 ' else ' '
-                    paragraphs[j] = prev + sep + stripped
-                    paragraphs[i] = ''
-                    fixes += 1
-                    break
-            i += 1
-            continue
-
-        # Rule 3: Previous paragraph ends with comma and current starts with digit
-        # (page number continuation after comma split)
-        if (stripped and re.match(r'^\d', stripped) and len(stripped) < 40
-                and i > index_start):
-            prev_text = ''
-            prev_j = -1
-            for j in range(i - 1, max(index_start - 1, -1), -1):
-                if paragraphs[j].strip():
-                    prev_text = paragraphs[j].strip()
-                    prev_j = j
-                    break
-            if prev_text and prev_text[-1] == ',':
-                paragraphs[prev_j] = paragraphs[prev_j].rstrip() + ' ' + stripped
-                paragraphs[i] = ''
-                fixes += 1
-                i += 1
-                continue
-
-        # Rule 4: Current paragraph is a verse reference continuation
-        # (starts with a digit, previous paragraph has verse refs, and it's short)
-        if (stripped and re.match(r'^\d', stripped) and len(stripped) < 40
-                and i > index_start):
-            prev_text = ''
-            for j in range(i - 1, max(index_start - 1, -1), -1):
-                if paragraphs[j].strip():
-                    prev_text = paragraphs[j].strip()
-                    break
-            if prev_text and _VERSE_REF_RE.search(prev_text):
-                for j in range(i - 1, max(index_start - 1, -1), -1):
-                    if paragraphs[j].strip():
-                        paragraphs[j] = paragraphs[j].rstrip() + ' ' + stripped
-                        paragraphs[i] = ''
-                        fixes += 1
-                        break
-                i += 1
-                continue
-
-        i += 1
-
-    if fixes:
-        log(f"  [fix] index_fragments: {fixes} fragments reassembled")
-
-    result = '\n\n'.join(p for p in paragraphs if p.strip() or p == '')
-    # Clean up runs of empty paragraphs that result from merges
-    result = re.sub(r'(\n\n){2,}', '\n\n', result)
-    return result, fixes
+    out = paragraphs[:start + 1]
+    for paragraph in paragraphs[start + 1:]:
+        before, line = out[-1].strip(), paragraph.strip()
+        joint = None if before.startswith('#') else _joint(before, line)
+        if joint is None:
+            out.append(paragraph)
+        else:
+            out[-1] = out[-1].rstrip() + joint + line
+    return '\n\n'.join(out), len(paragraphs) - len(out)
 
 
 def _fix_index_fragments_html(text, log):
-    """Index fragment reassembly for HTML format (<p> elements)."""
-    # Split on <p> tags, preserving them
-    parts = re.split(r'(<p[^>]*>.*?</p>)', text, flags=re.DOTALL)
-
-    # Extract paragraph contents for analysis
-    p_indices = []  # indices into parts[] that are <p> elements
-    p_texts = []    # stripped text content of those <p> elements
-    for idx, part in enumerate(parts):
-        if re.match(r'<p[^>]*>', part):
-            # Extract text content (strip tags)
-            inner = re.sub(r'<[^>]+>', '', part).strip()
-            p_indices.append(idx)
-            p_texts.append(inner)
-
-    total_p = len(p_texts)
-    if total_p == 0:
+    """Index fragments of an HTML. The tags of both pieces stay, and a paragraph with a note's anchor stays one (EB-514)."""
+    found = list(_PARAGRAPH_RE.finditer(text))
+    plain = [re.sub(r'<[^>]+>', '', m[2]).strip() for m in found]
+    start = _index_start(plain, log)
+    if start is None:
         return text, 0
 
-    search_start = max(0, int(total_p * 0.4))
-    fixes = 0
-    in_index = False
-    index_start = -1
-
-    i = search_start
-    while i < total_p:
-        stripped = p_texts[i]
-
-        if not in_index:
-            if (_INDEX_HEADING_RE.search(stripped) or _SUBJECT_HEADING_RE.search(stripped)):
-                if i + 1 < total_p and _has_index_content(p_texts, i + 1):
-                    in_index = True
-                    index_start = i + 1
-                    log(f"  [fix] index_fragments: detected HTML index region at <p> {i}")
-            i += 1
-            continue
-
-        # Rule 1: Previous <p> ends with dash -> merge
-        if (i > index_start and p_texts[i - 1]
-                and p_texts[i - 1][-1] in '-\u2013\u2014'
-                and stripped):
-            prev_idx = p_indices[i - 1]
-            # Append current text into previous <p> (before </p>)
-            parts[prev_idx] = re.sub(
-                r'</p>$', stripped + '</p>', parts[prev_idx]
-            )
-            parts[p_indices[i]] = ''  # Remove current <p>
-            p_texts[i - 1] += stripped
-            p_texts[i] = ''
+    out = [text[:found[start].end() - len('</p>')]]  # up to the end of the paragraph that may go on
+    behind, before, fixes = '</p>', plain[start], 0  # what stands behind that paragraph so far, and its text
+    for last, this, line in zip(found[start:], found[start + 1:], plain[start + 1:]):
+        between = text[last.end():this.start()]
+        joint = _joint(before, line) if _ONLY_PAGE_MARKS_RE.fullmatch(between) and not _NOTE_ANCHOR_RE.search(this[2]) else None
+        if joint is None:
+            out += [behind, between, this[1], this[2]]
+            behind, before = '</p>', line
+        else:
+            out[-1] = out[-1].rstrip()
+            out += [joint, this[2].lstrip()]
+            behind, before = behind + between, before + joint + line
             fixes += 1
-            i += 1
-            continue
-
-        # Rule 2: Short numeric fragment
-        if stripped and re.match(r'^[\d.\-\u2013\u2014,\s]{1,8}$', stripped):
-            for j in range(i - 1, max(index_start - 1, -1), -1):
-                if p_texts[j]:
-                    prev_idx = p_indices[j]
-                    prev_end = p_texts[j][-1] if p_texts[j] else ''
-                    sep = '' if prev_end in '-\u2013\u2014 ' else ' '
-                    parts[prev_idx] = re.sub(
-                        r'</p>$', sep + stripped + '</p>', parts[prev_idx]
-                    )
-                    parts[p_indices[i]] = ''
-                    p_texts[j] += sep + stripped
-                    p_texts[i] = ''
-                    fixes += 1
-                    break
-            i += 1
-            continue
-
-        # Rule 3: Previous <p> ends with comma and current starts with digit
-        if (stripped and re.match(r'^\d', stripped) and len(stripped) < 40
-                and i > index_start):
-            prev_text = ''
-            prev_j = -1
-            for j in range(i - 1, max(index_start - 1, -1), -1):
-                if p_texts[j]:
-                    prev_text = p_texts[j]
-                    prev_j = j
-                    break
-            if prev_text and prev_text[-1] == ',' and prev_j >= 0:
-                prev_idx = p_indices[prev_j]
-                parts[prev_idx] = re.sub(
-                    r'</p>$', ' ' + stripped + '</p>', parts[prev_idx]
-                )
-                parts[p_indices[i]] = ''
-                p_texts[prev_j] += ' ' + stripped
-                p_texts[i] = ''
-                fixes += 1
-                i += 1
-                continue
-
-        # Rule 4: Verse reference continuation
-        if (stripped and re.match(r'^\d', stripped) and len(stripped) < 40
-                and i > index_start):
-            prev_text = ''
-            prev_j = -1
-            for j in range(i - 1, max(index_start - 1, -1), -1):
-                if p_texts[j]:
-                    prev_text = p_texts[j]
-                    prev_j = j
-                    break
-            if prev_text and _VERSE_REF_RE.search(prev_text) and prev_j >= 0:
-                prev_idx = p_indices[prev_j]
-                parts[prev_idx] = re.sub(
-                    r'</p>$', ' ' + stripped + '</p>', parts[prev_idx]
-                )
-                parts[p_indices[i]] = ''
-                p_texts[prev_j] += ' ' + stripped
-                p_texts[i] = ''
-                fixes += 1
-            i += 1
-            continue
-
-        i += 1
-
-    if fixes:
-        log(f"  [fix] index_fragments: {fixes} HTML fragments reassembled")
-
-    result = ''.join(parts)
-    return result, fixes
+    return ''.join(out) + behind + text[found[-1].end():], fixes
 
 
 def fix_vqa_targeted(text, log, vqa_report):
@@ -707,6 +561,21 @@ def fix_vqa_targeted(text, log, vqa_report):
 # Main interface
 # ---------------------------------------------------------------------------
 
+def _take_out(text):
+    """The text with a comment in the place of each block that no step may touch, and those blocks (EB-514)."""
+    kept = []
+
+    def mark(block):
+        kept.append(block[0])
+        return f'<!--fix_engine {len(kept) - 1}-->'
+    return _KEPT_BLOCK_RE.sub(mark, text), kept
+
+
+def _put_back(text, kept):
+    """The text with the blocks of _take_out in their places again."""
+    return re.sub(r'<!--fix_engine (\d+)-->', lambda mark: kept[int(mark[1])], text)
+
+
 ALL_FIX_CATEGORIES = [
     'whitespace', 'smart_quotes', 'heading_formatting',
     'paragraph_spacing', 'orphan_fragments', 'index_fragments',
@@ -779,6 +648,9 @@ def apply_fixes(input_path, output_path=None, vqa_report_path=None,
 
     # Run fix passes
     fixes_by_category = {}
+    kept = []
+    if file_type == 'html':
+        text, kept = _take_out(text)
 
     if 'whitespace' in categories:
         text, count = fix_whitespace(text, log)
@@ -815,6 +687,7 @@ def apply_fixes(input_path, output_path=None, vqa_report_path=None,
         if count:
             fixes_by_category['vqa_targeted'] = count
 
+    text = _put_back(text, kept)
     total_fixes = sum(fixes_by_category.values())
     file_modified = text != original_text
 

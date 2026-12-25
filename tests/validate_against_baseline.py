@@ -179,6 +179,13 @@ def run_and_compare(book_name: str, entry: dict) -> Tuple[List[str], List[str]]:
             f"footnote_linked_pairs regression: expected >= {expected_linked}, got {actual_linked}"
         )
 
+    # -- The clean-up pass before Calibre breaks nothing; the other checks end at the extractor (EB-514) --
+    broken = _tp.clean_up_faults(html)
+    if broken:
+        failures.append(f"clean-up pass: {'; '.join(broken)}")
+    else:
+        passes.append("clean-up pass: note links, code and letters are as before")
+
     # -- Every note link has its target, and no id stands twice (EB-502) --
     dead, doubled = _tp.note_link_faults(html)
     if dead or doubled:
