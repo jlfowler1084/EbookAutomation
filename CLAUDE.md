@@ -734,6 +734,27 @@ else `open`. Routing changes only by a ticket of its own, on Joe's word.
   (`pipeline_hash`): from the first scored run to the last, nothing that changes the extractor or the layout is merged.
 - Plan: `docs/plans/2026-12-23-001-feat-eb494-hidden-layer-routing-new-draw-plan.md`.
 
+## The clean-up pass before Calibre (EB-514)
+`Convert-ToKindle` runs `tools/fix_engine.py` on the extractor's HTML or TXT (stray spaces, empty paragraphs, index entries cut in
+two), then the content filter, then Calibre. The kit runs and the extractor's counts end before it, so for a long time nobody saw
+that it broke notes: of the 16,684 references of the 50 kit books 899 led nowhere in the finished book. It also ended with an
+error on two books (a backslash in the text) and took the indentation out of code. Look at a fault of the finished book here too.
+- Its index step works from the first paragraph that looks like an index heading to the end of the book, which is often the notes
+  or plain text. So `_joint` joins a line to the one before it only where that one stops short: a comma before more page numbers or
+  a year, or a hyphen or dash inside a word or a range of pages. A verse reference in the line before is no sign: that rule had
+  made 2,227 joins, nearly all wrong.
+- A paragraph with a note's anchor is never joined to the one before it, and nothing is joined over a heading, a picture or the
+  border of the footnotes. The tags of both pieces stay.
+- `<pre>` blocks are taken out before the steps and put back after them (`_take_out`, `_put_back`): 1,078 changes to code before.
+- 50-book kit: 320 joins (2,538 before, two books not counted), each of them read; every reference has its note, and no letter and
+  no italics are lost. About a dozen right joins are not made any more, eight of them over the border of the footnotes.
+- Three checks look behind the extractor now. `clean_up_faults` in `tools/test_pipeline.py` runs the pass on a book's HTML and
+  compares note links, code and letters; `tests/validate_against_baseline.py` asks it for each of its ten books. The module warns when the
+  pass fails (`the clean-up pass failed (exit N)`), and last of all `Get-EbookNoteLinkFault` looks at the HTML that Calibre is
+  given: `note links in the HTML for Calibre: N lead nowhere (...), M ids stand twice`.
+- Left: the space before a full stop goes everywhere, which mends "hello_world .py" and breaks "Using .NET" (EB-515).
+- To change a rule, add a case to `tests/test_eb514_clean_up_pass.py` first, then run the pass on all 50 books and read the joins.
+
 ## Calibre time limit (EB-423)
 Each Calibre step of `Convert-ToKindle` (the KFX or AZW3 conversion, the AZW3 fallback, and AZW3 to KFX) runs through
 `Invoke-CalibreStep` with a time limit: 300 s plus 4 s a MB of what Calibre is given, the `images` folder beside an HTML

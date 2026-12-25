@@ -24,11 +24,13 @@ Usage:
 import argparse
 import glob
 import hashlib
+import itertools
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from collections import Counter
 from datetime import datetime, timezone
@@ -42,6 +44,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = SCRIPT_DIR.parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
+import fix_engine  # noqa: E402
 from kindle_output import PRINT_PATH, exact_path  # noqa: E402
 from llm_targets.pins import pinned_env  # noqa: E402
 from proc_tree import ProcessJob, kill_process_tree as _kill_process_tree  # noqa: E402
@@ -292,6 +295,34 @@ def note_link_faults(html):
     ids = Counter(re.findall(r'\sid="([^"]+)"', html))
     targets = set(re.findall(r'href="#((?:noteref|endnote|footnote)_[^"]+)"', html))
     return sorted(targets - set(ids)), sorted(i for i, times in ids.items() if times > 1)
+
+
+def clean_up_faults(html):
+    """What the clean-up pass between the extractor and Calibre (tools/fix_engine.py) breaks in a book's HTML: note
+    links, code blocks, letters. An empty list when it breaks nothing (EB-514)."""
+    with tempfile.TemporaryDirectory() as folder:
+        page = Path(folder) / 'book.html'
+        page.write_text(html, encoding='utf-8')
+        try:
+            fix_engine.apply_fixes(page, log=lambda _msg: None)
+        except Exception as exc:  # noqa: BLE001 - the module goes on without the pass, so a crash is easily missed
+            return [f"the clean-up pass failed ({type(exc).__name__})"]
+        after = page.read_text(encoding='utf-8')
+
+    faults = []
+    for what, old, new in zip(("note links lead nowhere", "ids stand twice"), note_link_faults(html), note_link_faults(after)):
+        broken = sorted(set(new) - set(old))
+        if broken:
+            faults.append(f"{len(broken)} {what} {broken[:3]}")
+    for what, count in (("references linked", lambda t: len(re.findall(r'<sup><a\s+id="noteref_', t))),
+                        ("letters and figures", lambda t: len(re.findall(r'[^\W_]', re.sub(r'<[^>]+>', '', t))))):
+        if count(html) != count(after):
+            faults.append(f"{what}: {count(html)} before, {count(after)} after")
+    code, code_after = (re.findall(r'<pre\b.*?</pre>', t, re.DOTALL) for t in (html, after))
+    changed = sum(a != b for a, b in itertools.zip_longest(code, code_after))
+    if changed:
+        faults.append(f"{changed} of {len(code)} code blocks changed")
+    return faults
 
 
 def extract_baseline_from_html(html, kfx_path=None):
