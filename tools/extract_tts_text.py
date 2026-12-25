@@ -14613,7 +14613,11 @@ def _paragraph_break(html, pos):
 # An entry begins a paragraph ("12. Text" or "12 Text", also in bold or italics) or stands inside one that several
 # notes were read into ("... 12. Text").
 _NOTE_OPENS = r'<p>(?:<strong>)?(?:<em>)?'      # what may stand before the number of a note; bold: EB-501
-_COLLECTED_NOTE_PAT = re.compile(r'(\d{1,4})(?:\.(?=\s)|(?=\s+[A-Za-z"\u201c<]))')
+# What the text of a note begins with when no full stop stands behind its number (EB-511): a letter, also one with an accent,
+# a quotation mark, a tag, or a numbered book of the Bible ("9 2 Peter 1.4.").  No bracket: "3 (1027a 8)." is the end of a
+# sentence that was cut in two.  No single quotation mark alone: that is a speck of the scan.
+_NOTE_TEXT = r'(?:[^\W\d_]|["\u201c<]|[\'\u2018](?!\s|</)|[1-4]\s[A-Z][a-z])'
+_COLLECTED_NOTE_PAT = re.compile(r'(\d{1,4})(?:\.(?=\s)|(?=\s+' + _NOTE_TEXT + '))')
 
 
 def _collected_note_entries(html, start, end):
@@ -14745,10 +14749,10 @@ def _link_endnotes_collected(html, total_sups, log):
             num_idx = full.index(num)
             prefix = full[:num_idx]
             return (f'{prefix}<a id="endnote_{num}"></a>'
-                    f'<a href="#noteref_{num}">{num}.</a> {m.group(2)}')
-        # N + space + letter/quote/tag (handles <p>N Text and <p><em>N Text)
+                    f'<a href="#noteref_{num}">{num}.</a> ')
+        # N + space + text (handles <p>N Text and <p><em>N Text)
         notes_linked = re.sub(
-            _NOTE_OPENS + r'(\d{1,4})\s+([A-Za-z"\u201c<])',
+            _NOTE_OPENS + r'(\d{1,4})\s+(?=' + _NOTE_TEXT + ')',
             _add_anchor2, notes_linked)
 
         if endnote_numbers:
@@ -14778,7 +14782,9 @@ _CHAPTER_HEADING_PAT = re.compile(
     r'Appendix|Bibliography|Index|Abbreviation|Acknowledgment|CONTENTS|'
     r'Contents|Preface|Foreword|Prologue)[^<]*)</h\1>',
     re.IGNORECASE)
-_CHAPTER_NOTE_PAT = re.compile(_NOTE_OPENS + r'(\d{1,4})(?:\.(?=\s)|(?=\s+[A-Z"\u201c<]))')
+# No small letter behind the number: "4 men went home." is the text of the chapter.
+_CHAPTER_NOTE_PAT = re.compile(
+    _NOTE_OPENS + r'(\d{1,4})(?:\.(?=\s)|(?=\s+(?![a-z\u00df-\u00ff])' + _NOTE_TEXT + '))')
 
 
 def _link_notes_by_chapter(html, total_sups, log):
@@ -14846,8 +14852,8 @@ def _link_footnote_divs(html, total_sups, log):
         return html
 
     # Parse each block to find numbered entries.
-    # Accept: <p>N. text, <p>N text (where text starts with letter/quote), also in bold or italics
-    entry_pat = re.compile(r'(<p>(?:<strong>)?)(<em>)?(\d{1,4})(?:\.\s*|\s+(?=[A-Za-z"\u201c<]))')
+    # Accept: <p>N. text, <p>N text (as _NOTE_TEXT says), also in bold or italics
+    entry_pat = re.compile(r'(<p>(?:<strong>)?)(<em>)?(\d{1,4})(?:\.\s*|\s+(?=' + _NOTE_TEXT + '))')
 
     # Build a list of (block_index, block, {entry number: its match}) tuples
     # Also track which blocks are "valid" (have at least one numbered entry)

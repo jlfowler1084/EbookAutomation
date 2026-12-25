@@ -850,7 +850,7 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   Phoenix 1 to 8, now 5, Pegis 1 to 9, Wilson 1 to 3; EB-434). Where the headings stand no longer matters to the notes
   (EB-450; see "Note entries").
 
-## Note entries (EB-428, EB-440, EB-450, EB-497, EB-439, EB-501, EB-502, EB-503, EB-506, EB-507, EB-508)
+## Note entries (EB-428, EB-440, EB-450, EB-497, EB-439, EB-501, EB-502, EB-503, EB-506, EB-507, EB-508, EB-511)
 - One-line note entries in a row (EB-428): in note contexts only (the footnote zone, or type more than 0.75 pt smaller
   than the body, from `_book_text_metrics`), a line that starts with the next note number followed by a letter, quote
   or bracket, at the notes' left edge, after a line that ends short, starts a new paragraph
@@ -894,6 +894,14 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   list. knock, with two notes of three in bold: 1,032 of 1,269 references linked (523 before). 17 links had been wrong (into
   the text, the epilogue's notes or the bibliography): 5 now reach their own note, 12 are open. The bold stays. "298."
   alone on a bold line is the end of a page reference. To change this, add a case to `tests/test_eb501_notes_in_bold.py`.
+- Notes without a full stop behind their number ("12 Text"; EB-511). What may stand behind such a number is one rule for all
+  four routes, `_NOTE_TEXT`: a letter, also one with an accent, a quotation mark, single ones too, a tag, or a numbered book of
+  the Bible ("9 2 Peter 1.4."). Before, each route had its own copy, which knew only A-Z, double quotation marks and tags. An
+  opening bracket stays out ("3 (1027a 8)." is the end of a sentence cut in two), and so does a single quotation mark with
+  nothing right behind it (a speck). After a chapter (Strategy 2) no small letter opens a note.
+  - 50-book kit: r09 958 references linked (904), astrobiology 631 (601); no link is lost or leads elsewhere, and the other 48
+    books are byte for byte the same. All 84 new links were compared with the PDF: number and note stand on one page.
+  - To change this, add a case to `tests/test_eb511_notes_opening_with_a_quote.py` first.
 - When references reach another chapter's notes, look first for why their own notes were not seen. The matcher
   (`_sure_pairs`) was measured for this (EB-501): in the 13 books whose lists of notes can be told apart (5 read by OCR, 8
   from a text layer) no chapter reaches another one's list, now that knock's bold notes are seen. Its point for "the count
