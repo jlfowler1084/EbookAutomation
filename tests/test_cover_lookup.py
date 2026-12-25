@@ -71,6 +71,16 @@ def edition(title: str = TITLE, subtitle: str | None = None, authors: tuple[str,
     ("Main Title: A Study Guide", "Main Title", "A Study Guide"),             # the book is the guide itself
     ("Main Title: Notes", "Main Title", None),
     ("Main Title", "Main Title", "A Guided Tour of the Notebooks"),           # whole words only
+    ("Main Title", "Main Title", "A Commentary"),                             # a kind of book of its own
+    ("Main Title: Volume Two", "Main Title", "Volume Two"),
+    ("Main Title", "Main Title", "The Volume of Steam"),                      # no number: not one of several
+    ("Main Title", "Main Title", "Speaking Volume"),
+    ("Main Title", "Main Title", "On Volume Tension"),                        # "volume ten" is no word of it
+    ("Main Title", "Main Title", "Tales of Kelvol Two"),                      # nor is "vol two"
+    ("C# in Small Steps", "c# in small steps", None),
+    ("C++ in Small Steps", "C++ In Small Steps", None),
+    ("Main Title #1", "Main Title 1", None),
+    ("Main Title#1", "Main Title 1", None),                                   # a sign behind a longer word
     ("MAIN TITLE!", "main title", None),
     ("The Main Title", "Main Title", None),                                   # a leading article
     ("Main Title", "A Main Title", None),
@@ -104,6 +114,17 @@ def test_the_same_title(book: str, title: str, subtitle: str | None) -> None:
     ("Main Title", "Main Title", "SparkNotes"),
     ("Main Title", "Main Title", "A Reader\u2019s Companion"),
     ("Main Title", "Main Title", "Workbook"),
+    ("Main Title", "Main Title", "Student Solutions Manual"),                 # the same author's, in the same year
+    ("Main Title", "Main Title", "Instructor\u2019s Manual"),
+    ("Main Title", "Main Title", "Instructor Resources"),
+    ("Main Title", "Main Title", "Teacher\u2019s Edition"),
+    ("Main Title", "Main Title", "Study Guides"),
+    ("Main Title", "Main Title", "A Guidebook"),
+    ("Main Title", "Main Title", "Summaries and Commentary"),
+    ("Main Title", "Main Title", "Analyses"),
+    ("Main Title", "Main Title", "MAXnotes"),
+    ("Main Title", "Main Title", "SuperSummary"),
+    ("Main Title: A Very Long Subtitle", "Main Title", "A Very Long Subtitle, Solutions Manual"),
     ("Main Title", "Main Title: A Study Guide", None),                        # written in one line
     ("The Main Title", "Main Title", "CliffsNotes"),
     ("Main Title: A Very Long Subtitle", "Main Title", "A Very Long Subtitle: Study Guide"),
@@ -111,6 +132,14 @@ def test_the_same_title(book: str, title: str, subtitle: str | None) -> None:
     ("Main Title A Long Subtitle", "Main Title", None),                       # written together: no guessing
     ("Main Title", "Main Title A Long Subtitle", None),
     ("Main Title: Volume One", "Main Title", "Volume Two"),
+    ("Main Title", "Main Title", "Volume Two"),                               # one of several, and the other side does
+    ("Main Title", "Main Title", "Vol. 2"),                                   # not say which it is
+    ("Main Title", "Main Title: Volume IV", None),
+    ("Main Title: Volume II", "Main Title", None),
+    ("Main Title: A Very Long Subtitle", "Main Title", "A Very Long Subtitle, Volume 12"),
+    ("C# in Small Steps", "C++ in Small Steps", None),                        # a sign that is part of the word
+    ("C# in Small Steps", "C in Small Steps", None),
+    ("C in Small Steps", "C++ in Small Steps", None),
     ("", "Main Title", None),
     ("Main Title", "!!!", None),
     ("The", "A", None),
@@ -446,6 +475,14 @@ def test_a_search_that_did_not_come_is_could_not_ask(reply: object, code: str) -
     assert outcome.searches == len(sites.asked) == 1, "a site that does not answer is not asked with fewer words"
 
 
+@pytest.mark.parametrize("location", ["https://[archive.org/x.jpg", "https://a]b/", "//[::1"])
+def test_a_redirect_to_an_address_that_is_none_fails_that_route_and_not_the_lookup(location: str) -> None:
+    sites = Sites([edition()], {original(1): Reply(302, location=location), large(1): MIDDLE})
+    outcome = run(sites)
+    assert outcome.code == "found" and outcome.route == ask.OPEN_LIBRARY_LARGE
+    assert run(Sites([edition()], {original(1): Reply(302, location=location)})).code == "could_not_ask:partial"
+
+
 @pytest.mark.parametrize(("reply", "code"), FAILED)
 def test_a_list_of_editions_that_did_not_come_is_could_not_ask_and_never_none_found(reply: object, code: str) -> None:
     sites = Sites([edition()], {COVERS: GOOD}, editions_reply=reply)
@@ -761,6 +798,27 @@ def test_measuring_decides_the_same_whatever_it_sees_besides(covers: dict) -> No
     assert plain.code == "found" and (measured.code, measured.route, measured.tried, measured.edition,
                                       measured.cover.sha256) == (plain.code, plain.route, plain.tried, plain.edition,
                                                                  plain.cover.sha256)
+    assert [(one.edition, one.route) for one in measured.tries] == [
+        (number, route) for number in (1, 2, 3) for route in ask.ROUTES], "written down in the order of the routes"
+
+
+@pytest.mark.parametrize("takes", [1, 5, 9, 12, 13, 14, 15, 16, 17, 19])
+def test_measuring_decides_the_same_when_the_sites_are_slow_and_the_time_runs_out(takes: int) -> None:
+    """What only measuring asks is asked last: it takes no time from the decision."""
+    covers = {original(1): MIDDLE, original(2): cover_bytes((600, 900), seed=9), original(3): GOOD}
+
+    def slowly(measure: bool) -> cover_lookup.Outcome:
+        clock = Clock()
+        sites = Sites([edition(number=number) for number in (1, 2, 3)], covers)
+
+        def send(address: str, timeout: float, max_bytes: int) -> Reply:
+            clock.now += takes
+            return sites(address, timeout, max_bytes)
+
+        return look_up(BOOK, Asker(send, clock=clock, sleep=clock.sleep), clock=clock, measure=measure)
+
+    plain, measured = slowly(False), slowly(True)
+    assert plain.code == "found" and (measured.code, measured.tried, measured.route) == (plain.code, plain.tried, plain.route)
 
 
 def test_past_the_books_deadline_the_answer_is_could_not_ask() -> None:

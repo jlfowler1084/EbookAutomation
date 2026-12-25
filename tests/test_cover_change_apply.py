@@ -295,6 +295,14 @@ def test_the_digest_of_a_rows_details_changes_with_each_of_them_and_not_with_the
                 digest("A TitleA. Writer", "", 1990)}) == 6
 
 
+def test_what_a_command_gave_in_place_of_the_sheets_details_is_not_in_their_digest():
+    digest = cover_change.details_digest
+    assert digest("One", "A. Writer", 1990, ["title"]) == digest("Two", "A. Writer", 1990, ["title"])
+    assert digest("One", "A. Writer", 1990, ["title"]) != digest("One", "B. Writer", 1990, ["title"])
+    assert digest("T", "One", 1990, ["author"]) == digest("T", "Two", 1990, ["author"]) != digest("T", "One", 1991, ["author"])
+    assert digest("T", "A", 1990, ["year"]) == digest("T", "A", None, ["year"]) != digest("T", "B", 1990, ["year"])
+
+
 def test_a_found_cover_whose_details_stand_is_applied(shelf):
     digest = shelf.found("c001", picture(2))
     assert shelf.apply()["rows"] == {"changed": ["c001"]} and shelf.cover(ONE) == digest

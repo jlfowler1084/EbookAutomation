@@ -1327,6 +1327,7 @@ No real book had been touched by then.
     more is safe.
 - **For Unit 10:** a found cover is applied while its row is ticked on the sheet it was found for. An
   untick on a newer sheet of the same book is not seen. `find` settles which sheet's answer counts.
+  (Settled in Unit 10: the newest sheet with answers that has the book says whether it is ticked.)
 - **Counts.** 427 tests in the five new test files (the file module 162, the Calibre adapter 65 with
   its 6 live ones, `offer` 50, `apply` and `undo` 105, `result` 45), on invented books. After the
   review, each new guard was broken once, 97 single breaks: 89 were noticed at once, 6 needed five
@@ -1922,6 +1923,48 @@ sheet's answers.
 - Integration: `find`, `apply`, `result` on the stand-in: the found row's book carries the picture,
   and the result page names its source as published, by title, author and year.
 - Edge case: no line holds a title, an author or an ISBN.
+
+**As built (2026-12-24; the real lookup has not run and waits for Joe's go):**
+- **Whether a book is ticked** is what the newest sheet with answers that has it says, for `find` and
+  for `apply`. A sheet without answers says nothing. The details that must not have changed
+  (`changed:details`) are those of the sheet the cover was found on: a later sheet starts from the
+  file's own details again, and that corrects nothing. A title or an author that Joe corrects on a
+  later sheet does count. A detail given on the command is not compared; the others are.
+- **What the sites said is kept** in `lookups.json`, written after every book, with the digest of the
+  details it was asked by. A run that was stopped keeps what it had. Corrected details, or a file
+  that a new sheet was built from, are asked about anew.
+- **The language is read from the file** (its OPF, as Calibre gives it), because the sheet holds none.
+  So `find` needs Calibre, and a book Calibre cannot read is `not_opened` and is not asked about. For a
+  book this tool changed before, the kept first file is read.
+- **More codes than planned:** `not_ticked` and `changed:file` (named rows as well), `has_candidate`,
+  `withdrawn`, and the refusals `no_answers`, `nothing_ticked`, `lookups_unreadable` and
+  `sheet_unreadable`.
+- **Fewer words** means half of them, down to two: six, three, two. A search that did not come is not
+  asked again. **Further pages:** five of a hundred editions. **A guide** is told by whole words of the
+  subtitle (`_ABOUT_THE_BOOK`).
+- Open Library's large size is its original made smaller. It is asked for only where the original did
+  not pass; the measuring run asks it all the same, writes it down and never takes it.
+- The result page shows why a lookup gave no cover only while the details it went by still stand.
+- **Two reviewers read it after the tests passed** (one the match, one the command) and gave 19
+  findings, each shown by running it. 16 are mended, 1 is mended in part and 2 are known limits (below);
+  each mend began with a failing test. The two that could have done harm:
+  - A sheet that cannot be read was passed over, and with it Joe's marks on it. A book of his own was
+    then asked about by its title. Now such a sheet stops `find`, an `apply` of a found cover and the
+    cut pages of `offer`; `undo` goes on.
+  - A solutions manual, a teacher's edition or one volume of several passed for the book itself, and
+    "C", "C++" and "C#" were one title.
+  - Also: an empty list beside an error or a count above zero passed for "none found"; measuring could
+    decide otherwise than the plain lookup when the sites were slow (it now decides first and asks the
+    rest afterwards); a book converted again after its cover went in was `found` for ever; a plain undo
+    was forgotten without `candidates.json`; a run the sites did not answer wiped out earlier answers.
+- **Each guard was broken once** (238 breakages) and the tests notice every one. The first pass left 16:
+  tests that were missing or not run for that file, two guards that did nothing (taken out), and one
+  fault. A failure to answer about one given year had left the answer to another given year standing.
+- **Known limits.** A book that was put back stands on a sheet built from the changed file as
+  `changed:file`: name it on the older sheet, with `--sheet`. A Kindle file that is itself a summary
+  or a guide, with a title that does not say so, gets the original's cover. "Commentary" and "test
+  bank" are not taken for guides. Whether a book is ticked goes by its file name, so two Kindle folders
+  with a file of one name would share a tick; there is one folder.
 
 **Verification:**
 - Each ticked row has exactly one outcome, and the counts add up to the ticked rows.

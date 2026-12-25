@@ -497,6 +497,323 @@ def test_a_named_book_whose_newest_sheet_has_no_answers_is_refused_and_not_calle
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# What a run must not lose: a mark, a tick, a correction, a word taken back (found in review)
+# ---------------------------------------------------------------------------------------------------------------
+
+def damaged(path: Path, how: str, patch: pytest.MonkeyPatch) -> None:
+    """A file of a sheet that is there and cannot be gone by."""
+    held = path.read_bytes()
+    if how == "a_mark_before_it":
+        path.write_bytes(b"\xef\xbb\xbf" + held)
+    elif how == "cut_off":
+        path.write_bytes(held[:-5])
+    elif how == "too_deep":
+        path.write_text("[" * 100_000, encoding="utf-8")
+    elif how == "another_file":
+        path.write_text('{"rows": {}}', encoding="utf-8")
+    elif how == "a_row_that_is_none":
+        path.write_text(json.dumps({**json.loads(held), "rows": [*json.loads(held)["rows"], 7]}), encoding="utf-8")
+    elif how == "an_id_that_is_a_number":
+        rows = json.loads(held)["rows"]
+        path.write_text(json.dumps({**json.loads(held), "rows": [*rows[:-1], {**rows[-1], "id": 7}]}), encoding="utf-8")
+    elif how == "a_mark_that_is_no_yes_or_no":
+        path.write_bytes(held.replace(b'"own": true', b'"own": "true"').replace(b'"own": false', b'"own": 0'))
+        assert path.read_bytes() != held
+    else:
+        read = Path.read_text
+
+        def refuse(self: Path, *args: object, **options: object) -> str:
+            if self == path:
+                raise PermissionError(13, "held")
+            return read(self, *args, **options)
+
+        patch.setattr(Path, "read_text", refuse)
+
+
+HOW = ("a_mark_before_it", "cut_off", "too_deep", "another_file", "a_row_that_is_none", "an_id_that_is_a_number",
+       "a_mark_that_is_no_yes_or_no", "held")
+
+
+@pytest.mark.parametrize("how", HOW)
+@pytest.mark.parametrize("file", ["rows.json", "answers.json"])
+def test_a_sheet_that_cannot_be_read_stops_the_lookup_before_anything_is_asked(shelf, monkeypatch, file, how):
+    """It may be the one that calls a book Joe's own, and marks are not carried over to a later sheet."""
+    shelf.sheet(SHEET, ROWS, ticked=("c001",), marked_own=("c002",))
+    shelf.sheet(LATER, ROWS, ticked=("c001", "c002"))
+    damaged(shelf.sheets / SHEET / file, how, monkeypatch)
+    for argv in ((), ("--row", "c002", "--sheet", LATER), ("--file", name(2))):
+        line = shelf.find(*argv, expect=3)
+        assert line["reason"] == "sheet_unreadable" and shelf.lookup.asked == [], argv
+    assert shelf.asked == [] and not (shelf.work / "lookups.json").exists()
+
+
+def test_a_sheet_without_its_rows_stops_the_lookup_too(shelf):
+    shelf.sheet(LATER, ROWS, ticked=IDS)
+    (shelf.sheets / SHEET / "rows.json").unlink()
+    assert shelf.find(expect=3)["reason"] == "sheet_unreadable" and shelf.lookup.asked == []
+
+
+@pytest.mark.parametrize("how", HOW)
+def test_an_untick_that_cannot_be_read_stops_a_published_cover_and_no_other(shelf, monkeypatch, how):
+    shelf.sheet(SHEET, ROWS, ticked=("c001", "c002"))
+    answers(shelf, c001=found(2))
+    shelf.find(expect=1)
+    shelf.offered("c002", picture(5))
+    shelf.sheet(LATER, ROWS[:1], ticked=())
+    damaged(shelf.sheets / LATER / "answers.json", how, monkeypatch)
+    before = shelf.lies()
+    for argv in ((), ("--rehearse",), ("--row", "c001", "--sheet", SHEET)):
+        assert shelf.apply(*argv, expect=3)["reason"] == "sheet_unreadable", argv
+    assert shelf.lies() == before and "change" not in str(shelf.kinds())
+    # Joe's own picture does not hang on a tick, and a change can always be taken back.
+    assert shelf.apply("--row", "c002")["rows"] == {"changed": ["c002"]}
+    assert shelf.undo("--row", "c002")["rows"] == {"put_back": ["c002"]}
+
+
+def test_a_mark_on_the_azw3_of_a_book_holds_for_its_kfx_and_the_other_way(shelf):
+    """An AZW3 fallback and the KFX made later are one book to Joe."""
+    others = [("c011", name(1)[:-4] + ".azw3"), ("c012", name(2)[:-4] + ".AZW3")]
+    for _, file in others:
+        shelf.book(file, text="As AZW3.")
+    shelf.sheet(SHEET, [*others, *ROWS[:3]], ticked=("c001", "c002", "c003", "c011", "c012"), marked_own=("c011", "c002"))
+    rows = {"none_found": ["c003"], "own": ["c011", "c012", "c001", "c002"]}
+    assert shelf.find(expect=1)["rows"] == rows and shelf.lookup.titles == [title("c003")]
+    assert shelf.find("--row", "c001", "c012", expect=1)["rows"] == {"own": ["c001", "c012"]}
+
+
+def test_a_book_marked_as_own_after_its_cover_was_found_gets_no_published_cover(shelf):
+    shelf.sheet(SHEET, ROWS, ticked=("c001",))
+    answers(shelf, c001=found())
+    shelf.find()
+    shelf.sheet(LATER, [("c009", name(1))], ticked=("c009",), marked_own=("c009",))
+    for argv in ((), ("--rehearse",), ("--row", "c001", "--sheet", SHEET)):
+        assert shelf.apply(*argv, expect=1)["rows"] == {"own": ["c001"]}, argv
+    shelf.offered("c001", picture(5), "--sheet", SHEET)
+    assert shelf.apply()["rows"] == {"changed": ["c001"]}, "a picture of his own he can always put in"
+
+
+@pytest.mark.parametrize("given", [("--year", "1988"), ("--author", "A"), ("--year", "1988", "--author", "A")], ids=str)
+def test_a_title_corrected_after_other_details_were_given_counts(shelf, given):
+    """Only what the command gave stands in place of the sheet's: the title came from the sheet."""
+    shelf.sheet(SHEET, ROWS, ticked=("c001", "c002"))
+    answers(shelf, c001=found())
+    shelf.find("--row", "c001", *given)
+    shelf.find("--row", "c002", *given, expect=1)
+    assert shelf.find(expect=1)["asked"] == 0, "nothing was corrected"
+    assert shelf.apply("--rehearse")["rows"] == {"changed": ["c001"]}
+    shelf.sheet(SHEET, ROWS, ticked=("c001", "c002"), titles={"c001": f"{CANARY} one", "c002": f"{CANARY} two"})
+    assert shelf.apply(expect=1)["rows"] == {"changed:details": ["c001"]}
+    del shelf.lookup.asked[:]
+    assert shelf.find(expect=1)["asked"] == 2 and shelf.lookup.titles == [f"{CANARY} one", f"{CANARY} two"]
+
+
+def test_a_title_that_was_given_is_not_compared_with_the_sheets(shelf):
+    shelf.sheet(SHEET, ROWS, ticked=("c001",))
+    shelf.lookup.answers["T"] = found()
+    shelf.find("--row", "c001", "--title", "T")
+    shelf.sheet(SHEET, ROWS, ticked=("c001",), titles={"c001": f"{CANARY} corrected"})
+    assert shelf.find()["asked"] == 0 and shelf.apply("--rehearse")["rows"] == {"changed": ["c001"]}
+    shelf.sheet(SHEET, ROWS, ticked=("c001",), authors={"c001": f"{CANARY} corrected"})
+    assert shelf.apply("--rehearse", expect=1)["rows"] == {"changed:details": ["c001"]}, "the author came from the sheet"
+
+
+def test_a_cover_found_by_a_corrected_title_waits_also_on_a_later_sheet_that_corrects_nothing(shelf):
+    shelf.sheet(SHEET, ROWS, ticked=("c001",), titles={"c001": f"{CANARY} corrected"})
+    shelf.lookup.answers[f"{CANARY} corrected"] = found(2)
+    answers(shelf, c001=found(3))
+    shelf.find()
+    shelf.sheet(LATER, ROWS, ticked=("c001",))
+    line = shelf.find()
+    assert line["asked"] == 0 and line["rows"] == {"found": ["c001"]}, "the file's own title finds another cover"
+    assert shelf.apply()["rows"] == {"changed": ["c001"]}
+    assert shelf.cover(name(1)) == cover_picture.check(picture(2)).sha256
+
+
+def test_a_title_corrected_on_a_later_sheet_counts_for_a_cover_that_waits(shelf):
+    shelf.sheet(SHEET, ROWS, ticked=("c001",))
+    answers(shelf, c001=found(2))
+    shelf.lookup.answers[f"{CANARY} corrected"] = found(3)
+    shelf.find()
+    shelf.sheet(LATER, [("c007", name(1))], ticked=("c007",), titles={"c007": f"{CANARY} corrected"})
+    assert shelf.apply("--rehearse", expect=1)["rows"] == {"changed:details": ["c001"]}
+    line = shelf.find()
+    assert line["asked"] == 1 and line["rows"] == {"found": ["c007"]}
+    # One more sheet, with nothing corrected: the last correction still holds.
+    shelf.sheet("20261225-1", ROWS, ticked=("c001",))
+    assert shelf.find()["asked"] == 0 and shelf.apply()["rows"] == {"changed": ["c007"]}
+    assert shelf.cover(name(1)) == cover_picture.check(picture(3)).sha256
+
+
+def test_a_title_corrected_on_an_earlier_sheet_says_nothing_of_a_cover_found_since(shelf):
+    shelf.sheet(SHEET, ROWS, ticked=("c001",), titles={"c001": f"{CANARY} earlier"})
+    shelf.sheet(LATER, ROWS, ticked=("c001",))
+    answers(shelf, c001=found())
+    shelf.find()
+    assert shelf.find()["asked"] == 0 and shelf.apply()["rows"] == {"changed": ["c001"]}
+
+
+def test_a_book_converted_again_after_its_cover_went_in_is_asked_about_on_a_new_sheet(shelf):
+    shelf.sheet(SHEET, ROWS, ticked=("c001",))
+    answers(shelf, c001=[found(2), found(3)])
+    shelf.find()
+    shelf.apply()
+    shelf.book(name(1), text="Converted again.")
+    assert shelf.find(expect=1)["rows"] == {"changed:file": ["c001"]}, "the sheet judged another file"
+    shelf.sheet(LATER, ROWS, ticked=("c001",))
+    line = shelf.find()
+    assert line["asked"] == 1 and line["rows"] == {"found": ["c001"]}
+    assert shelf.apply()["rows"] == {"changed": ["c001"]}
+
+
+def test_a_row_for_another_file_is_not_asked_about_once_the_book_carries_a_cover(shelf):
+    shelf.sheet(SHEET, ROWS, ticked=("c001",))
+    shelf.book(name(1), text="Another book under the name.")
+    shelf.sheet(LATER, ROWS, ticked=("c001",))
+    shelf.offered("c001", picture(5), "--sheet", LATER)
+    shelf.apply()
+    line = shelf.find("--sheet", SHEET, "--row", "c001", expect=1)
+    assert line["rows"] == {"changed:file": ["c001"]} and shelf.lookup.asked == []
+    assert shelf.find("--sheet", LATER, "--row", "c001", expect=1)["asked"] == 1, "the first file of the change"
+
+
+def test_a_sheet_built_between_two_covers_of_one_book_still_names_it(shelf):
+    shelf.sheet(SHEET, ROWS, ticked=("c001",))
+    shelf.offered("c001", picture(4))
+    shelf.apply()
+    shelf.sheet(LATER, ROWS, ticked=("c001",))
+    answers(shelf, c001=[found(2), found(3), none_found()])
+    shelf.find("--row", "c001", "--sheet", LATER)
+    shelf.apply()
+    assert shelf.find()["rows"] == {"found": ["c001"]} and len(shelf.lookup.asked) == 1
+    assert shelf.find("--row", "c001", "--sheet", LATER)["asked"] == 1
+    # A third cover on the same first file: what the first one left is remembered still.
+    shelf.apply()
+    assert shelf.find("--row", "c001", "--sheet", LATER, expect=1)["rows"] == {"none_found": ["c001"]}
+    # Another file under the name, and the sheet names it no longer.
+    shelf.book(name(1), text="Converted again.")
+    assert shelf.find("--row", "c001", "--sheet", LATER, expect=1)["rows"] == {"changed:file": ["c001"]}
+
+
+def test_a_cover_of_an_earlier_file_under_the_name_does_not_make_the_row_this_books(shelf):
+    """The first file got a cover; another file took its name and got one as well."""
+    shelf.sheet(SHEET, ROWS, ticked=("c001",))
+    shelf.offered("c001", picture(4))
+    shelf.apply()
+    shelf.sheet(LATER, ROWS, ticked=("c001",))
+    shelf.book(name(1), text="Another book under the name.")
+    shelf.sheet("20261225-1", ROWS, ticked=("c001",))
+    shelf.offered("c001", picture(5), "--sheet", "20261225-1")
+    shelf.apply()
+    for sheet in (SHEET, LATER):
+        assert shelf.find("--row", "c001", "--sheet", sheet, expect=1)["rows"] == {"changed:file": ["c001"]}, sheet
+    assert shelf.lookup.asked == []
+
+
+def test_a_picture_offered_for_an_earlier_file_does_not_stand_for_the_file_of_a_new_sheet(shelf):
+    shelf.sheet(SHEET, ROWS, ticked=("c001",))
+    shelf.offered("c001", picture(5))
+    shelf.book(name(1), text="Converted again.")
+    shelf.sheet(LATER, ROWS, ticked=("c001",))
+    line = shelf.find(expect=1)
+    assert line["rows"] == {"changed:file": ["c001"]} and line["asked"] == 0, "it is offered anew, and not replaced"
+    assert shelf.apply(expect=1)["rows"] == {"changed:file": ["c001"]}
+
+
+def test_a_cover_taken_back_stays_so_without_a_candidate(shelf):
+    shelf.sheet(SHEET, ROWS, ticked=("c001",))
+    answers(shelf, c001=[found(2), found(3)])
+    shelf.find()
+    shelf.apply()
+    shelf.undo("--row", "c001")
+    (shelf.work / "candidates.json").unlink()
+    (shelf.work / "lookups.json").unlink()
+    line = shelf.find()
+    assert line["asked"] == 0 and line["rows"] == {"withdrawn": ["c001"]}
+    assert shelf.find("--row", "c001")["rows"] == {"found": ["c001"]} and shelf.apply()["rows"] == {"changed": ["c001"]}
+    (shelf.work / "candidates.json").unlink()
+    (shelf.work / "lookups.json").unlink()
+    line = shelf.find()
+    assert line["asked"] == 0 and line["rows"] == {"found": ["c001"]}, "the cover that stands now was not taken back"
+    shelf.book(name(1), text="Converted again.")
+    shelf.sheet(LATER, ROWS, ticked=("c001",))
+    answers(shelf, c001=none_found())
+    assert shelf.find(expect=1)["asked"] == 1, "nor is it in the file that lies there now"
+
+
+def test_a_book_that_carries_a_picture_of_joes_own_is_left_alone_without_a_candidate(shelf):
+    shelf.sheet(SHEET, ROWS, ticked=("c001",))
+    shelf.offered("c001", picture(5))
+    shelf.apply()
+    (shelf.work / "candidates.json").unlink()
+    line = shelf.find()
+    assert line["asked"] == 0 and line["rows"] == {"has_candidate": ["c001"]}
+
+
+def test_a_run_the_sites_did_not_answer_leaves_the_earlier_answers_as_they_were(shelf):
+    five = IDS[:5]
+    shelf.sheet(SHEET, ROWS, ticked=five)
+    answers(shelf, c004=small(300, 450), **{row: [none_found(), busy()] for row in five[:3]})
+    first = shelf.find(expect=1)
+    line = shelf.find("--row", *five, expect=1)
+    assert line["blocked"] and line["rows"] == {"could_not_ask:throttled": list(five[:3]), "not_asked": ["c004", "c005"]}
+    assert line["too_small"] == {}, "the line says how this run went"
+    again = shelf.find(expect=1)
+    assert again["asked"] == 0 and again["rows"] == first["rows"] and again["too_small"] == {"400_to_499": 1}
+    assert "300 x 450" in (shelf.result() and card(shelf, "c004"))
+
+
+def test_a_failure_takes_the_place_of_an_answer_to_other_details(shelf):
+    shelf.sheet(SHEET, ROWS, ticked=("c001", "c002"))
+    shelf.find(expect=1)
+    shelf.sheet(SHEET, ROWS, ticked=("c001", "c002"), titles={"c001": f"{CANARY} corrected"})
+    shelf.lookup.answers[f"{CANARY} corrected"] = busy()
+    answers(shelf, c002=busy())
+    shelf.find("--row", "c001", expect=1)
+    shelf.find("--row", "c002", "--year", "1988", expect=1)
+    assert shelf.result()["by_outcome"] == {"could_not_ask:throttled": 2}
+
+
+def test_the_last_of_two_failures_is_the_one_that_is_told(shelf):
+    shelf.sheet(SHEET, ROWS, ticked=("c001",))
+    answers(shelf, c001=[busy(), busy("no_connection")])
+    shelf.find(expect=1)
+    shelf.find(expect=1)
+    assert shelf.result()["by_outcome"] == {"could_not_ask:no_connection": 1}
+
+
+def test_a_failure_with_given_details_does_not_leave_the_answer_to_others_that_were_given(shelf):
+    """Which details were given is written down, and not what they said."""
+    shelf.sheet(SHEET, ROWS, ticked=("c001",))
+    answers(shelf, c001=[none_found(), busy()])
+    shelf.find("--row", "c001", "--year", "1988", expect=1)
+    shelf.find("--row", "c001", "--year", "1989", expect=1)
+    assert shelf.result()["by_outcome"] == {"could_not_ask:throttled": 1}
+
+
+def test_an_answer_that_cannot_be_written_down_ends_the_asking(shelf, monkeypatch):
+    """What is not written down would be asked again: a title is not sent for nothing."""
+    write = cover_change._write_file
+
+    def full(path: Path, data: bytes) -> None:
+        if path.name == "lookups.json":
+            raise OSError(28, "no space")
+        write(path, data)
+
+    monkeypatch.setattr(cover_change, "_write_file", full)
+    line = shelf.find(expect=3)
+    assert line["asked"] == 1 and line["blocked"] is True and line["error_types"] == ["OSError"]
+    monkeypatch.undo()
+    del shelf.lookup.asked[:]
+    shelf.find(expect=1)
+    assert len(shelf.lookup.asked) == 6
+
+
+def test_a_kindle_folder_that_is_not_there_is_said_once(shelf, tmp_path):
+    line = shelf.find("--kindle-dir", str(tmp_path / "nowhere"), expect=3)
+    assert line["reason"] == "no_kindle_folder" and shelf.lookup.asked == []
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # The command
 # ---------------------------------------------------------------------------------------------------------------
 
@@ -526,7 +843,8 @@ def test_answers_that_cannot_be_read_stop_the_command_and_nothing_is_asked(shelf
 
 
 @pytest.mark.parametrize("wrong", [
-    {"code": "<b>"}, {"code": None}, {"details": "abc"}, {"details": None}, {"found_by": "guess"}, {"asked": 1},
+    {"code": "<b>"}, {"code": None}, {"details": "abc"}, {"details": None}, {"given": "year"}, {"given": ["day"]},
+    {"given": [["year"]]}, {"given": None}, {"asked": 1},
     {"list_full": None}, {"year_distance": "3"}, {"year_distance": -1}, {"year_distance": True}, {"small": 300},
     {"small": [300]}, {"small": [300, "450"]}, {"small": [300, -1]}, {"small": "ab"},
 ], ids=str)
@@ -542,6 +860,20 @@ def test_an_answer_with_a_field_that_cannot_be_gone_by_stops_the_command(shelf, 
     entry.update(wrong)
     path.write_text(json.dumps(held), encoding="utf-8")
     assert shelf.find(expect=3)["reason"] == "lookups_unreadable" and len(shelf.lookup.asked) == 1
+
+
+@pytest.mark.parametrize("given", ["year", ["day"], [["year"]], None, {"year": 1}], ids=str)
+def test_a_found_cover_that_says_wrongly_what_was_given_stops_the_command(shelf, given):
+    shelf.sheet(SHEET, ROWS, ticked=("c001",))
+    answers(shelf, c001=found())
+    shelf.find()
+    path = shelf.work / "candidates.json"
+    held = json.loads(path.read_text(encoding="utf-8"))
+    (entry,) = held["candidates"].values()
+    assert entry["given"] == []
+    entry["given"] = given
+    path.write_text(json.dumps(held), encoding="utf-8")
+    assert shelf.find(expect=3)["reason"] == "candidates_unreadable"
 
 
 def test_no_line_and_no_log_entry_holds_a_title_an_author_a_file_name_or_an_isbn(shelf, caplog):
@@ -580,7 +912,7 @@ def test_the_page_says_so_when_a_book_was_left_out_or_not_reached(shelf):
     shelf.find(expect=1)
     line = shelf.result()
     assert line["by_outcome"] == {"could_not_ask:throttled": 3, "details_missing": 1, "not_asked": 1, "own": 1}
-    assert "your own book: nothing is looked up for it" in card(shelf, "c001")
+    assert "your own book: no published cover is looked up for it or put in" in card(shelf, "c001")
     assert "no title or no author" in card(shelf, "c002") and "before this book was reached" in card(shelf, "c006")
 
 
@@ -603,11 +935,14 @@ def test_an_edition_without_an_author_is_named_by_its_title_alone():
 
 
 def test_an_answer_to_details_that_changed_since_is_not_shown(shelf):
-    shelf.sheet(SHEET, ROWS, ticked=("c001", "c002"))
+    three = ("c001", "c002", "c003")
+    shelf.sheet(SHEET, ROWS, ticked=three)
     shelf.find(expect=1)
     shelf.find("--row", "c002", "--year", "1950", expect=1)
-    shelf.sheet(SHEET, ROWS, ticked=("c001", "c002"), titles={"c001": f"{CANARY} corrected", "c002": f"{CANARY} corrected"})
-    assert shelf.result()["by_outcome"] == {"no_candidate": 1, "none_found": 1}, "the second went by details given"
+    shelf.find("--row", "c003", "--title", "T", "--year", "1950", expect=1)
+    assert shelf.result()["by_outcome"] == {"none_found": 3}
+    shelf.sheet(SHEET, ROWS, ticked=three, titles={row: f"{CANARY} corrected" for row in three})
+    assert shelf.result()["by_outcome"] == {"no_candidate": 2, "none_found": 1}, "only the third went by a title given"
 
 
 def test_the_page_names_the_edition_beside_the_book_while_it_waits_and_when_it_is_in(shelf):

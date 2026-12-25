@@ -256,9 +256,9 @@ class Shelf:
         book = cover_change.find_book(self.sheets, sheet=sheet, row=row, file=None)
         checked = cover_picture.check(data)
         assert checked.ok, checked.code
-        more = {"found_by": found_by}
-        if found_by == "sheet":
-            more["details"] = cover_change.details_digest(title or f"{CANARY} title of {row}", f"{CANARY} author", 1990)
+        given = ["author", "title", "year"] if found_by == "given" else []
+        more = {"found_by": found_by, "given": given, "details": cover_change.details_digest(
+            title or f"{CANARY} title of {row}", f"{CANARY} author", 1990, given)}
         with cover_file.locked(self.store):
             cover_change._keep_picture(self.store, checked)
             cover_change.record_candidate(self.store, book, checked, cover_change.PUBLISHED, **more)

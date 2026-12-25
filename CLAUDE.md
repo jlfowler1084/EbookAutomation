@@ -1355,9 +1355,12 @@ at conversion reach Joe's own sends and conversions once the tree he runs them f
   - A search that lists no work is asked again with half its title words, down to two (a title written without its
     colon). A work's editions are read a hundred a page, up to five pages; a page that did not come is a failure.
   - Of the covers that pass, the largest is taken, and one of 1,000 px or more on its long side ends the trying.
-  - An edition whose subtitle makes it a book about the book (`_ABOUT_THE_BOOK`: guide, notes, summary and the like) is
-    not the book, unless the book's own title says so too. Two subtitles agree when one begins with three words of the
-    other, a leading article not counted.
+  - An edition whose subtitle makes it a book about the book (`_ABOUT_THE_BOOK`: guide, notes, summary, solutions,
+    instructor and the like) is not the book, unless the book's own title says so too. Nor is one that names a volume
+    ("Volume 2", "Vol. II") where the other side names none. Two subtitles agree when one begins with three words of the
+    other, a leading article not counted. C, C++ and C# are three words (`fold`).
+  - A list that contradicts itself is no "none": an error beside it, or no entry where it counts some, is `unreadable`.
+  - Measuring (`measure=True`, the rehearsal) decides first, as the plain lookup does, and asks the rest afterwards.
 - The rehearsal: `cover_lookup.py rehearse [--only ID ...]` asks the sealed set of 21 invented queries
   (`data/batch_reports/eb496-cover-lookup/rehearsal-set.json`; never change it) and writes `rehearsal-N.json` beside
   it. The pictures go to `%LOCALAPPDATA%\EbookAutomation\cover-change\rehearsal\run-N\` (`EBOOK_COVER_CHANGE_DIR`,
@@ -1417,25 +1420,33 @@ at conversion reach Joe's own sends and conversions once the tree he runs them f
     (`published`). **It sends title words and an author's family name to the book sites.** No book is changed.
     - It goes by the title and the author in the sheet's answers and by the year and the language the file gives. The
       three options take their place for exactly one named book, on Joe's word.
-    - Never asked about, named or not: `own` (by any sheet's mark), `details_missing`, `no_year`, `not_ticked`,
-      `changed:file`, `not_opened`. Left alone unless named: `has_candidate`, `found`, `withdrawn`,
-      `published_not_a_cover`, and a book the sites gave a whole answer about for the same details. That answer
+    - Every sheet, and the answers on it, must be readable, or nothing is asked (`sheet_unreadable`): it may hold the
+      mark that makes a book Joe's own, and marks do not carry over. The same holds for an `apply` of a found cover and
+      for the pages of `offer`; `undo` goes on without it. A sheet without an answers file is just unanswered.
+    - Never asked about, named or not: `own` (by any sheet's mark, on the KFX or on the AZW3 of the same name),
+      `details_missing`, `no_year`, `not_ticked`, `not_opened`, and `changed:file` (the row's file is neither the one
+      that lies there nor one it came from by this tool's changes). Left alone unless named: `has_candidate`, `found`,
+      `withdrawn`, `published_not_a_cover`, and a book the sites gave a whole answer about for the same details. That answer
       counts in the line as if it were given now.
     - Three books in a row that could not be asked about end the asking (`blocked`); the rest are `not_asked`, and the
-      next run asks them. Each answer is written to `lookups.json` as it comes, so a run that was stopped keeps it.
+      next run asks them. Each answer is written to `lookups.json` as it comes, so a run that was stopped keeps it. An
+      answer that cannot be written down ends the asking too, and a failure never replaces a whole answer to the sheet's details.
     - The line counts the books by code, `year_differs` and `too_small` by band, the lists that came back full, and what
       is left for stage 3 with and without `too_small`. Exit 0 when every book has a cover, a candidate or was taken
-      back; 1 when some have none; 2 also for `no_answers` and `nothing_ticked`; 3 also for `lookups_unreadable`.
+      back; 1 when some have none; 2 also for `no_answers` and `nothing_ticked`; 3 also for `lookups_unreadable`
+      and `sheet_unreadable`.
     - Whether a book is ticked is what the newest sheet with answers that has it says, here and in `apply`. Its details
-      are those of the sheet the cover was found on. A book that was put back stands on a sheet built from the changed
-      file as `changed:file`: name it on the older sheet with `--sheet`.
+      are those of the sheet the cover was found on, or those Joe corrected on a later one; a later sheet that corrects
+      nothing changes nothing, and a detail that the command gave is not compared (`given` in the candidate). A book
+      that was put back stands on a sheet built from the changed file as `changed:file`: name it on the older sheet with
+      `--sheet`.
     - To change it, add a case to `tests/test_cover_change_find.py` first.
   - `apply [--row ID ... | --file NAME ...] [--rehearse]` puts every candidate that was not withdrawn into its book and
     into the EPUB beside it; with names, the candidates of those books, withdrawn or not. `--rehearse` makes and
     checks the copies and swaps nothing: the same codes. A found cover (`published`) goes in only while its book is
-    ticked and its details are as they were (`not_ticked`, `changed:details`). Other codes: `already_applied`,
-    `withdrawn`, `no_candidate`, `picture_missing`, `mail_copy:<code>` (the EPUB stopped the book), and those of
-    `cover_file.py`.
+    ticked, no sheet marks it as Joe's own and its details are as they were (`not_ticked`, `own`, `changed:details`).
+    Other codes: `already_applied`, `withdrawn`, `no_candidate`, `picture_missing`, `mail_copy:<code>` (the EPUB
+    stopped the book), and those of `cover_file.py`.
   - `undo (--row ID ... | --file NAME ... | --all) [--not-a-cover]` withdraws the cover and puts the first files back
     byte for byte. An EPUB built since with that cover is moved to `set_aside\` (`epub_set_aside`); any other stays
     (`epub_left`), and so does one that is open in a reader, until the next command. One that had to be left for

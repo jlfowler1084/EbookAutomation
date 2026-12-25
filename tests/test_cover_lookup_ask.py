@@ -326,6 +326,49 @@ def test_a_page_that_brings_nothing_new_ends_the_asking() -> None:
     assert len(site.asked) == 2 and len(listing.editions) == 100 and listing.full and listing.total == 900
 
 
+@pytest.mark.parametrize("body", [
+    {"numFound": 0, "docs": [], "error": "timed out"}, {"numFound": 12, "docs": []}, {"num_found": 0, "docs": [], "error": {"code": 5}},
+], ids=["an_error", "a_count_without_a_list", "an_error_object"])
+def test_an_empty_search_that_contradicts_itself_is_no_none(body: dict) -> None:
+    found = asker(Site({SEARCH: Reply(200, body=json.dumps(body).encode())})).works(["brass"], ["vornackle"])
+    assert found.status == "unreadable" and found.works == ()
+
+
+def test_an_empty_search_that_counts_nothing_is_a_clean_none() -> None:
+    for body in ({"numFound": 0, "docs": []}, {"docs": []}, {"numFound": 0, "docs": [], "error": None}):
+        assert asker(Site({SEARCH: Reply(200, body=json.dumps(body).encode())})).works(["brass"], ["vornackle"]).status == "none"
+
+
+@pytest.mark.parametrize("body", [{"size": 5, "entries": []}, {"entries": [], "error": "timed out"}],
+                         ids=["a_count_without_a_list", "an_error"])
+def test_an_empty_list_of_editions_that_contradicts_itself_is_no_none(body: dict) -> None:
+    listing = asker(Site({EDITIONS: Reply(200, body=json.dumps(body).encode())})).editions_of(WORK)
+    assert listing.status == "unreadable" and listing.editions == ()
+
+
+@pytest.mark.parametrize("body", [{"size": 240, "entries": []}, {"entries": []}, {"size": 240, "entries": [], "error": "busy"}],
+                         ids=str)
+def test_an_empty_later_page_of_a_list_that_counts_more_is_never_a_shorter_list(body: dict) -> None:
+    site = Site({**pages(240), f"{EDITIONS}?limit=100&offset=100": Reply(200, body=json.dumps(body).encode())})
+    listing = asker(site).editions_of(WORK)
+    assert listing.status == "unreadable" and listing.editions == ()
+
+
+def test_an_empty_later_page_ends_a_list_that_was_never_counted() -> None:
+    first = Reply(200, body=json.dumps({"entries": [entry(f"/books/OL{number}M") for number in range(1, 101)]}).encode())
+    rest = Reply(200, body=b'{"entries": []}')
+    listing = asker(Site({f"{EDITIONS}?limit=100&offset=100": rest, EDITIONS: first})).editions_of(WORK)
+    assert listing.status == "answered" and len(listing.editions) == 100 and not listing.full
+
+
+def test_an_entry_that_is_no_edition_counts_as_one_that_was_handed_out() -> None:
+    """Of a hundred entries one cannot be read: the list is whole all the same."""
+    hundred = [*[entry(f"/books/OL{number}M") for number in range(1, 100)], 7]
+    site = Site({EDITIONS: listed(*hundred, size=100)})
+    listing = asker(site).editions_of(WORK)
+    assert len(site.asked) == 1 and len(listing.editions) == 99 and not listing.full
+
+
 def test_a_short_page_ends_the_asking_whatever_the_count_says() -> None:
     site = Site({EDITIONS: listed(*[entry(f"/books/OL{number}M") for number in range(1, 41)], size=900)})
     listing = asker(site).editions_of(WORK)
@@ -345,7 +388,7 @@ def test_an_edition_listed_on_two_pages_is_counted_once() -> None:
     site = Site({f"{EDITIONS}?limit=100&offset=100": listed(*second, size=104), EDITIONS: listed(*first, size=104)})
     listing = asker(site).editions_of(WORK)
     assert [one.id for one in listing.editions[99:]] == ["OL100M", "OL101M", None, None]
-    assert not listing.full, "every entry the site counts was seen"
+    assert listing.full, "one entry came twice, so another one was not seen"
 
 
 def test_a_work_with_more_editions_than_were_listed_says_so() -> None:
@@ -434,15 +477,16 @@ def test_the_volume_of_the_second_isbn_is_taken_when_the_first_has_no_cover() ->
 
 
 @pytest.mark.parametrize("body", [
-    b"<html>busy</html>", b"var _GBSBookInfo = [1, 2];", b"var _GBSBookInfo = {broken};", b"\xff\xfe{}", b"",
+    b"<html>busy</html>", b"<html><script>try{}</script>busy</html>", b"<script>try{}</script>_GBSBookInfo is busy",
+    b"var _GBSBookInfo = [1, 2];", b"var _GBSBookInfo = {broken};", b"\xff\xfe{}", b"",
     b'var _GBSBookInfo = {"ISBN:9780000000019": {"thumbnail_url": "https://books.google.com/books/content?zoom=5"}};',
     b'var _GBSBookInfo = {"ISBN:9780000000019": {"thumbnail_url": "https://books.google.com/content?id=a/../b"}};',
     b'var _GBSBookInfo = {"ISBN:9780000000019": {"thumbnail_url": "https://[bad/content?id=abc"}};',
     b'var _GBSBookInfo = {"error": {"code": 429, "message": "busy"}};',         # an object, and not the answer
     b'var _GBSBookInfo = {"ISBN:9780000000026": {"thumbnail_url": "https://books.google.com/content?id=abc"}};',
     b"var _GBSBookInfo = " + b'{"a":' * 100_000 + b"1" + b"}" * 100_000 + b";",
-], ids=["not script", "a list", "broken", "not utf-8", "empty", "no id", "an id with a path", "a bad address",
-        "an error's text", "an isbn that was not asked", "nested without end"])
+], ids=["not script", "another script", "the name behind another script", "a list", "broken", "not utf-8", "empty", "no id",
+        "an id with a path", "a bad address", "an error's text", "an isbn that was not asked", "nested without end"])
 def test_a_naming_answer_that_cannot_be_read_is_not_a_missing_cover(body: bytes) -> None:
     site = Site({NAMED: Reply(200, body=body), GOOGLE_COVER: Reply(200, body=PICTURE)})
     answer = asker(site).cover(BOOK, ask.GOOGLE)
@@ -551,6 +595,15 @@ def test_an_address_without_a_sound_host_is_not_asked(address: str) -> None:
 
 def test_a_host_with_escapes_in_it_is_not_followed_and_not_written_down_as_it_came() -> None:
     site = Site({COVERS: Reply(302, location="https://evil%2Ecom%2f.archive.org/cover.jpg")})
+    one = asker(site)
+    assert one.cover(BOOK, ask.OPEN_LIBRARY_ORIGINAL) == Answer("host")
+    assert len(site.asked) == 1 and one.hosts_refused == [{"host": "", "why": "bad_address"}]
+
+
+@pytest.mark.parametrize("location", ["https://[archive.org/x.jpg", "https://a]b/", "//[::1"])
+def test_a_redirect_that_cannot_be_read_as_an_address_is_not_followed(location: str) -> None:
+    """The join itself refuses it, before its host is looked at."""
+    site = Site({COVERS: Reply(302, location=location)})
     one = asker(site)
     assert one.cover(BOOK, ask.OPEN_LIBRARY_ORIGINAL) == Answer("host")
     assert len(site.asked) == 1 and one.hosts_refused == [{"host": "", "why": "bad_address"}]

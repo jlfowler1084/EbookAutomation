@@ -127,11 +127,15 @@ TOOLS = ("cover_lookup.py", "cover_lookup_ask.py", "cover_picture.py")
 """The files whose digests a run records: what asks, what matches, and what judges a picture."""
 
 _ARTICLES = ("the", "a", "an")
-_ABOUT_THE_BOOK = frozenset({"guide", "notes", "summary", "analysis", "companion", "workbook", "sparknotes",
-                             "cliffsnotes"})
+_ABOUT_THE_BOOK = frozenset({"guide", "guides", "guidebook", "notes", "summary", "summaries", "analysis", "analyses",
+                             "companion", "workbook", "solutions", "instructor", "instructors", "teachers",
+                             "sparknotes", "cliffsnotes", "maxnotes", "supersummary"})
 """A subtitle with one of these words makes an edition a book about the book: a study guide, notes, a
-summary. Whole words only. It costs the book whose own subtitle has such a word ("A Field Guide") and
-whose Kindle file gives the main title alone: the match errs towards "none"."""
+summary, a solutions manual. Whole words only. It costs the book whose own subtitle has such a word
+("A Field Guide") and whose Kindle file gives the main title alone: the match errs towards "none".
+"Commentary" is not among them: that is a kind of book of its own."""
+_VOLUME = re.compile(r"(?:^| )vol(?:ume)? (?:\d+|[ivxl]+|one|two|three|four|five|six|seven|eight|nine|ten)(?: |$)")
+_SIGNED = re.compile(r"\b([^\W\d_])(\+\+|#)")         # C++, C#: the sign is part of the word
 _SUFFIXES = frozenset({"jr", "sr", "ii", "iii", "iv", "phd", "md"})
 _SUFFIX_PAIRS = frozenset({("ph", "d"), ("m", "d")})    # "Ph.D." and "M.D.", as their words come out
 _APOSTROPHES = "'\u2019\u2018\u02bc`"
@@ -218,9 +222,10 @@ def _one_line(text: str) -> str:
 
 
 def fold(text: str) -> tuple[str, ...]:
-    """The words of a text without case, accents or punctuation; "&" is "and"."""
+    """The words of a text without case, accents or punctuation; "&" is "and", and C, C++ and C# are three words."""
     plain = "".join(sign for sign in unicodedata.normalize("NFKD", text) if not unicodedata.combining(sign))
     plain = plain.casefold().replace("&", " and ")
+    plain = _SIGNED.sub(lambda found: found[1] + ("sharp" if found[2] == "#" else "plusplus"), plain)
     for sign in _APOSTROPHES:
         plain = plain.replace(sign, "")
     return tuple(_LETTERS.findall(plain))
@@ -241,8 +246,13 @@ def _names_a_guide(words: Sequence[str]) -> bool:
     return not _ABOUT_THE_BOOK.isdisjoint(words)
 
 
+def _names_a_volume(words: Sequence[str]) -> bool:
+    return _VOLUME.search(" ".join(words)) is not None
+
+
 def _subtitles_agree(one: tuple[str, ...], other: tuple[str, ...]) -> bool:
-    """The same words, or one begins with the other's three words or more and goes on without a guide's word.
+    """The same words, or one begins with the other's three words or more and goes on without a guide's word
+    and without a volume's number.
 
     A leading article counts for nothing: "A Short History" is two words, and "A Short History Study
     Guide" does not begin with enough of them.
@@ -250,7 +260,8 @@ def _subtitles_agree(one: tuple[str, ...], other: tuple[str, ...]) -> bool:
     start, whole = sorted((_without_article(one), _without_article(other)), key=len)
     if start == whole:
         return True
-    return len(start) >= 3 and whole[:len(start)] == start and not _names_a_guide(whole[len(start):])
+    more = whole[len(start):]
+    return len(start) >= 3 and whole[:len(start)] == start and not _names_a_guide(more) and not _names_a_volume(more)
 
 
 def same_title(book_title: str, edition: Edition) -> bool:
@@ -263,7 +274,8 @@ def same_title(book_title: str, edition: Edition) -> bool:
         return main + sub == its_main + its_sub      # the same words, the break elsewhere or missing
     if sub and its_sub:
         return _subtitles_agree(sub, its_sub)
-    return not _names_a_guide(its_sub)               # a subtitle on one side only: not a guide to the book
+    # A subtitle on one side only: not a guide to the book, and not one volume where the other side says of none.
+    return not _names_a_guide(its_sub) and not _names_a_volume(sub or its_sub)
 
 
 def _without_suffixes(words: Sequence[str]) -> list[str]:
@@ -423,40 +435,49 @@ def look_up(book: Book, asker: Asker, *, measure: bool = False, clock: Callable[
         distance = min(distances) if distances else None
         return Outcome("year_differs", year_distance=distance, year_band=year_band(distance), **counts)
 
-    # Measuring asks more and decides the same: what the plain lookup would not have asked is written
-    # down and never taken.
     tries: list[Try] = []
+
+    def ask_for(number: int, edition: Edition, route: str) -> tuple[str, Checked | None]:
+        answer = asker.cover(edition, route)
+        checked = cover_picture.check(answer.body) if answer.status == ask.ANSWERED else None
+        tries.append(Try(number, route, answer.status, checked.code, checked.source_size, answer.body if measure else b"")
+                     if checked else Try(number, route, answer.status))
+        return answer.status, checked
+
+    editions = list(enumerate(in_year[:MAX_EDITIONS_TRIED], start=1))
     chosen: tuple[int, Edition, str, Checked] | None = None
     enough = failed = broken = False
     small: tuple[int, int] | None = None
-    for number, edition in enumerate(in_year[:MAX_EDITIONS_TRIED], start=1):
+    for number, edition in editions:
         original_passed = False
         for route in ask.ROUTES:
-            spare = route == ask.OPEN_LIBRARY_LARGE and original_passed     # the original, made smaller
-            if spare and not measure:
-                continue
-            answer = asker.cover(edition, route)
-            if answer.status != ask.ANSWERED:
-                failed = failed or answer.status != ask.NONE
-                tries.append(Try(number, route, answer.status))
-                continue
-            checked = cover_picture.check(answer.body)
-            tries.append(Try(number, route, answer.status, checked.code, checked.source_size,
-                             answer.body if measure else b""))
-            if checked.ok:
+            if route == ask.OPEN_LIBRARY_LARGE and original_passed:
+                continue                    # it is the original, made smaller
+            status, checked = ask_for(number, edition, route)
+            if checked is None:
+                failed = failed or status != ask.NONE
+            elif checked.ok:
                 original_passed = original_passed or route == ask.OPEN_LIBRARY_ORIGINAL
-                if not enough and not spare and (chosen is None or _extent(checked) > _extent(chosen[3])):
+                if chosen is None or _extent(checked) > _extent(chosen[3]):
                     chosen = (number, edition, route, checked)
-                    enough = _extent(checked)[0] >= ENOUGH_LONG_SIDE
+                enough = _extent(checked)[0] >= ENOUGH_LONG_SIDE
             elif checked.code == cover_picture.TOO_SMALL:
                 size = checked.source_size or (0, 0)
                 small = max(small or size, size, key=lambda pair: (max(pair), pair[0] * pair[1]))
             elif checked.code not in (cover_picture.LANDSCAPE, cover_picture.BLANK):
                 broken = True               # not a picture, cut off, several frames, too large
-            if enough and not measure:
+            if enough:
                 break
-        if enough and not measure:
+        if enough:
             break
+    if measure:
+        # The rest is asked once all is decided: it is written down, and it takes no time from the decision.
+        asked = {(one.edition, one.route) for one in tries}
+        for number, edition in editions:
+            for route in ask.ROUTES:
+                if (number, route) not in asked:
+                    ask_for(number, edition, route)
+        tries.sort(key=lambda one: (one.edition, ask.ROUTES.index(one.route)))
     counts["tries"] = tuple(tries)
     if chosen:
         return Outcome("found", kind=KIND, tried=chosen[0], edition=chosen[1], route=chosen[2], cover=chosen[3],

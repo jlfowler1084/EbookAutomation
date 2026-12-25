@@ -75,7 +75,7 @@ LOOKUP_WORDS = {
     "year_differs": "Open Library lists the book, but no edition of the year its file gives",
     "no_year": "its file gives no year, and a published cover is taken only for an edition of the same year",
     "details_missing": "it has no title or no author that could be looked up",
-    "own": "it is your own book: nothing is looked up for it",
+    "own": "it is your own book: no published cover is looked up for it or put in",
     "not_asked": "the lookup was stopped before this book was reached; the next one asks",
 }
 COULD_NOT_ASK = "could_not_ask"

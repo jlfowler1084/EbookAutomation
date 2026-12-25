@@ -234,12 +234,14 @@ class Asker:
             return Works(answer.status)
         data = _json(answer.body)
         docs = data.get("docs") if isinstance(data, dict) else None
-        if not isinstance(docs, list):
-            return Works("unreadable")          # no list at all: an error's text, or another answer
+        if not isinstance(docs, list) or data.get("error"):
+            return Works("unreadable")          # no list at all, or an error beside it
         works = tuple(work for work in map(_work, docs) if work is not None)
         if docs and not works:
             return Works("unreadable")          # results, and not one of them as this lookup reads them
         total = _count(data.get("numFound"))
+        if not docs and total:
+            return Works("unreadable")          # it counts works and hands out none: that is no "none"
         return Works(ANSWERED if works else NONE, works, total, total is not None and total > len(docs))
 
     def editions_of(self, work: Work) -> Listing:
@@ -248,14 +250,15 @@ class Asker:
         A list comes a page at a time. A page that did not come makes the whole list a failure: a
         shorter list would pass for the work's whole list. The asking ends with a page that is not
         full, with the last entry the site counts, with a page that brings no edition not seen
-        before, and after ``MAX_EDITION_PAGES`` pages.
+        before, and after ``MAX_EDITION_PAGES`` pages. An empty page of a list that counts more did
+        not come either.
         """
         if not _WORK_ID.fullmatch(work.id):
             raise ValueError("not a work's id")
         editions: list[Edition] = []
         known: set[str] = set()
         size: int | None = None
-        seen = 0                                # entries the site handed out, editions or not
+        seen = 0                                # entries the site handed out, editions or not, each once
         more = False                            # the last page asked for was a full one
         for page in range(MAX_EDITION_PAGES):
             offset = f"&offset={page * MAX_EDITIONS_LISTED}" if page else ""
@@ -265,7 +268,10 @@ class Asker:
                 return Listing(answer.status)
             data = _json(answer.body)
             entries = data.get("entries") if isinstance(data, dict) else None
-            if not isinstance(entries, list):
+            if not isinstance(entries, list) or data.get("error"):
+                return Listing("unreadable")
+            size = _count(data.get("size")) if size is None else size
+            if not entries and size is not None and size > seen:
                 return Listing("unreadable")
             read = [one for one in (_edition(entry, work.authors) for entry in entries) if one is not None]
             if entries and not read:
@@ -275,8 +281,7 @@ class Asker:
                 break                           # the editions of an earlier page again: this page was not handed out
             known.update(one.id for one in new if one.id is not None)
             editions.extend(new)
-            size = _count(data.get("size")) if size is None else size
-            seen += len(entries)
+            seen += len(entries) - (len(read) - len(new))       # one that came twice hides one that did not come
             more = len(entries) >= MAX_EDITIONS_LISTED
             if not more or (size is not None and seen >= size):
                 break
@@ -345,7 +350,11 @@ class Asker:
             if reply.status in _REDIRECTS:
                 if not reply.location:
                     return Answer("unreadable")
-                address = urllib.parse.urljoin(address, reply.location)
+                try:
+                    address = urllib.parse.urljoin(address, reply.location)
+                except ValueError:                  # "https://[": the join reads the address, and refuses it
+                    self.hosts_refused.append({"host": "", "why": "bad_address"})
+                    return Answer("host")
                 continue
             if reply.status == 200:
                 return Answer("too_large") if reply.cut_off else Answer(ANSWERED, reply.body)
@@ -461,7 +470,7 @@ def _google_volume(body: bytes, asked: Sequence[str]) -> str | None:
     except UnicodeDecodeError:
         return None
     start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end < start:
+    if start < 0 or end < start or "_GBSBookInfo" not in text[:start]:
         return None
     try:
         data = json.loads(text[start:end + 1])
