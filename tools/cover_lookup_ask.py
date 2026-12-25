@@ -4,7 +4,8 @@ Three questions go out, all to book sites, all asked directly (Joe, 2026-12-24):
 
 * :meth:`Asker.works`: the works Open Library finds for a title's words and an author's family name.
 * :meth:`Asker.editions_of`: the editions Open Library lists for one work, each with its own title,
-  year, language, ISBNs and cover ids.
+  year, languages, ISBNs and cover ids. They come a hundred to a page, and at most
+  ``MAX_EDITION_PAGES`` pages of a work are asked for.
 * :meth:`Asker.cover`: the cover of one edition by one route: Google Books by the edition's ISBN (its
   Dynamic Links answer names the volume, whose front cover is then asked for), or Open Library by the
   edition's cover id (the original, or the large size).
@@ -59,7 +60,8 @@ ARCHIVE_HOST = "archive.org"
 hands a cover request on to."""
 
 MAX_WORKS_LISTED = 5                # works asked for in one search
-MAX_EDITIONS_LISTED = 100           # editions asked for of one work
+MAX_EDITIONS_LISTED = 100           # editions asked for on one page of a work's list
+MAX_EDITION_PAGES = 5               # pages asked for of one work: each is a request
 LIST_BYTES = 8 * 1024 * 1024
 COVER_BYTES = 25 * 1024 * 1024
 REQUEST_TIMEOUT_S = 20.0
@@ -161,14 +163,14 @@ class Edition:
     subtitle: str | None = None
     authors: tuple[str, ...] = ()
     year: int | None = None
-    language: str | None = None     # as the site writes it ("eng"); none when it gives none or several
+    languages: tuple[str, ...] = ()     # as the site writes them ("eng"), each once and in order
     isbns: tuple[str, ...] = ()     # ISBN-13 first
     covers: tuple[int, ...] = ()    # Open Library's cover ids
 
 
 @dataclass(frozen=True)
 class Listing:
-    """The editions of one work. ``full``: the work has more than were listed."""
+    """The editions of one work. ``full``: the work has more than were seen on the pages asked for."""
 
     status: str
     editions: tuple[Edition, ...] = ()
@@ -241,23 +243,45 @@ class Asker:
         return Works(ANSWERED if works else NONE, works, total, total is not None and total > len(docs))
 
     def editions_of(self, work: Work) -> Listing:
-        """The editions Open Library lists for one work, each with the work's authors."""
+        """The editions Open Library lists for one work, each with the work's authors.
+
+        A list comes a page at a time. A page that did not come makes the whole list a failure: a
+        shorter list would pass for the work's whole list. The asking ends with a page that is not
+        full, with the last entry the site counts, with a page that brings no edition not seen
+        before, and after ``MAX_EDITION_PAGES`` pages.
+        """
         if not _WORK_ID.fullmatch(work.id):
             raise ValueError("not a work's id")
-        answer = self._get(f"https://{LIST_HOST}/works/{work.id}/editions.json?limit={MAX_EDITIONS_LISTED}",
-                           LIST_BYTES, not_found="refused")
-        if answer.status != ANSWERED:
-            return Listing(answer.status)
-        data = _json(answer.body)
-        entries = data.get("entries") if isinstance(data, dict) else None
-        if not isinstance(entries, list):
-            return Listing("unreadable")
-        editions = tuple(one for one in (_edition(entry, work.authors) for entry in entries) if one is not None)
-        if entries and not editions:
-            return Listing("unreadable")
-        size = _count(data.get("size"))
-        full = len(entries) >= MAX_EDITIONS_LISTED if size is None else size > len(entries)
-        return Listing(ANSWERED if editions else NONE, editions, size, full)
+        editions: list[Edition] = []
+        known: set[str] = set()
+        size: int | None = None
+        seen = 0                                # entries the site handed out, editions or not
+        more = False                            # the last page asked for was a full one
+        for page in range(MAX_EDITION_PAGES):
+            offset = f"&offset={page * MAX_EDITIONS_LISTED}" if page else ""
+            answer = self._get(f"https://{LIST_HOST}/works/{work.id}/editions.json?limit={MAX_EDITIONS_LISTED}"
+                               f"{offset}", LIST_BYTES, not_found="refused")
+            if answer.status != ANSWERED:
+                return Listing(answer.status)
+            data = _json(answer.body)
+            entries = data.get("entries") if isinstance(data, dict) else None
+            if not isinstance(entries, list):
+                return Listing("unreadable")
+            read = [one for one in (_edition(entry, work.authors) for entry in entries) if one is not None]
+            if entries and not read:
+                return Listing("unreadable")
+            new = [one for one in read if one.id is None or one.id not in known]
+            if read and not new:
+                break                           # the editions of an earlier page again: this page was not handed out
+            known.update(one.id for one in new if one.id is not None)
+            editions.extend(new)
+            size = _count(data.get("size")) if size is None else size
+            seen += len(entries)
+            more = len(entries) >= MAX_EDITIONS_LISTED
+            if not more or (size is not None and seen >= size):
+                break
+        full = more if size is None else size > seen
+        return Listing(ANSWERED if editions else NONE, tuple(editions), size, full)
 
     def cover(self, edition: Edition, route: str) -> Answer:
         """One edition's cover by one route. An edition without that route's identifier has none."""
@@ -421,8 +445,7 @@ def _edition(entry: object, authors: tuple[str, ...]) -> Edition | None:
     covers = entry.get("covers") if isinstance(entry.get("covers"), list) else []
     return Edition(
         id=key.group(1) if key else None, title=title, subtitle=_text(entry.get("subtitle")), authors=authors,
-        year=year_of(entry.get("publish_date")), language=languages.pop() if len(languages) == 1 else None,
-        isbns=tuple(isbns),
+        year=year_of(entry.get("publish_date")), languages=tuple(sorted(languages)), isbns=tuple(isbns),
         covers=tuple(one for one in covers if isinstance(one, int) and not isinstance(one, bool) and one > 0))
 
 

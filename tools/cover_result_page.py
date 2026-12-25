@@ -12,6 +12,7 @@ where it came from or why nothing changed, and whether the book can be mailed.
 from __future__ import annotations
 
 import html
+import re
 from collections.abc import Mapping, Sequence
 
 POLICY = "default-src 'none'; img-src file:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
@@ -66,6 +67,20 @@ TRIED_WORDS = {
     "journal_unreadable": "the journal could not be read",
     "no_kfx_output": "Calibre's KFX Output plugin was not found",
 }
+# Why the lookup of a published cover gave none.
+LOOKUP_WORDS = {
+    "none_found": "Open Library lists no edition of it with this title, author and language",
+    "no_cover": "Open Library lists the edition, and no book site has a cover of it",
+    "too_small": "the published cover is too small",
+    "year_differs": "Open Library lists the book, but no edition of the year its file gives",
+    "no_year": "its file gives no year, and a published cover is taken only for an edition of the same year",
+    "details_missing": "it has no title or no author that could be looked up",
+    "own": "it is your own book: nothing is looked up for it",
+    "not_asked": "the lookup was stopped before this book was reached; the next one asks",
+}
+COULD_NOT_ASK = "could_not_ask"
+COULD_NOT_ASK_WORDS = "the book sites did not answer all that was asked; the next lookup asks again"
+MATCH_WORDS = {"title_author_year": "the same title, author and year"}
 MAIL_COPY = "mail_copy:"
 MAIL_WORDS = {
     "mail_ready": "Can be mailed now: the mail copy beside it carries the new cover.",
@@ -81,6 +96,9 @@ MAIL_WORDS = {
 }
 MAILED_BEFORE = ("Mailed before, by the logs: an old copy is on the Kindle. It keeps its old cover and its reading "
                  "place; the new cover shows on a copy mailed now, which is a second copy.")
+
+_YEAR = re.compile(r"[12]\d{3}")
+_ISBN = re.compile(r"97[89]\d{10}|\d{9}[\dX]")
 
 _CSS = """
 body { font-family: system-ui, "Segoe UI", sans-serif; margin: 0; padding: 1rem 1.5rem; color: #1c1c1c;
@@ -98,7 +116,7 @@ figure { margin: .25rem 0; flex: 1; text-align: center; font-size: .8rem; }
 figure img { max-width: 100%; max-height: 240px; background: #555; }
 .tile { display: flex; align-items: center; justify-content: center; height: 240px; background: #b0b0b0; }
 .what { font-weight: bold; }
-.mail, .mailed { font-size: .9rem; }
+.mail, .mailed, .edition { font-size: .9rem; }
 """
 
 
@@ -116,7 +134,41 @@ def tried_words(code: str) -> str:
     """Why a cover did not go in, in words; a code without words stands for itself."""
     if code.startswith(MAIL_COPY):
         return "its mail copy (the EPUB beside it): " + TRIED_WORDS.get(code[len(MAIL_COPY):], code[len(MAIL_COPY):])
-    return TRIED_WORDS.get(code, code)
+    if code.startswith(COULD_NOT_ASK):
+        return COULD_NOT_ASK_WORDS
+    return TRIED_WORDS.get(code) or LOOKUP_WORDS.get(code, code)
+
+
+def _lookup_more(outcome: str, lookup: object) -> str:
+    """What the lookup measured: the size of a cover that was too small, or how far off the nearest year lay."""
+    lookup = lookup if isinstance(lookup, Mapping) else {}
+    size, distance = lookup.get("small"), lookup.get("year_distance")
+    if outcome == "too_small":
+        sound = isinstance(size, Sequence) and len(size) == 2 and all(type(side) is int for side in size)
+        return f": {size[0]} x {size[1]} pixels" if sound else ""
+    if outcome == "year_differs":
+        if type(distance) is not int:
+            return "; the site gives no year for any"
+        return f"; the nearest edition is {distance} year{'' if distance == 1 else 's'} away"
+    return ""
+
+
+def edition_words(edition: object) -> str | None:
+    """The edition a published cover is of, as the book site gives it; None when nothing is known of it.
+
+    A year and an ISBN count only as digits: whatever else stands in their place is left off.
+    """
+    if not isinstance(edition, Mapping) or not isinstance(edition.get("title"), str) or not edition["title"]:
+        return None
+    words = f'The published cover is of "{edition["title"]}"'
+    if isinstance(edition.get("author"), str) and edition["author"]:
+        words += f" by {edition['author']}"
+    if type(edition.get("year")) is int and _YEAR.fullmatch(str(edition["year"])):
+        words += f", {edition['year']}"
+    if isinstance(edition.get("isbn"), str) and _ISBN.fullmatch(edition["isbn"]):
+        words += f", ISBN {edition['isbn']}"
+    match = MATCH_WORDS.get(edition["match"]) if isinstance(edition.get("match"), str) else None
+    return words + (f" ({match})." if match else ".")
 
 
 def outcome_words(entry: Mapping) -> str:
@@ -135,7 +187,7 @@ def outcome_words(entry: Mapping) -> str:
         if entry.get("withdrawn_reason") == "not_a_cover":
             words += " The published cover was withdrawn as no actual cover image."
         return words
-    return f"Not changed: {tried_words(outcome)}."
+    return f"Not changed: {tried_words(outcome)}{_lookup_more(outcome, entry.get('lookup'))}."
 
 
 def _picture(uri: str | None, caption: str, missing: str) -> str:
@@ -171,6 +223,8 @@ def _card(entry: Mapping) -> str:
         f'<div class="pair">{before}{after}</div>',
         f'<p class="what">{_text(outcome_words(entry))}</p>',
     ]
+    if edition_words(entry.get("edition")):
+        lines.append(f'<p class="edition">{_text(edition_words(entry["edition"]))}</p>')
     if entry.get("mail"):
         lines.append(f'<p class="mail">{_text(MAIL_WORDS.get(entry["mail"], entry["mail"]))}</p>')
     if entry.get("mailed_before"):

@@ -41,10 +41,11 @@ def picture(kind: str = "JPEG", size: tuple[int, int] = (600, 800), mode: str = 
     return out.getvalue()
 
 
-def opf_text(title: str | None, authors: list[str], date: str | None = None) -> str:
+def opf_text(title: str | None, authors: list[str], date: str | None = None, languages: tuple[str, ...] = ()) -> str:
     body = "" if title is None else f"<dc:title>{escape(title)}</dc:title>"
     body += "".join(f"<dc:creator>{escape(a)}</dc:creator>" for a in authors)
     body += "" if date is None else f"<dc:date>{date}</dc:date>"
+    body += "".join(f"<dc:language>{escape(code)}</dc:language>" for code in languages)
     return ('<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf">'
             f'<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">{body}</metadata></package>')
 
@@ -203,6 +204,16 @@ def test_a_title_and_an_author_without_a_cover_file_is_no_cover(book):
 ])
 def test_the_year_is_read_only_from_a_date_of_publication(book, date, year):
     assert read(book, Calibre(date=date)).year == year
+
+
+@pytest.mark.parametrize(("languages", "language"), [
+    (("en",), "en"), (("eng",), "eng"), (("de-AT",), "de-AT"), ((" fr ",), "fr"), (("de", "en"), "de"),
+    ((), None), (("",), None), (("und",), None), (("UND",), None), (("", "la"), "la"),
+    (("a language that is no code",), None), (("<b>",), None), (("x" * 40,), None),
+])
+def test_the_language_is_the_first_code_the_file_gives(book, languages, language):
+    own = read(book, Calibre(opf=opf_text("The Long Road", ["Ann Smith"], languages=languages)))
+    assert own.language == language and own.title == "The Long Road"
 
 
 def test_a_tab_is_removed_and_a_long_value_is_cut_and_both_are_marked(book):
@@ -454,8 +465,9 @@ def _make_book(folder: Path, name: str, *options: str) -> Path:
 def test_calibre_reads_a_made_book_letter_for_letter_with_its_cover(tmp_path, temp_root, capfd):
     plain = tmp_path / "plain.jpg"
     plain.write_bytes(picture())
-    made = _make_book(tmp_path, "made.azw3", "--cover", str(plain), "--pubdate", "1987-01-01")
+    made = _make_book(tmp_path, "made.azw3", "--cover", str(plain), "--pubdate", "1987-01-01", "--language", "de")
     own = read_own(made, ebook_meta=INSTALLED)
+    assert own.language in ("de", "deu", "ger")
     assert (own.state, own.title, own.author, own.year) == (
         "cover", "Water: Wells & Rivers", "Zoë Müller & Ann Smith", 1987)
     with Image.open(io.BytesIO(own.cover_jpeg)) as written:

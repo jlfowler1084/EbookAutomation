@@ -1,4 +1,4 @@
-"""EB-496 stage 2, Unit 9: the requests of the cover lookup (``tools/cover_lookup_ask.py``).
+"""EB-496 stage 2, Units 9 and 10: the requests of the cover lookup (``tools/cover_lookup_ask.py``).
 
 No test here opens a connection: the sending function is a stand-in that answers from a table, and a
 socket that tried to connect would fail the test. The real services are covered by the rehearsal
@@ -196,7 +196,13 @@ def test_a_title_or_a_name_comes_as_one_line_of_a_sane_length() -> None:
 @pytest.mark.parametrize("languages", [7, "eng", {"key": "/languages/eng"}, None, [7, None, "eng"]])
 def test_languages_that_are_no_list_give_no_language(languages: object) -> None:
     (edition,) = asker(Site({EDITIONS: listed(entry(languages=languages))})).editions_of(WORK).editions
-    assert edition.language is None
+    assert edition.languages == ()
+
+
+def test_an_edition_names_every_language_the_site_gives_it_once_and_in_order() -> None:
+    given = [{"key": "/languages/ger"}, {"key": "/languages/eng"}, {"key": "/languages/ger"}, {"key": "/languages/ENG"}]
+    (edition,) = asker(Site({EDITIONS: listed(entry(languages=given))})).editions_of(WORK).editions
+    assert edition.languages == ("eng", "ger")
 
 
 def test_a_search_that_found_more_than_it_listed_says_so() -> None:
@@ -250,7 +256,7 @@ def test_each_edition_comes_with_its_own_year_language_isbns_and_cover_ids() -> 
     assert listing.status == "answered" and listing.total == 2 and not listing.full
     first, second = listing.editions
     assert first == Edition(id="OL9M", title="Main Title", subtitle="A Long Subtitle", authors=("First Author",),
-                            year=1997, language="eng", isbns=("9780000000019", "000000001X"), covers=(4242, 4343))
+                            year=1997, languages=("eng",), isbns=("9780000000019", "000000001X"), covers=(4242, 4343))
     assert second == Edition(id="OL10M", title="Main Title", authors=("First Author",), year=1997)
 
 
@@ -272,7 +278,74 @@ def test_an_entry_that_is_no_edition_is_passed_over() -> None:
                                         isbn_13=["12345", 7], isbn_10="text", covers=[True, 0, "9", -1],
                                         publish_date=1997, subtitle=["x"]))})
     listing = asker(site).editions_of(WORK)
-    assert listing.editions == (Edition(id=None, title="Main Title", authors=("First Author",)),)
+    assert listing.editions == (Edition(id=None, title="Main Title", authors=("First Author",),
+                                        languages=("eng", "ger")),)
+
+
+def pages(count: int, size: int | None = None) -> dict[str, object]:
+    """A work's editions as the site hands them out, a hundred to a page."""
+    entries = [entry(f"/books/OL{number}M") for number in range(1, count + 1)]
+    table: dict[str, object] = {}
+    for start in range(100, count, 100):
+        table[f"{EDITIONS}?limit=100&offset={start}"] = listed(*entries[start:start + 100], size=size or count)
+    table[f"{EDITIONS}?limit=100"] = listed(*entries[:100], size=size or count)
+    return table
+
+
+def test_a_work_with_more_than_a_hundred_editions_is_asked_for_its_further_pages() -> None:
+    site = Site(pages(240))
+    listing = asker(site).editions_of(WORK)
+    assert site.asked == [f"{EDITIONS}?limit=100", f"{EDITIONS}?limit=100&offset=100", f"{EDITIONS}?limit=100&offset=200"]
+    assert listing.status == "answered" and len(listing.editions) == 240 and listing.total == 240 and not listing.full
+    assert [one.id for one in listing.editions] == [f"OL{number}M" for number in range(1, 241)]
+
+
+@pytest.mark.parametrize(("count", "requests", "full"), [(100, 1, False), (101, 2, False), (200, 2, False),
+                                                         (500, 5, False), (501, 5, True), (1300, 5, True)])
+def test_at_most_five_pages_of_a_work_are_asked_for(count: int, requests: int, full: bool) -> None:
+    site = Site(pages(count))
+    listing = asker(site).editions_of(WORK)
+    assert len(site.asked) == requests == min(ask.MAX_EDITION_PAGES, -(-count // 100))
+    assert len(listing.editions) == min(count, 500) and listing.total == count and listing.full is full
+
+
+@pytest.mark.parametrize(("reply", "code"), [(Reply(429), "throttled"), (Reply(500), "server"),
+                                             (AskFailed("timeout"), "timeout"),
+                                             (Reply(200, body=b'{"size": 240}'), "unreadable")])
+def test_a_later_page_that_did_not_come_is_never_a_shorter_list(reply: object, code: str) -> None:
+    site = Site({**pages(240), f"{EDITIONS}?limit=100&offset=100": reply})
+    listing = asker(site).editions_of(WORK)
+    assert listing.status == code and listing.editions == () and len(site.asked) == 2
+
+
+def test_a_page_that_brings_nothing_new_ends_the_asking() -> None:
+    """A site that hands out its first page for every page is not asked five times."""
+    hundred = [entry(f"/books/OL{number}M") for number in range(1, 101)]
+    site = Site({EDITIONS: listed(*hundred, size=900)})
+    listing = asker(site).editions_of(WORK)
+    assert len(site.asked) == 2 and len(listing.editions) == 100 and listing.full and listing.total == 900
+
+
+def test_a_short_page_ends_the_asking_whatever_the_count_says() -> None:
+    site = Site({EDITIONS: listed(*[entry(f"/books/OL{number}M") for number in range(1, 41)], size=900)})
+    listing = asker(site).editions_of(WORK)
+    assert len(site.asked) == 1 and len(listing.editions) == 40 and listing.full
+
+
+def test_the_count_of_the_first_page_stands_when_a_later_one_gives_none() -> None:
+    first = [entry(f"/books/OL{number}M") for number in range(1, 101)]
+    rest = Reply(200, body=json.dumps({"entries": [entry("/books/OL101M")]}).encode())
+    listing = asker(Site({f"{EDITIONS}?limit=100&offset=100": rest, EDITIONS: listed(*first, size=104)})).editions_of(WORK)
+    assert (len(listing.editions), listing.total, listing.full) == (101, 104, True)
+
+
+def test_an_edition_listed_on_two_pages_is_counted_once() -> None:
+    first = [entry(f"/books/OL{number}M") for number in range(1, 101)]
+    second = [entry("/books/OL100M"), entry("/books/OL101M"), entry("no key at all"), entry("no key at all")]
+    site = Site({f"{EDITIONS}?limit=100&offset=100": listed(*second, size=104), EDITIONS: listed(*first, size=104)})
+    listing = asker(site).editions_of(WORK)
+    assert [one.id for one in listing.editions[99:]] == ["OL100M", "OL101M", None, None]
+    assert not listing.full, "every entry the site counts was seen"
 
 
 def test_a_work_with_more_editions_than_were_listed_says_so() -> None:

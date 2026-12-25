@@ -474,6 +474,12 @@ def chosen(store: Store, folder: Path, name: str) -> str | None:
     return found.picture if found else None
 
 
+def withdrawal_reason(store: Store, folder: Path, name: str) -> str | None:
+    """Why the cover last put into a file was withdrawn, as the command said it; None when none was said or it stands."""
+    chain = _State.of(_records(store)).chains.get(_key(folder, name))
+    return chain.reason if chain is not None else None
+
+
 def journal_lines(store: Store) -> int:
     """How many lines the journal holds. A command notes it to tell later what was written since."""
     return len(_records(store))

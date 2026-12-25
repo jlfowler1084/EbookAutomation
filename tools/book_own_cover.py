@@ -52,6 +52,8 @@ _NO_VALUE = frozenset({"unknown", "untitled"})
 _NO_DATE = "0101-01-01"         # what Calibre writes for "no date"
 _DATE = re.compile(r"(\d{4})-\d\d-\d\d(?:[T ](\d\d):(\d\d)(?::(\d\d)(?:\.(\d+))?)?.*)?")
 _DC = "{http://purl.org/dc/elements/1.1/}"
+_LANGUAGE = re.compile(r"[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{1,8}){0,3}")
+_NO_LANGUAGE = "und"            # what Calibre writes for "not known"
 _AUTHOR_JOIN = " & "
 
 Runner = Callable[[Sequence[str], float], None]
@@ -65,6 +67,7 @@ class OwnDetails:
     title: str | None = None
     author: str | None = None
     year: int | None = None
+    language: str | None = None         # the first language code the file gives, as Calibre writes it
     title_missing: bool = True
     author_missing: bool = True
     title_cleaned: bool = False
@@ -183,7 +186,7 @@ def _read_in(folder: Path, path: Path, ebook_meta: Path, run: Runner, keep_cover
     except subprocess.TimeoutExpired:
         return OwnDetails(state="unreadable:timeout")
 
-    titles, authors, date = _read_opf(opf, stem)
+    titles, authors, date, language = _read_opf(opf, stem)
     title, title_cleaned = _cleaned(titles[0] if titles else None)
     author, author_cleaned = _cleaned(_AUTHOR_JOIN.join(authors))
     state = "no_cover" if title or author else "unreadable:nothing_read"
@@ -202,19 +205,19 @@ def _read_in(folder: Path, path: Path, ebook_meta: Path, run: Runner, keep_cover
         except OSError:
             state = "unreadable:cover_not_image"
     return OwnDetails(
-        state=state, title=title, author=author, year=_year(date),
+        state=state, title=title, author=author, year=_year(date), language=language,
         title_missing=is_missing_title(title), author_missing=is_missing_author(author),
         title_cleaned=title_cleaned, author_cleaned=author_cleaned,
         cover_sha256=digest, cover_jpeg=picture, cover_data=held,
     )
 
 
-def _read_opf(opf: Path, stem: str) -> tuple[list[str], list[str], str | None]:
-    """The titles, the authors and the date of an OPF file; nothing when there is no readable one."""
+def _read_opf(opf: Path, stem: str) -> tuple[list[str], list[str], str | None, str | None]:
+    """The titles, the authors, the date and the language of an OPF file; nothing when there is no readable one."""
     try:
         root = ElementTree.fromstring(opf.read_bytes())
     except (OSError, ElementTree.ParseError, ValueError, LookupError):
-        return [], [], None
+        return [], [], None, None
     # Each author is tested before the join. The copy's own name is what Calibre makes a title from.
     none = _NO_VALUE | {stem.replace("_", " ").casefold()}
 
@@ -223,7 +226,9 @@ def _read_opf(opf: Path, stem: str) -> tuple[list[str], list[str], str | None]:
         return [value for value in values if value and value.casefold() not in none]
 
     date = next((element.text for element in root.iter(_DC + "date") if element.text), None)
-    return held("title"), held("creator"), date
+    language = next((code for code in held("language")
+                     if _LANGUAGE.fullmatch(code) and code.casefold() != _NO_LANGUAGE), None)
+    return held("title"), held("creator"), date, language
 
 
 def _cleaned(value: str | None) -> tuple[str | None, bool]:

@@ -1246,7 +1246,7 @@ recorded conversions it found the right file for 5, none for 77 and a QA report 
 ## Cover contact sheet (EB-496, stage 1)
 `tools/cover_sheet.py` shows the cover each converted book itself holds, so that Joe can tick the poor ones. It changes
 no book and sends nothing anywhere: the Kindle folder is only read. Putting a cover into a book and finding a published
-one are stage 2 (the next section, partly built); generating one is a later stage, not built. Both are sized by the
+one are stage 2 (the next section); generating one is a later stage, not built. Both are sized by the
 counts `take` prints. Joe's decisions for them
 (2026-12-24: a published match needs the year, no first pages on the sheet) are in
 `docs/brainstorms/2026-12-23-eb496-cover-replacement-requirements.md`.
@@ -1320,11 +1320,11 @@ counts `take` prints. Joe's decisions for them
 
 ## Cover change (EB-496, stage 2)
 Stage 2 gives a converted book a better cover without an image model: Joe's own picture, the front cut out of a jacket,
-or the published cover. Built so far (2026-12-24): the picture rule, the lookup's core and its rehearsal, the cover
-of a mail copy built at send time (in `Send-ToKindle`; see "Book Metadata System"), the command that changes a book
-and puts it back (`tools/cover_change.py`: `offer`, `apply`, `undo`, `result`), and the question a conversion asks so
-that a chosen cover stays when its book is converted again (`chosen`). Not built: `find`, the lookup with Joe's own
-titles. **Nothing here has sent a title of his or changed a book of his:** on the real Kindle folder only `offer` and
+or the published cover. Built (2026-12-24): the picture rule, the lookup and its rehearsal, the cover of a mail copy
+built at send time (in `Send-ToKindle`; see "Book Metadata System"), the command that looks covers up, changes a book
+and puts it back (`tools/cover_change.py`: `offer`, `find`, `apply`, `undo`, `result`), and the question a conversion
+asks so that a chosen cover stays when its book is converted again (`chosen`).
+**Nothing here has sent a title of his or changed a book of his:** on the real Kindle folder only `offer` and
 `apply --rehearse` have run (four cuts, 2026-12-24), and they change no book. The mail copy's cover and the question
 at conversion reach Joe's own sends and conversions once the tree he runs them from has them.
 - **Each real step needs Joe's go:** the first change to real Kindle files, and the lookup with his titles. A rehearsal
@@ -1347,11 +1347,17 @@ at conversion reach Joe's own sends and conversions once the tree he runs them f
   - Only a whole answer is "none". An answer without its list, one cut short, a throttled or a refused one is a failure
     code, and the lookup then says `could_not_ask:<code>`, never "none found".
 - `tools/cover_lookup.py` holds the match and the outcome. An edition is the book's when the author's family name, the
-  title's words (a subtitle may be missing on one side), the language where the site gives one, and the year agree: the
+  title's words (a subtitle may be missing on one side), the language where the site gives any, and the year agree: the
   same year (Joe's rule). Codes: `found`, `too_small`, `no_cover`, `year_differs`, `none_found`,
   `could_not_ask:<code>`, and `no_year` and `details_missing`, for which nothing is sent. At most two works are listed
   and three editions tried for a book. To change the match, add an invented case to `tests/test_cover_lookup.py`
   first. No test opens a connection: the real sites are covered by the rehearsal alone.
+  - A search that lists no work is asked again with half its title words, down to two (a title written without its
+    colon). A work's editions are read a hundred a page, up to five pages; a page that did not come is a failure.
+  - Of the covers that pass, the largest is taken, and one of 1,000 px or more on its long side ends the trying.
+  - An edition whose subtitle makes it a book about the book (`_ABOUT_THE_BOOK`: guide, notes, summary and the like) is
+    not the book, unless the book's own title says so too. Two subtitles agree when one begins with three words of the
+    other, a leading article not counted.
 - The rehearsal: `cover_lookup.py rehearse [--only ID ...]` asks the sealed set of 21 invented queries
   (`data/batch_reports/eb496-cover-lookup/rehearsal-set.json`; never change it) and writes `rehearsal-N.json` beside
   it. The pictures go to `%LOCALAPPDATA%\EbookAutomation\cover-change\rehearsal\run-N\` (`EBOOK_COVER_CHANGE_DIR`,
@@ -1406,9 +1412,27 @@ at conversion reach Joe's own sends and conversions once the tree he runs them f
     writes the book's own cover under a grid into `cut\` and prints its size; `--cut L,T,R,B` (fractions of its width
     and height) takes that part (`cut`) and writes the whole and the part side by side. Both are refused for Joe's own
     books (`not_on_proofs`). No book is changed.
+  - `find [--sheet S] [--row ID ... | --file NAME ...] [--title T] [--author A] [--year Y]` looks up the published cover
+    of every ticked book of the newest sheet (or of `--sheet`) and makes each one found the book's candidate
+    (`published`). **It sends title words and an author's family name to the book sites.** No book is changed.
+    - It goes by the title and the author in the sheet's answers and by the year and the language the file gives. The
+      three options take their place for exactly one named book, on Joe's word.
+    - Never asked about, named or not: `own` (by any sheet's mark), `details_missing`, `no_year`, `not_ticked`,
+      `changed:file`, `not_opened`. Left alone unless named: `has_candidate`, `found`, `withdrawn`,
+      `published_not_a_cover`, and a book the sites gave a whole answer about for the same details. That answer
+      counts in the line as if it were given now.
+    - Three books in a row that could not be asked about end the asking (`blocked`); the rest are `not_asked`, and the
+      next run asks them. Each answer is written to `lookups.json` as it comes, so a run that was stopped keeps it.
+    - The line counts the books by code, `year_differs` and `too_small` by band, the lists that came back full, and what
+      is left for stage 3 with and without `too_small`. Exit 0 when every book has a cover, a candidate or was taken
+      back; 1 when some have none; 2 also for `no_answers` and `nothing_ticked`; 3 also for `lookups_unreadable`.
+    - Whether a book is ticked is what the newest sheet with answers that has it says, here and in `apply`. Its details
+      are those of the sheet the cover was found on. A book that was put back stands on a sheet built from the changed
+      file as `changed:file`: name it on the older sheet with `--sheet`.
+    - To change it, add a case to `tests/test_cover_change_find.py` first.
   - `apply [--row ID ... | --file NAME ...] [--rehearse]` puts every candidate that was not withdrawn into its book and
     into the EPUB beside it; with names, the candidates of those books, withdrawn or not. `--rehearse` makes and
-    checks the copies and swaps nothing: the same codes. A found cover (`published`) goes in only while its row is
+    checks the copies and swaps nothing: the same codes. A found cover (`published`) goes in only while its book is
     ticked and its details are as they were (`not_ticked`, `changed:details`). Other codes: `already_applied`,
     `withdrawn`, `no_candidate`, `picture_missing`, `mail_copy:<code>` (the EPUB stopped the book), and those of
     `cover_file.py`.
@@ -1422,12 +1446,13 @@ at conversion reach Joe's own sends and conversions once the tree he runs them f
     site gave, and can be said again while the file carries it still.
   - `result [--sheet S] [--log-dir DIR]` writes `result\<sheet>\result.html` for Joe: every ticked book, and every other
     book of the sheet with a cover offered or put in. It shows the cover before and now, where the new one came from
-    or why nothing changed, whether the EPUB beside the book carries it (`mail_ready`, `mail_copy_older`,
+    (a published one with its edition) or why nothing changed, whether the EPUB beside the book carries it (`mail_ready`, `mail_copy_older`,
     `mail_copy_no_cover`, `mail_copy_other_cover`, `mail_copy_unread`, `no_mail_copy`), and whether the daily logs
     name the book as mailed before. A book stands as the folder shows it now: `put_back` (only while the first file
     lies under the name), `not_back` (withdrawn, and the undo did not finish), `changed_since` (converted again or
     replaced, also after a put-back), `missing`, `renamed`. On a sheet built from the file as it lies now, what
-    was done to an earlier file under that name is not shown. The words for every code are in
+    was done to an earlier file under that name is not shown. Its line names the rows that carry a published cover
+    (`published`): those are read by Joe's rule after a lookup. The words for every code are in
     `tools/cover_result_page.py`; the page holds no script, and every value on it is escaped.
   - `chosen --kindle-dir=DIR --name=FILE --to=FILE [--source-sha256=HEX] [--source-brings-cover]` is what
     `Convert-ToKindle` asks before Calibre runs (Unit 8; private helper `Get-EbookChosenCover`, 60 s): has the book it
@@ -1493,13 +1518,13 @@ at conversion reach Joe's own sends and conversions once the tree he runs them f
     is only read: the change notes the source's SHA-256 when the database names exactly one for the file's path. An
     ordinary read-only open of a WAL database leaves a `-shm` and a `-wal` file beside it, so a database at rest is
     opened `immutable`; one whose log holds rows is opened as any reader opens it.
-  - `candidates.json` holds what is offered, and for the result page why a book was left (`tried`). Whether a cover
-    was withdrawn is in the journal alone. What these files and a sheet's rows give is checked before it makes a
+  - `candidates.json` holds what is offered, and for the result page why a book was left (`tried`); `lookups.json` holds
+    what the lookup said of each book. Whether a cover was withdrawn is in the journal alone. What these files and a sheet's rows give is checked before it makes a
     path or a label: a file name is a bare name, `tried` a code, a picture a digest.
-  - To change a command, add a case to `tests/test_cover_change_offer.py`, `test_cover_change_apply.py` or
+  - To change another command, add a case to `tests/test_cover_change_offer.py`, `test_cover_change_apply.py` or
     `test_cover_change_result.py` first; `tests/cover_change_fakes.py` holds the invented shelf.
 - The session may open `rehearsal\` and `cut\` in that work folder, and nothing else of it: not `candidates.json`,
-  `journal.jsonl`, `result\`, `kept\`, `set_aside\` or `pictures\`, which hold file names, titles and books. Stdout is
+  `lookups.json`, `journal.jsonl`, `result\`, `kept\`, `set_aside\` or `pictures\`, which hold file names, titles and books. Stdout is
   one JSON line of counts, row ids and fixed codes. No line and no log entry holds a title, an author, a file name or
   a path.
 - Plan: `docs/plans/2026-12-24-001-feat-eb496-cover-change-stage-2-plan.md` (run 2's tables are under its Unit 9).
