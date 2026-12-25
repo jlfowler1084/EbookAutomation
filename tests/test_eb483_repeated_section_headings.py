@@ -40,13 +40,14 @@ def _edge(text: str, page: int, height: float = 0.93, **extra) -> dict:
     return _para(text, page, _height=height, **extra)
 
 
-def _html(lines: list[dict], pages: int = PAGES) -> str:
+def _html(lines: list[dict], pages: int = PAGES, bookmarks: list[tuple[str, int]] = ()) -> str:
     paras: list[dict] = []
     for page in range(1, pages + 1):
         paras.append({"is_page_marker": True, "page_number": page, "text": ""})
         paras.append(_para(f"The river rises in the hills, as page {page} of the book says, and runs to the sea.", page))
         paras += [ln for ln in lines if ln["page_number"] == page]
-    return ett.format_paragraphs_as_html(paras, BODY, [], _quiet)[0]
+    marks = [{"title": t, "page": n, "level": 2, "front_matter": False, "back_matter": False} for t, n in bookmarks]
+    return ett.format_paragraphs_as_html(paras, BODY, marks, _quiet)[0]
 
 
 def _copies(html: str, text: str) -> int:
@@ -108,7 +109,67 @@ def test_a_long_line_on_a_tenth_of_the_pages_is_judged_by_its_place_too():
     assert (_copies(html, title), _copies(html, head)) == (8, 0)
 
 
-# ── 2. lines without a word ─────────────────────────────────────────────────────────────────────────────────
+# ── 2. titles that open a page ──────────────────────────────────────────────────────────────────────────────
+
+def test_a_chapter_title_that_opens_its_page_below_the_running_heads_is_kept():
+    """The first copy is the entry in the list of contents, the second the title: the first row of its page."""
+    lines = [_amid("Of the Mill", 3, 0.6, size=9.0), _edge("Of the Mill", 20, 0.86, size=14.5)]
+    lines += [_edge("Of the Mill", 21 + n, size=9.5) for n in range(6)]
+    assert _copies(_html(lines), "Of the Mill") == 2
+
+
+def test_the_size_of_the_running_heads_is_not_taken_from_the_titles():
+    """A scan reads its page heads in many sizes, so the title's own size can be the most frequent one."""
+    lines = [_amid("Of the Mill", 3 + n, 0.6 - n / 10, size=16.0) for n in range(4)]
+    lines += [_edge("Of the Mill", 20, 0.8, size=16.0)]
+    lines += [_edge("Of the Mill", 21 + n, size=size) for n, size in enumerate((10.0, 10.0, 10.0, 9.0, 11.0, 12.0))]
+    assert _copies(_html(lines), "Of the Mill") == 5
+
+
+def test_a_running_head_that_stands_at_the_foot_of_some_pages_is_dropped():
+    lines = [_amid("Of the Mill", 3, 0.6)] + [_edge("Of the Mill", 21 + n, 0.93 if n % 4 else 0.05) for n in range(8)]
+    assert _copies(_html(lines), "Of the Mill") == 1
+
+
+def test_running_heads_that_stand_at_many_heights_are_dropped_when_no_copy_stands_amid_a_page():
+    heights = [0.96, 0.9, 0.84, 0.78, 0.2, 0.14, 0.08, 0.02]
+    lines = [_edge("Of the Mill", 21 + n, h) for n, h in enumerate(heights)]
+    assert _copies(_html(lines), "Of the Mill") == 1
+
+
+def test_a_larger_copy_whose_place_is_not_known_is_dropped():
+    lines = [_edge("Of the Mill", 21 + n) for n in range(7)] + [_para("Of the Mill", 40, size=16.0)]
+    assert _copies(_html(lines), "Of the Mill") == 1
+
+
+def test_a_running_head_that_a_scan_reads_in_larger_type_is_dropped():
+    lines = [_edge("Of the Mill", 21 + n, 0.93, size=16.0 if n in (3, 5) else 11.0) for n in range(8)]
+    assert _copies(_html(lines), "Of the Mill") == 1
+
+
+def _headings(html: str, text: str) -> int:
+    return len(re.findall(rf"<h[1-3][^>]*>{text}</h[1-3]>", html))
+
+
+def test_a_section_title_that_always_opens_its_page_is_kept_on_the_pages_of_its_bookmarks():
+    """All copies stand at one height, as running heads do, and in one size: that of the title."""
+    pages = [10 * n for n in range(1, 9)]
+    html = _html([_edge("Summary", n, 0.82, size=24.0) for n in pages], bookmarks=[("Summary", n) for n in pages])
+    assert _headings(html, "Summary") == 8
+
+
+def test_a_running_head_in_the_type_of_the_text_is_dropped_on_the_page_of_its_bookmark():
+    html = _html([_edge("Homework", 10 + n) for n in range(8)], bookmarks=[("Homework", 14)])
+    assert _copies(html, "Homework") == 1
+
+
+def test_a_running_head_in_large_type_is_dropped_on_the_page_of_its_bookmark():
+    """The copies on other pages have the same size, so the size says nothing."""
+    html = _html([_edge("Homework", 10 + n, size=16.0) for n in range(8)], bookmarks=[("Homework", 14)])
+    assert _copies(html, "Homework") == 1
+
+
+# ── 3. lines without a word ─────────────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("scrap", [".", ". .", "~", "I", "ee", "•"])
 def test_specks_and_lone_letters_do_not_come_back(scrap):
@@ -135,7 +196,7 @@ def test_a_stroke_of_the_scan_before_the_second_section_is_no_first_section():
     assert _copies(_html(lines), "I") == 1
 
 
-# ── 3. where a line stands ──────────────────────────────────────────────────────────────────────────────────
+# ── 4. where a line stands ──────────────────────────────────────────────────────────────────────────────────
 
 ROWS, LINE, TOP = 30, 14, 100
 

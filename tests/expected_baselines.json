@@ -228,10 +228,10 @@
   "Python in Easy Steps": {
     "headings": {
       "h1": 0,
-      "h2": 93,
+      "h2": 102,
       "h3": 26
     },
-    "toc_entries": 119,
+    "toc_entries": 128,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 0,
     "footnote_unlinked": 51,
@@ -257,6 +257,7 @@
       "Setting precedence",
       "Casting data types",
       "Manipulating bits",
+      "Summary",
       "3 Making statements",
       "Writing lists",
       "Manipulating lists",
@@ -266,6 +267,7 @@
       "Looping while true",
       "Looping over items",
       "Breaking out of loops",
+      "Summary",
       "4 Defining functions",
       "Understanding scope",
       "Supplying arguments",
@@ -275,6 +277,7 @@
       "Producing generators",
       "Handling exceptions",
       "Debugging assertions",
+      "Summary",
       "5 Importing modules",
       "Storing functions",
       "Owning function names",
@@ -284,6 +287,7 @@
       "Telling the time",
       "Running a timer",
       "Matching patterns",
+      "Summary",
       "6 Managing strings",
       "Manipulating strings",
       "Formatting strings",
@@ -293,6 +297,7 @@
       "Reading and writing files",
       "Updating file strings",
       "Pickling data",
+      "Summary",
       "7 Programming objects",
       "Encapsulating data",
       "Creating instance objects",
@@ -302,6 +307,7 @@
       "Inheriting features",
       "Overriding base methods",
       "Harnessing polymorphism",
+      "Summary",
       "8 Processing requests",
       "Sending responses",
       "Handling values",
@@ -311,6 +317,7 @@
       "Choosing radio buttons",
       "Selecting options",
       "Uploading files",
+      "Summary",
       "9 Building interfaces",
       "Launching a window",
       "Responding to buttons",
@@ -319,6 +326,7 @@
       "Listing options",
       "Polling radio buttons",
       "Adding images",
+      "Summary",
       "10 Developing applications",
       "Generating random numbers",
       "Planning the program",
@@ -328,7 +336,8 @@
       "Adding runtime functionality",
       "Testing the program",
       "Installing a freezing tool",
-      "Freezing the program"
+      "Freezing the program",
+      "Summary"
     ],
     "blockquotes": 10,
     "em_tags": 127,
@@ -349,7 +358,7 @@
       "Employing variables": "In programming, a “variable” is a container in which a data ",
       "Obtaining user input": "Just as a data value can be assigned to a variable in a Pyth",
       "Correcting errors": "In Python programming there are three types of error that ca",
-      "Summary": "• Python is a high-level programming language that is proces",
+      "Summary": "• The standard Python library has a random module that provi",
       "2 Performing operations": "This chapter introduces the Python operators, and demonstrat",
       "Doing arithmetic": "The arithmetical operators commonly used in Python programmi",
       "Assigning values": "The operators that are used in Python programming to assign ",
@@ -433,7 +442,7 @@
       "Freezing the program": "Applications developed in the Python language can be frozen "
     },
     "pdf_pattern": "*Python*easy*steps*",
-    "captured_at": "2026-12-22T12:33:43.970633+00:00"
+    "captured_at": "2026-12-25T04:41:33.432932+00:00"
   },
   "Atomic Habits": {
     "headings": {
@@ -1091,6 +1100,20 @@
           "toc_entries"
         ],
         "reason": "A line that a book repeats is a running header only where running headers stand: in the first or last two rows of the page and at one height on every page. Elsewhere it is text and stays. Atomic Habits: the titles of the tables at the end of a part come back (h2 40 -> 43, h3 104 -> 114). Genesis (Barton): \"NOTES\" stands at the end of all 14 chapters, not of 5 (h3 12 -> 17; the others are paragraphs). Decline of the West: the numbers of the sections are back, so two more chapters open with \"I\", as the book prints them, and the 61 labels \"[Return]\" that were dropped stand behind their notes, as the others do. No heading, link or letter that stood there before is gone."
+      },
+      {
+        "ticket": "EB-483",
+        "date": "2026-12-24",
+        "books": [
+          "Python in Easy Steps"
+        ],
+        "fields": [
+          "chapter_openings",
+          "h2_headings",
+          "headings",
+          "toc_entries"
+        ],
+        "reason": "A section title that always opens its page is a heading on the pages of its bookmarks: \"Summary\" stands at the end of all ten chapters, not of one (h2 93 -> 102, contents entries 119 -> 128). No other line of the book changed."
       }
     ]
   }

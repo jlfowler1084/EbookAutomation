@@ -24,6 +24,7 @@ paths; direct extract + format, no subprocess; page-range slice for speed).
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -100,8 +101,8 @@ def _extract_html(pdf_path: Path, page_range) -> str:
     return result[0] if isinstance(result, tuple) else result
 
 
-def _count_header_in_body_paragraphs(html: str, header_text: str) -> int:
-    """Count <p> paragraphs (not headings) whose text contains *header_text*.
+def _body_paragraphs_with(html: str, header_text: str) -> list[str]:
+    """The text of the <p> paragraphs (not headings) that contain *header_text*.
 
     Tolerant of inline tags (<sup>, <em>, <a>) inside the paragraph: matches on
     any line that opens a <p> tag and contains the header substring. Heading
@@ -109,32 +110,35 @@ def _count_header_in_body_paragraphs(html: str, header_text: str) -> int:
     rendered as a heading is acceptable; the bug is the header welded into body
     <p> text.
     """
-    count = 0
-    for line in html.splitlines():
-        stripped = line.lstrip()
-        if stripped.startswith("<p>") and header_text in line:
-            count += 1
-    return count
+    return [
+        re.sub(r"<[^>]+>", "", line).strip()
+        for line in html.splitlines()
+        if line.lstrip().startswith("<p>") and header_text in line
+    ]
 
 
 def test_pilgrim_running_header_not_welded_into_body():
     """Running header 'PILGRIM PEOPLE' must not appear inside body <p> paragraphs.
 
+    One paragraph has these words by right: the half-title, alone on page 17 in
+    larger type (EB-483 keeps it). It must hold nothing else, and no copy of the
+    page heads may stand beside it.
+
     BEFORE the fix: the header is welded into many body paragraphs across the
     slice -> count is large -> this test FAILS.
     AFTER the fix:  position-based detection isolates+strips the header before
-    rejoin -> count == 0 -> this test PASSES.
+    rejoin -> only the half-title is left -> this test PASSES.
     """
     if not _PILGRIM_PDF.is_file():
         import pytest
         pytest.skip(f"Pilgrim People PDF not found: {_PILGRIM_PDF}")
 
     html = _extract_html(_PILGRIM_PDF, _PAGE_RANGE)
-    count = _count_header_in_body_paragraphs(html, _PILGRIM_HEADER)
-    assert count == 0, (
-        f"Expected 0 body <p> paragraphs containing the running header "
-        f"'{_PILGRIM_HEADER}', got {count}. The header is being welded into "
-        f"body text by the page-boundary rejoin pass (EB-367)."
+    found = _body_paragraphs_with(html, _PILGRIM_HEADER)
+    assert found == [_PILGRIM_HEADER], (
+        f"Expected the half-title alone, got {len(found)} body <p> paragraphs "
+        f"containing the running header '{_PILGRIM_HEADER}'. The header is being "
+        f"welded into body text by the page-boundary rejoin pass (EB-367)."
     )
 
 
