@@ -1284,11 +1284,12 @@ counts `take` prints. Joe's decisions for them
 ## Cover change (EB-496, stage 2)
 Stage 2 gives a converted book a better cover without an image model: Joe's own picture, the front cut out of a jacket,
 or the published cover. Built so far (2026-12-24): the picture rule, the lookup's core and its rehearsal, the cover
-of a mail copy built at send time (in `Send-ToKindle`; see "Book Metadata System"), and the command that changes a
-book and puts it back (`tools/cover_change.py`: `offer`, `apply`, `undo`, `result`). Not built: `find`, the lookup with
-Joe's own titles, and keeping a chosen cover when its book is converted again. **Nothing here has sent a title of his
-or changed a book of his:** no command has run on the real Kindle folder. The mail copy's cover reaches Joe's own sends
-once the tree he sends from has it.
+of a mail copy built at send time (in `Send-ToKindle`; see "Book Metadata System"), the command that changes a book
+and puts it back (`tools/cover_change.py`: `offer`, `apply`, `undo`, `result`), and the question a conversion asks so
+that a chosen cover stays when its book is converted again (`chosen`). Not built: `find`, the lookup with Joe's own
+titles. **Nothing here has sent a title of his or changed a book of his:** on the real Kindle folder only `offer` and
+`apply --rehearse` have run (four cuts, 2026-12-24), and they change no book. The mail copy's cover and the question
+at conversion reach Joe's own sends and conversions once the tree he runs them from has them.
 - **Each real step needs Joe's go:** the first change to real Kindle files, and the lookup with his titles. A rehearsal
   run sends requests to the real book sites: his go of 2026-12-24 covers three runs, and two are used.
 - `tools/cover_picture.py` is the one rule for a file that may become a cover (`check`): a JPEG or a PNG of one frame,
@@ -1391,6 +1392,57 @@ once the tree he sends from has it.
     replaced, also after a put-back), `missing`, `renamed`. On a sheet built from the file as it lies now, what
     was done to an earlier file under that name is not shown. The words for every code are in
     `tools/cover_result_page.py`; the page holds no script, and every value on it is escaped.
+  - `chosen --kindle-dir=DIR --name=FILE --to=FILE [--source-sha256=HEX] [--source-brings-cover]` is what
+    `Convert-ToKindle` asks before Calibre runs (Unit 8; private helper `Get-EbookChosenCover`, 60 s): has the book it
+    is about to write a chosen cover? On `"use": true` the stored picture, checked against its digest, is written to
+    `--to`, a temp file of the module, and takes the place of page 1 in the Kindle file, in a `-ProduceEpub` copy and
+    in the copy under `data\covers`. It is asked only for the Kindle folder of the settings (`paths.kindle`, compared
+    as full paths without regard to case or a backslash at the end). No book is touched, and nothing that a broken
+    run left open is closed.
+    - A chosen cover is one that was put in and neither withdrawn nor put back (`cover_file.cover_for_conversion`).
+      A cover that stands under the asked name stays with that file; the name is compared without its ending,
+      because an AZW3 fallback writes the same name. Where none stands there, the records that hold the source
+      decide, under any name, by what was done last: a cover put in is the book's, also under a new title; one
+      taken back gives none, whatever an older record holds. A record holds the sources that conversions showed
+      (`seen` lines in the journal) and the one the pattern database named at `apply` (a hint).
+    - `"use": false` comes with a `reason`: `no_record`; `other_source` (the cover under this name belongs to a book
+      whose source was seen, and this is another file; a hint alone refuses nothing, because the database can be
+      behind); `source_has_cover` (the source brings a cover of its own, and the record does not hold that
+      source); `ambiguous` (two records under one name hold different pictures); and, with exit 1,
+      `picture_changed`. Exit 3: `journal_unreadable`, `usage`, `work_dir_refused`, `error`.
+    - A source brings a cover when the extractor found one in an EPUB, and counts as bringing one when Calibre
+      converts the file as it is (an EPUB given directly or after a failed extraction, a MOBI, a DOCX): the
+      module cannot see into it. A PDF and a text file bring none.
+    - A use shows which source makes the book, and that is noted (`source`: `noted`, `known`, `unknown` without a
+      digest, `not_noted` while another command holds the work folder or has just changed the book; the cover goes
+      out all the same). The note stays with the book's first file, over a new cover and an undo. It goes over to
+      a new file under the name when the pattern database names, as that file's source, one that was seen before.
+      Any other new file under the name is asked anew.
+    - The cover stays through every later conversion. `undo` on a book that was converted again answers
+      `changed:file` and puts nothing back, but it withdraws the cover: the next conversion keeps page 1. A book
+      that got its cover under a new title has no record of its own: to take that cover back, undo the book it was
+      chosen for.
+    - The log: `Kindle: chosen cover used`; `Kindle: chosen cover not used reason=<code>`, a WARN when the answer
+      failed (`picture_changed`, `journal_unreadable`, `error`, or the helper's own `timeout`, `no_interpreter`,
+      `exit_N`, `unparseable`); `Kindle: chosen cover not asked for: ...` for another output folder. A cover never
+      stops a conversion. The helper hands each value over as an argument of its own, in the `--name=value` form: a
+      book's name may start with a dash or hold `$(`.
+    - Not covered: a Kindle folder reached through a junction or a substituted drive letter is another folder; a
+      conversion answered from the cache writes no file and asks nothing; the journal does not follow the file a
+      conversion writes (`result` shows `changed_since`, `apply` says `changed:file`, and the way to another cover is
+      a new sheet).
+    - The journal cannot tell that two records are one book. A record under the asked name that saw no source
+      answers for whatever is converted under that name, and of two files of one source each keeps its own cover.
+      A source that brings a cover never becomes known by being converted (`source_has_cover` notes nothing):
+      without the database's word at `apply`, its own cover comes back with every conversion. A conversion that
+      the database did not record can leave a hint that carries the seen sources to another book's new cover,
+      which is then refused for its own source (`other_source`).
+    - The conversion takes the source's digest once, by the file's literal name, for this question and for the
+      pattern database. Read as a pattern, `Vol [1].pdf` had given the database no digest, or that of `Vol 1.pdf`
+      beside it. An output folder given from the current location is read from PowerShell's location, and the
+      tool gets its full path.
+    - To change the match, add a case to `tests/test_cover_change_chosen.py` first; the conversion's side is in
+      `tests/Convert-ToKindle.ChosenCover.Tests.ps1`.
   - Exit codes: 0 done; 1 done, and some books were left with a code; 2 refused, nothing written (`no_sheet`,
     `unknown_sheet`, `unknown_id`, `not_on_a_sheet`, `no_candidates`, `nothing_to_undo`, `no_answers`, `no_file`,
     `picture:<code>`, `no_cover_to_cut`, `changed:file`, `busy`, `kept_changed`); 3 usage, config or infrastructure
@@ -1398,8 +1450,8 @@ once the tree he sends from has it.
     which a book ended with a fault of the tool's own (`error`, `journal_unreadable`, `no_kfx_output`): its line
     still names every book that was changed before the fault. An `apply` that could not write its tries into
     `candidates.json` exits 3 with `tries_noted: false`, and its line names the changed books all the same. Each
-    command first closes what a broken run left (`settled` in the line), `result` included: it can finish a
-    change. A change that meets a held file stays open (`file_in_use` among `settled`).
+    command but `chosen` first closes what a broken run left (`settled` in the line), `result` included: it can
+    finish a change. A change that meets a held file stays open (`file_in_use` among `settled`).
   - The pattern database (`data\ebook_patterns.db` of the project that owns the Kindle folder, or `--pattern-db FILE`)
     is only read: the change notes the source's SHA-256 when the database names exactly one for the file's path. An
     ordinary read-only open of a WAL database leaves a `-shm` and a `-wal` file beside it, so a database at rest is
