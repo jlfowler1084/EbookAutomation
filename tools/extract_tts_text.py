@@ -5873,6 +5873,12 @@ def _extract_html_with_pymupdf_columns(pdf_path, log, page_range=None, use_table
                 if b["bbox"][1] < _header_y_threshold
             )
 
+            rows = []       # EB-483: the tops of the page's printed rows, those of both columns together
+            for top, bottom in sorted((ln["bbox"][1], ln["bbox"][3]) for b in page_dict["blocks"] if b["type"] == 0
+                                      for ln in b["lines"] if any(span["text"].strip() for span in ln["spans"])):
+                if not rows or top - rows[-1] > 0.4 * (bottom - top):
+                    rows.append(top)
+
             for block in ordered:
                 if "_table_html" in block:  # EB-382 D4: passed through format_paragraphs_as_html unchanged
                     all_paras.append({
@@ -6007,7 +6013,12 @@ def _extract_html_with_pymupdf_columns(pdf_path, log, page_range=None, use_table
                     'char_count':  len(text),
                     '_is_footnote': _is_footnote_block,
                     '_is_running_header_candidate': _is_header_candidate,
+                    '_height': 1 - y0 / page_h,
                 })
+                tops = [ln["bbox"][1] for ln in block["lines"] if any(span["text"].strip() for span in ln["spans"])]
+                if (sum(row < min(tops) - 1 for row in rows) >= _HEADER_EDGE
+                        and sum(row > max(tops) + 1 for row in rows) >= _HEADER_EDGE):
+                    all_paras[-1]['_amid_page'] = True
 
             if (pg_idx + 1) % 100 == 0:
                 log(f"  PyMuPDF HTML extraction: page {pg_idx + 1}/{total_pages}...")
@@ -7102,7 +7113,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                         _note_breaks.add(li)
                     _prev_entry = (li, _starts[li])
 
-        _note_edge_rows(page_lines)     # EB-458
+        _note_edge_rows(page_lines, page_height)     # EB-458, EB-483
 
         _page_lines[len(all_paras)] = (pg, page_lines, page_height, _note_breaks)
         if pg % 50 == 0:
@@ -7516,11 +7527,14 @@ def _code_line_chars(char_data):
     return out, first_x0, cell
 
 
-def _note_edge_rows(page_lines):
+def _note_edge_rows(page_lines, page_height):
     """EB-458: give each line of the page's first two and last two printed rows its row, a dict the lines of one row
     share: where it stands ('top' or 'bottom', and how many rows from the edge), its height, type size and words. The
-    size is that of its longest line: a scan reads a mark beside the head as a letter of any size."""
+    size is that of its longest line: a scan reads a mark beside the head as a letter of any size. Every line gets its
+    height on the page as a share of the page's (EB-483)."""
     rows = []
+    for ln in page_lines:
+        ln['_height'] = ln['y0'] / page_height
     for ln in sorted((l for l in page_lines if l['text'].strip()), key=lambda l: (-l['y0'], l['x0'])):
         if rows and rows[-1][0]['y0'] - ln['y0'] <= 0.4 * max(ln['size'], rows[-1][0]['size']):
             rows[-1].append(ln)
@@ -7665,8 +7679,10 @@ def _flush_line_group(lines, all_paras):
         extra['_set_apart'] = True
     elif any(ln.get('_pitch') for ln in lines):
         extra['_running_text'] = True
-    if any(ln.get('_inside') for ln in lines):
-        extra['_inside_page'] = True
+    if '_height' in first:      # EB-483: where running heads stand, or amid the page
+        extra['_height'] = first['_height']
+        if not any(ln.get('_edge_row') for ln in lines):
+            extra['_amid_page'] = True
     if any(ln.get('_edge_row') for ln in lines):    # EB-458: _take_off_running_heads builds the paragraph again
         extra['_edge_lines'] = printed
     _sides = {ln.get('_column_side') for ln in lines}
@@ -8118,6 +8134,60 @@ def _without_page_number(line):
     return line
 
 
+# EB-483: a running head stands at one height on all its pages: within this share of the page's height, for a scan's
+# pages waver.
+_HEAD_HEIGHT = 0.03
+_ROMAN_NUMBER = re.compile(r'(?=[ivx])(x{0,3})(ix|iv|v?i{0,3})', re.IGNORECASE)
+
+
+def _text_among_copies(copies, para_dicts):
+    """Of the paragraphs that have the same words, those that are text and no running head (EB-483). Takes and gives
+    their indices.
+
+    A running head stands in the first two or the last two rows of its page, and at one height throughout the book. The
+    title of a section that every chapter has ("Conclusion") and a line of code stand anywhere. So when the words stand
+    in the head's place on more than half of their pages, only the copies elsewhere are text: the title that the head
+    repeats. Otherwise all are, also those that happen to open a page. A speck of the scan above a head makes it the
+    third row; it stands in its place all the same. A paragraph whose place is not known counts as a head.
+    """
+    amid = {i for i in copies if para_dicts[i].get('_amid_page')}
+    if not amid:
+        return set()
+    heights = [para_dicts[i]['_height'] for i in copies if i not in amid and '_height' in para_dicts[i]]
+    lowest = max(heights, key=lambda h: sum(h <= other <= h + _HEAD_HEIGHT for other in heights), default=None)
+
+    def in_heads_place(i):
+        height = para_dicts[i].get('_height')
+        if height is None or lowest is None:
+            return i not in amid
+        return abs(height - (lowest + _HEAD_HEIGHT / 2)) <= _HEAD_HEIGHT
+
+    heads = [i for i in copies if in_heads_place(i)]
+    head_pages, pages = ({para_dicts[i].get('page_number') for i in some} for some in (heads, copies))
+    if 2 * len(head_pages) <= len(pages):
+        return set(copies)
+    return amid - set(heads)
+
+
+def _numbers_that_count_on(para_dicts):
+    """Indices of the paragraphs that are a number and nothing else, "II" or "2.", and go on with the count of the one
+    before or after: the numbers of a chapter's sections (EB-483). A lone "I" is most often a stroke of a scan."""
+    numbers = []        # (index, whether it is Roman, value)
+    for i, p in enumerate(para_dicts):
+        text = p.get('text', '').strip()
+        roman = _ROMAN_NUMBER.fullmatch(text)
+        if roman:
+            tens, ones = (part.lower() for part in roman.groups())
+            numbers.append((i, True, 10 * len(tens) + {'ix': 9, 'iv': 4}.get(ones, 5 * ones.count('v') + ones.count('i'))))
+        elif re.fullmatch(r'\d{1,3}\.', text):
+            numbers.append((i, False, int(text[:-1])))
+    found = set()
+    for (i, roman, value), (following, also_roman, next_value) in zip(numbers, numbers[1:]):
+        if roman == also_roman and next_value == value + 1:
+            found |= {i, following}
+    return found
+
+
 def _title_of_running_header(para_dicts, occurrences, body_size):
     """Index of the printed title that a running header repeats, or None (EB-476).
 
@@ -8252,6 +8322,10 @@ def _mark_a2_running_headers(para_dicts, log, body_size=None):
     frequent = []
     for norm, occurrences in candidates.items():
         distinct_pages = {pg for _, pg in occurrences}
+        if len(distinct_pages) >= 5:
+            text_lines = _text_among_copies([idx for idx, _ in occurrences], para_dicts)
+            occurrences = [(idx, pg) for idx, pg in occurrences if idx not in text_lines]
+            distinct_pages = {pg for _, pg in occurrences}
         if (len(distinct_pages) >= 5
                 and len(distinct_pages) / total_pages >= min_density):
             frequent.append((norm, occurrences))
@@ -9032,18 +9106,12 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
     # Running headers can be bold OR non-bold (e.g. "Introduction" repeated on every
     # page of a chapter). Count by distinct pages to avoid false positives from
     # paragraphs that just happen to repeat on the same page.
-    def _is_repeated_sentence(p):
-        """EB-434: a sentence of the text can come back on many pages ("We proceed thus to the First Article")."""
-        return p.get('_inside_page') and len(p.get('text', '').split()) >= 4
-
     header_page_counts = {}  # text_lower → set of page numbers
     for p in para_dicts:
         if p.get('is_page_marker'):
             continue
         # Skip raw-HTML dicts (table markup) — their placeholder text is not a heading
         if p.get('is_raw_html'):
-            continue
-        if _is_repeated_sentence(p):
             continue
         text = p.get('text', '').strip()
         if text and len(text) < 80 and not _SAYS_ONLY_IBID.match(text):
@@ -9084,6 +9152,18 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
         if text_no_chapnum in running_headers and text_no_chapnum != text_lower:
             return text_no_chapnum
         return None
+
+    # EB-483: the copies that are text by the place where they stand. A lone sign or letter is left to the rule above:
+    # most often it is a speck of a scan or belongs to a figure. A line of code and a section's number are text.
+    copies_of = {}      # words of the running header → indices
+    section_numbers = _numbers_that_count_on(para_dicts)
+    for i, p in enumerate(para_dicts):
+        if p.get('is_page_marker') or p.get('is_raw_html'):
+            continue
+        key = _running_header_key(p.get('text', '').strip())
+        if key and (sum(c.isalpha() for c in key) >= 3 or p.get('is_monospace') or i in section_numbers):
+            copies_of.setdefault(key, []).append(i)
+    repeated_text = set().union(*(_text_among_copies(copies, para_dicts) for copies in copies_of.values()))
 
     if running_headers:
         log(f"  Running headers detected ({len(running_headers)} patterns, first kept, rest skipped):")
@@ -9555,10 +9635,8 @@ def format_paragraphs_as_html(para_dicts, body_size, bookmarks, log, title='Unti
             # EB-387: a number inside a column ("1829-") is no chapter number before a running header ("-"); a copy of
             # the header itself is still one
             rh_key = None
-        if _is_repeated_sentence(p):
-            rh_key = None
         if rh_key is not None:
-            if not header_title and not own_title and (
+            if not header_title and not own_title and i not in repeated_text and (
                     rh_key in running_header_seen
                     or marked_header_first_page.get(rh_key, float('inf')) < p.get('page_number', 0)):
                 running_header_skipped += 1
