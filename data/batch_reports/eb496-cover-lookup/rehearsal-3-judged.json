@@ -1,0 +1,84 @@
+{
+ "schema": "cover-lookup-rehearsal-judged/1",
+ "run": 3,
+ "judged": {
+  "r05": {
+   "right_book": true,
+   "actual_cover": true
+  },
+  "r06": {
+   "right_book": true,
+   "actual_cover": true
+  },
+  "r07": {
+   "right_book": true,
+   "actual_cover": true
+  },
+  "r08": {
+   "right_book": true,
+   "actual_cover": true
+  },
+  "r09": {
+   "right_book": true,
+   "actual_cover": true
+  },
+  "r10": {
+   "right_book": true,
+   "actual_cover": true
+  },
+  "o01": {
+   "right_book": true,
+   "actual_cover": false
+  },
+  "o02": {
+   "right_book": true,
+   "actual_cover": false
+  },
+  "o03": {
+   "right_book": true,
+   "actual_cover": false
+  },
+  "o04": {
+   "right_book": true,
+   "actual_cover": false
+  },
+  "t01": {
+   "right_book": true,
+   "actual_cover": true
+  },
+  "t02": {
+   "right_book": true,
+   "actual_cover": true
+  },
+  "t03": {
+   "right_book": true,
+   "actual_cover": true
+  },
+  "v01": {
+   "right_book": true,
+   "actual_cover": true
+  },
+  "v02": {
+   "right_book": true,
+   "actual_cover": true
+  }
+ },
+ "notes": {
+  "how": "Each chosen picture was looked at on the run's contact pages (rehearsal/run-3/pages), o02 at its full size as well, by the two definitions in the set's notes. One look by the session that built the lookup; no second judge.",
+  "o01": "The work's title page (a later publisher's, with author and device), not a cover.",
+  "o02": "A cloth binding with a small stamped label that gives title and author, and the publisher's device. Not quite a bare binding, and no cover picture either: the doubt is counted against the lookup.",
+  "o03": "The work's title page with publisher and year, not a cover.",
+  "o04": "The work's title page (London 1859), taken because it is the largest. The first edition tried holds an actual cover of 333 x 500 px, a modern reprint's.",
+  "t01": "An actual cover with title, author and picture. Run 2 took a bare binding here; that edition is the third one now and is not reached.",
+  "t02": "An actual cover. The author's name is cut a little by a library's label at the left edge.",
+  "t03": "The jacket front of the first volume, which prints the work's title above the volume's own, with a library's barcode label. As in run 2: for a file that holds another volume it would name the wrong one.",
+  "not_counted_by_the_marks": [
+   "11 of the 15 found pictures are an actual cover (9 of 12 in run 2). The 4 others are three title pages and one cloth binding, all Open Library originals of scanned copies of old titles: none of the four old titles got an actual cover.",
+   "Both variant queries (the subtitle run into the title) found the right book's cover; in run 2 they listed no work.",
+   "r08 got the second edition's cover (1691 x 2560 px); the first edition's is 475 px high.",
+   "t04 found a cover in run 2 and none now. Of its 7 editions of the year the first three are tried, those with an ISBN first, and none of the three has a cover; the further pages of the list brought them to the front.",
+   "3 of the 6 recent covers found are 500 px on the long side (r05, r06, r09), as in run 2.",
+   "One of the 135 questions for a picture failed (o03.3O, no_connection); it decided nothing."
+  ]
+ }
+}

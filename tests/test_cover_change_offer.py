@@ -367,6 +367,26 @@ def test_a_book_that_only_an_older_sheet_marks_as_own_is_own(shelf, how):
     assert shelf.run("--row", "c002", *how, expect=2)["reason"] == "not_on_proofs"
     assert shelf.run("--row", "c002", "--sheet", "20261223-1", *how, expect=2)["reason"] == "not_on_proofs"
     assert shelf.run("--file", name, *how, expect=2)["reason"] == "not_on_proofs"
+
+
+@pytest.mark.parametrize("how", [["--cut-proof"], ["--cut", "0.5,0,1,1"]])
+def test_no_page_is_written_while_a_sheet_that_may_call_the_book_own_cannot_be_read(shelf, tmp_path, how):
+    name = f"{CANARY} Two - B. Writer.kfx"
+    shelf.sheet("20261222-1", [("c007", name)], marked_own=("c007",))
+    path = shelf.sheets / "20261222-1" / "answers.json"
+    path.write_bytes(path.read_bytes()[:-5])
+    assert shelf.run("--row", "c002", *how, expect=3)["reason"] == "sheet_unreadable"
+    assert shelf.cut_pages() == [] and shelf.asked == [] and shelf.candidates() == []
+    # A picture of his own is on no page of a session's, so it needs no mark.
+    shelf.run("--row", "c002", "--picture", str(given(tmp_path, picture(2))))
+
+
+@pytest.mark.parametrize("how", [["--cut-proof"], ["--cut", "0.5,0,1,1"]])
+def test_a_mark_on_the_azw3_of_a_book_keeps_its_kfx_off_the_pages(shelf, how):
+    other = f"{CANARY} Two - B. Writer.azw3"
+    shelf.book(other, cover=jacket())
+    shelf.sheet("20261222-1", [("c007", other)], marked_own=("c007",))
+    assert shelf.run("--row", "c002", *how, expect=2)["reason"] == "not_on_proofs" and shelf.cut_pages() == []
     assert shelf.cut_pages() == [] and shelf.asked == []
 
 

@@ -3,6 +3,7 @@
     cover_change.py offer (--row ID | --file NAME) [--sheet S] --picture FILE
     cover_change.py offer (--row ID | --file NAME) [--sheet S] --cut-proof
     cover_change.py offer (--row ID | --file NAME) [--sheet S] --cut LEFT,TOP,RIGHT,BOTTOM
+    cover_change.py find  [--row ID ... | --file NAME ...] [--sheet S] [--title T] [--author A] [--year Y]
     cover_change.py apply [--row ID ... | --file NAME ...] [--sheet S] [--rehearse]
     cover_change.py undo  (--row ID ... | --file NAME ... | --all) [--sheet S] [--not-a-cover]
     cover_change.py result [--sheet S] [--log-dir DIR]
@@ -18,14 +19,35 @@ The picture goes through the one picture rule (``tools/cover_picture.py``). No b
   sheet marks as Joe's own (``not_on_proofs``).
 * For a book this tool changed before, the cover that is cut is the first one: the kept file's.
 
+``find`` looks up the published cover of every ticked book of a sheet that has no candidate
+(``tools/cover_lookup.py``), and makes each one it finds the book's candidate. **It sends title words and an
+author's family name to the book sites**, and changes no book.
+
+* It goes by the title and the author in the sheet's answers, the year the file gives, and the language the
+  file gives. ``--title``, ``--author`` and ``--year`` take their place for one named book.
+* A sheet that cannot be read stops it (``sheet_unreadable``): it may be the one that calls a book Joe's own.
+* Never asked about, named or not: a book of Joe's own (``own``, by any sheet's mark on its KFX or its AZW3),
+  one without a usable
+  title or author (``details_missing``) or without a year (``no_year``), a row that is not ticked
+  (``not_ticked``), a file that is not the one the sheet was built from (``changed:file``) and one Calibre
+  cannot read (``not_opened``).
+* Left alone unless it is named: a book with a candidate (``has_candidate``, or ``found`` by an earlier run),
+  one whose cover was taken back (``withdrawn``, or ``published_not_a_cover``), and one the sites gave a whole
+  answer about for the same details. That answer counts in the line as if it were given now, so a line always
+  says how all the books of the run stand.
+* Three books in a row that could not be asked about end the asking (``blocked``); the rest are
+  ``not_asked``, and the next run asks them. Every answer is written down as it comes.
+
 ``apply`` puts every candidate into its book and into the EPUB that is mailed, when one lies beside it
 (``tools/cover_file.py``): all candidates that were not withdrawn, or those of the books named.
 ``--rehearse`` makes and checks the copies and swaps nothing: the same codes, on the real folder.
 ``undo`` withdraws a book's cover and puts its first files back, byte for byte.
 
 * A book and its mail copy have one outcome. When the EPUB stops the book the code is ``mail_copy:<code>``.
-* A cover the lookup found is applied only while its row is ticked, and, when it was found by the sheet's
-  own details, while they are as they were (``not_ticked``, ``changed:details``).
+* A cover the lookup found is applied only while its book is ticked, by the newest sheet with answers that has
+  the book, no sheet calls it Joe's own, and the details it was found by are as they were on the sheet it was
+  found for, with none corrected on a later one (``not_ticked``, ``own``, ``changed:details``). A detail that the
+  command gave is not compared. A sheet that cannot be read stops the command, as it stops ``find``.
 * The change notes the kind of cover and, when the pattern database names exactly one source for the
   file's path, that source's SHA-256. The database is only read.
 
@@ -75,7 +97,7 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -86,12 +108,14 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 
 import cover_calibre  # noqa: E402
 import cover_file  # noqa: E402
+import cover_lookup  # noqa: E402
 import cover_picture  # noqa: E402
 import cover_result_page  # noqa: E402
 import cover_sheet  # noqa: E402
 import llm_calllog  # noqa: E402
 from book_filer.cli_common import ExitCodeParser  # noqa: E402
-from book_own_cover import find_ebook_meta, read_own  # noqa: E402
+from book_own_cover import clean_detail, find_ebook_meta, is_missing_author, is_missing_title, read_own  # noqa: E402
+from cover_lookup_ask import Asker, Edition  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -99,18 +123,31 @@ EXIT_OK, EXIT_LOOK, EXIT_REFUSED, EXIT_ERROR = 0, 1, 2, 3
 ENV_DIR = "EBOOK_COVER_CHANGE_DIR"      # the same folder as the lookup's (tools/cover_lookup.py)
 CANDIDATES_FILE = "candidates.json"
 CANDIDATES_SCHEMA = "cover-change-candidates/1"
+LOOKUPS_FILE = "lookups.json"           # what the lookup said of each book
+LOOKUPS_SCHEMA = "cover-change-lookups/1"
 CUT_DIR = "cut"
 RESULT_DIR, RESULT_FILE = "result", "result.html"
 OWN_CHOICE, CUT, PUBLISHED = "own_choice", "cut", "published"       # how a candidate came to be
-BY_SHEET, BY_GIVEN = "sheet", "given"   # a published cover was found by the sheet's details, or by details given
+BY_SHEET, BY_GIVEN = "sheet", "given"   # a published cover was found by the sheet's details, or by one or more given
+_DETAILS = ("title", "author", "year")  # what a book is looked up by, and what a command can give
 NOT_A_COVER = "not_a_cover"             # why a published cover was withdrawn
 MAIL_COPY = "mail_copy:"                # before a code: it was the EPUB that stopped the book
-_FINE = frozenset({cover_file.CHANGED, cover_file.PUT_BACK, cover_file.ALREADY_BACK, "already_applied", "withdrawn"})
+FOUND, HAS_CANDIDATE, WITHDRAWN, NOT_TICKED = "found", "has_candidate", cover_file.WITHDRAWN, "not_ticked"
+PUBLISHED_NOT_A_COVER = "published_not_a_cover"
+NOT_ASKED = "not_asked"                 # the run ended before its turn came
+COULD_NOT_ASK = "could_not_ask"         # the start of the codes of a lookup that got no whole answer
+_FINE = frozenset({cover_file.CHANGED, cover_file.PUT_BACK, cover_file.ALREADY_BACK, "already_applied", WITHDRAWN})
+_HAS_ITS_COVER = frozenset({FOUND, HAS_CANDIDATE, WITHDRAWN})       # a row that ``find`` leaves nothing to do for
+_LEFT_FOR_STAGE_3 = ("none_found", "no_cover", "year_differs", "no_year", PUBLISHED_NOT_A_COVER)
 _ROW_ID = re.compile(r"[A-Za-z0-9_-]{1,32}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _CODE = re.compile(r"[a-z_:]{1,64}")    # a code this tool gives: never a title, a name or a path
 _PROOF_HEIGHT = 1_000
 _GAP = 24
+MAX_SITE_TEXT = 300                     # letters kept of a title or of the authors a book site gives
+YEARS = range(1400, 2100)               # the years a lookup can match
+BLOCKED_AFTER = 3                       # so many books in a row that could not be asked about end a run
+BOOK_PAUSE_S = 3.0                      # between two books of a lookup, on top of the pace of its requests
 NOTE_TRIES = 8                          # a source is noted under the lock: tried for about two seconds
 NOTE_WAIT_S = 0.25
 _MAILED = re.compile(r"SendToKindle: EMAIL SUCCESS -- '(.+)' sent to ")      # the module's line for a mail that went
@@ -135,6 +172,9 @@ class Tools:
     reader: Callable | None = None                  # reads a book's own cover (``book_own_cover.read_own``)
     find_meta: Callable | None = None               # finds Calibre's ``ebook-meta``
     calibre: cover_file.Calibre | None = None       # reads, writes and unpacks a book (``cover_calibre.Calibre``)
+    look_up: Callable = cover_lookup.look_up        # asks the book sites about one book
+    asker: Asker | None = None                      # sends the lookup's requests
+    sleep: Callable[[float], None] = time.sleep
 
 
 @dataclass(frozen=True)
@@ -165,6 +205,7 @@ class _Pick:
     epub: str | None = None             # what became of the EPUB beside it
     source_known: bool = False
     failed: bool = False                # the run itself failed at this book: an error, a journal that cannot be read
+    answer: dict = field(default_factory=dict)      # what Joe answered for its row (``find``)
 
 
 # =========================================================================== folders and files
@@ -242,9 +283,28 @@ def _sheet_records(sheets_dir: Path) -> list[tuple[str, Path, dict]]:
                     if isinstance(row, dict) and isinstance(row.get("file"), str) and isinstance(row.get("sha256"), str)
                     and isinstance(row.get("id"), str) and _ROW_ID.fullmatch(row["id"]) and _bare_name(row["file"])]
             found.append((folder.name, folder, {**record, "rows": rows, "kindle_dir": str(record["kindle_dir"])}))
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
             logger.warning("a sheet without readable rows was passed over")
     return found
+
+
+def _check_sheets(sheets_dir: Path) -> None:
+    """Refuse when any sheet, or the answers on it, cannot be gone by.
+
+    It may be the one that calls a book Joe's own or that unticks it, and neither is carried over to a later
+    sheet. A sheet without an answers file is one that nobody has answered yet.
+    """
+    def whole(folder: Path, name: str) -> bool:
+        rows = json.loads((folder / name).read_text(encoding="utf-8"))["rows"]
+        return isinstance(rows, list) and all(isinstance(row["id"], str) and isinstance(row["own"], bool) for row in rows)
+
+    for _, _, folder in cover_sheet._sheets(sheets_dir):
+        try:
+            sound = whole(folder, "rows.json") and (not (folder / "answers.json").exists() or whole(folder, "answers.json"))
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            sound = False
+        if not sound:
+            raise Refused("sheet_unreadable")
 
 
 def _bare_name(name: str) -> bool:
@@ -257,7 +317,7 @@ def _answers(folder: Path) -> dict[str, dict]:
     try:
         rows = json.loads((folder / "answers.json").read_text(encoding="utf-8"))["rows"]
         return {row["id"]: row for row in rows if isinstance(row, dict) and isinstance(row.get("id"), str)}
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return {}
 
 
@@ -266,6 +326,11 @@ def _own_files(folder: Path, record: dict) -> set[str]:
     names = {row["file"] for row in record["rows"] if row.get("own") is True}
     marked = {row_id for row_id, answer in _answers(folder).items() if answer.get("own") is True}
     return names | {row["file"] for row in record["rows"] if row["id"] in marked}
+
+
+def _own_books(records: Sequence[tuple[str, Path, dict]]) -> set[str]:
+    """The books that any sheet calls Joe's own, by their names without the ending: a KFX and its AZW3 are one book."""
+    return {_stem(name) for _, folder, record in records for name in _own_files(folder, record)}
 
 
 def find_book(sheets_dir: Path, *, sheet: str | None, row: str | None, file: str | None,
@@ -288,30 +353,60 @@ def find_book(sheets_dir: Path, *, sheet: str | None, row: str | None, file: str
         if not hits:
             raise Refused("not_on_a_sheet", EXIT_REFUSED)
     (sheet_id, _, record), found = hits[-1]
-    own = any(_same_name(found["file"], name) for _, folder, entry in records for name in _own_files(folder, entry))
+    own = _stem(found["file"]) in _own_books(records)
     return Book(sheet_id, found, Path(os.path.abspath(kindle_dir or record["kindle_dir"])), own)
 
 
-def details_digest(title: str, author: str, year: int | None) -> str:
-    """The digest of the details a lookup goes by, to tell later whether they were corrected since."""
-    text = json.dumps([title.strip(), author.strip(), year], ensure_ascii=False)
+def details_digest(title: str, author: str, year: int | None, given: Sequence[str] = ()) -> str:
+    """The digest of a sheet's details, to tell later whether one that a lookup went by was corrected since.
+
+    ``given``: the details the command gave in place of the sheet's; the sheet's say nothing of that lookup.
+    """
+    held = zip(_DETAILS, (title.strip(), author.strip(), year))
+    text = json.dumps([None if key in given else value for key, value in held], ensure_ascii=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _row_now(sheets_dir: Path, sheet: str, row: str) -> tuple[bool, str | None]:
-    """Whether a row is ticked in its sheet's answers now, and the digest of its details as they stand."""
-    for sheet_id, folder, record in _sheet_records(sheets_dir):
-        if sheet_id != sheet:
-            continue
-        answer = _answers(folder).get(row)
-        built = next((found for found in record["rows"] if found["id"] == row), None)
-        if answer is None or built is None or answer.get("replace") is not True:
-            return False, None
-        try:
-            return True, details_digest(answer["title"], answer["author"], built.get("year"))
-        except (KeyError, AttributeError, TypeError):
-            return True, None
-    return False, None
+def _ticked_files(records: Sequence[tuple[str, Path, dict]]) -> set[str]:
+    """The files Joe wants another cover for, in small letters: the newest sheet with answers that has a file decides."""
+    ticked: dict[str, bool] = {}
+    for _, folder, record in records:
+        answers = _answers(folder)
+        for row in record["rows"] if answers else ():
+            ticked[os.path.normcase(row["file"])] = answers.get(row["id"], {}).get("replace") is True
+    return {name for name, wanted in ticked.items() if wanted}
+
+
+def _details(row: dict, answer: dict, given: dict[str, Any] | None = None) -> tuple[str, str, int | None]:
+    """What a book is looked up by: Joe's answers and the year its file gives, or what the command gives in their place."""
+    title, author, year = ((given or {}).get(key, held) for key, held in (
+        ("title", answer.get("title")), ("author", answer.get("author")), ("year", row.get("year"))))
+    return (title.strip() if isinstance(title, str) else "", author.strip() if isinstance(author, str) else "",
+            year if type(year) is int else None)
+
+
+def _went_by(entry: dict, details: tuple[str, str, int | None]) -> bool:
+    """Whether a sheet's details are those a book was looked up by, as far as the command gave none in their place."""
+    return entry.get("details") == details_digest(*details, entry.get("given", ()))
+
+
+def _details_stand(records: Sequence[tuple[str, Path, dict]], candidate: dict) -> bool:
+    """Whether the details a cover was found by are still those Joe gives.
+
+    They stand on the sheet it was found for. A later sheet starts from what the file itself gives, so it says
+    something only where Joe corrected it.
+    """
+    now = None
+    for sheet, folder, record in records:
+        answers = _answers(folder)
+        for row in record["rows"]:
+            if not _same_name(row["file"], candidate["name"]):
+                continue
+            details = _details(row, answers.get(row["id"], {}))
+            corrected = row["id"] in answers and details != _details(row, row)
+            if sheet == candidate["sheet"] or corrected:
+                now = details
+    return now is not None and _went_by(candidate, now)
 
 
 # =========================================================================== candidates and pictures
@@ -325,23 +420,59 @@ def _is_candidate(entry: object) -> bool:
                 and _ROW_ID.fullmatch(entry["row"]) and cover_sheet._SHEET_ID.fullmatch(entry["sheet"])
                 and entry["kind"] in (OWN_CHOICE, CUT, PUBLISHED) and _bare_name(entry["name"])
                 and type(entry.get("journal_line")) is int and entry["journal_line"] >= 0
+                and _is_given(entry.get("given", []))
                 and ("tried" not in entry or (isinstance(entry["tried"], str) and bool(_CODE.fullmatch(entry["tried"])))))
+
+
+def _is_given(value: object) -> bool:
+    return isinstance(value, list) and all(key in _DETAILS for key in value)
+
+
+def _is_lookup(entry: object) -> bool:
+    """Whether an entry of the lookups file can be gone by."""
+    def whole(value: object) -> bool:
+        return type(value) is int and value >= 0
+
+    if not isinstance(entry, dict):
+        return False
+    small = entry.get("small")
+    return (isinstance(entry.get("code"), str) and bool(_CODE.fullmatch(entry["code"]))
+            and isinstance(entry.get("details"), str) and bool(_SHA256.fullmatch(entry["details"]))
+            and _is_given(entry.get("given"))
+            and isinstance(entry.get("asked"), bool) and isinstance(entry.get("list_full"), bool)
+            and (entry.get("year_distance") is None or whole(entry["year_distance"]))
+            and (small is None or (isinstance(small, list) and len(small) == 2 and all(map(whole, small)))))
+
+
+def _read_entries(path: Path, schema: str, kind: str, is_sound: Callable[[object], bool]) -> dict[str, dict]:
+    """A file of this tool's with one entry a book, by folder and file name; empty when there is none."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        entries = data[kind]
+        if data["schema"] != schema or not isinstance(entries, dict):
+            raise ValueError("another file")
+        if not all(is_sound(entry) for entry in entries.values()):
+            raise ValueError("an entry that cannot be gone by")
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        raise Refused(kind + "_unreadable") from None
+    return entries
+
+
+def _write_entries(path: Path, schema: str, kind: str, entries: dict[str, dict]) -> None:
+    # ASCII only: a file name can hold half a surrogate pair, which UTF-8 cannot.
+    _write_file(path, json.dumps({"schema": schema, kind: entries}, indent=1).encode("ascii"))
 
 
 def read_candidates(work: Path) -> dict[str, dict]:
     """The candidate cover of each book, by folder and file name."""
-    try:
-        data = json.loads((work / CANDIDATES_FILE).read_text(encoding="utf-8"))
-        candidates = data["candidates"]
-        if data["schema"] != CANDIDATES_SCHEMA or not isinstance(candidates, dict):
-            raise ValueError("not a candidates file")
-        if not all(_is_candidate(entry) for entry in candidates.values()):
-            raise ValueError("an entry that cannot be gone by")
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError, KeyError, TypeError):
-        raise Refused("candidates_unreadable") from None
-    return candidates
+    return _read_entries(work / CANDIDATES_FILE, CANDIDATES_SCHEMA, "candidates", _is_candidate)
+
+
+def read_lookups(work: Path) -> dict[str, dict]:
+    """What the lookup said of each book, by folder and file name."""
+    return _read_entries(work / LOOKUPS_FILE, LOOKUPS_SCHEMA, "lookups", _is_lookup)
 
 
 def _keep_picture(store: cover_file.Store, checked: cover_picture.Checked) -> None:
@@ -367,9 +498,7 @@ def record_candidate(store: cover_file.Store, book: Book, checked: cover_picture
 
 
 def _write_candidates(store: cover_file.Store, candidates: dict[str, dict]) -> None:
-    data = {"schema": CANDIDATES_SCHEMA, "candidates": candidates}
-    # ASCII only: a file name can hold half a surrogate pair, which UTF-8 cannot.
-    _write_file(store.root / CANDIDATES_FILE, json.dumps(data, indent=1).encode("ascii"))
+    _write_entries(store.root / CANDIDATES_FILE, CANDIDATES_SCHEMA, "candidates", candidates)
 
 
 # =========================================================================== offer
@@ -480,6 +609,7 @@ def offer(args: Any, tools: Tools) -> dict[str, Any]:
     if ebook_meta is None:
         raise Refused("no_calibre")
     with _locked(store) as settled:
+        _check_sheets(sheets_dir)               # one that cannot be read may be the one that calls the book his own
         if box is None:
             return _with_settled(offer_cut_proof(store, book, tools.reader or read_own, ebook_meta), settled)
         return _with_settled(offer_cut(store, book, box, tools.reader or read_own, ebook_meta), settled)
@@ -566,10 +696,10 @@ def _by_code(picks: Sequence[_Pick], labels: Sequence[str]) -> tuple[dict[str, i
     return {code: len(found) for code, found in rows.items()}, rows
 
 
-def _exit_code(picks: Sequence[_Pick]) -> int:
+def _exit_code(picks: Sequence[_Pick], fine: frozenset[str] = _FINE) -> int:
     if any(pick.failed for pick in picks):
         return EXIT_ERROR
-    return EXIT_OK if all(pick.code in _FINE for pick in picks) else EXIT_LOOK
+    return EXIT_OK if all(pick.code in fine for pick in picks) else EXIT_LOOK
 
 
 def _each(picks: Sequence[_Pick], one: Callable[[_Pick], None]) -> list[str]:
@@ -588,6 +718,209 @@ def _each(picks: Sequence[_Pick], one: Callable[[_Pick], None]) -> list[str]:
             pick.code, pick.failed = "error", True
             kinds.add(type(exc).__name__)
     return sorted(kinds)
+
+
+# =========================================================================== find
+@dataclass
+class _Search:
+    """One run of ``find``: what it goes by, and how far it has come."""
+
+    store: cover_file.Store
+    tools: Tools
+    asker: Asker
+    ebook_meta: Path
+    records: list[tuple[str, Path, dict]]
+    ticked: set[str]                    # the files Joe wants another cover for
+    lookups: dict[str, dict]
+    given: dict[str, Any]               # details the command gives in place of the sheet's
+    named: bool                         # the books were named: each is asked, whatever is known of it
+    asked: int = 0
+    failures: int = 0                   # books in a row that could not be asked about
+
+    @property
+    def blocked(self) -> bool:
+        return self.failures >= BLOCKED_AFTER
+
+
+def _is_whole(lookup: dict) -> bool:
+    """Whether the book sites gave a whole answer: it need not be asked for again."""
+    return lookup["asked"] and not lookup["code"].startswith(COULD_NOT_ASK)
+
+
+def _site_text(text: str) -> str:
+    """A text of a book site as one line that can be written down and shown, and no longer than stated."""
+    return " ".join(clean_detail(text)[0].split())[:MAX_SITE_TEXT].strip()
+
+
+def _edition(edition: Edition, match: str | None) -> dict[str, Any]:
+    """What is kept of the edition a cover was found for: the result page shows it beside the book."""
+    return {"title": _site_text(": ".join(part for part in (edition.title, edition.subtitle) if part)),
+            "author": _site_text(" & ".join(edition.authors)), "year": edition.year,
+            "isbn": edition.isbns[0] if edition.isbns else None, "match": match}
+
+
+def _settled_before(pick: _Pick, run: _Search, details: tuple[str, str, int | None]) -> str | None:
+    """The code of a book this run need not ask about; None for one it has to."""
+    book, candidate = pick.book, pick.candidate
+    folder, name = book.kindle, book.row["file"]
+    carried = cover_file.chosen_cover(run.store, folder, name)
+    if carried and cover_file.file_sha256(book.path) == carried.after and (
+            candidate is None or carried.picture == candidate["picture"]):
+        return FOUND if carried.record.get("kind") == PUBLISHED else HAS_CANDIDATE
+    taken_back = cover_file.withdrawal(run.store, folder, name)
+    if candidate is None:
+        if taken_back:
+            return PUBLISHED_NOT_A_COVER if taken_back == NOT_A_COVER else WITHDRAWN
+    elif cover_file.withdrawn_since(run.store, folder, name, candidate["picture"], candidate["journal_line"]):
+        return PUBLISHED_NOT_A_COVER if taken_back == NOT_A_COVER else WITHDRAWN
+    elif candidate["kind"] != PUBLISHED:
+        # A picture of his own is never replaced by one that was looked up. For an earlier file it is offered anew.
+        same = cover_file.is_same_book(run.store, book.path, candidate["file_sha256"])
+        return HAS_CANDIDATE if same else cover_file.FILE_CHANGED
+    elif candidate["file_sha256"] == book.row["sha256"] and _details_stand(run.records, candidate):
+        return FOUND            # one that waits is of no use for another file or for other details
+    before = run.lookups.get(book.key)
+    if before and _is_whole(before) and before["code"] != FOUND and _went_by(before, details):
+        return before["code"]
+    return None
+
+
+def _find_one(pick: _Pick, run: _Search) -> None:
+    book = pick.book
+    title, author, year = _details(book.row, pick.answer, run.given)
+    on_sheet, given = _details(book.row, pick.answer), sorted(run.given)
+    outcome = None
+    if book.own:
+        pick.code = "own"
+    elif os.path.normcase(book.row["file"]) not in run.ticked:
+        pick.code = NOT_TICKED
+        return
+    elif not cover_file.is_same_book(run.store, book.path, book.row["sha256"]):
+        pick.code = cover_file.FILE_CHANGED         # the cover Joe judged is not the one it holds
+    else:
+        settled = None if run.named else _settled_before(pick, run, on_sheet)
+        if settled is not None:
+            pick.code = settled
+            return
+        if is_missing_title(title) or is_missing_author(author):
+            pick.code = "details_missing"
+        elif year is None:
+            pick.code = "no_year"
+        elif run.blocked:
+            pick.code = NOT_ASKED
+        else:
+            outcome = _ask_about(pick, run, title, author, year)
+    logger.info("looked up: row=%s code=%s", book.row["id"], pick.code)
+    entry = {
+        "sheet": book.sheet, "row": book.row["id"], "code": pick.code, "asked": outcome is not None,
+        "given": given, "details": details_digest(*on_sheet, given),
+        "year_distance": outcome.year_distance if outcome else None,
+        "small": list(outcome.small) if outcome and outcome.small else None,
+        "list_full": bool(outcome and outcome.list_full),
+        "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+    }
+    before = run.lookups.get(book.key)
+    if (pick.code == NOT_ASKED or pick.code.startswith(COULD_NOT_ASK)) and before and _is_whole(before) \
+            and not given and before["details"] == entry["details"]:
+        return                                      # the sites are silent today: what they said before still holds
+    try:
+        if outcome is not None and outcome.code == FOUND:
+            _keep_picture(run.store, outcome.cover)
+            record_candidate(run.store, book, outcome.cover, PUBLISHED, given=given, details=entry["details"],
+                             found_by=BY_GIVEN if given else BY_SHEET, edition=_edition(outcome.edition, outcome.kind))
+        run.lookups[book.key] = entry
+        _write_entries(run.store.root / LOOKUPS_FILE, LOOKUPS_SCHEMA, "lookups", run.lookups)
+    except OSError:
+        run.failures = BLOCKED_AFTER                # an answer that is not written down would be asked for again
+        raise
+
+
+def _ask_about(pick: _Pick, run: _Search, title: str, author: str, year: int) -> cover_lookup.Outcome | None:
+    """Ask the book sites about one book; None, with the book's code, when its file does not allow it."""
+    book = pick.book
+    first = cover_file.kept_original(run.store, book.path) or book.path
+    own = (run.tools.reader or read_own)(first, ebook_meta=run.ebook_meta)
+    if own.state.startswith("unreadable:") and own.title is None and own.author is None:
+        pick.code = "not_opened"                    # nor is its language known, and it could take no cover
+        return None
+    if run.asked:
+        run.tools.sleep(BOOK_PAUSE_S)
+    run.asked += 1
+    outcome = run.tools.look_up(cover_lookup.Book(title, author, year, own.language), run.asker)
+    pick.code = outcome.code
+    run.failures = run.failures + 1 if outcome.code.startswith(COULD_NOT_ASK) else 0
+    return outcome
+
+
+def _bands(bands: Sequence[str]) -> dict[str, int]:
+    return dict(sorted(Counter(bands).items()))
+
+
+def find(args: Any, tools: Tools) -> dict[str, Any]:
+    given = {key: value for key, value in (("title", args.title), ("author", args.author), ("year", args.year))
+             if value is not None}
+    named = [*(args.row or ()), *(args.file or ())]
+    if (given and len(named) != 1) or given.get("year", YEARS[0]) not in YEARS:
+        raise Refused("usage")
+    work, sheets_dir, store = _folders(args)
+    ebook_meta = (tools.find_meta or find_ebook_meta)(args.config)
+    if ebook_meta is None:
+        raise Refused("no_calibre")
+    with _locked(store) as settled:
+        _check_sheets(sheets_dir)
+        records = _sheet_records(sheets_dir)
+        candidates, lookups = read_candidates(work), read_lookups(work)
+        if named:
+            picks = _named(args, sheets_dir, candidates)
+        else:
+            picks = _ticked_books(args, records, candidates)
+        answers = {sheet: _answers(folder) for sheet, folder, _ in records}
+        if not {"title", "author"} <= given.keys() and not all(answers[pick.book.sheet] for pick in picks):
+            raise Refused("no_answers", EXIT_REFUSED)       # a sheet nobody answered yet: an older one may be
+        if not all(pick.book.kindle.is_dir() for pick in picks):
+            raise Refused("no_kindle_folder")
+        for pick in picks:
+            pick.answer = answers[pick.book.sheet].get(pick.book.row["id"], {})
+        run = _Search(store, tools, tools.asker or Asker(), ebook_meta, records, _ticked_files(records), lookups, given,
+                      bool(named))
+        kinds = _each(picks, lambda pick: _find_one(pick, run))
+    labels, sheets = _labels(picks)
+    counts, rows = _by_code(picks, labels)
+    known = [(pick.code, lookups[pick.book.key]) for pick in picks
+             if pick.book.key in lookups and lookups[pick.book.key]["code"] == pick.code]
+    left = sum(counts.get(code, 0) for code in _LEFT_FOR_STAGE_3)
+    logger.info("looked up: books=%d asked=%d found=%d", len(picks), run.asked, counts.get(FOUND, 0))
+    line = {"event": "cover_change_looked_up", **sheets, "books": len(picks), "asked": run.asked,
+            "requests": run.asker.requests, "hosts": list(run.asker.hosts), "by_code": counts, "rows": rows,
+            "year_differs": _bands([cover_lookup.year_band(entry["year_distance"]) for code, entry in known
+                                    if code == "year_differs"]),
+            "too_small": _bands([cover_lookup.small_band(entry["small"] or (0, 0)) for code, entry in known
+                                 if code == "too_small"]),
+            "lists_full": sum(entry["list_full"] for _, entry in known),
+            "left_for_stage_3": {"without_too_small": left, "with_too_small": left + counts.get("too_small", 0)},
+            "blocked": run.blocked, **({"error_types": kinds} if kinds else {}),
+            "exit_code": _exit_code(picks, _HAS_ITS_COVER)}
+    return _with_settled(line, settled)
+
+
+def _ticked_books(args: Any, records: Sequence[tuple[str, Path, dict]], candidates: dict[str, dict]) -> list[_Pick]:
+    """Every ticked row of one sheet: the one named, or the newest."""
+    if not records:
+        raise Refused("no_sheet", EXIT_REFUSED)
+    pool = records if args.sheet is None else [entry for entry in records if entry[0] == args.sheet]
+    if not pool:
+        raise Refused("unknown_sheet", EXIT_REFUSED)
+    sheet, folder, record = pool[-1]
+    answers = _answers(folder)
+    if not answers:
+        raise Refused("no_answers", EXIT_REFUSED)
+    own = _own_books(records)
+    kindle = Path(os.path.abspath(args.kindle_dir or record["kindle_dir"]))
+    books = [Book(sheet, row, kindle, _stem(row["file"]) in own) for row in record["rows"]
+             if answers.get(row["id"], {}).get("replace") is True]
+    if not books:
+        raise Refused("nothing_ticked", EXIT_REFUSED)
+    return [_Pick(book, candidates.get(book.key)) for book in books]
 
 
 # =========================================================================== apply
@@ -641,12 +974,12 @@ def _read_sources(database: Path) -> dict[str, set[str]]:
 
 def _still_wanted(sheets_dir: Path, candidate: dict) -> str | None:
     """Why a cover the lookup found is not applied any more; None when it still is to be."""
-    ticked, details = _row_now(sheets_dir, candidate["sheet"], candidate["row"])
-    if not ticked:
-        return "not_ticked"
-    if candidate.get("found_by") != BY_GIVEN and candidate.get("details") != details:
-        return "changed:details"
-    return None
+    records = _sheet_records(sheets_dir)
+    if _stem(candidate["name"]) in _own_books(records):
+        return "own"
+    if os.path.normcase(candidate["name"]) not in _ticked_files(records):
+        return NOT_TICKED
+    return None if _details_stand(records, candidate) else "changed:details"
 
 
 def _apply_one(pick: _Pick, store: cover_file.Store, sheets_dir: Path, sources: _Sources, *, named: bool,
@@ -678,6 +1011,8 @@ def _apply_one(pick: _Pick, store: cover_file.Store, sheets_dir: Path, sources: 
     record = {"kind": candidate["kind"]} | ({"source_sha256": source} if source else {})
     if candidate.get("found_by") in (BY_SHEET, BY_GIVEN):
         record["found_by"] = candidate["found_by"]
+    if candidate.get("edition"):
+        record["edition"] = candidate["edition"]        # what is in the book, also when another cover is offered later
     outcome = cover_file.change(store, book.path, picture, expected=candidate["file_sha256"], calibre=calibre,
                                 record=record, rehearse=rehearse)
     went = outcome.code == cover_file.CHANGED
@@ -720,6 +1055,8 @@ def apply(args: Any, tools: Tools) -> dict[str, Any]:
                      and (args.kindle_dir is None or _folder_key(candidate["folder"]) == _folder_key(args.kindle_dir))]
         if not picks:
             raise Refused("no_candidates", EXIT_REFUSED)
+        if any(pick.candidate and pick.candidate["kind"] == PUBLISHED for pick in picks):
+            _check_sheets(sheets_dir)           # whether it is still wanted is asked of every sheet
         sources = _Sources(args.pattern_db)
         kinds = _each(picks, lambda pick: _apply_one(pick, store, sheets_dir, sources, named=named,
                                                      rehearse=args.rehearse, calibre=calibre))
@@ -836,7 +1173,7 @@ def _mail_state(book: Path, picture: str, read_mail: Callable) -> str:
 
 
 def _entry(store: cover_file.Store, sheet_folder: Path, kindle: Path, row: dict, answer: dict, candidate: dict | None,
-           mailed: set[str], read_mail: Callable) -> dict[str, Any] | None:
+           lookup: dict | None, mailed: set[str], read_mail: Callable) -> dict[str, Any] | None:
     """One book of the result sheet; None for a row that is not ticked and was neither offered a cover nor changed."""
     book = kindle / row["file"]
     stands = cover_file.standing(store, book)
@@ -849,18 +1186,24 @@ def _entry(store: cover_file.Store, sheet_folder: Path, kindle: Path, row: dict,
     waits = candidate is not None and not cover_file.withdrawn_since(store, kindle, row["file"], candidate["picture"],
                                                                      candidate["journal_line"])
     changed = stands.code == cover_file.AS_APPLIED
-    shown = stands.picture
+    shown, edition = stands.picture, None
+    if lookup and not _went_by(lookup, _details(row, answer)):
+        lookup = None                           # it was asked about by details that have been corrected since
     if changed:
         kind = stands.record.get("kind")
         outcome = kind if kind in (OWN_CHOICE, CUT, PUBLISHED) else "applied"
+        edition = stands.record.get("edition")
     elif stands.code in (cover_file.NOT_BACK, cover_file.CHANGED_SINCE, cover_file.RENAMED):
         outcome = stands.code
     elif not book.is_file():
         outcome = cover_file.MISSING            # gone, after a cover went in or before any did
     elif waits:
         outcome, shown = candidate.get("tried") or "waiting", candidate["picture"]
+        edition = candidate.get("edition")
+    elif stands.code == cover_file.PUT_BACK:
+        outcome = "put_back"
     else:
-        outcome = "put_back" if stands.code == cover_file.PUT_BACK else "no_candidate"
+        outcome = lookup["code"] if lookup and lookup["code"] != FOUND else "no_candidate"
     # The sheet's picture is the cover before the change only when the sheet was built from the first file.
     before_known = stands.code == cover_file.NOT_CHANGED or stands.original == row["sha256"]
     old_cover = _uri(sheet_folder / "covers" / (row["id"] + ".jpg")) if before_known and row.get("cover") else None
@@ -869,7 +1212,8 @@ def _entry(store: cover_file.Store, sheet_folder: Path, kindle: Path, row: dict,
         "id": row["id"], "file": row["file"], "title": answer.get("title") or row.get("title"),
         "author": answer.get("author") or row.get("author"), "ticked": ticked, "own": row.get("own") is True
         or answer.get("own") is True, "outcome": outcome, "changed": changed,
-        "found_by": stands.record.get("found_by"), "withdrawn_reason": stands.reason,
+        "found_by": stands.record.get("found_by"), "withdrawn_reason": stands.reason, "edition": edition,
+        "lookup": lookup,
         "also_waiting": changed and waits and candidate["picture"] != stands.picture, "before_known": before_known,
         "old_cover": old_cover, "new_cover": old_cover if outcome == "put_back" else put_in,
         "withdrawn_cover": put_in if outcome == "put_back" else None,
@@ -894,11 +1238,12 @@ def result(args: Any, tools: Tools) -> dict[str, Any]:
     kindle = Path(args.kindle_dir or record["kindle_dir"])
     read_mail = tools.calibre.read if tools.calibre is not None else cover_calibre.read_epub
     with _locked(store) as settled:
-        candidates = read_candidates(work)
+        candidates, lookups = read_candidates(work), read_lookups(work)
         folder_found, logs, mailed = _mailed_before(Path(args.log_dir) if args.log_dir else kindle.parent.parent / "logs")
         entries = [entry for row in record["rows"]
                    if (entry := _entry(store, sheet_folder, kindle, row, answers.get(row["id"], {}),
-                                       candidates.get(_key(kindle, row["file"])), mailed, read_mail)) is not None]
+                                       candidates.get(_key(kindle, row["file"])),
+                                       lookups.get(_key(kindle, row["file"])), mailed, read_mail)) is not None]
         on_sheet = {_key(kindle, row["file"]) for row in record["rows"]}
         elsewhere = sum(_key(path.parent, path.name) not in on_sheet for path in cover_file.changed_books(store))
         set_aside = cover_file.set_aside_files(store)
@@ -916,6 +1261,7 @@ def result(args: Any, tools: Tools) -> dict[str, Any]:
     line = {"event": "cover_change_result", "sheet": sheet, "ticked": len(ticked), "entries": len(entries),
             "by_outcome": dict(sorted(Counter(entry["outcome"] for entry in ticked).items())),
             "named": len(named), "named_by_outcome": dict(sorted(Counter(entry["outcome"] for entry in named).items())),
+            "published": [entry["id"] for entry in entries if entry["outcome"] == PUBLISHED],
             "mailed_before": model["logs"]["mailed"], "logs": logs,
             "mail": {state: [entry["id"] for entry in entries if entry["mail"] == state]
                      for state in sorted({entry["mail"] for entry in entries if entry["mail"]})},
@@ -1023,6 +1369,18 @@ def build_parser() -> _Parser:
                       help="offer the part of the book's own cover between four fractions of its width and height")
     _add_common(made)
 
+    sought = commands.add_parser(
+        "find", allow_abbrev=False, help="look up the published covers of the ticked books; no book is changed",
+        description="Look up the published cover of every ticked book of a sheet that has no candidate, and make each "
+                    "one found the book's candidate. It sends title words and an author's family name to the book "
+                    "sites. With --row or --file the books named are asked about again. E.g. find --sheet 20261223-1, "
+                    "then apply --rehearse, then apply")
+    _add_books(sought)
+    sought.add_argument("--title", help="look one named book up by this title and not by the sheet's")
+    sought.add_argument("--author", help="look one named book up by this author")
+    sought.add_argument("--year", type=int, help="look one named book up by this year and not by its file's")
+    _add_common(sought)
+
     put = commands.add_parser(
         "apply", allow_abbrev=False, help="put the candidates into their books and mail copies",
         description="Put every candidate that was not withdrawn into its book and into the EPUB beside it; with "
@@ -1089,8 +1447,8 @@ def _add_common(command: Any) -> None:
     command.add_argument("--config", type=Path, help="settings.json to read Calibre's path from")
 
 
-_COMMANDS: dict[str, Callable[[Any, Tools], dict[str, Any]]] = {"offer": offer, "apply": apply, "undo": undo,
-                                                                  "result": result, "chosen": chosen}
+_COMMANDS: dict[str, Callable[[Any, Tools], dict[str, Any]]] = {"offer": offer, "find": find, "apply": apply,
+                                                                  "undo": undo, "result": result, "chosen": chosen}
 
 
 def _emit(line: dict[str, Any]) -> int:
@@ -1103,11 +1461,11 @@ def _refuse(reason: str, code: int, **fields: Any) -> int:
     return _emit({"event": "cover_change_refused", "reason": reason, **fields, "exit_code": code})
 
 
-def main(argv: list[str] | None = None, *, reader: Callable | None = None, find_meta: Callable | None = None,
-         calibre: cover_file.Calibre | None = None) -> int:
+def main(argv: list[str] | None = None, **tools: Any) -> int:
+    """Run one command. ``tools``: the fields of :class:`Tools`, when a test puts something in their place."""
     try:
         args = build_parser().parse_args(argv)
-        return _emit(_COMMANDS[args.command](args, Tools(reader, find_meta, calibre)))
+        return _emit(_COMMANDS[args.command](args, Tools(**tools)))
     except Refused as exc:
         return _refuse(exc.reason, exc.code, **exc.fields)
     except KeyboardInterrupt:              # stopped by hand: still one line, and no traceback

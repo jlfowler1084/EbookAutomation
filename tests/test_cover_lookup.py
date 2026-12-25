@@ -1,4 +1,4 @@
-"""EB-496 stage 2, Unit 9: the match rule and the outcomes of the cover lookup (``tools/cover_lookup.py``).
+"""EB-496 stage 2, Units 9 and 10: the match rule and the outcomes of the cover lookup (``tools/cover_lookup.py``).
 
 The book sites are played by a stand-in that answers from a table; no test opens a connection, and a
 socket that tried to connect would fail the test. The real services are covered by the rehearsal
@@ -14,6 +14,7 @@ import re
 import socket
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -24,7 +25,7 @@ sys.path.insert(0, str(TOOLS))
 
 import cover_lookup  # noqa: E402
 import cover_lookup_ask as ask  # noqa: E402
-from cover_lookup import Book, look_up, question_of, same_author, same_language, same_title, year_band  # noqa: E402
+from cover_lookup import Book, look_up, question_of, same_author, same_language, same_title, small_band, year_band  # noqa: E402
 from cover_lookup_ask import AskFailed, Asker, Edition, Reply  # noqa: E402
 
 SEARCH = "https://openlibrary.org/search.json"
@@ -35,6 +36,8 @@ GOOGLE = "https://books.google.com/books?id="
 TITLE = "The Brass Lanterns of Uppendrake"
 AUTHOR = "Thessaly Vornackle"
 BOOK = Book(title=TITLE + ": A Long Subtitle", author=AUTHOR, year=1987, language="en")
+UNBROKEN = Book(title=TITLE + " A Long Subtitle", author=AUTHOR, year=1987, language="en")
+"""The same book with its title written without the colon: the search is asked for six of its words."""
 
 
 @pytest.fixture(autouse=True)
@@ -47,9 +50,10 @@ def no_connection(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def edition(title: str = TITLE, subtitle: str | None = None, authors: tuple[str, ...] = (AUTHOR,),
-            year: int | None = 1987, language: str | None = "eng", number: int = 1) -> Edition:
+            year: int | None = 1987, language: str | tuple[str, ...] | None = "eng", number: int = 1) -> Edition:
+    languages = language if isinstance(language, tuple) else (language,) if language else ()
     return Edition(id=f"OL{number}M", title=title, subtitle=subtitle, authors=authors, year=year,
-                   language=language, isbns=(f"97800000{number:05d}",), covers=(4000 + number,))
+                   languages=languages, isbns=(f"97800000{number:05d}",), covers=(4000 + number,))
 
 
 # === the match: the title ===========================================================================
@@ -61,8 +65,22 @@ def edition(title: str = TITLE, subtitle: str | None = None, authors: tuple[str,
     ("Main Title", "Main Title: A Long Subtitle", None),                      # the site wrote it in one line
     ("Main Title - A Long Subtitle", "Main Title", "A Long Subtitle"),
     ("Main Title: A Long Subtitle", "Main Title", "a long subtitle"),
-    ("Main Title: A Long Subtitle", "Main Title", "A Long Subtitle, With Seven Plates and a Map"),
+    ("Main Title: A Very Long Subtitle", "Main Title", "A Very Long Subtitle, With Seven Plates and a Map"),
     ("Main Title: Long Subtitle Here and More of It", "Main Title", "Long Subtitle Here"),
+    ("Main Title: The Long Subtitle Here", "Main Title", "A Long Subtitle Here and More of It"),
+    ("Main Title: A Study Guide", "Main Title", "A Study Guide"),             # the book is the guide itself
+    ("Main Title: Notes", "Main Title", None),
+    ("Main Title", "Main Title", "A Guided Tour of the Notebooks"),           # whole words only
+    ("Main Title", "Main Title", "A Commentary"),                             # a kind of book of its own
+    ("Main Title: Volume Two", "Main Title", "Volume Two"),
+    ("Main Title", "Main Title", "The Volume of Steam"),                      # no number: not one of several
+    ("Main Title", "Main Title", "Speaking Volume"),
+    ("Main Title", "Main Title", "On Volume Tension"),                        # "volume ten" is no word of it
+    ("Main Title", "Main Title", "Tales of Kelvol Two"),                      # nor is "vol two"
+    ("C# in Small Steps", "c# in small steps", None),
+    ("C++ in Small Steps", "C++ In Small Steps", None),
+    ("Main Title #1", "Main Title 1", None),
+    ("Main Title#1", "Main Title 1", None),                                   # a sign behind a longer word
     ("MAIN TITLE!", "main title", None),
     ("The Main Title", "Main Title", None),                                   # a leading article
     ("Main Title", "A Main Title", None),
@@ -85,9 +103,43 @@ def test_the_same_title(book: str, title: str, subtitle: str | None) -> None:
     ("Main Title", "The Making of Main Title", None),
     ("Main Title: A Long Subtitle", "Main Title", "A Study Guide"),            # two different subtitles
     ("Main Title: A Novel", "Main Title", "A Novel Study Guide for Schools"),  # too short to count as its start
+    ("Main Title: A Long Subtitle", "Main Title", "A Long Subtitle, With Seven Plates and a Map"),  # two words: the
+    ("Main Title: A Long Subtitle", "Main Title", "A Long Subtitle Study Guide"),      # article does not count
+    ("Main Title: The Long Subtitle", "Main Title", "Long Subtitle Explained"),
+    ("Main Title", "Main Title", "A Study Guide"),                            # a guide to the book, notes on it
+    ("Main Title", "Main Title", "Study Guide for Schools"),                  # or a summary of it
+    ("Main Title", "Main Title", "Summary & Analysis"),
+    ("Main Title", "Main Title", "Notes"),
+    ("Main Title", "Main Title", "An Analysis"),
+    ("Main Title", "Main Title", "SparkNotes"),
+    ("Main Title", "Main Title", "A Reader\u2019s Companion"),
+    ("Main Title", "Main Title", "Workbook"),
+    ("Main Title", "Main Title", "Student Solutions Manual"),                 # the same author's, in the same year
+    ("Main Title", "Main Title", "Instructor\u2019s Manual"),
+    ("Main Title", "Main Title", "Instructor Resources"),
+    ("Main Title", "Main Title", "Teacher\u2019s Edition"),
+    ("Main Title", "Main Title", "Study Guides"),
+    ("Main Title", "Main Title", "A Guidebook"),
+    ("Main Title", "Main Title", "Summaries and Commentary"),
+    ("Main Title", "Main Title", "Analyses"),
+    ("Main Title", "Main Title", "MAXnotes"),
+    ("Main Title", "Main Title", "SuperSummary"),
+    ("Main Title: A Very Long Subtitle", "Main Title", "A Very Long Subtitle, Solutions Manual"),
+    ("Main Title", "Main Title: A Study Guide", None),                        # written in one line
+    ("The Main Title", "Main Title", "CliffsNotes"),
+    ("Main Title: A Very Long Subtitle", "Main Title", "A Very Long Subtitle: Study Guide"),
+    ("Main Title: A Very Long Subtitle Summary", "Main Title", "A Very Long Subtitle"),
     ("Main Title A Long Subtitle", "Main Title", None),                       # written together: no guessing
     ("Main Title", "Main Title A Long Subtitle", None),
     ("Main Title: Volume One", "Main Title", "Volume Two"),
+    ("Main Title", "Main Title", "Volume Two"),                               # one of several, and the other side does
+    ("Main Title", "Main Title", "Vol. 2"),                                   # not say which it is
+    ("Main Title", "Main Title: Volume IV", None),
+    ("Main Title: Volume II", "Main Title", None),
+    ("Main Title: A Very Long Subtitle", "Main Title", "A Very Long Subtitle, Volume 12"),
+    ("C# in Small Steps", "C++ in Small Steps", None),                        # a sign that is part of the word
+    ("C# in Small Steps", "C in Small Steps", None),
+    ("C in Small Steps", "C++ in Small Steps", None),
     ("", "Main Title", None),
     ("Main Title", "!!!", None),
     ("The", "A", None),
@@ -157,8 +209,12 @@ def test_another_author(book: str, authors: tuple[str, ...]) -> None:
     ("en", "eng", True), ("en", "ger", False), ("de", "ger", True),         # as Open Library writes them
     ("ko", "kor", True), ("fi", "fin", True), ("uk", "ukr", True), ("fa", "per", True), ("ko", "fin", False),
     ("en", "kor", False),
+    ("en", ("eng", "ger"), True), ("de", ("eng", "ger"), True),              # an edition in several languages
+    ("en", ("ger", "fre"), False), ("en", ("ger", "fre", "lat"), False),     # none of them the book's
+    (None, ("ger", "fre"), True),
+    ("en", ("mul",), True), ("en", ("mul", "ger"), False), ("en", ("und", "eng"), True),
 ])
-def test_the_language(book: str | None, site: str | None, same: bool) -> None:
+def test_the_language(book: str | None, site: str | tuple[str, ...] | None, same: bool) -> None:
     assert same_language(book, edition(language=site)) is same
 
 
@@ -166,6 +222,14 @@ def test_the_language(book: str | None, site: str | None, same: bool) -> None:
                                                 (None, "no_date")])
 def test_how_far_the_nearest_year_lay(distance: int | None, band: str) -> None:
     assert year_band(distance) == band
+
+
+@pytest.mark.parametrize("size, band", [
+    ((1, 1), "under_300"), ((200, 299), "under_300"), ((200, 300), "300_to_399"), ((399, 260), "300_to_399"),
+    ((260, 400), "400_to_499"), ((333, 499), "400_to_499"),
+])
+def test_a_cover_that_was_too_small_is_counted_by_its_long_side(size, band):
+    assert small_band(size) == band
 
 
 # === the question ===================================================================================
@@ -228,6 +292,7 @@ def cover_bytes(size: tuple[int, int] = (1200, 1800), seed: int = 1) -> bytes:
 
 
 GOOD = cover_bytes()
+MIDDLE = cover_bytes((600, 900), seed=3)
 SMALL = cover_bytes((200, 300))
 BROKEN = GOOD[: len(GOOD) // 2]
 WIDE = cover_bytes((1800, 1200))
@@ -241,33 +306,42 @@ class Sites:
     """
 
     def __init__(self, editions: list[Edition] | object, covers: dict[str, object] | None = None, *,
-                 editions_reply: object = None, named: object = None, found: int | None = None) -> None:
+                 editions_reply: object = None, named: object = None, found: int | None = None,
+                 at_most: int | None = None, then: object = None) -> None:
         self.editions = editions
         self.covers = dict(covers or {})
         self.editions_reply = editions_reply
         self.named = named
         self.found = found                  # how many works the search says it found, when not the ones it lists
+        self.at_most = at_most              # the search lists nothing for a question of more title words
+        self.then = then                    # what every search after the first is answered
         self.asked: list[str] = []
 
     def __call__(self, address: str, timeout: float, max_bytes: int) -> Reply:
         self.asked.append(address)
         if address.startswith(SEARCH):
+            if self.then is not None and len(self.searches) > 1:
+                return self._given(self.then)
             if not isinstance(self.editions, list):
                 return self._given(self.editions)
+            words = urllib.parse.parse_qs(urllib.parse.urlsplit(address).query)["title"][0].split()
+            listed = [] if self.at_most is not None and len(words) > self.at_most else self._works()
             docs = [{"key": f"/works/OL{number}W", "title": editions[0].title, "author_name": list(authors),
-                     "edition_count": len(editions)} for number, (authors, editions) in enumerate(self._works(), 1)]
+                     "edition_count": len(editions)} for number, (authors, editions) in enumerate(listed, 1)]
             total = len(docs) if self.found is None else self.found
             return Reply(200, body=json.dumps({"numFound": total, "docs": docs}).encode("utf-8"))
         if address.startswith(WORKS):
             if self.editions_reply is not None:
                 return self._given(self.editions_reply)
-            number = int(re.fullmatch(r"OL(\d+)W/editions\.json\?limit=100", address[len(WORKS):]).group(1))
+            page = re.fullmatch(r"OL(\d+)W/editions\.json\?limit=100(?:&offset=(\d+))?", address[len(WORKS):])
+            mine = self._works()[int(page.group(1)) - 1][1]
+            start = int(page.group(2) or 0)
             entries = [{"key": f"/books/{one.id}", "title": one.title, "subtitle": one.subtitle,
                         "publish_date": None if one.year is None else f"May {one.year}",
-                        "languages": [{"key": f"/languages/{one.language}"}] if one.language else [],
+                        "languages": [{"key": f"/languages/{code}"} for code in one.languages],
                         "isbn_13": list(one.isbns), "covers": list(one.covers)}
-                       for one in self._works()[number - 1][1]]
-            return Reply(200, body=json.dumps({"size": len(entries), "entries": entries}).encode("utf-8"))
+                       for one in mine[start:start + 100]]
+            return Reply(200, body=json.dumps({"size": len(mine), "entries": entries}).encode("utf-8"))
         if address.startswith(NAMED):
             if self.named is not None:
                 return self._given(self.named)
@@ -299,6 +373,14 @@ class Sites:
     @property
     def lists_asked(self) -> list[str]:
         return [address for address in self.asked if address.startswith(WORKS)]
+
+    @property
+    def searches(self) -> list[str]:
+        return [address for address in self.asked if address.startswith(SEARCH)]
+
+    @property
+    def titles_asked(self) -> list[str]:
+        return [urllib.parse.parse_qs(urllib.parse.urlsplit(address).query)["title"][0] for address in self.searches]
 
 
 class Clock:
@@ -387,8 +469,18 @@ FAILED = [(Reply(403), "refused"), (Reply(429), "throttled"), (Reply(500), "serv
 
 @pytest.mark.parametrize(("reply", "code"), FAILED)
 def test_a_search_that_did_not_come_is_could_not_ask(reply: object, code: str) -> None:
-    outcome = run(Sites(reply))
+    sites = Sites(reply)
+    outcome = run(sites, UNBROKEN)
     assert outcome.code == f"could_not_ask:{code}" and outcome.listed == 0
+    assert outcome.searches == len(sites.asked) == 1, "a site that does not answer is not asked with fewer words"
+
+
+@pytest.mark.parametrize("location", ["https://[archive.org/x.jpg", "https://a]b/", "//[::1"])
+def test_a_redirect_to_an_address_that_is_none_fails_that_route_and_not_the_lookup(location: str) -> None:
+    sites = Sites([edition()], {original(1): Reply(302, location=location), large(1): MIDDLE})
+    outcome = run(sites)
+    assert outcome.code == "found" and outcome.route == ask.OPEN_LIBRARY_LARGE
+    assert run(Sites([edition()], {original(1): Reply(302, location=location)})).code == "could_not_ask:partial"
 
 
 @pytest.mark.parametrize(("reply", "code"), FAILED)
@@ -400,6 +492,55 @@ def test_a_list_of_editions_that_did_not_come_is_could_not_ask_and_never_none_fo
 
 def test_a_search_that_found_nothing_is_none_found() -> None:
     assert run(Sites([])).code == "none_found"
+
+
+def test_a_search_that_lists_no_work_is_asked_again_with_half_the_words() -> None:
+    """A title written without its colon: the search knows no work for the longer run of words."""
+    sites = Sites([edition(subtitle="A Long Subtitle")], {original(1): GOOD}, at_most=3)
+    outcome = run(sites, UNBROKEN)
+    assert outcome.code == "found" and outcome.searches == 2
+    assert sites.titles_asked == ["brass lanterns of uppendrake a long", "brass lanterns of"]
+    assert run(Sites([edition()], {original(1): GOOD})).searches == 1
+
+
+def test_and_again_with_two_words_and_never_with_one() -> None:
+    sites = Sites([edition(subtitle="A Long Subtitle")], {original(1): GOOD}, at_most=2)
+    outcome = run(sites, UNBROKEN)
+    assert outcome.code == "found" and outcome.searches == 3
+    assert sites.titles_asked == ["brass lanterns of uppendrake a long", "brass lanterns of", "brass lanterns"]
+    sites = Sites([edition(subtitle="A Long Subtitle")], {original(1): GOOD}, at_most=1)
+    outcome = run(sites, UNBROKEN)
+    assert outcome.code == "none_found" and outcome.searches == 3 and len(sites.asked) == 3
+
+
+@pytest.mark.parametrize(("title", "asked"), [
+    ("Brass", ["brass"]),
+    ("Brass Lanterns", ["brass lanterns"]),
+    ("Brass Lanterns Uppendrake", ["brass lanterns uppendrake", "brass lanterns"]),
+    ("Brass Lanterns of Uppendrake", ["brass lanterns of uppendrake", "brass lanterns"]),
+    ("Brass Lanterns of Old Uppendrake", ["brass lanterns of old uppendrake", "brass lanterns of", "brass lanterns"]),
+    ("Brass Lanterns of Old Uppendrake Seen Again and Again",
+     ["brass lanterns of old uppendrake seen", "brass lanterns of", "brass lanterns"]),
+])
+def test_how_a_question_gets_shorter(title: str, asked: list[str]) -> None:
+    sites = Sites([])
+    assert run(sites, Book(title, AUTHOR, 1987)).code == "none_found"
+    assert sites.titles_asked == asked and sites.asked == sites.searches
+
+
+def test_a_search_that_lists_a_work_is_not_asked_again() -> None:
+    for editions in ([edition("Another Title")], [edition(authors=("Orrin Dastwick",))]):
+        sites = Sites(editions)
+        outcome = run(sites)
+        assert outcome.code == "none_found" and outcome.searches == 1 and len(sites.searches) == 1
+
+
+@pytest.mark.parametrize(("reply", "code"), [(Reply(429), "throttled"), (AskFailed("timeout"), "timeout"),
+                                             (Reply(200, body=b'{"error": "busy"}'), "unreadable")])
+def test_a_shorter_question_that_did_not_come_is_could_not_ask_and_never_none_found(reply: object, code: str) -> None:
+    sites = Sites([], then=reply)
+    outcome = run(sites)
+    assert outcome.code == f"could_not_ask:{code}" and len(sites.searches) == 2
 
 
 def test_the_editions_of_at_most_two_works_are_listed_and_the_outcome_says_there_were_more() -> None:
@@ -429,6 +570,39 @@ def test_the_editions_of_two_works_are_counted_together() -> None:
     outcome = run(sites)
     assert outcome.code == "year_differs" and outcome.works == 2 and len(sites.lists_asked) == 2
     assert (outcome.listed, outcome.total, outcome.matched) == (3, 3, 3)
+
+
+def test_an_edition_on_a_later_page_of_a_long_list_is_found() -> None:
+    others = [edition(year=1990, number=number) for number in range(1, 131)]
+    sites = Sites([*others, edition(number=131)], {original(131): GOOD})
+    outcome = run(sites)
+    assert outcome.code == "found" and outcome.edition.id == "OL131M"
+    assert (outcome.listed, outcome.total, outcome.list_full) == (131, 131, False)
+    assert sites.lists_asked == [WORKS + "OL1W/editions.json?limit=100",
+                                 WORKS + "OL1W/editions.json?limit=100&offset=100"]
+
+
+def test_a_list_longer_than_its_pages_makes_the_outcome_say_so() -> None:
+    sites = Sites([edition(year=1990, number=number) for number in range(1, 521)])
+    outcome = run(sites)
+    assert outcome.code == "year_differs" and outcome.list_full
+    assert (outcome.listed, outcome.total, len(sites.lists_asked)) == (500, 520, ask.MAX_EDITION_PAGES)
+
+
+def test_an_edition_in_several_languages_none_of_them_the_books_is_passed_by() -> None:
+    sites = Sites([edition(language=("ger", "fre"), number=1), edition(language=("ger", "eng"), number=2)],
+                  {original(1): GOOD, original(2): GOOD})
+    outcome = run(sites)
+    assert outcome.code == "found" and outcome.edition.id == "OL2M" and outcome.passed_by["language"] == 1
+    assert not any("4001" in address for address in sites.asked)
+
+
+def test_a_guide_to_the_book_is_not_the_book() -> None:
+    guides = [edition(subtitle="A Study Guide", number=1), edition(subtitle="Summary & Analysis", number=2)]
+    sites = Sites(guides, {COVERS: GOOD, GOOGLE: GOOD})
+    outcome = run(sites, Book(TITLE, AUTHOR, 1987, "en"))
+    assert outcome.code == "none_found" and outcome.passed_by["title"] == 2 and sites.cover_requests == []
+    assert run(Sites([*guides, edition(number=3)], {original(3): GOOD}), Book(TITLE, AUTHOR, 1987, "en")).tried == 1
 
 
 def test_an_answer_without_its_list_is_could_not_ask_and_never_none_found() -> None:
@@ -519,12 +693,79 @@ def test_a_fourth_edition_is_not_asked_about() -> None:
     assert not any(mark in address for address in sites.asked for mark in ("00004", "4004", "vol004"))
 
 
-def test_the_first_cover_that_passes_is_taken_and_no_more_is_asked() -> None:
+def test_a_cover_of_a_thousand_pixels_ends_the_trying() -> None:
     sites = Sites([edition(number=1), edition(number=2)], {google(1): SMALL, original(1): GOOD, original(2): GOOD})
     outcome = run(sites)
-    assert outcome.code == "found" and outcome.route == ask.OPEN_LIBRARY_ORIGINAL
+    assert outcome.code == "found" and outcome.route == ask.OPEN_LIBRARY_ORIGINAL and outcome.tried == 1
     assert outcome.edition.isbns == ("9780000000001",)
     assert len(sites.cover_requests) == 2
+
+
+def test_of_the_editions_tried_the_largest_cover_that_passes_is_taken() -> None:
+    covers = {original(1): MIDDLE, original(2): cover_bytes((640, 960), seed=4), original(3): cover_bytes((500, 750), seed=5)}
+    sites = Sites([edition(number=number) for number in (1, 2, 3, 4)], {**covers, original(4): GOOD})
+    outcome = run(sites)
+    assert outcome.code == "found" and outcome.edition.id == "OL2M" and outcome.tried == 2
+    assert outcome.cover.size == (640, 960) and outcome.route == ask.OPEN_LIBRARY_ORIGINAL
+    assert sites.cover_requests == [address for number in (1, 2, 3)
+                                    for address in (google(number) + GOOGLE_ASKED, original(number) + "?default=false")]
+
+
+def test_a_larger_cover_of_a_later_edition_is_taken_and_ends_the_trying() -> None:
+    sites = Sites([edition(number=number) for number in (1, 2, 3)],
+                  {original(1): MIDDLE, original(2): GOOD, original(3): cover_bytes((1600, 2400), seed=6)})
+    outcome = run(sites)
+    assert outcome.code == "found" and outcome.edition.id == "OL2M" and outcome.cover.size == (1200, 1800)
+    assert not any(mark in address for address in sites.asked for mark in ("4003", "vol003"))
+
+
+def test_a_smaller_cover_of_a_later_edition_does_not_take_the_place_of_a_larger_one() -> None:
+    sites = Sites([edition(number=1), edition(number=2)], {original(1): cover_bytes((640, 960), seed=4),
+                                                           google(2): MIDDLE, original(2): cover_bytes((500, 750))})
+    outcome = run(sites)
+    assert outcome.edition.id == "OL1M" and outcome.tried == 1 and outcome.cover.size == (640, 960)
+
+
+@pytest.mark.parametrize(("size", "goes_on"), [((666, 999), True), ((667, 1000), False), ((1000, 1000), False)])
+def test_the_trying_stops_at_a_thousand_pixels_on_the_long_side(size: tuple[int, int], goes_on: bool) -> None:
+    sites = Sites([edition(number=1), edition(number=2)], {original(1): cover_bytes(size)})
+    outcome = run(sites)
+    assert outcome.code == "found" and outcome.edition.id == "OL1M"
+    assert any("vol002" in address for address in sites.asked) is goes_on
+
+
+def test_of_two_covers_of_one_size_the_first_stays() -> None:
+    sites = Sites([edition(number=1), edition(number=2)], {original(1): MIDDLE, original(2): cover_bytes((600, 900), seed=9)})
+    outcome = run(sites)
+    assert outcome.edition.id == "OL1M" and outcome.tried == 1
+
+
+def test_a_wider_cover_of_the_same_height_is_the_larger() -> None:
+    sites = Sites([edition(number=1), edition(number=2)], {original(1): cover_bytes((560, 900)), original(2): MIDDLE})
+    assert run(sites).edition.id == "OL2M"
+
+
+def test_the_large_size_is_not_asked_for_when_the_original_passed() -> None:
+    """It is the original made smaller: it cannot be the larger of the two."""
+    sites = Sites([edition()], {original(1): MIDDLE, large(1): GOOD})
+    outcome = run(sites)
+    assert outcome.code == "found" and outcome.route == ask.OPEN_LIBRARY_ORIGINAL and outcome.cover.size == (600, 900)
+    assert sites.cover_requests == [google(1) + GOOGLE_ASKED, original(1) + "?default=false"]
+
+
+@pytest.mark.parametrize("first", [b"GIF89a, a kind of picture this lookup does not open", SMALL, WIDE, Reply(429)],
+                         ids=["another_kind", "too_small", "landscape", "throttled"])
+def test_the_large_size_is_asked_for_when_the_original_is_no_cover(first: object) -> None:
+    sites = Sites([edition()], {original(1): first, large(1): MIDDLE})
+    outcome = run(sites)
+    assert outcome.code == "found" and outcome.route == ask.OPEN_LIBRARY_LARGE and outcome.cover.size == (600, 900)
+
+
+def test_what_an_original_gave_says_nothing_of_the_next_editions_large_size() -> None:
+    sites = Sites([edition(number=1), edition(number=2)],
+                  {original(1): MIDDLE, original(2): SMALL, large(2): cover_bytes((640, 960), seed=4)})
+    outcome = run(sites)
+    assert outcome.tried == 2 and outcome.route == ask.OPEN_LIBRARY_LARGE and outcome.cover.size == (640, 960)
 
 
 def test_measuring_asks_every_route_of_every_edition_and_decides_the_same() -> None:
@@ -540,6 +781,44 @@ def test_measuring_asks_every_route_of_every_edition_and_decides_the_same() -> N
         (2, ask.OPEN_LIBRARY_ORIGINAL, "answered", "ok"), (2, ask.OPEN_LIBRARY_LARGE, "none", None)]
     assert measured.tries[0].size == (200, 300) and measured.tries[0].body == SMALL
     assert plain.tries[0].body == b"", "the bytes are kept only for measuring"
+
+
+@pytest.mark.parametrize("covers", [
+    {original(1): GOOD, original(2): cover_bytes((1600, 2400), seed=6)},     # a larger one after the trying ended
+    {original(1): MIDDLE, large(1): GOOD},                                    # a large size that is not asked for
+    {original(1): MIDDLE, google(2): cover_bytes((640, 960), seed=4), original(3): cover_bytes((500, 750))},
+    {original(1): MIDDLE, original(2): cover_bytes((600, 900), seed=9)},
+])
+def test_measuring_decides_the_same_whatever_it_sees_besides(covers: dict) -> None:
+    editions = [edition(number=number) for number in (1, 2, 3)]
+    plain = run(Sites(editions, covers))
+    sites = Sites(editions, covers)
+    measured = run(sites, measure=True)
+    assert len(sites.cover_requests) == 9
+    assert plain.code == "found" and (measured.code, measured.route, measured.tried, measured.edition,
+                                      measured.cover.sha256) == (plain.code, plain.route, plain.tried, plain.edition,
+                                                                 plain.cover.sha256)
+    assert [(one.edition, one.route) for one in measured.tries] == [
+        (number, route) for number in (1, 2, 3) for route in ask.ROUTES], "written down in the order of the routes"
+
+
+@pytest.mark.parametrize("takes", [1, 5, 9, 12, 13, 14, 15, 16, 17, 19])
+def test_measuring_decides_the_same_when_the_sites_are_slow_and_the_time_runs_out(takes: int) -> None:
+    """What only measuring asks is asked last: it takes no time from the decision."""
+    covers = {original(1): MIDDLE, original(2): cover_bytes((600, 900), seed=9), original(3): GOOD}
+
+    def slowly(measure: bool) -> cover_lookup.Outcome:
+        clock = Clock()
+        sites = Sites([edition(number=number) for number in (1, 2, 3)], covers)
+
+        def send(address: str, timeout: float, max_bytes: int) -> Reply:
+            clock.now += takes
+            return sites(address, timeout, max_bytes)
+
+        return look_up(BOOK, Asker(send, clock=clock, sleep=clock.sleep), clock=clock, measure=measure)
+
+    plain, measured = slowly(False), slowly(True)
+    assert plain.code == "found" and (measured.code, measured.tried, measured.route) == (plain.code, plain.tried, plain.route)
 
 
 def test_past_the_books_deadline_the_answer_is_could_not_ask() -> None:

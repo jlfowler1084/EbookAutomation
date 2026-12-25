@@ -23,6 +23,7 @@ for folder in (str(TOOLS), str(Path(__file__).resolve().parent)):
 
 import cover_change  # noqa: E402
 import cover_file  # noqa: E402
+import cover_lookup  # noqa: E402
 import cover_picture  # noqa: E402
 import cover_sheet  # noqa: E402
 from book_own_cover import OwnDetails  # noqa: E402
@@ -111,6 +112,27 @@ def pattern_db(path: Path, rows: list[tuple[str, str]], *, wal: bool = False) ->
     return path
 
 
+class Lookup:
+    """Stands in for the lookup: what each title ends in, and what it was asked. No request is made."""
+
+    def __init__(self) -> None:
+        self.answers: dict[str, object] = {}        # by the title asked; none_found for any other
+        self.asked: list[cover_lookup.Book] = []
+
+    def __call__(self, book, asker, **options):
+        self.asked.append(book)
+        answer = self.answers.get(book.title, cover_lookup.Outcome("none_found"))
+        if isinstance(answer, list):                # one answer after the other
+            answer = answer.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    @property
+    def titles(self) -> list[str]:
+        return [book.title for book in self.asked]
+
+
 class Shelf:
     """A Kindle folder, the sheets made of it, a work folder, and the commands run on them."""
 
@@ -121,6 +143,9 @@ class Shelf:
         self.calibre = FakeCalibre()
         self.store = cover_file.Store(self.work)
         self.asked: list[str] = []          # the names of the files whose cover was read
+        self.languages: dict[str, str] = {}         # the language a file says it is in, by its name
+        self.lookup = Lookup()
+        self.slept: list[float] = []
         self.built = 0
         self.asks = 0
         self.said = ""
@@ -133,17 +158,19 @@ class Shelf:
 
     def sheet(self, sheet: str, rows: list[tuple[str, str]], *, own: tuple[str, ...] = (),
               marked_own: tuple[str, ...] = (), ticked: tuple[str, ...] | None = None,
-              titles: dict[str, str] | None = None) -> None:
+              titles: dict[str, str] | None = None, authors: dict[str, str] | None = None,
+              years: dict[str, int | None] | None = None) -> None:
         """A sheet as ``cover_sheet.py build`` leaves it.
 
-        ``marked_own``, ``ticked`` and ``titles`` (a row's title as Joe corrected it) are his answers; any
-        of them writes the sheet's answers file.
+        ``marked_own``, ``ticked``, ``titles`` and ``authors`` (a row's as Joe corrected them) are his answers;
+        any of them writes the sheet's answers file. ``years``: what a file gives as its year, when not 1990.
         """
         self.built += 1
         folder = self.sheets / sheet
         folder.mkdir(parents=True, exist_ok=True)
         listed = [{"id": row_id, "file": name, "sha256": sha((self.kindle / name).read_bytes()), "state": "cover",
-                   "title": f"{CANARY} title of {row_id}", "author": f"{CANARY} author", "year": 1990,
+                   "title": f"{CANARY} title of {row_id}", "author": f"{CANARY} author",
+                   "year": (years or {}).get(row_id, 1990),
                    "own": row_id in own, "cover": None} for row_id, name in rows]
         for row in listed:                  # the cover each book holds, as the sheet shows it
             held = cover_in(self.kindle / row["file"])
@@ -154,9 +181,10 @@ class Shelf:
         record = {"schema": cover_sheet.SCHEMA, "sheet": sheet, "built_ns": self.built, "kindle_dir": str(self.kindle),
                   "rows": listed, "left_out": []}
         (folder / "rows.json").write_text(json.dumps(record), encoding="utf-8")
-        if marked_own or ticked is not None or titles:
+        if marked_own or ticked is not None or titles or authors:
             answers = {"rows": [{"id": row["id"], "replace": ticked is None or row["id"] in ticked,
-                                 "title": (titles or {}).get(row["id"], row["title"]), "author": row["author"],
+                                 "title": (titles or {}).get(row["id"], row["title"]),
+                                 "author": (authors or {}).get(row["id"], row["author"]),
                                  "own": row["id"] in marked_own} for row in listed]}
             (folder / "answers.json").write_text(json.dumps(answers), encoding="utf-8")
 
@@ -164,13 +192,13 @@ class Shelf:
         self.asked.append(Path(path).name)
         cover = cover_in(path)
         return OwnDetails(state="cover" if cover else "no_cover", title=f"{CANARY} read title",
-                          cover_data=cover if keep_cover else None)
+                          language=self.languages.get(Path(path).name), cover_data=cover if keep_cover else None)
 
     def command(self, name: str, *argv: str, expect: int = 0, sheets: bool = True) -> dict:
         """Run one command; its one line of output, with the exit code checked."""
         where = ["--work-dir", str(self.work), *(["--sheet-dir", str(self.sheets)] if sheets else [])]
-        code = cover_change.main([name, *argv, *where],
-                                 reader=self.reader, find_meta=lambda config: Path("ebook-meta"), calibre=self.calibre)
+        code = cover_change.main([name, *argv, *where], reader=self.reader, find_meta=lambda config: Path("ebook-meta"),
+                                 calibre=self.calibre, look_up=self.lookup, sleep=self.slept.append)
         out, err = self.capsys.readouterr()
         self.said = out + err
         lines = out.strip().splitlines()
@@ -187,6 +215,9 @@ class Shelf:
 
     def undo(self, *argv: str, expect: int = 0) -> dict:
         return self.command("undo", *argv, expect=expect)
+
+    def find(self, *argv: str, expect: int = 0) -> dict:
+        return self.command("find", *argv, expect=expect)
 
     def result(self, *argv: str, expect: int = 0) -> dict:
         """Write the result page. The logs are looked for in ``logs`` beside the shelf unless ``--log-dir`` is given."""
@@ -225,9 +256,9 @@ class Shelf:
         book = cover_change.find_book(self.sheets, sheet=sheet, row=row, file=None)
         checked = cover_picture.check(data)
         assert checked.ok, checked.code
-        more = {"found_by": found_by}
-        if found_by == "sheet":
-            more["details"] = cover_change.details_digest(title or f"{CANARY} title of {row}", f"{CANARY} author", 1990)
+        given = ["author", "title", "year"] if found_by == "given" else []
+        more = {"found_by": found_by, "given": given, "details": cover_change.details_digest(
+            title or f"{CANARY} title of {row}", f"{CANARY} author", 1990, given)}
         with cover_file.locked(self.store):
             cover_change._keep_picture(self.store, checked)
             cover_change.record_candidate(self.store, book, checked, cover_change.PUBLISHED, **more)

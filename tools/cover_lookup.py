@@ -8,9 +8,12 @@ are each edition's.
 
 * every family name of the book's authors is the family name of one of its work's authors;
 * the title has the same words after folding case, accents and punctuation. A subtitle may be missing
-  on one side; where both sides have one, the two agree (the same, or one begins with the other's
-  three words or more). A title written together with its subtitle matches only the same words;
-* its language, where the site gives one, is the book's;
+  on one side; where both sides have one, the two agree: the same, or one begins with the other's
+  three words or more, a leading article not counted. A title written together with its subtitle
+  matches only the same words. An edition is not the book when its subtitle makes it a guide to the
+  book, notes on it or a summary of it (``_ABOUT_THE_BOOK``) and the book's own title says no such
+  thing;
+* its languages, where the site gives any, have the book's among them;
 * its year is the book's year (Joe's rule, 2026-12-24: a match by title and author needs the year).
 
 **Every lookup ends in one code** (``OUTCOMES`` and ``COULD_NOT_ASK``):
@@ -25,9 +28,15 @@ are each edition's.
   whole answer counts as one;
 * ``no_year`` and ``details_missing``: the book cannot be asked about, and nothing is sent.
 
+The search is asked for the first six words of the main title. When it lists no work it is asked
+again with half of them, down to two: a title written without its colon has its subtitle's words in
+it, and the site then knows no work for them.
+
 The editions of at most two works are listed for a book, and at most three editions are tried, in the
 order the site gave them, those with an ISBN first (Google's cover goes by it), then those with a
-cover id.
+cover id. Of the covers that pass, the largest is taken, and the trying ends with the first of
+``ENOUGH_LONG_SIDE`` px or more. Open Library's large size is its original made smaller, so it is
+asked for only where the original is no cover.
 
 **The rehearsal** (``rehearse``, then ``verdict``) runs a tracked set of invented queries against the
 real sites before any real title is sent. The set and its pass marks are committed before the first
@@ -98,6 +107,10 @@ COULD_NOT_ASK = tuple(f"could_not_ask:{code}" for code in (*ask.FAILURES, "parti
 KIND = "title_author_year"
 MAX_WORKS_ASKED = 2
 MAX_EDITIONS_TRIED = 3
+MIN_QUESTION_WORDS = 2
+"""A search that listed no work is asked again with half its title words, down to this many."""
+ENOUGH_LONG_SIDE = 1_000
+"""A cover that passes and is this long on its long side ends the trying: no edition after it is asked."""
 BOOK_DEADLINE_S = 180.0
 
 ENV_DIR = "EBOOK_COVER_CHANGE_DIR"
@@ -114,6 +127,15 @@ TOOLS = ("cover_lookup.py", "cover_lookup_ask.py", "cover_picture.py")
 """The files whose digests a run records: what asks, what matches, and what judges a picture."""
 
 _ARTICLES = ("the", "a", "an")
+_ABOUT_THE_BOOK = frozenset({"guide", "guides", "guidebook", "notes", "summary", "summaries", "analysis", "analyses",
+                             "companion", "workbook", "solutions", "instructor", "instructors", "teachers",
+                             "sparknotes", "cliffsnotes", "maxnotes", "supersummary"})
+"""A subtitle with one of these words makes an edition a book about the book: a study guide, notes, a
+summary, a solutions manual. Whole words only. It costs the book whose own subtitle has such a word
+("A Field Guide") and whose Kindle file gives the main title alone: the match errs towards "none".
+"Commentary" is not among them: that is a kind of book of its own."""
+_VOLUME = re.compile(r"(?:^| )vol(?:ume)? (?:\d+|[ivxl]+|one|two|three|four|five|six|seven|eight|nine|ten)(?: |$)")
+_SIGNED = re.compile(r"\b([^\W\d_])(\+\+|#)")         # C++, C#: the sign is part of the word
 _SUFFIXES = frozenset({"jr", "sr", "ii", "iii", "iv", "phd", "md"})
 _SUFFIX_PAIRS = frozenset({("ph", "d"), ("m", "d")})    # "Ph.D." and "M.D.", as their words come out
 _APOSTROPHES = "'\u2019\u2018\u02bc`"
@@ -179,9 +201,11 @@ class Outcome:
     edition: Edition | None = None
     route: str | None = None
     cover: Checked | None = None
+    tried: int | None = None                # which of the editions tried it was (from 1)
     year_distance: int | None = None
     year_band: str | None = None
     small: tuple[int, int] | None = None
+    searches: int = 0                       # how often the search was asked: more than once with fewer words
     works: int = 0                          # works the search listed
     listed: int = 0                         # editions listed of the works by the book's author
     total: int | None = None
@@ -198,9 +222,10 @@ def _one_line(text: str) -> str:
 
 
 def fold(text: str) -> tuple[str, ...]:
-    """The words of a text without case, accents or punctuation; "&" is "and"."""
+    """The words of a text without case, accents or punctuation; "&" is "and", and C, C++ and C# are three words."""
     plain = "".join(sign for sign in unicodedata.normalize("NFKD", text) if not unicodedata.combining(sign))
     plain = plain.casefold().replace("&", " and ")
+    plain = _SIGNED.sub(lambda found: found[1] + ("sharp" if found[2] == "#" else "plusplus"), plain)
     for sign in _APOSTROPHES:
         plain = plain.replace(sign, "")
     return tuple(_LETTERS.findall(plain))
@@ -217,10 +242,26 @@ def _title_parts(title: str, subtitle: str | None = None) -> tuple[tuple[str, ..
     return _without_article(fold(pieces[0])), after + (fold(subtitle) if subtitle else ())
 
 
+def _names_a_guide(words: Sequence[str]) -> bool:
+    return not _ABOUT_THE_BOOK.isdisjoint(words)
+
+
+def _names_a_volume(words: Sequence[str]) -> bool:
+    return _VOLUME.search(" ".join(words)) is not None
+
+
 def _subtitles_agree(one: tuple[str, ...], other: tuple[str, ...]) -> bool:
-    shorter, longer = sorted((one, other), key=len)
-    start, whole = _without_article(shorter), _without_article(longer)
-    return start == whole or (len(shorter) >= 3 and whole[:len(start)] == start)
+    """The same words, or one begins with the other's three words or more and goes on without a guide's word
+    and without a volume's number.
+
+    A leading article counts for nothing: "A Short History" is two words, and "A Short History Study
+    Guide" does not begin with enough of them.
+    """
+    start, whole = sorted((_without_article(one), _without_article(other)), key=len)
+    if start == whole:
+        return True
+    more = whole[len(start):]
+    return len(start) >= 3 and whole[:len(start)] == start and not _names_a_guide(more) and not _names_a_volume(more)
 
 
 def same_title(book_title: str, edition: Edition) -> bool:
@@ -229,9 +270,12 @@ def same_title(book_title: str, edition: Edition) -> bool:
     its_main, its_sub = _title_parts(edition.title, edition.subtitle)
     if not main or not its_main:
         return False
-    if main == its_main:
-        return not sub or not its_sub or _subtitles_agree(sub, its_sub)
-    return main + sub == its_main + its_sub          # the same words, the break elsewhere or missing
+    if main != its_main:
+        return main + sub == its_main + its_sub      # the same words, the break elsewhere or missing
+    if sub and its_sub:
+        return _subtitles_agree(sub, its_sub)
+    # A subtitle on one side only: not a guide to the book, and not one volume where the other side says of none.
+    return not _names_a_guide(its_sub) and not _names_a_volume(sub or its_sub)
 
 
 def _without_suffixes(words: Sequence[str]) -> list[str]:
@@ -285,9 +329,10 @@ def _language(code: object) -> str | None:
 
 
 def same_language(book_language: str | None, edition: Edition) -> bool:
-    """False only when both languages are known and differ."""
-    ours, theirs = _language(book_language), _language(edition.language)
-    return ours is None or theirs is None or ours == theirs
+    """False only when the book's language is known and the edition names languages, none of them the book's."""
+    ours = _language(book_language)
+    theirs = {code for code in map(_language, edition.languages) if code is not None}
+    return ours is None or not theirs or ours in theirs
 
 
 def year_band(distance: int | None) -> str:
@@ -295,6 +340,18 @@ def year_band(distance: int | None) -> str:
     if distance is None:
         return "no_date"
     return "1" if distance <= 1 else "2_to_5" if distance <= 5 else "more"
+
+
+def small_band(size: tuple[int, int]) -> str:
+    """How long the largest cover under the floor was on its long side: under 300 px, or its hundred."""
+    hundred = max(size) // 100 * 100
+    return "under_300" if hundred < 300 else f"{hundred}_to_{hundred + 99}"
+
+
+def _extent(cover: Checked) -> tuple[int, int]:
+    """How large a cover that passed is: by its long side, then by its area."""
+    width, height = cover.size or (0, 0)
+    return max(width, height), width * height
 
 
 def _question_words(text: str) -> list[str]:
@@ -335,9 +392,15 @@ def look_up(book: Book, asker: Asker, *, measure: bool = False, clock: Callable[
     if not isinstance(book.year, int) or isinstance(book.year, bool):
         return Outcome("no_year")
     asker.deadline = clock() + deadline_s
-    found = asker.works(title_words, family)
+    words = title_words[:ask.MAX_QUESTION_WORDS]
+    found = asker.works(words, family)
+    searches = 1
+    while found.status == ask.NONE and len(words) > MIN_QUESTION_WORDS:     # no work at all: fewer words
+        words = words[:(len(words) + 1) // 2]
+        found = asker.works(words, family)
+        searches += 1
     if found.status not in (ask.ANSWERED, ask.NONE):
-        return Outcome(f"could_not_ask:{found.status}")
+        return Outcome(f"could_not_ask:{found.status}", searches=searches)
 
     passed_by = {"title": 0, "author": 0, "language": 0, "year": 0}
     by_author = [work for work in found.works if same_author(book.author, work)]
@@ -348,7 +411,7 @@ def look_up(book: Book, asker: Asker, *, measure: bool = False, clock: Callable[
     for work in by_author[:MAX_WORKS_ASKED]:
         listing = asker.editions_of(work)
         if listing.status not in (ask.ANSWERED, ask.NONE):           # a list that did not come is never empty
-            return Outcome(f"could_not_ask:{listing.status}", works=len(found.works))
+            return Outcome(f"could_not_ask:{listing.status}", works=len(found.works), searches=searches)
         listed.extend(listing.editions)
         total += len(listing.editions) if listing.total is None else listing.total
         full = full or listing.full
@@ -363,8 +426,8 @@ def look_up(book: Book, asker: Asker, *, measure: bool = False, clock: Callable[
     in_year = sorted((edition for edition in matched if edition.year == book.year),
                      key=lambda edition: (not edition.isbns, not edition.covers))
     passed_by["year"] = len(matched) - len(in_year)
-    counts: dict[str, Any] = {"works": len(found.works), "listed": len(listed), "total": total, "list_full": full,
-                              "matched": len(matched), "passed_by": passed_by}
+    counts: dict[str, Any] = {"searches": searches, "works": len(found.works), "listed": len(listed), "total": total,
+                              "list_full": full, "matched": len(matched), "passed_by": passed_by}
     if not matched:
         return Outcome("none_found", **counts)
     if not in_year:
@@ -373,33 +436,52 @@ def look_up(book: Book, asker: Asker, *, measure: bool = False, clock: Callable[
         return Outcome("year_differs", year_distance=distance, year_band=year_band(distance), **counts)
 
     tries: list[Try] = []
-    chosen: tuple[Edition, str, Checked] | None = None
-    failed = broken = False
+
+    def ask_for(number: int, edition: Edition, route: str) -> tuple[str, Checked | None]:
+        answer = asker.cover(edition, route)
+        checked = cover_picture.check(answer.body) if answer.status == ask.ANSWERED else None
+        tries.append(Try(number, route, answer.status, checked.code, checked.source_size, answer.body if measure else b"")
+                     if checked else Try(number, route, answer.status))
+        return answer.status, checked
+
+    editions = list(enumerate(in_year[:MAX_EDITIONS_TRIED], start=1))
+    chosen: tuple[int, Edition, str, Checked] | None = None
+    enough = failed = broken = False
     small: tuple[int, int] | None = None
-    for number, edition in enumerate(in_year[:MAX_EDITIONS_TRIED], start=1):
+    for number, edition in editions:
+        original_passed = False
         for route in ask.ROUTES:
-            answer = asker.cover(edition, route)
-            if answer.status != ask.ANSWERED:
-                failed = failed or answer.status != ask.NONE
-                tries.append(Try(number, route, answer.status))
-                continue
-            checked = cover_picture.check(answer.body)
-            tries.append(Try(number, route, answer.status, checked.code, checked.source_size,
-                             answer.body if measure else b""))
-            if checked.ok:
-                chosen = chosen or (edition, route, checked)
+            if route == ask.OPEN_LIBRARY_LARGE and original_passed:
+                continue                    # it is the original, made smaller
+            status, checked = ask_for(number, edition, route)
+            if checked is None:
+                failed = failed or status != ask.NONE
+            elif checked.ok:
+                original_passed = original_passed or route == ask.OPEN_LIBRARY_ORIGINAL
+                if chosen is None or _extent(checked) > _extent(chosen[3]):
+                    chosen = (number, edition, route, checked)
+                enough = _extent(checked)[0] >= ENOUGH_LONG_SIDE
             elif checked.code == cover_picture.TOO_SMALL:
                 size = checked.source_size or (0, 0)
                 small = max(small or size, size, key=lambda pair: (max(pair), pair[0] * pair[1]))
             elif checked.code not in (cover_picture.LANDSCAPE, cover_picture.BLANK):
                 broken = True               # not a picture, cut off, several frames, too large
-            if chosen and not measure:
+            if enough:
                 break
-        if chosen and not measure:
+        if enough:
             break
+    if measure:
+        # The rest is asked once all is decided: it is written down, and it takes no time from the decision.
+        asked = {(one.edition, one.route) for one in tries}
+        for number, edition in editions:
+            for route in ask.ROUTES:
+                if (number, route) not in asked:
+                    ask_for(number, edition, route)
+        tries.sort(key=lambda one: (one.edition, ask.ROUTES.index(one.route)))
     counts["tries"] = tuple(tries)
     if chosen:
-        return Outcome("found", kind=KIND, edition=chosen[0], route=chosen[1], cover=chosen[2], **counts)
+        return Outcome("found", kind=KIND, tried=chosen[0], edition=chosen[1], route=chosen[2], cover=chosen[3],
+                       **counts)
     if failed:
         return Outcome("could_not_ask:partial", **counts)
     if broken:
@@ -497,13 +579,14 @@ def _next_run(records: Path, work: Path) -> int:
 
 def _query_record(query: Mapping, outcome: Outcome) -> dict[str, Any]:
     tiles = [f"{query['id']}.{one.edition}{ROUTE_LETTER[one.route]}" for one in outcome.tries]
-    chosen = next((tile for tile, one in zip(tiles, outcome.tries) if one.picture == cover_picture.OK), None)
+    chosen = (f"{query['id']}.{outcome.tried}{ROUTE_LETTER[outcome.route]}"
+              if outcome.code == "found" and outcome.tried and outcome.route else None)
     return {
         "id": query["id"], "kind": query["kind"], "code": outcome.code, "year_band": outcome.year_band,
-        "year_distance": outcome.year_distance, "works": outcome.works, "listed": outcome.listed,
-        "total": outcome.total,
+        "year_distance": outcome.year_distance, "searches": outcome.searches, "works": outcome.works,
+        "listed": outcome.listed, "total": outcome.total,
         "list_full": outcome.list_full, "matched": outcome.matched, "passed_by": outcome.passed_by,
-        "chosen": chosen if outcome.code == "found" else None,
+        "chosen": chosen,
         "chosen_isbn": outcome.edition.isbns[0] if outcome.edition and outcome.edition.isbns else None,
         "chosen_year": outcome.edition.year if outcome.edition else None,
         "chosen_size": list(outcome.cover.size) if outcome.cover and outcome.cover.size else None,
@@ -623,6 +706,10 @@ def judge_run(record: Mapping, judged: Mapping[str, Mapping], marks: Mapping) ->
     good = [query["id"] for query in recent if query["code"] == "found" and _is_yes_no(judged.get(query["id"]))
             and judged[query["id"]]["right_book"] and judged[query["id"]]["actual_cover"]]
     recent_unasked = [query["id"] for query in recent if query["code"].startswith("could_not_ask")]
+    # A trap or a variant that could not be asked has not shown that it is given no wrong cover.
+    unasked = {kind: sorted(query["id"] for query in queries
+                            if query["kind"] == kind and query["code"].startswith("could_not_ask"))
+               for kind in ("trap", "variant")}
     nonsense = next(query for query in queries if query["kind"] == "nonsense")
     off_the_list = sorted(host for host in record.get("hosts", []) if not ask.allowed_host(host))
     under = len(good) < marks["recent_found_right_and_actual_at_least"]
@@ -643,11 +730,13 @@ def judge_run(record: Mapping, judged: Mapping[str, Mapping], marks: Mapping) ->
         open_ends.append("nonsense_not_asked")
     if under and recent_unasked:
         open_ends.append("recent_not_asked")
+    open_ends += [f"{kind}_not_asked" for kind, ids in unasked.items() if ids]
     verdict = "fail" if fails else "could_not_assess" if open_ends else "pass"
     return {"verdict": verdict, "reasons": fails + open_ends,
             "recent": {"queries": len(recent), "found": sum(query["code"] == "found" for query in recent),
                        "right_and_actual": len(good), "could_not_ask": len(recent_unasked)},
-            "wrong_accepts": wrong, "not_judged": not_judged, "hosts_off_the_list": off_the_list}
+            "wrong_accepts": wrong, "not_judged": not_judged, "not_asked": sorted(unasked["trap"] + unasked["variant"]),
+            "hosts_off_the_list": off_the_list}
 
 
 def _tables(record: Mapping, judged: Mapping[str, Mapping], result: Mapping) -> str:
@@ -657,7 +746,9 @@ def _tables(record: Mapping, judged: Mapping[str, Mapping], result: Mapping) -> 
              f"Verdict: **{result['verdict']}**" + (f" ({', '.join(result['reasons'])})" if result["reasons"] else ""),
              "", f"Requests: {record.get('requests')}. Hosts contacted: {', '.join(record.get('hosts', [])) or 'none'}.",
              f"Addresses pointed to and not followed: {len(record.get('hosts_refused', []))}. "
-             f"Floor: {record.get('floor')} px.", "",
+             f"Floor: {record.get('floor')} px. Queries whose search was asked again with fewer words: "
+             f"{sum(isinstance(query.get('searches'), int) and query['searches'] > 1 for query in record['queries'])}.",
+             "",
              "| Kind | Queries | " + " | ".join(columns) + " | could not ask | found: right book | found: actual cover |",
              "|---|---|" + "---|" * (len(columns) + 3)]
     for kind in KINDS:

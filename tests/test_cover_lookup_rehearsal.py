@@ -1,4 +1,4 @@
-"""EB-496 stage 2, Unit 9: the rehearsal of the cover lookup and its verdict (``tools/cover_lookup.py``).
+"""EB-496 stage 2, Units 9 and 10: the rehearsal of the cover lookup and its verdict (``tools/cover_lookup.py``).
 
 The two book sites are played by a stand-in; no test opens a connection. The real rehearsal is run
 once, by hand, on Joe's go. Every title, name, number and picture is invented.
@@ -178,6 +178,7 @@ def test_a_run_writes_its_record_its_pictures_and_one_line(tmp_path: Path, capsy
     assert [query["id"] for query in record["queries"]] == ["r01", "r02", "r03", "r04", "t01", "n01"]
     assert by_id["r01"]["code"] == "found" and by_id["r01"]["chosen"] == "r01.1O"
     assert by_id["r01"]["works"] == 1 and by_id["r01"]["listed"] == 1 and not by_id["r01"]["list_full"]
+    assert by_id["r01"]["searches"] == 1 and by_id["n01"]["searches"] == 1
     assert by_id["r01"]["chosen_isbn"] == "9780000000001" and by_id["r01"]["chosen_year"] == 1987
     assert by_id["r01"]["chosen_size"] == [1200, 1800]
     assert [(one["tile"], one["status"], one["picture"], one["size"]) for one in by_id["r02"]["tries"]] == [
@@ -445,6 +446,22 @@ def test_an_unexpected_error_is_one_code_and_its_words_are_not_passed_on(tmp_pat
     assert not any(word in text for word in ("Amberline", "Vornackle") for text in (seen.out, seen.err, caplog.text))
 
 
+def test_the_chosen_tile_is_the_cover_that_was_taken_not_the_first_that_passed() -> None:
+    from cover_lookup import Outcome, Try, _query_record
+    from cover_lookup_ask import OPEN_LIBRARY_LARGE, OPEN_LIBRARY_ORIGINAL, Edition
+    from cover_picture import check
+
+    taken = check(cover_bytes())
+    tries = (Try(1, OPEN_LIBRARY_ORIGINAL, "answered", "ok", (600, 900)), Try(2, OPEN_LIBRARY_ORIGINAL, "none"),
+             Try(2, OPEN_LIBRARY_LARGE, "answered", "ok", (1200, 1800)), Try(3, OPEN_LIBRARY_ORIGINAL, "answered", "ok",
+                                                                             (1600, 2400)))
+    outcome = Outcome("found", edition=Edition(id="OL2M", title="T", year=1987, isbns=("9780000000002",)),
+                      route=OPEN_LIBRARY_LARGE, tried=2, cover=taken, tries=tries, searches=2)
+    entry = _query_record({"id": "r01", "kind": "recent"}, outcome)
+    assert entry["chosen"] == "r01.2L" and entry["chosen_size"] == [1200, 1800] and entry["searches"] == 2
+    assert _query_record({"id": "r01", "kind": "recent"}, Outcome("no_cover", tries=tries))["chosen"] is None
+
+
 # === the verdict ====================================================================================
 
 def record_of(codes: dict[str, str], hosts: list[str] | None = None) -> dict:
@@ -485,6 +502,17 @@ def test_three_right_covers_and_no_wrong_one_pass() -> None:
      ["nonsense_not_asked"]),
     ({**GOOD_RUN, "r03": "could_not_ask:refused"}, {"r01": YES, "r02": YES}, "could_not_assess", ["recent_not_asked"]),
     ({**GOOD_RUN, "r04": "could_not_ask:partial"}, {"r01": YES, "r02": YES, "r03": YES}, "pass", []),
+    ({**GOOD_RUN, "o01": "could_not_ask:partial"}, {"r01": YES, "r02": YES, "r03": YES}, "pass", []),
+    ({**GOOD_RUN, "t01": "could_not_ask:throttled"}, {"r01": YES, "r02": YES, "r03": YES}, "could_not_assess",
+     ["trap_not_asked"]),                   # a trap that was not asked has not shown "no wrong accept"
+    ({**GOOD_RUN, "v01": "could_not_ask:partial"}, {"r01": YES, "r02": YES, "r03": YES}, "could_not_assess",
+     ["variant_not_asked"]),
+    ({**GOOD_RUN, "t01": "could_not_ask:timeout", "v01": "could_not_ask:server", "n01": "could_not_ask:refused"},
+     {"r01": YES, "r02": YES, "r03": YES}, "could_not_assess", ["nonsense_not_asked", "trap_not_asked",
+                                                                  "variant_not_asked"]),
+    ({**GOOD_RUN, "t01": "could_not_ask:picture", "r03": "too_small"}, {"r01": YES, "r02": YES}, "fail",
+     ["under_the_mark", "trap_not_asked"]),
+    ({**GOOD_RUN, "v01": "none_found", "t02": "found"}, {"r01": YES, "r02": YES, "r03": YES, "t02": YES}, "pass", []),
     ({**GOOD_RUN, "t01": "found", "n01": "could_not_ask:timeout"},
      {"r01": YES, "r02": YES, "r03": YES, "t01": {"right_book": False, "actual_cover": True}}, "fail",
      ["wrong_accept", "nonsense_not_asked"]),
@@ -492,6 +520,13 @@ def test_three_right_covers_and_no_wrong_one_pass() -> None:
 def test_the_pass_marks(codes: dict, judged: dict, verdict: str, reasons: list[str]) -> None:
     result = judge_run(record_of(codes), judged, MARKS)
     assert (result["verdict"], result["reasons"]) == (verdict, reasons)
+
+
+def test_the_verdict_names_the_traps_and_variants_that_were_not_asked() -> None:
+    codes = {**GOOD_RUN, "t01": "could_not_ask:throttled", "t02": "found", "v02": "could_not_ask:partial",
+             "o01": "could_not_ask:partial"}
+    result = judge_run(record_of(codes), {"r01": YES, "r02": YES, "r03": YES, "t02": YES}, MARKS)
+    assert result["not_asked"] == ["t01", "v02"], "an old title that was not asked hides no trap"
 
 
 def test_only_recent_titles_count_towards_the_mark() -> None:

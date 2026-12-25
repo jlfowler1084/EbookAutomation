@@ -94,6 +94,7 @@ AS_APPLIED = "as_applied"       # how a book stands (see standing): it carries t
 NOT_BACK = "not_back"           # its cover was withdrawn, and the file carries it still
 CHANGED_SINCE = "changed_since"
 MISSING = "missing"
+WITHDRAWN = "withdrawn"         # a cover was taken back, and no reason was given
 USE = "use"                     # what a conversion is told (see cover_for_conversion): use the chosen cover,
 NO_RECORD = "no_record"         # or why not
 AMBIGUOUS = "ambiguous"
@@ -356,6 +357,7 @@ class _Chain:
     withdrawn: bool = False
     reason: str | None = None   # why it was withdrawn, when the command said
     seen: set[str] = field(default_factory=set)     # the sources a conversion showed for this file
+    past: set[str] = field(default_factory=set)     # what earlier changes of the same first file left
     at: int = 0                 # the journal line that gave the last word on its cover: the change's intent, or
                                 # the withdrawal (a put-back's intent where no line withdrew the cover)
 
@@ -419,6 +421,8 @@ class _State:
                 named = (intent.get("record") or {}).get("source_sha256")
                 if before and (before.original == entry["original"] or (named and named in before.seen)):
                     self.chains[key].seen = set(before.seen)
+                if before and before.original == entry["original"]:
+                    self.chains[key].past = before.past | {before.after}
                 self.afters.setdefault(entry["after"], set()).add(key)
         elif intent["op"] == "put_back":
             # The mail copy's row ends with its book's, also when no EPUB lay there to put back.
@@ -472,6 +476,23 @@ def chosen(store: Store, folder: Path, name: str) -> str | None:
     """The digest of the cover that was chosen for a file and not withdrawn; read without the lock."""
     found = chosen_cover(store, folder, name)
     return found.picture if found else None
+
+
+def withdrawal(store: Store, folder: Path, name: str) -> str | None:
+    """Why the cover last put into a file was withdrawn: the reason the command gave, or ``withdrawn`` when it gave
+    none. None when the cover stands, or none was ever put in."""
+    chain = _State.of(_records(store)).chains.get(_key(folder, name))
+    return (chain.reason or WITHDRAWN) if chain is not None and chain.withdrawn else None
+
+
+def is_same_book(store: Store, book: Path, digest: str) -> bool:
+    """Whether ``digest`` is that of the file that lies under a book's name, or of one it came from by this tool's
+    changes alone: its first file, or what an earlier change of that file left."""
+    live = file_sha256(book)
+    if live is None or live == digest:
+        return live is not None
+    chain = _State.of(_records(store)).chain(book)
+    return chain is not None and live == chain.after and digest in {chain.original, *chain.past}
 
 
 def journal_lines(store: Store) -> int:
