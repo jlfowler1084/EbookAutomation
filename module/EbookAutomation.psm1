@@ -3442,14 +3442,18 @@ function Merge-ToKindle {
 
 # Have Calibre's ebook-meta write a book's details to an OPF file. Called with &, not Start-Process: the output files
 # of Start-Process are released a moment after the program ends, so they could not be deleted (24 of 80, EB-475).
-# With -CoverPath the same run writes the cover the book holds to that file (EB-496), and nothing when a Kindle file
-# holds none. Not so for an EPUB: Calibre 9.9 draws the first page of one without a cover and gives that, with or
-# without --disallow-rendered-cover. Send-ToKindle asks only a KFX for its cover.
+# With -CoverPath the same run writes the cover the book holds to that file (EB-496), and nothing when a KFX holds
+# none. Not so for an EPUB: Calibre 9.9 draws the first page of one without a cover and gives that; an AZW3 without
+# one gives its first picture. Send-ToKindle asks only a KFX for its cover.
+# The call has no --disallow-rendered-cover, and must not get it: it changes neither of those answers, and with it
+# ebook-meta takes the run for a request to set details and writes the file's own details back into it (a date on the
+# first of a month a day later, an author in the form Calibre sorts by). The two options here only read.
 function Export-EbookOpf {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$OpfPath, [string]$CoverPath)
     $calibreDir = Split-Path (Resolve-ProjectPath (Get-EbookConfig).paths.calibre) -Parent
     $reader = Join-Path $calibreDir $(if ($IsLinux -or $IsMacOS) { 'ebook-meta' } else { 'ebook-meta.exe' })
-    $cover = if ($CoverPath) { "--get-cover=$CoverPath", '--disallow-rendered-cover' } else { @() }
+    # Typed as an array: an `if` gives back one string as a string, and @ on a string hands over its letters one by one.
+    [string[]]$cover = if ($CoverPath) { "--get-cover=$CoverPath" } else { @() }
     & $reader $Path "--to-opf=$OpfPath" @cover *> $null
 }
 

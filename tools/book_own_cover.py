@@ -71,6 +71,7 @@ class OwnDetails:
     author_cleaned: bool = False
     cover_sha256: str | None = None     # of the cover bytes exactly as Calibre gave them
     cover_jpeg: bytes | None = None     # the picture written again by this tool
+    cover_data: bytes | None = None     # the cover bytes themselves, only when asked for (keep_cover)
 
 
 class _BadCover(Exception):
@@ -119,41 +120,49 @@ def find_ebook_meta(config_path: Path | None = None) -> Path | None:
     return reader if reader.is_file() else None
 
 
-def run_calibre(argv: Sequence[str], timeout_s: float) -> None:
+def run_calibre(argv: Sequence[str], timeout_s: float, *, stdout: Path | None = None) -> None:
     """Run one Calibre command. Its output goes nowhere: it holds the book's details.
 
+    ``stdout`` names a file for what the command prints, for a script of this project that prints fixed
+    codes only (``tools/kfx_cover_only.py``); what it writes to stderr still goes nowhere.
     At the time limit the process and everything under it is stopped, and ``TimeoutExpired`` is raised.
     """
-    proc = subprocess.Popen(list(argv), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
-    with ProcessJob.attach(proc, kill_on_close=True) as job:
-        try:
-            proc.wait(timeout=timeout_s)
-        except subprocess.TimeoutExpired:
-            job.terminate()
-            kill_process_tree(proc.pid)
-            proc.kill()
-            proc.wait(timeout=_DRAIN_S)
-            raise
+    sink = open(stdout, "wb") if stdout is not None else None
+    try:
+        proc = subprocess.Popen(list(argv), stdin=subprocess.DEVNULL, stdout=sink or subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+        with ProcessJob.attach(proc, kill_on_close=True) as job:
+            try:
+                proc.wait(timeout=timeout_s)
+            except subprocess.TimeoutExpired:
+                job.terminate()
+                kill_process_tree(proc.pid)
+                proc.kill()
+                proc.wait(timeout=_DRAIN_S)
+                raise
+    finally:
+        if sink is not None:
+            sink.close()
 
 
-def read_own(path: Path, *, ebook_meta: Path, run: Runner | None = None) -> OwnDetails:
+def read_own(path: Path, *, ebook_meta: Path, run: Runner | None = None, keep_cover: bool = False) -> OwnDetails:
     """Read the details and the cover that ``path`` holds. The file itself is only read.
 
     ``run(argv, timeout_s)`` runs Calibre and raises ``subprocess.TimeoutExpired`` at the limit.
+    ``keep_cover`` also returns the cover's own bytes (``cover_data``), at the size the file holds it.
     """
     path = Path(path)
     run = run or run_calibre
     folder = Path(tempfile.mkdtemp(prefix="own_cover_"))
     try:
-        own = _read_in(folder, path, Path(ebook_meta), run)
+        own = _read_in(folder, path, Path(ebook_meta), run, keep_cover)
     finally:
         _remove(folder)
     logger.debug("own cover: state=%s", own.state)
     return own
 
 
-def _read_in(folder: Path, path: Path, ebook_meta: Path, run: Runner) -> OwnDetails:
+def _read_in(folder: Path, path: Path, ebook_meta: Path, run: Runner, keep_cover: bool = False) -> OwnDetails:
     # A random name: a real title could be the same as a fixed one.
     stem = "own" + secrets.token_hex(8)
     copy = folder / (stem + path.suffix.lower())
@@ -165,8 +174,10 @@ def _read_in(folder: Path, path: Path, ebook_meta: Path, run: Runner) -> OwnDeta
     except OSError:
         return OwnDetails(state="unreadable:copy_failed")
 
-    argv = [str(ebook_meta), str(copy), "--to-opf", str(opf), "--get-cover", str(cover),
-            "--disallow-rendered-cover"]
+    # These two options only read. --disallow-rendered-cover does not: with it Calibre counts the call as a
+    # request to set details and writes the file's details back (a date on the first of a month a day later,
+    # an author in the form Calibre sorts by), so what it then reports is not what the file holds (EB-496).
+    argv = [str(ebook_meta), str(copy), "--to-opf", str(opf), "--get-cover", str(cover)]
     try:
         run(argv, WAIT_BASE_S + WAIT_PER_MB_S * size / (1024 * 1024))
     except subprocess.TimeoutExpired:
@@ -178,11 +189,13 @@ def _read_in(folder: Path, path: Path, ebook_meta: Path, run: Runner) -> OwnDeta
     state = "no_cover" if title or author else "unreadable:nothing_read"
     digest: str | None = None
     picture: bytes | None = None
+    held: bytes | None = None
     if cover.is_file():
         try:
             data = cover.read_bytes()
             picture = _rewrite_picture(data)
             digest = hashlib.sha256(data).hexdigest()
+            held = data if keep_cover else None
             state = "cover"
         except _BadCover as exc:
             state = f"unreadable:{exc}"
@@ -192,7 +205,7 @@ def _read_in(folder: Path, path: Path, ebook_meta: Path, run: Runner) -> OwnDeta
         state=state, title=title, author=author, year=_year(date),
         title_missing=is_missing_title(title), author_missing=is_missing_author(author),
         title_cleaned=title_cleaned, author_cleaned=author_cleaned,
-        cover_sha256=digest, cover_jpeg=picture,
+        cover_sha256=digest, cover_jpeg=picture, cover_data=held,
     )
 
 

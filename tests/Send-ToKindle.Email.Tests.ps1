@@ -502,6 +502,31 @@ Describe 'Get-EbookOwnDetails with the installed Calibre' {
             @(Get-ChildItem $script:TempDir).Name | Should -BeNullOrEmpty
         }
 
+        # EB-496: with --disallow-rendered-cover, which stood in the call, ebook-meta took the run for a request to set
+        # details and wrote the file's own details back into it. The copy it reads is thrown away, but what it then
+        # said of the book was what it had written: an author in the form Calibre sorts by, in 3 of 86 books.
+        It 'only reads the file it is given: every byte is as before (<Kind>)' -Skip:$NoCalibre -ForEach @(
+            @{ Kind = '.azw3' }, @{ Kind = '.epub' }
+        ) {
+            $picture = Join-Path $TestDrive 'read-only.png'
+            [IO.File]::WriteAllBytes($picture, [Convert]::FromBase64String(
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='))
+            $page = Join-Path $TestDrive 'read-only.html'
+            Set-Content -LiteralPath $page -Value '<html><body><p>Words.</p></body></html>'
+            $book = Join-Path $TestDrive "Read only$Kind"
+            & $script:Convert $page $book --title 'Read Only' --authors 'Ann Smith Jr.' --pubdate '2001-05-01' --cover $picture *> $null
+            $before = (Get-FileHash -LiteralPath $book -Algorithm SHA256).Hash
+
+            $opf = Join-Path $TestDrive 'read-only.opf'
+            $cover = Join-Path $TestDrive 'read-only.img'
+            Export-EbookOpf -Path $book -OpfPath $opf -CoverPath $cover
+
+            Test-Path -LiteralPath $opf | Should -BeTrue
+            Test-Path -LiteralPath $cover | Should -BeTrue
+            (Get-FileHash -LiteralPath $book -Algorithm SHA256).Hash | Should -Be $before
+            Remove-Item -LiteralPath $opf, $cover, $book
+        }
+
         It 'writes no cover for a Kindle file that holds none' -Skip:$NoCalibre {
             $page = Join-Path $TestDrive 'bare.html'
             Set-Content -LiteralPath $page -Value '<html><body><p>Words.</p></body></html>'
