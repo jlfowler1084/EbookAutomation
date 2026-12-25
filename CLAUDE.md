@@ -1374,9 +1374,10 @@ or the published cover. Built (2026-12-24): the picture rule, the lookup and its
 built at send time (in `Send-ToKindle`; see "Book Metadata System"), the command that looks covers up, changes a book
 and puts it back (`tools/cover_change.py`: `offer`, `find`, `apply`, `undo`, `result`), and the question a conversion
 asks so that a chosen cover stays when its book is converted again (`chosen`).
-**Four real books are changed** (2026-12-24, on his go: the fronts cut from the three jackets and from `c032`; the undo was
-shown on each, byte for byte). **Nothing here has sent a title of his.**
-- **A real step needs Joe's go:** a change to his Kindle files, and the lookup with his titles. A rehearsal
+**Five real books are changed**, on his go: the fronts cut from the three jackets and from `c032` (2026-12-24), and one
+published cover (`c077`). The one real lookup (2026-12-25) asked about 27 of the 43 ticked books and found 4 covers; 3
+were no actual cover and were put back. 38 books have no new cover.
+- **A real step needs Joe's go, each time:** a change to his Kindle files, and a lookup with his titles. A rehearsal
   run sends requests to the real book sites: his go of 2026-12-24 covered three runs, and all are used.
 - `tools/cover_picture.py` is the one rule for a file that may become a cover (`check`): a JPEG or a PNG of one frame,
   upright or square, not blank, at least 500 px on its long side (`MIN_LONG_SIDE`). It is written out again as this
@@ -1464,7 +1465,8 @@ shown on each, byte for byte). **Nothing here has sent a title of his.**
   - `offer --row ID --picture FILE` makes a picture the book's candidate (`own_choice`). `offer --row ID --cut-proof`
     writes the book's own cover under a grid into `cut\` and prints its size; `--cut L,T,R,B` (fractions of its width
     and height) takes that part (`cut`) and writes the whole and the part side by side. Both are refused for Joe's own
-    books (`not_on_proofs`). No book is changed.
+    books (`not_on_proofs`). No book is changed. For a book changed before, both show its **first** cover, not the one it
+    holds now: do not judge a found cover by them.
   - `find [--sheet S] [--row ID ... | --file NAME ...] [--title T] [--author A] [--year Y]` looks up the published cover
     of every ticked book of the newest sheet (or of `--sheet`) and makes each one found the book's candidate
     (`published`). **It sends title words and an author's family name to the book sites.** No book is changed.
