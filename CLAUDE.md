@@ -1357,10 +1357,9 @@ or the published cover. Built (2026-12-24): the picture rule, the lookup and its
 built at send time (in `Send-ToKindle`; see "Book Metadata System"), the command that looks covers up, changes a book
 and puts it back (`tools/cover_change.py`: `offer`, `find`, `apply`, `undo`, `result`), and the question a conversion
 asks so that a chosen cover stays when its book is converted again (`chosen`).
-**Nothing here has sent a title of his or changed a book of his:** on the real Kindle folder only `offer` and
-`apply --rehearse` have run (four cuts, 2026-12-24), and they change no book. The mail copy's cover and the question
-at conversion reach Joe's own sends and conversions once the tree he runs them from has them.
-- **Each real step needs Joe's go:** the first change to real Kindle files, and the lookup with his titles. A rehearsal
+**Four real books are changed** (2026-12-24, on his go: the fronts cut from the three jackets and from `c032`; the undo was
+shown on each, byte for byte). **Nothing here has sent a title of his.**
+- **A real step needs Joe's go:** a change to his Kindle files, and the lookup with his titles. A rehearsal
   run sends requests to the real book sites: his go of 2026-12-24 covered three runs, and all are used.
 - `tools/cover_picture.py` is the one rule for a file that may become a cover (`check`): a JPEG or a PNG of one frame,
   upright or square, not blank, at least 500 px on its long side (`MIN_LONG_SIDE`). It is written out again as this
