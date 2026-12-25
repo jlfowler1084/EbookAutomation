@@ -1335,7 +1335,7 @@ No real book had been touched by then.
   on Units 2 to 5 are closed the same way. The six live tests pass on Calibre 9.9 with an invented
   KFX.
 
-- [ ] **Unit 6: The first real pass: four books**
+- [x] **Unit 6: The first real pass: four books**
 
 **Goal:** The three jackets and the small cover on a white page (`c018`, `c031`, `c047`, `c032`) get
 their own front cover, on the real folder, and Joe sees one of them on his Kindle.
@@ -1373,6 +1373,12 @@ result sheet.
 - The books served are changed and no other file is; the kept files' digests are the sheet's; the
   put-back file equals its kept original; the result sheet lists 43 rows, with the changed ones
   marked.
+
+**Done 2026-12-24, on Joe's go.** All four were served and the changes stand; the numbers are in the
+requirements file under *The first real pass*. For Unit 10's batch: a real KFX was changed, put back
+byte for byte and changed again, four times of four, about 9 s a book. No real file has shown the
+mail copy's writer yet, because none of the 92 has an EPUB beside it. The main tree holds Unit 7 by
+now, so a changed book can be mailed from there. Joe's look at one on his Kindle is open.
 
 ### Phase B: the cover reaches the Kindle and stays
 
