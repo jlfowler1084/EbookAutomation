@@ -41,7 +41,6 @@ NEAR = 1.2              # ... unless it fills the line and the lines above and b
 SMALLER = 0.6           # so does one this much smaller (a note mark, a speck)
 MARGIN = 3.2            # line distances from the run's edge that still count as reaching it (about four letters m)
 MIN_RUN = 3
-EDGE_ROWS = 2           # a running head and a page number stand in the first or last rows of a page
 SHORT = 0.6             # a line under this share of the page's widest line is short
 SHORT_END = 1.5         # a line that stops this many line distances before the right edge ends a paragraph
 INDENT = 0.5            # a line this many line distances to the right of its neighbours is indented
@@ -184,14 +183,12 @@ def pieces_in_order(lines: list[Line], pitch: float) -> list[Line]:
 
 def even_out_sizes(lines: list[Line], pitch: float, size: float) -> int:
     """Give the running lines of a page their type size, in place, and their line distance as ``_pitch``; mark the
-    line a paragraph begins with ``_starts_paragraph``, lines among running text and away from the page's edges
-    ``_inside``, and short lines with white space above and below (a title, a running head, a page number) ``_set_apart``.
+    line a paragraph begins with ``_starts_paragraph``, and short lines with white space above and below (a title, a
+    running head, a page number) ``_set_apart``.
 
     ``pitch`` and ``size`` are the book's (``book_type``). Returns how many lines changed size."""
     changed = 0
     widest = max((ln["x1"] - ln["x0"] for ln in lines), default=0)
-    page = _rows(lines, pitch)
-    inside = {i for row in page[EDGE_ROWS:-EDGE_ROWS] for i in row}
     for run in (part for whole in _runs(lines, pitch) for part in _split(lines, whole, pitch, widest)):
         if _all_short(lines, run, widest):
             of_run = [i for row in run for i in row]
@@ -207,8 +204,6 @@ def even_out_sizes(lines: list[Line], pitch: float, size: float) -> int:
         rows = _running_rows(lines, run, pitch)
         if len(rows) < MIN_RUN:
             continue
-        for i in inside.intersection(i for row in run for i in row):
-            lines[i]["_inside"] = True
         gaps = [lines[a[0]]["y0"] - lines[b[0]]["y0"] for a, b in zip(run, run[1:])]
         starts = _starts(lines, run, pitch)
         sizes = [_row_size(lines, run[n]) for n in rows]
