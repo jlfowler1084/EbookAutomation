@@ -1002,6 +1002,24 @@ function Get-KindleImageCount {
     return [pscustomobject]@{ Referenced = $sources.Count; Files = $files }
 }
 
+# EB-514: the note links of an HTML whose target is not there, and the ids that stand twice. note_link_faults in
+# tools/test_pipeline.py asks the same of the extractor's output; this is asked of the file that Calibre is given.
+function Get-EbookNoteLinkFault {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$HtmlPath)
+    $html = if (Test-Path -LiteralPath $HtmlPath -PathType Leaf) { Get-Content -LiteralPath $HtmlPath -Raw -Encoding UTF8 } else { '' }
+    $ids     = [System.Collections.Generic.HashSet[string]]::new()
+    $doubled = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::Ordinal)
+    $dead    = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($m in [regex]::Matches("$html", '\sid="([^"]+)"')) {
+        if (-not $ids.Add($m.Groups[1].Value)) { [void]$doubled.Add($m.Groups[1].Value) }
+    }
+    foreach ($m in [regex]::Matches("$html", 'href="#((?:noteref|endnote|footnote)_[^"]+)"')) {
+        if (-not $ids.Contains($m.Groups[1].Value)) { [void]$dead.Add($m.Groups[1].Value) }
+    }
+    return [pscustomobject]@{ Dead = @($dead); Doubled = @($doubled) }
+}
+
 # EB-423: stop a process and every process started under it, deepest first, and return the names of those stopped.
 # Calibre's KFX Output runs Kindle Previewer under ebook-convert; stopping ebook-convert alone leaves Kindle Previewer
 # running for days (two from 2026-12-15 were still running on 2026-12-19). A child must be younger than its parent,
@@ -2435,6 +2453,10 @@ else:
                                          -RedirectStandardOutput $fixStdout `
                                          -RedirectStandardError $fixStderr
 
+                if ($fixProc.ExitCode -ne 0) {
+                    Write-EbookLog "Kindle: the clean-up pass failed (exit $($fixProc.ExitCode)); the book goes on without its corrections" -Level WARN
+                }
+
                 # Log fix engine stderr output
                 if (Test-Path $fixStderr) {
                     $fixStderrContent = Get-Content $fixStderr -Raw -ErrorAction SilentlyContinue
@@ -2851,6 +2873,13 @@ else:
         $imageCount = Get-KindleImageCount -HtmlPath $convertInput
         if ($imageCount.Referenced -gt 0 -or $imageCount.Files -gt 0) {
             Write-EbookLog "Kindle: pictures used by the HTML: $($imageCount.Referenced); files in the images folder beside it: $($imageCount.Files)"
+        }
+        # Every step that changes the HTML is over: what a reader taps on must have its target (EB-514)
+        $noteFault = Get-EbookNoteLinkFault -HtmlPath $convertInput
+        if ($noteFault.Dead.Count -or $noteFault.Doubled.Count) {
+            $some = { param($names) if ($names.Count) { " ($(@($names | Select-Object -First 3) -join ', ')$(if ($names.Count -gt 3) { ', ...' }))" } }
+            Write-EbookLog ("Kindle: note links in the HTML for Calibre: $($noteFault.Dead.Count) lead nowhere$(& $some $noteFault.Dead), " +
+                "$($noteFault.Doubled.Count) ids stand twice$(& $some $noteFault.Doubled)") -Level WARN
         }
     }
 
