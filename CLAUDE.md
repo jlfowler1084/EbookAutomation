@@ -1019,16 +1019,16 @@ lines. Every other book comes out byte for byte as before.
 - A paragraph begins after a line that ends short, or at a line set in or out where the page sets its paragraphs so.
 - Short lines with white space round them (a title, a running head, a page number) are `_set_apart`:
   `rejoin_html_fragments` joins a sentence over them at a page turn, and never joins them to the text.
-- A sentence of four words or more amid the text (`_inside_page`) is never dropped as a repeated running head: Pegis
-  kept 138 of about 480 "We proceed thus to the ... Article" and now keeps all.
+- A sentence that comes back amid the text is no running head: Pegis kept 138 of about 480 "We proceed thus to the ...
+  Article" and now keeps all. Since EB-483 the place of a line decides that in every book (see "Repeated lines that are
+  text").
 - Master against this change: false headings (EB-420's P) ARC14 940 to 68, Wilson 535 to 171, ARC31 479 to 109, Phoenix
   83 to 17; sentences cut in two ARC14 2,774 to 23, Phoenix 5,452 to 84; wrong words in 1,000 ARC14 100.5 to 0, A6 56.1
   to 4.5, Wilson 21.7 to 3.1, Phoenix 82.4 to 45.1, ARC31 29.3 to 32.4 (its page 41: a running head now stands after the
   sentence). Six library books the rule was not made on: sentences cut in two 3,327 to 504, no real title lost.
 - Phoenix linked 581 notes (517 before), but most led to the first chapter's note of that number; now 358 (EB-439).
 - Hidden layers in several fonts (csapp, Kass, Origen), and sentences cut in notes, are EB-482's (the next section). Not
-  covered: headings that repeat ("Second Article") and are dropped as running heads (EB-483), and a list of plates, whose
-  entries run together (EB-484).
+  covered: a list of plates, whose entries run together (EB-484).
 - To change a rule, add invented lines to `tests/test_fitted_ocr_layer.py` first, or a page to
   `tests/test_eb434_fitted_ocr_layer.py`, then compare the eight books.
 
@@ -1053,17 +1053,16 @@ lines that repeat are learnt from the whole book (`learn`), so the paragraphs ar
 - Strategies 4 and 5 are both tried, and the one that links more is taken (`_link_blocks_or_numbered_notes`): blocks of
   footnotes on a third of the pages had been enough to stop there.
 - 50-book kit: five books are byte for byte the same, 45 change. Headings 9,112 to 6,636 (csapp 3,056 to 1,107), headings
-  that a sentence runs through 1,213 to 496, sentences cut in two 15,609 to 8,953 (6,286 of them in r04), note links 16,397
-  to 16,601 (Dionysius 532, 468 before; r09 904, 842; codex 166, 118). Every title that a bookmark gives and that was a
-  heading still is one. What goes out of the text is page numbers, "[Return]" labels in Decline, titles that stood there twice,
-  and pages of a printed contents list that had been glued to another page (Dionysius, r07).
-- Known costs: four short lines of text are lost. Two headings "Conclusion" of astrobiology now stand alone, and the older
-  rule for running heads drops them, as it had 11 of the 15 before (EB-483); a junk bookmark title overwrites two lines of
-  r05 (EB-448). Five right note links go in three poor scans (block1 2, Wilsonianism 2, Schurer 1), each beside a number that
-  the scan misreads. A section title right under a speck of the scan is no heading (csapp 3.4.1), nor is the second line of a few
-  titles (Israelology, Wilsonianism); "Appendix B" and its title are one heading in the Dead Sea calendar book. Not covered:
-  a second line that is set in and begins with a capital still begins a paragraph; code and the labels of figures in csapp
-  (some 560 headings); r04, whose text stands in a form object, where this route does not find it.
+  that a sentence runs through 1,213 to 496, sentences cut in two 15,609 to 8,953 (6,286 of them in r04), note links
+  16,397 to 16,601 (Dionysius 532, 468 before; r09 904, 842; codex 166, 118). Every title that a bookmark gives and that
+  was a heading still is one. What goes out of the text is page numbers, titles that stood there twice, and pages of a
+  printed contents list that had been glued to another page (Dionysius, r07).
+- Known costs: two short lines of r05 are lost, overwritten by a junk bookmark title (EB-448). Five right note links go
+  in three poor scans (block1 2, Wilsonianism 2, Schurer 1), each beside a number that the scan misreads. A section title
+  right under a speck of the scan is no heading (csapp 3.4.1), nor is the second line of a few titles (Israelology,
+  Wilsonianism); "Appendix B" and its title are one heading in the Dead Sea calendar book. Not covered: a second line
+  that is set in and begins with a capital still begins a paragraph; code and the labels of figures in csapp (some 560
+  headings); r04, whose text stands in a form object, where this route does not find it.
 - To change a rule, add invented lines to `tests/test_printed_lines.py` or a page to
   `tests/test_eb482_lines_into_paragraphs.py` first, then compare whole books: read the headings that go, count the letters
   (only page numbers and page heads may go), and look at where the note links lead.
@@ -1139,7 +1138,8 @@ page turn.
 
 ## Chapter labels, titles and "Ibid." among the running heads (EB-504)
 The heading step (`format_paragraphs_as_html`, FIX 3) takes a short line on 5 pages or more for a running header and keeps its
-first copy only. It compares lines without the page number at either end. Three kinds of real text are no longer lost that way:
+first copy only, unless its place says that it is text (EB-483, the next section). It compares lines without the page number
+at either end. Three kinds of real text are no longer lost that way:
 - A label keeps its number (`_without_page_number`, `_NUMBERED_LABELS`: chapter, part, book, section and so on). "Chapter 1" to
   "Chapter 8" had all been "chapter", and only the first stayed. Only the page number comes off "92 Chapter 2".
 - A chapter named like the book or its part (`own_titles`): a copy in type at least 1.2 times the text's and the header's usual
@@ -1150,6 +1150,29 @@ first copy only. It compares lines without the page number at either end. Three 
   more, Woodworker, Pegis and Israelology 1 more each; codex has 28 notes back and links 118 of its references (96).
 - Not covered: the column route's own check for heads (3 pages or more) still takes the number off a label; no kit book has one.
 - To change a rule, add an invented book to `tests/test_eb504_labels_titles_ibid.py` first.
+
+## Repeated lines that are text (EB-483)
+FIX 3 and the filter for frequent lines (`_mark_a2_running_headers`) counted how often a line comes back and never looked at
+where it stands. So a book lost the title of a section that every chapter has ("Conclusion", "Second Article"), the numbers of
+its sections and lines of its code. Now the place decides (`_text_among_copies`), in books laid out by columns too.
+- A running head stands in the first two or last two printed rows and at one height on every page, within 3% of the page's
+  height. When a line's words stand in that place on more than half of their pages, only the copies elsewhere are text: the
+  title that the head repeats. Otherwise all copies are, also those that happen to open a page. A head that a speck of the
+  scan pushes into the third row is still one: the height tells it. A line whose place is not known counts as a head.
+- A line with fewer than three letters is left to the old rule, for it is most often a speck or belongs to a figure. A line of
+  code ("}") and numbers that count on (`_numbers_that_count_on`: "I", "II", "III") are text by the rule above.
+- `_height` and `_amid_page` say where a paragraph stands; the line builder and the column route set them. EB-434's own
+  exception for sentences is gone, since this rule covers it.
+- 50-book kit: 25 books are byte for byte the same. The 25 others have 2,239 more lines and paragraphs (some 30,250
+  letters), and nothing that stood there is lost. Pegis has 375 article titles back, astrobiology 14 "Conclusion" where 1
+  stood, matthes 22 "Summary" and its file names, r07 and csapp code, Decline its section numbers, folio its scene
+  titles. h1 312 to 320, h2 1,440 to 1,476, h3 4,884 to 5,012. Note links: 16,600 of 16,601 are the same; the one that
+  went was a figure in csapp.
+- Known costs: 49 of the new h3 are code and figure labels in csapp, which has some 560 of that kind already (EB-482). A
+  chapter's "I" can stand in one block with the subtitle above it (Decline, 13 places). Left: code that stands at one height
+  in the second row (r07, 9 lines), and signs in csapp whose type is not monospaced.
+- To change the rule, add an invented book to `tests/test_eb483_repeated_section_headings.py` first, then compare whole books
+  and read both what comes back and what goes.
 
 ## Titles in the back matter (EB-495)
 From the notes on, a paragraph that matches a bookmark was a heading only under a few words ("Notes", "Index"), because the

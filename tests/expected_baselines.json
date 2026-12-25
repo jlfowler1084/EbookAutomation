@@ -438,10 +438,10 @@
   "Atomic Habits": {
     "headings": {
       "h1": 7,
-      "h2": 40,
-      "h3": 104
+      "h2": 43,
+      "h3": 114
     },
-    "toc_entries": 151,
+    "toc_entries": 164,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 0,
     "footnote_unlinked": 12,
@@ -461,12 +461,14 @@
       "8: How to Make a Habit Irresistible",
       "9: The Role of Family and Friends in Shaping Your Habits",
       "10: How to Find and Fix the Causes of Your Bad Habits",
+      "The 1st Law: Make It Obvious",
       "Inversion of the 2nd Law: Make It Unattractive",
       "THE 3RD LAW: Make It Easy",
       "11: Walk Slowly, but Never Backward",
       "12: The Law of Least Effort",
       "13: How to Stop Procrastinating by Using the Two-Minute Rule",
       "14: How to Make Good Habits Inevitable and Bad Habits Impossible",
+      "The 1st Law: Make It Obvious",
       "The 2nd Law: Make It Attractive",
       "The 4th Law: Make It Satisfying Inversion of the 1st Law: Make It Invisible",
       "Inversion of the 3rd Law: Make It Difficult",
@@ -475,6 +477,7 @@
       "15: The Cardinal Rule of Behavior Change",
       "16: How to Stick with Good Habits Every Day",
       "17: How an Accountability Partner Can Change Everything",
+      "The 1st Law: Make It Obvious",
       "Inversion of the 1st Law: Make It Invisible",
       "Inversion of the 2nd Law: Make It Unattractive",
       "ADVANCED TACTICS: How to Go from Being Merely Good to Being Truly Great",
@@ -510,6 +513,7 @@
       "8: How to Make a Habit Irresistible": "N THE 1940S, a Dutch scientist named Niko Tinbergen performe",
       "9: The Role of Family and Friends in Shaping Your Habits": "N 1965, a Hungarian man named Laszlo Polgar wrote a series o",
       "10: How to Find and Fix the Causes of Your Bad Habits": "N LATE 2012, I was sitting in an old apartment just a few bl",
+      "The 1st Law: Make It Obvious": "1.1: Fill out the Habits Scorecard. Write down your current ",
       "Inversion of the 2nd Law: Make It Unattractive": "2.4: Reframe your mind-set. Highlight the benefits of avoidi",
       "THE 3RD LAW: Make It Easy": "N THE FIRST day of class, Jerry Uelsmann, a professor at the",
       "11: Walk Slowly, but Never Backward": "N THE FIRST day of class, Jerry Uelsmann, a professor at the",
@@ -536,7 +540,7 @@
       "Acknowledgments": "Second, I am grateful to my family, not only for their suppo"
     },
     "pdf_pattern": "*Atomic*Habits*",
-    "captured_at": "2026-12-22T12:34:16.460885+00:00"
+    "captured_at": "2026-12-25T03:56:40.412248+00:00"
   },
   "Decline of the West": {
     "headings": {
@@ -568,8 +572,8 @@
       "THE STATE: 3",
       "THE FORM WORLD OF ECONOMIC LIFE: 1"
     ],
-    "blockquotes": 19,
-    "em_tags": 5491,
+    "blockquotes": 25,
+    "em_tags": 5522,
     "attributions": 0,
     "ligature_splits": 0,
     "double_spaces": 0,
@@ -578,12 +582,12 @@
     "chapter_openings": {
       "Decline of the West": "In the annotations to the volume I have followed the same co",
       "INTRODUCTION": "I",
-      "The MEANING OF NUMBERS": "IT IS NECESSARY to begin by drawing attention to certain bas",
+      "The MEANING OF NUMBERS": "I",
       "THE PROBLEM OF WORLD HISTORY: 1": "PHYSIOGNOMIC AND SYSTEMATIC",
       "MAKROKOSMOS: 1": "THE SYMBOLISM OF THE WORLD-PICTURE AND THE SPACE PROBLEM",
       "MUSIC AND PLASTIC: 1": "THE ARTS OF FORM",
       "SOUL IMAGE AND LIFE FEELING: 1": "ON THE FORM OF THE SOUL",
-      "FAUSTIAN AND APOLLINIAN NATURE KNOWLEDGE": "HELMHOLTZ OBSERVED, in a lecture of 1869 that has become fam",
+      "FAUSTIAN AND APOLLINIAN NATURE KNOWLEDGE": "I",
       "ORIGIN AND LANDSCAPE: 1": "(A) THE COSMIC AND THE MICROCOSM",
       "ORIGIN AND LANDSCAPE: 3": "(C) THE RELATIONS BETWEEN THE CULTURES",
       "CITIES AND PEOPLES: 1": "(A) THE SOUL OF THE CITY",
@@ -595,7 +599,7 @@
       "THE FORM WORLD OF ECONOMIC LIFE: 1": "(A) MONEY"
     },
     "pdf_pattern": "*Decline*West*",
-    "captured_at": "2026-12-22T12:37:22.503665+00:00"
+    "captured_at": "2026-12-25T03:56:45.149774+00:00"
   },
   "Dionysius": {
     "headings": {
@@ -682,9 +686,9 @@
     "headings": {
       "h1": 2,
       "h2": 15,
-      "h3": 12
+      "h3": 17
     },
-    "toc_entries": 29,
+    "toc_entries": 34,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 0,
     "footnote_unlinked": 0,
@@ -705,7 +709,7 @@
       "11. “Male and Female He Created Them” (Genesis 1:27). Interpreting Gender after Darwin",
       "13. The Plausibility of Creationism. A Sociological Comment"
     ],
-    "blockquotes": 9,
+    "blockquotes": 10,
     "em_tags": 1229,
     "attributions": 0,
     "ligature_splits": 0,
@@ -730,7 +734,7 @@
     },
     "pdf_pattern": "*Genesis*",
     "pdf_exclude": "Kass",
-    "captured_at": "2026-12-22T12:38:35.653037+00:00"
+    "captured_at": "2026-12-25T03:57:16.095591+00:00"
   },
   "Fate of Empires (Glubb)": {
     "headings": {
@@ -1069,6 +1073,24 @@
           "toc_entries"
         ],
         "reason": "Lines that the printer set as one paragraph are one paragraph, whatever the type does, and a table's cell or a cut sentence is no heading. h3: Mexico 34 -> 12 (figure labels and the cells of a table), Python in Easy Steps 116 -> 26 (operators, methods and column heads of its tables), Atomic Habits 112 -> 104, Dionysius 31 -> 18 (the labels of its title record), Genesis (Barton) 13 -> 12; every heading that went was read, none is a title. Atomic Habits h2 41 -> 40: a sentence of the text in bold. Dionysius links 532 references (468), and 41 stay open (169): the notes at the foot of a page no longer end a sentence, and a note's number that goes over the page with it finds its note. Genesis (Barton): three titles cut in two are whole, so the openings of two chapters are no longer the second half of their title, and the list of contributors begins with its first entry again. blockquotes and em_tags follow the paragraphs."
+      },
+      {
+        "ticket": "EB-483",
+        "date": "2026-12-24",
+        "books": [
+          "Atomic Habits",
+          "Decline of the West",
+          "Genesis (Barton)"
+        ],
+        "fields": [
+          "blockquotes",
+          "chapter_openings",
+          "em_tags",
+          "h2_headings",
+          "headings",
+          "toc_entries"
+        ],
+        "reason": "A line that a book repeats is a running header only where running headers stand: in the first or last two rows of the page and at one height on every page. Elsewhere it is text and stays. Atomic Habits: the titles of the tables at the end of a part come back (h2 40 -> 43, h3 104 -> 114). Genesis (Barton): \"NOTES\" stands at the end of all 14 chapters, not of 5 (h3 12 -> 17; the others are paragraphs). Decline of the West: the numbers of the sections are back, so two more chapters open with \"I\", as the book prints them, and the 61 labels \"[Return]\" that were dropped stand behind their notes, as the others do. No heading, link or letter that stood there before is gone."
       }
     ]
   }

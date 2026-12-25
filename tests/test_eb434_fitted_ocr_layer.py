@@ -74,7 +74,7 @@ def test_each_printed_paragraph_is_one_paragraph(tmp_path):
     assert all(p["text"].endswith("so it was.") for p in paras)
     assert len({p["font_size"] for p in paras}) == 1
     assert any("EB-434" in entry for entry in log)
-    assert all(p.get("_running_text") and p.get("_inside_page") for p in paras)
+    assert all(p.get("_running_text") for p in paras)
 
 
 def test_a_paragraph_goes_on_into_the_foot_of_the_page(tmp_path):
@@ -185,20 +185,18 @@ def _html(repeated, amid=8, **kw):
 
 
 def test_a_repeated_sentence_amid_the_text_is_kept():
-    assert _html("We proceed thus to the First Article:", _inside_page=True).count("We proceed thus") == 8
+    assert _html("We proceed thus to the First Article:", _amid_page=True).count("We proceed thus") == 8
 
 
 def test_a_sentence_amid_the_text_does_not_count_towards_a_running_head():
     """Amid the text on four pages, at the edge of four more: four copies at the edge are no running head."""
-    assert _html("We proceed thus to the First Article:", amid=4, _inside_page=True).count("We proceed thus") == 8
+    assert _html("We proceed thus to the First Article:", amid=4, _amid_page=True).count("We proceed thus") == 8
 
 
 def test_a_sentence_amid_the_text_is_kept_though_a_running_head_has_its_words():
-    """Amid the text on two pages, at the edge of six more: those are a running head, of which the first is kept."""
-    assert _html("We proceed thus to the First Article:", amid=2, _inside_page=True).count("We proceed thus") == 3
+    """Amid the text on two pages, at the edge of six more: those are a running head, and the text has its words already."""
+    assert _html("We proceed thus to the First Article:", amid=2, _amid_page=True).count("We proceed thus") == 2
 
 
-@pytest.mark.parametrize("text, kw", [("We proceed thus to the First Article:", {}), ("First Article", {"_inside_page": True})],
-                         ids=["not known to be amid the text", "too short for a sentence"])
-def test_other_repeated_lines_are_still_taken_for_running_heads(text, kw):
-    assert _html(text, **kw).count(text) == 1
+def test_a_repeated_line_whose_place_is_not_known_is_still_taken_for_a_running_head():
+    assert _html("We proceed thus to the First Article:").count("We proceed thus") == 1

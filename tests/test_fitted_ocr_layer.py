@@ -232,22 +232,6 @@ def test_notes_with_their_numbers_set_out_begin_at_the_number():
     assert starts(lines) == [3, 7]
 
 
-# ---------------------------------------------------------------- lines well inside the page
-
-def test_the_first_and_last_two_rows_of_a_page_are_not_inside_it():
-    lines = prose(9)
-    even(lines)
-    assert [n for n, ln in enumerate(lines) if ln.get("_inside")] == [2, 3, 4, 5, 6]
-
-
-def test_a_short_sentence_amid_the_text_is_inside_the_page():
-    lines = prose(9)
-    lines[3]["x1"] = 200
-    lines[4].update(x0=LEFT + 12, x1=250, text="We proceed thus to the First Article:")
-    even(lines)
-    assert lines[4].get("_inside")
-
-
 # ---------------------------------------------------------------- pieces of one printed line
 
 def test_pieces_of_a_printed_line_come_from_left_to_right():
