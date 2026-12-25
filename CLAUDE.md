@@ -181,6 +181,15 @@ EbookAutomation/
 - Use `tkinter` for GUI components
 - For new Python code, follow the `python-core` global skill (`~/.claude/skills/python-core/SKILL.md`)
 
+### Batch jobs share the PC with the local Flash model (EB-510)
+This covers one-off scripts in a scratch folder too: such a script with 20 workers helped to use up the RAM on 2026-12-24.
+- **Workers:** a script that opens books starts at most `batch_limits.worker_limit()` processes: (free GB - 16) / 2, at least
+  1 and at most 8.
+- **CPU:** a batch or a render runs inside `with batch_limits.below_normal_priority():` (`tools/batch_limits.py`). The processes
+  it starts inherit that. Beside one render and seven extractions Flash generated 41 tokens per second with that load at normal
+  priority and 88 with it below normal; alone it generates 108.
+- `kokoro_synth.render_book` does this itself, so every render has it. A single conversion keeps normal priority.
+
 ## Key Components
 ### settings.json (Pipeline Config — NOT Claude Code settings)
 Contains paths for Calibre, Balabolka, FFmpeg, inbox/output directories, voice settings.

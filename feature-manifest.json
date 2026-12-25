@@ -308,6 +308,7 @@
     {"path": "tools/kokoro_lexicon.py", "type": "python_script", "min_lines": 130},
     {"path": "config/kokoro_lexicon.json", "type": "config", "min_lines": 120},
     {"path": "tools/proc_tree.py", "type": "python_script", "min_lines": 120},
+    {"path": "tools/batch_limits.py", "type": "python_script", "min_lines": 80},
     {"path": "tools/llm_providers/text_provider.py", "type": "python_script", "min_lines": 100},
     {"path": "tools/vqa_determinism_check.py", "type": "python_script", "min_lines": 300},
     {"path": "tools/llm_targets/resolve.py", "type": "python_script", "min_lines": 250},

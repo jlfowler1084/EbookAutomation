@@ -57,6 +57,7 @@ from typing import NoReturn
 
 import numpy as np
 
+import batch_limits
 import kokoro_lexicon as lx
 
 log = logging.getLogger(__name__)
@@ -675,6 +676,7 @@ def _stitch_existing(chapters: list, wav_dir: Path, m4b_path: Path, ffmpeg: str)
     return 0 if stitch_to_m4b(wav_files, m4b_path, ffmpeg) else 1
 
 
+@batch_limits.below_normal_priority()
 def render_book(kokoro, input_path: Path, output_dir: Path, voice: str, speed: float, *,
                 pauses: dict | None = None, plan: str = DEFAULT_PLAN, measure=None,
                 stitch: bool = False, ffmpeg: str = "ffmpeg", lexicon: Sequence[lx.Entry] = ()) -> int:
@@ -683,6 +685,7 @@ def render_book(kokoro, input_path: Path, output_dir: Path, voice: str, speed: f
     measure(text) is the phoneme count used to plan the pieces; by default it asks the
     loaded model's own tokenizer. A caller that rewrites phonemes can pass its own.
     lexicon rewrites the sounds of each piece after the pieces are planned.
+    The render runs at below-normal CPU priority, so the local Flash model gets the CPU first (EB-510).
     """
     if not lexicon:
         return _render_chapters(kokoro, input_path, output_dir, voice, speed, pauses, plan, measure, stitch, ffmpeg)
