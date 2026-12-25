@@ -58,9 +58,9 @@
     "headings": {
       "h1": 4,
       "h2": 8,
-      "h3": 34
+      "h3": 12
     },
-    "toc_entries": 46,
+    "toc_entries": 24,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 713,
     "footnote_unlinked": 1,
@@ -75,7 +75,7 @@
       "Conclusion"
     ],
     "blockquotes": 1,
-    "em_tags": 969,
+    "em_tags": 939,
     "attributions": 0,
     "ligature_splits": 1,
     "double_spaces": 0,
@@ -229,9 +229,9 @@
     "headings": {
       "h1": 0,
       "h2": 93,
-      "h3": 116
+      "h3": 26
     },
-    "toc_entries": 209,
+    "toc_entries": 119,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 0,
     "footnote_unlinked": 51,
@@ -331,7 +331,7 @@
       "Freezing the program"
     ],
     "blockquotes": 10,
-    "em_tags": 97,
+    "em_tags": 127,
     "attributions": 0,
     "ligature_splits": 0,
     "double_spaces": 0,
@@ -438,10 +438,10 @@
   "Atomic Habits": {
     "headings": {
       "h1": 7,
-      "h2": 41,
-      "h3": 112
+      "h2": 40,
+      "h3": 104
     },
-    "toc_entries": 160,
+    "toc_entries": 151,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 0,
     "footnote_unlinked": 12,
@@ -473,7 +473,6 @@
       "Inversion of the 4th Law: Make It Unsatisfying",
       "THE 4TH LAW: Make It Satisfying",
       "15: The Cardinal Rule of Behavior Change",
-      "The Cardinal Rule of Behavior Change: What is immediately",
       "16: How to Stick with Good Habits Every Day",
       "17: How an Accountability Partner Can Change Everything",
       "Inversion of the 1st Law: Make It Invisible",
@@ -488,8 +487,8 @@
       "How to Apply These Ideas to Parenting",
       "Acknowledgments"
     ],
-    "blockquotes": 2,
-    "em_tags": 564,
+    "blockquotes": 1,
+    "em_tags": 571,
     "attributions": 0,
     "ligature_splits": 0,
     "double_spaces": 0,
@@ -523,7 +522,6 @@
       "Inversion of the 4th Law: Make It Unsatisfying": "N THE LATE 1990S, a public health worker named Stephen Luby ",
       "THE 4TH LAW: Make It Satisfying": "N THE LATE 1990S, a public health worker named Stephen Luby ",
       "15: The Cardinal Rule of Behavior Change": "N THE LATE 1990S, a public health worker named Stephen Luby ",
-      "The Cardinal Rule of Behavior Change: What is immediately": "rewarded is repeated. What is immediately punished is avoide",
       "16: How to Stick with Good Habits Every Day": "N 1993, a bank in Abbotsford, Canada, hired a twenty-three-y",
       "17: How an Accountability Partner Can Change Everything": "FTER SERVING AS a pilot in World War II, Roger Fisher attend",
       "Inversion of the 1st Law: Make It Invisible": "1.5: Reduce exposure. Remove the cues of your bad habits fro",
@@ -603,15 +601,15 @@
     "headings": {
       "h1": 5,
       "h2": 30,
-      "h3": 31
+      "h3": 18
     },
-    "toc_entries": 66,
+    "toc_entries": 53,
     "toc_max_depth": 3,
-    "footnote_linked_pairs": 468,
-    "footnote_unlinked": 169,
+    "footnote_linked_pairs": 532,
+    "footnote_unlinked": 41,
     "h2_headings": [
       "Table of Contents",
-      "Chapter 12. Concerning 'Holy of holies,' 'King of kings,' 'Lord of lords,' 'God of gods.'. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 111 Chapter 13. Concerning 'Perfect' and 'One.'. . . . . . . . . . . . . . . . . . . p. 113 The Mystical Theology. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 118 The Influence of Dionysius in Religious History. . . . . . . . . . . . . . . . . . p. 124 I nd ex . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 134 Index to Text. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 134 Index to Notes and Introduction. . . . . . . . . . . . . . . . . . . . . . . . . . . p. 135 Indexes. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 138 Index of Scripture References. . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 138 Greek Words and Phrases. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 140 Latin Words and Phrases. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 143 French Words and Phrases. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 144 Index of Pages of the Print Edition. . . . . . . . . . . . . . . . . . . . . . . . . p. 144",
+      "Chapter 12. Concerning 'Holy of holies,' 'King of kings,' 'Lord of lords,' 'God of gods.'. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 111 Chapter 13. Concerning 'Perfect' and 'One.'. . . . . . . . . . . . . . . . . . . p. 113 The Mystical Theology. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 118 The Influence of Dionysius in Religious History. . . . . . . . . . . . . . . . . . p. 124 I nd ex . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 134",
       "Preface",
       "INTRODUCTION",
       "THE DIVINE NAMES",
@@ -641,8 +639,8 @@
       "Index of Latin Words and Phrases",
       "Index of French Words and Phrases"
     ],
-    "blockquotes": 20,
-    "em_tags": 509,
+    "blockquotes": 18,
+    "em_tags": 510,
     "attributions": 0,
     "ligature_splits": 0,
     "double_spaces": 0,
@@ -650,7 +648,7 @@
     "has_front_matter_h1": false,
     "chapter_openings": {
       "Table of Contents": "iii",
-      "Chapter 12. Concerning 'Holy of holies,' 'King of kings,' 'Lord of lords,' 'God of gods.'. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 111 Chapter 13. Concerning 'Perfect' and 'One.'. . . . . . . . . . . . . . . . . . . p. 113 The Mystical Theology. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 118 The Influence of Dionysius in Religious History. . . . . . . . . . . . . . . . . . p. 124 I nd ex . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 134 Index to Text. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 134 Index to Notes and Introduction. . . . . . . . . . . . . . . . . . . . . . . . . . . p. 135 Indexes. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 138 Index of Scripture References. . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 138 Greek Words and Phrases. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 140 Latin Words and Phrases. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 143 French Words and Phrases. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 144 Index of Pages of the Print Edition. . . . . . . . . . . . . . . . . . . . . . . . . p. 144": "iv",
+      "Chapter 12. Concerning 'Holy of holies,' 'King of kings,' 'Lord of lords,' 'God of gods.'. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 111 Chapter 13. Concerning 'Perfect' and 'One.'. . . . . . . . . . . . . . . . . . . p. 113 The Mystical Theology. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 118 The Influence of Dionysius in Religious History. . . . . . . . . . . . . . . . . . p. 124 I nd ex . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . p. 134": "Index to Text. . . . . . . . . . . . . . . . . . . . . . . .",
       "Preface": "THE translations of which the present volume consists are th",
       "INTRODUCTION": "THE writings here translated are among the extant works of a",
       "THE DIVINE NAMES": "Chapter I. Introductory. The Purpose of the Treatise. Doctri",
@@ -684,9 +682,9 @@
     "headings": {
       "h1": 2,
       "h2": 15,
-      "h3": 13
+      "h3": 12
     },
-    "toc_entries": 30,
+    "toc_entries": 29,
     "toc_max_depth": 3,
     "footnote_linked_pairs": 0,
     "footnote_unlinked": 0,
@@ -707,8 +705,8 @@
       "11. “Male and Female He Created Them” (Genesis 1:27). Interpreting Gender after Darwin",
       "13. The Plausibility of Creationism. A Sociological Comment"
     ],
-    "blockquotes": 6,
-    "em_tags": 1257,
+    "blockquotes": 9,
+    "em_tags": 1229,
     "attributions": 0,
     "ligature_splits": 0,
     "double_spaces": 0,
@@ -716,18 +714,18 @@
     "has_front_matter_h1": false,
     "chapter_openings": {
       "Acknowledgments": "I wish to thank the directors of the Institute of Advanced S",
-      "Contents": "Stephen C. Barton is Reader in New Testament, Department of ",
-      "Contributors": "Stephen C. Barton is Reader in New Testament, Department of ",
+      "Contents": "Jeff Astley is Director of the North of England Institute of",
+      "Contributors": "Jeff Astley is Director of the North of England Institute of",
       "Introduction": "Stephen C. Barton and David Wilkinson",
       "1. How Should One Read the Early Chapters of Genesis?": "Walter Moberly",
       "2. Genesis before Darwin. Why Scripture Needed Liberating from Science": "Why Scripture Needed Liberating from Science",
       "3. The Six Days of Creation According to the Greek Fathers": "Andrew Louth",
-      "4. The Hermeneutics of Reading Genesis after Darwin": "Genesis after Darwin",
+      "4. The Hermeneutics of Reading Genesis after Darwin": "Richard S. Briggs",
       "6. Genesis and the Scientists. Dissonance among the Harmonizers": "John Hedley Brooke",
       "7. Science and Religion in 19th- and 20th Century Landscape Art": "David Brown",
       "8. Reading Genesis 1-3 in the Light of Modern Science": "David Wilkinson",
       "Reading Modern Science in the Light of Genesis 1-3": "The first option is that of six-day creationism, which uses ",
-      "11. “Male and Female He Created Them” (Genesis 1:27). Interpreting Gender after Darwin": "Them” (Genesis 1:27)",
+      "11. “Male and Female He Created Them” (Genesis 1:27). Interpreting Gender after Darwin": "Interpreting Gender after Darwin",
       "13. The Plausibility of Creationism. A Sociological Comment": "A Sociological Comment"
     },
     "pdf_pattern": "*Genesis*",
@@ -1049,6 +1047,28 @@
           "footnote_unlinked"
         ],
         "reason": "The PDF's own links from its note numbers to its notes now decide which note a reference leads to. Decline of the West: 0 -> 1213 references linked; its notes begin with a raised number, which had counted as an unlinked reference too, so the unlinked ones fall from 2382 to 19 (13 of them exponents and formulas, one the number of a note whose reference stands in a heading)."
+      },
+      {
+        "ticket": "EB-482",
+        "date": "2026-12-24",
+        "books": [
+          "Mexico",
+          "Python in Easy Steps",
+          "Atomic Habits",
+          "Dionysius",
+          "Genesis (Barton)"
+        ],
+        "fields": [
+          "blockquotes",
+          "chapter_openings",
+          "em_tags",
+          "footnote_linked_pairs",
+          "footnote_unlinked",
+          "h2_headings",
+          "headings",
+          "toc_entries"
+        ],
+        "reason": "Lines that the printer set as one paragraph are one paragraph, whatever the type does, and a table's cell or a cut sentence is no heading. h3: Mexico 34 -> 12 (figure labels and the cells of a table), Python in Easy Steps 116 -> 26 (operators, methods and column heads of its tables), Atomic Habits 112 -> 104, Dionysius 31 -> 18 (the labels of its title record), Genesis (Barton) 13 -> 12; every heading that went was read, none is a title. Atomic Habits h2 41 -> 40: a sentence of the text in bold. Dionysius links 532 references (468), and 41 stay open (169): the notes at the foot of a page no longer end a sentence, and a note's number that goes over the page with it finds its note. Genesis (Barton): three titles cut in two are whole, so the openings of two chapters are no longer the second half of their title, and the list of contributors begins with its first entry again. blockquotes and em_tags follow the paragraphs."
       }
     ]
   }

@@ -632,6 +632,7 @@ class RunWorld(World):
         (self.root / "tools" / "hidden_text.py").write_text("# hidden\n", encoding="utf-8")
         (self.root / "tools" / "scan_pictures.py").write_text("# pictures\n", encoding="utf-8")
         (self.root / "tools" / "ink_note_marks.py").write_text("# ink\n", encoding="utf-8")
+        (self.root / "tools" / "printed_lines.py").write_text("# lines\n", encoding="utf-8")
         (self.root / "tools" / "text_check_book.py").write_text("# check\n", encoding="utf-8")
         self.call_log = tmp_path / "calls.jsonl"
         self.call_log.write_text(json.dumps({"job_kind": "production", "endpoint": TEXT_EP, "outcome": "ok"}) + "\n",
