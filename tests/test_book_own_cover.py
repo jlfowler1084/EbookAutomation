@@ -324,9 +324,10 @@ def test_calibre_is_given_only_a_copy_and_only_options_that_read(book, temp_root
     before = (book.read_bytes(), book.stat().st_mtime_ns)
     read(book, calibre)
     (argv, _), = calibre.calls
-    program, copy, opf_option, opf, cover_option, cover, rendered = argv
+    # Exactly these: --disallow-rendered-cover, which stood here, makes Calibre write the file it reads (EB-496).
+    program, copy, opf_option, opf, cover_option, cover = argv
     assert program == str(EBOOK_META)
-    assert (opf_option, cover_option, rendered) == ("--to-opf", "--get-cover", "--disallow-rendered-cover")
+    assert (opf_option, cover_option) == ("--to-opf", "--get-cover")
     for named in (copy, opf, cover):
         assert Path(named).is_relative_to(temp_root)
     assert Path(copy).suffix == ".kfx"
@@ -363,6 +364,37 @@ def test_what_calibre_prints_goes_nowhere(capfd):
     child = f"import sys; print('{CANARY}'); print('{CANARY}', file=sys.stderr)"
     book_own_cover.run_calibre([sys.executable, "-c", child], 60)
     assert capfd.readouterr() == ("", "")
+
+
+def test_what_a_script_prints_goes_into_the_file_it_is_given_and_nowhere_else(capfd, tmp_path):
+    child = "import sys; print('a fixed code'); print('an error', file=sys.stderr)"
+    said = tmp_path / "said.txt"
+    book_own_cover.run_calibre([sys.executable, "-c", child], 60, stdout=said)
+    assert said.read_text(encoding="utf-8").split() == ["a", "fixed", "code"]
+    assert capfd.readouterr() == ("", "")
+    said.unlink()       # the runner holds it no longer
+
+
+def test_the_file_is_let_go_also_when_the_call_is_stopped_at_its_time_limit(tmp_path):
+    said = tmp_path / "said.txt"
+    with pytest.raises(subprocess.TimeoutExpired) as stopped:
+        book_own_cover.run_calibre([sys.executable, "-c", "import time; time.sleep(60)"], 0.5, stdout=said)
+    said.unlink()       # while the error is still held, and with it the runner's own names
+    assert stopped.value.timeout == 0.5
+
+
+def test_the_covers_own_bytes_are_given_only_when_asked_for(book):
+    cover = picture(size=(1600, 2400))
+    assert read(book, Calibre(cover=cover)).cover_data is None
+    own = read_own(book, ebook_meta=EBOOK_META, run=Calibre(cover=cover), keep_cover=True)
+    assert own.cover_data == cover and hashlib.sha256(own.cover_data).hexdigest() == own.cover_sha256
+    with Image.open(io.BytesIO(own.cover_jpeg)) as written:
+        assert max(written.size) == 1000        # the sheet's picture is still the small one
+
+
+def test_a_cover_that_cannot_be_used_is_not_given_either(book):
+    own = read_own(book, ebook_meta=EBOOK_META, run=Calibre(cover=b"not a picture"), keep_cover=True)
+    assert own.state == "unreadable:cover_not_image" and own.cover_data is None
 
 
 def test_importing_the_module_prints_nothing():
