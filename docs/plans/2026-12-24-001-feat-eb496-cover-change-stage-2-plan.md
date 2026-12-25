@@ -1817,13 +1817,43 @@ What the marks do not count:
 
 The runs (Joe's go covers three). Run 1 was a trial of two queries; Google's Books API refused
 both (429, a quota of 0), and it was never judged. That finding moved the list to Open Library.
-Run 2 is the one above. **One run is left,** kept for Unit 10's changes to the match. Requests
+Run 2 is the one above. The third was kept for
+Unit 10's changes to the match (below). Requests
 outside the runs, all with the set's own invented queries: one to read Google's refusal, a probe of
 12 while the routes were rebuilt, and two wiring checks of the sender (23 and 27 requests). The
 last came after the code review: three queries asked again gave run 2's answers, try for try.
 
 Run 2 was judged with the code of its commit. The review's fixes came after it, so `verdict --run
 2` now answers `changed:code`, as it should; the tables it wrote stand.
+
+**What the last run showed (run 3, 2026-12-24, with Unit 10's changes to the match and the choice).**
+Verdict: **pass**. The same 21 queries, 295 requests, the floor at 500 px, no address refused. One
+of 135 questions for a picture failed and decided nothing.
+
+| Kind | Queries | found | too_small | no_cover | year_differs | none_found | found: right book | found: actual cover |
+|---|---|---|---|---|---|---|---|---|
+| recent | 10 | 6 | 1 | 2 | 1 | 0 | 6 | 6 |
+| old | 4 | 4 | 0 | 0 | 0 | 0 | 4 | 0 |
+| trap | 4 | 3 | 0 | 1 | 0 | 0 | 3 | 3 |
+| variant | 2 | 2 | 0 | 0 | 0 | 0 | 2 | 2 |
+| nonsense | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
+
+| Route | Editions asked | A picture came | Passed the rule | Under the floor | No cover | Median long side | Largest |
+|---|---|---|---|---|---|---|---|
+| Google by ISBN | 45 | 10 | 6 | 0 | 35 | 1,666 | 3,319 |
+| Open Library, original | 45 | 34 | 30 | 3 | 10 | 1,738 | 5,170 |
+| Open Library, large | 45 | 35 | 31 | 3 | 10 | 500 | 500 |
+
+- **Titles without their colon are found now:** both variant queries got the right book's cover.
+- **The recent titles are as before:** the same 6 of 10, 3 of them 500 px high.
+- **No old title got an actual cover:** three title pages and a cloth binding (4 of the 15 pictures
+  found). For one of them an actual cover of 500 px was there, and the title page was larger. So a
+  cover found for an old book is most likely one that the reading after the pass takes back.
+- **One trap query lost its cover.** Of the 7 editions of the year three are tried, those with an ISBN
+  first, and none of the three has a cover. Trying the editions that name a cover first would mend
+  it. It is not done: the lookup that was rehearsed is the one that runs, and no run is left.
+
+Joe's go for the rehearsal is used up.
 
 - [ ] **Unit 10: `find`, and the first lookup on the real sheet**
 

@@ -1351,7 +1351,7 @@ asks so that a chosen cover stays when its book is converted again (`chosen`).
 `apply --rehearse` have run (four cuts, 2026-12-24), and they change no book. The mail copy's cover and the question
 at conversion reach Joe's own sends and conversions once the tree he runs them from has them.
 - **Each real step needs Joe's go:** the first change to real Kindle files, and the lookup with his titles. A rehearsal
-  run sends requests to the real book sites: his go of 2026-12-24 covers three runs, and two are used.
+  run sends requests to the real book sites: his go of 2026-12-24 covered three runs, and all are used.
 - `tools/cover_picture.py` is the one rule for a file that may become a cover (`check`): a JPEG or a PNG of one frame,
   upright or square, not blank, at least 500 px on its long side (`MIN_LONG_SIDE`). It is written out again as this
   project's own JPEG, never enlarged, made smaller above 2,560 px. Codes: `not_a_picture`, `several_frames`, `too_large`,
@@ -1393,11 +1393,12 @@ at conversion reach Joe's own sends and conversions once the tree he runs them f
   (`set_not_committed`, `changed:set`, `changed:code`, `not_a_full_run`, `no_run`, `unknown_id`); 3 usage or
   infrastructure. A run is judged only by the code that made it: after any change to the three tools an older run
   answers `changed:code`, and the tables written before stand.
-- Run 2 (2026-12-24) passed: of 10 recent titles 6 were found with the right book's actual cover (the mark is 3), no
-  query got another book's cover, and the nonsense title matched nothing; 214 requests, every host on the list. What
-  the marks do not count: 3 of the 12 pictures found are a title page or a bare binding (scans of old books), half of
-  the recent covers are exactly 500 px, a title written without its colon found nothing, and the first edition that
-  passes is taken, not the largest. The plan's Unit 10 mends the last two, measured by the third run.
+- Run 3 (2026-12-24) passed, with the lookup as it stands: of 10 recent titles 6 were found with the right book's actual
+  cover (the mark is 3), no query got another book's cover, and the nonsense title matched nothing; 295 requests, every
+  host on the list. A title written without its colon is found now (run 2 had found none). What the marks do not count:
+  4 of the 15 pictures found are a title page or a cloth binding, one for each of the 4 old titles, because the largest
+  picture is taken and scans are large; and half of the recent covers are exactly 500 px. Known limit: three editions are
+  tried, those with an ISBN first, so a much-reprinted title can end as `no_cover` though a later edition has one.
 - `tools/cover_file.py` changes one book and puts it back: its Kindle file and the EPUB beside it (`<stem>.epub`), as
   one change. `change` works on copies under names that say nothing. A copy takes the book's place only after four
   checks: it opens; its details are as before, as Calibre reads them and as the file stores them; the cover read back
@@ -1561,7 +1562,7 @@ at conversion reach Joe's own sends and conversions once the tree he runs them f
   `lookups.json`, `journal.jsonl`, `result\`, `kept\`, `set_aside\` or `pictures\`, which hold file names, titles and books. Stdout is
   one JSON line of counts, row ids and fixed codes. No line and no log entry holds a title, an author, a file name or
   a path.
-- Plan: `docs/plans/2026-12-24-001-feat-eb496-cover-change-stage-2-plan.md` (run 2's tables are under its Unit 9).
+- Plan: `docs/plans/2026-12-24-001-feat-eb496-cover-change-stage-2-plan.md` (the tables of runs 2 and 3 are under its Unit 9).
 
 ## Book intake decisions (EB-402)
 `tools/book_intake.py decide` and `approve` write Joe's decisions on the review sheet to the decision record and move
