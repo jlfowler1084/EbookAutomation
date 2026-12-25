@@ -174,8 +174,8 @@ Requirements are the origin's. "Stage 3" means the plan for generated covers.
 ### Relevant Code and Patterns
 
 - `tools/book_own_cover.py`: `read_own` reads a file's own details and cover with `ebook-meta` on a
-  copy under a neutral name (`--to-opf --get-cover --disallow-rendered-cover`), judged by the files
-  written, never by the exit code. `run_calibre` starts Calibre under a time limit and stops the whole
+  copy under a neutral name (`--to-opf --get-cover`; until Unit 2 also `--disallow-rendered-cover`,
+  which made the read a write), judged by the files written, never by the exit code. `run_calibre` starts Calibre under a time limit and stops the whole
   process tree. `find_ebook_meta` finds the program. `is_missing_title` and `is_missing_author` are
   R22's rule. `_rewrite_picture` shrinks to 1,000 px for the sheet, so the full-size cover needs a
   reader of its own.
@@ -269,13 +269,21 @@ Requirements are the origin's. "Stage 3" means the plan for generated covers.
   the cover (by digest) must agree. A copy that fails is thrown away and the book is not touched.
   *Why:* the writer reports success when it wrote nothing, "apply all" has no human look, and a KFX
   is written whole: plain text alone would not show a lost plate, a lost note link or a new ASIN.
-- **The writer per format is fixed by a probe, and the checks do not depend on it.** `ebook-meta
-  --cover` for KFX (the only way in) and by default for EPUB (tried on 2026-12-24, byte for byte).
-  `ebook-polish --cover` where `ebook-meta` cannot serve: an AZW3 whose cover comes back squeezed, an
-  EPUB with no cover to replace. The writer is always given the picture under a name that ends in
-  `.jpg`: `ebook-meta` takes the picture's format from its name, and the KFX writer passes anything
-  else by without an error. Unit 2 begins with the probe on scratch copies, and the probe is a gate
-  for KFX (see Unit 2).
+  *As built (Unit 2):* the cover read back must be the offered picture byte for byte; no difference
+  is allowed. The details are compared twice, as Calibre reads them and as the file stores them,
+  because the reading hides a stored change. An EPUB is compared in the same unpacked form as a
+  Kindle file: every member byte for byte but the OPF and the page that shows the cover.
+- **The writer per format is fixed by a probe, and the checks do not depend on it.** As the probe
+  fixed it (Unit 2, 2026-12-24): a KFX takes its cover from `tools/kfx_cover_only.py`, a script run
+  under Calibre's own Python that calls the KFX Output plugin's library with the cover alone. The
+  EPUB beside a Kindle file takes it by `ebook-polish --cover`. An AZW3 has no writer in this stage
+  (`not_a_kfx`); none of the 92 Kindle files is one. `ebook-meta --cover`, which this plan expected
+  to use, is used for nothing. On a KFX it stores every detail Calibre read once more: a date on
+  the first of a month came back a day later in 7 scratch copies of 7, an author in another form
+  in 1. On an EPUB it writes the whole block of details again, adds an identifier, shrinks the
+  picture to fit 1650 x 2200 and leaves the cover's page at the old size. The writer is always
+  given the picture under a name that ends in `.jpg`. The gate for KFX (see Unit 2) is passed with
+  no departure from R12.
 - **A book and its mail copy are one change.** When `<stem>.epub` lies beside the Kindle file, both
   working copies are made and checked before either file is swapped, and the journal holds one intent
   and one commit for the pair. When the Kindle file cannot take the cover, the EPUB is not tried.
@@ -562,31 +570,41 @@ Requirements are the origin's. "Stage 3" means the plan for generated covers.
 ### Deferred to Implementation
 
 - **Which writer serves AZW3, and an EPUB without a cover:** the probe of Unit 2 tries `ebook-meta` and
-  `ebook-polish` on scratch copies and the checks decide.
+  `ebook-polish` on scratch copies and the checks decide. *Answered (Unit 2):* an AZW3 gets no
+  writer in this stage. An EPUB that declares no cover gets one from `ebook-polish`, with its page.
 - **Whether a file with no title or no author of its own can take a cover without gaining one.**
   `ebook-meta` writes a title from the file name and "Unknown" for a missing author. Stage 1's reader
   takes "Unknown" for "none", so the comparison must not let that hide a change a later reader would
   see. If the probe shows the details change, such a file is refused (`details_changed`) until a
-  writer is found that leaves them.
+  writer is found that leaves them. *Answered (Unit 2):* the cover-only writer stores no detail at
+  all, so such a file gains none; shown on a scratch copy of each kind.
 - **How long the content comparison of a large Kindle file takes, and which unpacked form it uses.**
   The probe times the smallest, a middle and the largest file (745.6 MB), and picks the form that
   keeps markup, links, the contents list and the pictures. It runs the comparison twice on an
   unchanged file: two conversions of the same bytes must agree, or the check would refuse every
-  book. The default is to compare every file.
+  book. The default is to compare every file. *Answered (Unit 2):* the form is the EPUB that the KFX
+  Input plugin makes of a Kindle file, written out in a normal form. Two unpackings of one file
+  differ in one line, the time of the unpacking, which the form leaves out. A write took 1.4 to
+  5.2 s (the largest file), so the limit of a Calibre step (300 s and 4 s a MB) is kept.
 - **Whether KFX Output is set to write all of a file's details anew** (off by default; on, every
   write would give the book a new ASIN). The probe reads the setting and compares the identifiers
-  before and after.
+  before and after. *Answered (Unit 2):* the setting acts only in the plugin's writer for Calibre,
+  which the cover-only script does not go through. The identifiers were the same before and after
+  on every copy.
 - **Whether the mail copy may take a cover that the Kindle file refused.** Today the pair has one
   outcome. If any ticked book ends that way in the first passes, the choices are weighed before
   Unit 10's batch: the EPUB takes the cover alone, with a code that says so, or the record carries
   the cover into every EPUB built at send time.
 - **How a cover page inside an EPUB takes a picture of another shape.** `ebook-meta` replaces the
   picture and leaves the page that shows it. The probe sets a cover of another shape into the
-  invented test EPUB and renders its first page; the session may look at that one.
+  invented test EPUB and renders its first page; the session may look at that one. *Answered
+  (Unit 2):* `ebook-polish` writes the page again for the new picture's size. `ebook-meta` leaves
+  it, which is one reason it is not the writer.
 - **What covers the two services return, and how large.** Measured by Unit 9's rehearsal: see its
   table under Unit 9.
 - **The stated difference allowed between an offered picture and the one read back** (a KFX writer may
-  encode it again): set from the probe's numbers.
+  encode it again): set from the probe's numbers. *Answered (Unit 2):* none. Both writers store the
+  offered bytes, so the check is equality.
 - **How far back the daily logs reach**, which bounds "mailed before".
 
 ## Output Structure
@@ -594,6 +612,8 @@ Requirements are the origin's. "Stage 3" means the plan for generated covers.
     tools/
       cover_picture.py        # the picture rule: check, write out, cut, compare
       cover_file.py           # one file: keep, change on a copy, check, replace, put back; the journal
+      cover_calibre.py        # Calibre as cover_file uses it: reading, the two writers, the unpacked form
+      kfx_cover_only.py       # the KFX writer: the cover alone, run under Calibre's own Python
       cover_change.py         # the command: offer, apply, undo, result, chosen, find
       cover_result_page.py    # the result sheet for Joe
       cover_lookup.py         # the match rule, the outcome codes of a lookup, and the rehearsal
@@ -607,6 +627,8 @@ Requirements are the origin's. "Stage 3" means the plan for generated covers.
     tests/
       test_cover_picture.py
       test_cover_file.py
+      cover_file_fakes.py     # invented books and a stand-in for Calibre
+      test_cover_calibre.py
       test_cover_change_offer.py
       test_cover_change_apply.py
       test_cover_change_result.py
@@ -732,7 +754,7 @@ own JPEG.
 - Every refusal is a fixed code, no input makes the function raise, and the output of `check` passes
   `check` again unchanged in size.
 
-- [ ] **Unit 2: One file changed, and put back**
+- [x] **Unit 2: One file changed, and put back**
 
 **Goal:** A cover goes into one book, its Kindle file and the EPUB beside it, by way of checked
 copies; the chain's original is kept, the change is journaled, and it can be undone byte for byte.
@@ -742,9 +764,12 @@ copies; the chain's original is kept, the change is journaled, and it can be und
 **Dependencies:** Unit 1.
 
 **Files:**
-- Create: `tools/cover_file.py`
-- Modify: `tools/book_own_cover.py` (the file's cover at full size, beside the shrunk one)
-- Test: `tests/test_cover_file.py`
+- Create: `tools/cover_file.py`; as built also `tools/cover_calibre.py` (Calibre as the unit uses
+  it) and `tools/kfx_cover_only.py` (the KFX writer, run under Calibre's own Python)
+- Modify: `tools/book_own_cover.py` (the file's cover at full size, beside the shrunk one); as built
+  also its read made pure, and `Export-EbookOpf` in `module/EbookAutomation.psm1` with it
+- Test: `tests/test_cover_file.py`; as built also `tests/test_cover_calibre.py`,
+  `tests/cover_file_fakes.py`, `tests/test_book_own_cover.py`, `tests/Send-ToKindle.Email.Tests.ps1`
 
 **Approach:**
 - **First, a probe**, on scratch copies of real files from the main tree's Kindle folder (read only;
@@ -900,7 +925,78 @@ the code that makes them pass.
 - "Time stamp" means the modification time throughout; a put-back file's creation time is not
   compared.
 
-- [ ] **Unit 3: `offer`: Joe's own picture, and the front cut out of a book's own cover**
+**As built (2026-12-24):**
+- **The probe** ran on scratch copies of seven Kindle files and of the largest (745.6 MB), and on
+  invented books for EPUB and AZW3. It printed counts, ids, codes and seconds, and removed its
+  copies. What it counted: all 92 Kindle files are `.kfx`, 6 of them `SB_`; no EPUB lies beside
+  any; every one holds a cover. Of the 43 ticked, 30 covers are 2,560 px or more on the long side
+  and 13 from 1,600; 7 have no author of their own, 4 no year; the pattern database names one
+  source digest for 34 (the source is still there for 19), none for 8, several for 1. Unit 6's
+  four: c018 4568 x 2775, c031 4354 x 3244, c047 3300 x 2550, c032 2480 x 3509.
+- **A read that wrote.** `ebook-meta` with `--disallow-rendered-cover` is no read. Calibre takes the
+  option for a request to set details, writes the file's details back through the format's writer
+  and reads the file again: the digest and the time stamp change, the size does not. `--to-opf`
+  and `--get-cover` alone change nothing, and the option changes neither the cover that is given
+  nor what a file without one gives. Stage 1's reader and the mail step (Unit 7) both passed it,
+  each on a copy, so no book was touched: all 92 files have the digest the sheet recorded. What
+  the two reported was the form written back. For 3 of the 86 books that are not Joe's own (c018,
+  c034, c050, all ticked) the author reads differently without it. Both now make a pure read.
+- **The probe's own fault.** Its first run of the writers compared each result with a file that its
+  own read had already written back, and so saw no change. It was run again with pure reads, and
+  every conclusion below rests on that run.
+- **Why not `ebook-meta --cover` for a KFX.** Calibre hands the plugin every detail it read, and the
+  plugin stores them all. Calibre reads a date without a time on the first of a month as the
+  second, so the stored date moved a day in 7 copies of 7, and one author came back in another
+  form. Calibre's reading of the file shows the same date before and after. So the details are
+  compared twice: as read, and as stored.
+- **The KFX writer** is `tools/kfx_cover_only.py`: the plugin's own three calls, with a set of
+  details that holds the cover and nothing else. (Its list of authors is set to "none": an empty
+  list takes every author out of the book.) On the eight copies it ended with exit 0 in 1.4 to
+  5.2 s. The original was untouched; the details were as before, read and stored; the cover read
+  back was the offered bytes; the unpacked form differed in the cover picture and the first page,
+  which shows it. It refuses a picture that is no JFIF JPEG, a book without a cover or with one of
+  a kind the plugin cannot replace (`no_cover_to_replace`), and a first page the plugin would keep
+  (`cover_page_kept`). It never writes over a file. Its one line of output holds codes and counts;
+  the library's log may name the book and is counted, not printed.
+- **The EPUB's writer** is `ebook-polish --cover`. It stores the offered bytes (not shrunk at 1707 x
+  2560) and writes the cover's page for the new size; in the OPF it only moves two manifest
+  entries and one attribute. For an EPUB that declares no cover it adds one with its page.
+- **No writer for AZW3** (`not_a_kfx`). `ebook-meta` stores the picture encoded again, and changes
+  nothing when the file declares no cover. `ebook-polish` gives the book another ASIN and writes
+  its text again. The live scenario above is therefore an invented EPUB and an invented KFX.
+- **The unpacked form** (`cover_calibre.write_normal_form`). A Kindle file is unpacked by the KFX
+  Input plugin to an EPUB; an EPUB is taken as it is. The OPF becomes two members: the stored
+  details, without the time of the unpacking (the one line in which two unpackings of a file
+  differ), and the list and order of the files. On a page that shows the cover, the cover's own
+  width and height are written as names, so that the page of one cover and that of a larger one
+  are the same page. Everything else is compared byte for byte, and a picture that differs must
+  have been the old cover and be the new one. A form is never written into a folder that already
+  holds something: a comparison in the tests had passed on what an earlier one left there.
+- **The cover read back must be the offered bytes.** Both writers store them as given, so the
+  allowance planned for a writer that encodes again (`same_picture`) is not used.
+- **Codes beside the planned ones:** `not_a_kfx`; `cover_page_kept`; `copy_changed` (a file's digest
+  changed while it was read or unpacked, so nothing said of it is used); `writer_failed` (the
+  writer wrote no file, or answered with something this tool does not know); `no_calibre`,
+  `no_kfx_output` and `no_kfx_input` for a Calibre that lacks what a change needs.
+- **Not as planned.** The writer does not write in place: it makes a new file, which is read back
+  under a name the writer never saw, since a title Calibre makes from a file's name would
+  otherwise pass for the book's own. An EPUB that appeared after a book's chain began is kept
+  before it is changed, so that nothing is left beside the book. The temp folder must have room
+  for four times the file (`no_space`).
+- `read_own(..., keep_cover=True)` gives the cover's own bytes (`OwnDetails.cover_data`).
+  `run_calibre(..., stdout=FILE)` keeps what a script of this project prints.
+- **In the mail step.** With one option left, `Export-EbookOpf` handed `ebook-meta` the option's
+  letters one by one: an `if` gives back one string as a string, and `@` on a string splats its
+  characters. The list is typed as an array. The live test of Unit 7 caught it.
+- **Tidy before the line that closes a change.** The files moved aside are removed first, then the
+  line is written. The other way round, a run broken off in between left a closed change with a
+  file beside its book, and that file refused every later change of the book.
+- **Readers for the command.** `standing` says how a book stands, by the journal and by the file
+  under its name. `chosen_cover`, `changed_books`, `withdrawn_since`, `set_aside_files` and
+  `kept_bytes` read without the lock and write nothing.
+- The review of Units 2 to 5 changed this module once more: see the notes after Unit 5.
+
+- [x] **Unit 3: `offer`: Joe's own picture, and the front cut out of a book's own cover**
 
 **Goal:** A picture that needs no lookup becomes the candidate cover of a named book.
 
@@ -962,7 +1058,19 @@ the code that makes them pass.
 - A candidate exists only for a picture that passed the rule, and nothing in the Kindle folder was
   read except the one book's cover.
 
-- [ ] **Unit 4: `apply` and `undo`**
+**As built (2026-12-24):**
+- The pages in `cut\` are JPEGs, `<sheet>-<row>-grid.jpg` and `<sheet>-<row>-cut.jpg`. A new grid for
+  a row removes the row's earlier cut page: a cut read off an earlier grid is no longer what was
+  chosen.
+- A candidate remembers the file it was made for (the row's digest) and how many lines the journal
+  held then (`journal_line`). A withdrawal written later withdraws it; one written before does not.
+- A new candidate for a book replaces the earlier one. The picture lies in `pictures\` under its
+  digest before a candidate names it.
+- `offer` takes the lock and first closes what a broken run left, as every command does.
+- Codes of its own: `no_cover_to_cut` (the book holds no cover, or one that cannot be drawn),
+  `no_calibre`, `no_kindle_folder`, `candidates_unreadable`; fractions that name no part are `usage`.
+
+- [x] **Unit 4: `apply` and `undo`**
 
 **Goal:** Every candidate is put into its book and its mail copy; any book can be put back.
 
@@ -1061,7 +1169,28 @@ of a command that records and reports.
 - One command changes one named book and no other file in the folder differs in bytes or time.
 - After `undo`, the folder's files, sizes, digests and time stamps are those of before `apply`.
 
-- [ ] **Unit 5: `result`: the sheet of what happened**
+**As built (2026-12-24):**
+- **Whether a cover was withdrawn is in the journal alone.** `candidates.json` holds what is offered.
+  A candidate is passed by (`withdrawn`) when a withdrawal of its picture was written after it was
+  offered and the picture was not put in again since. Naming the book applies it again.
+- **`tried`.** The code that left a book unchanged is kept with its candidate, for the result sheet.
+  It only informs: nothing is decided by it, so it may lag behind the journal, and a run that could
+  not write it still changed its books.
+- **A book and its mail copy have one outcome.** When the EPUB stopped the book, the code is
+  `mail_copy:<code>`.
+- **The pattern database** is opened `immutable` when it is at rest. An ordinary read-only open of
+  a WAL database leaves a `-shm` and a `-wal` file beside it, and a writable one checkpoints a
+  leftover log and deletes it. A database whose log holds rows is opened as any reader opens it.
+  A file's path is compared in the spelling Windows compares it in.
+- **A fault of the tool's own ends that book, not the run.** The line still names every book that
+  was changed before it, the fault's class name is in `error_types`, and the exit code is 3. A
+  refusal raised half way through a batch had hidden what was already done.
+- A found cover carries how it was found (`found_by`: by the sheet's details, or by details given
+  on the command); only the first kind is held to the sheet's details as they are now.
+- Codes of its own: `already_applied`, `withdrawn`, `no_candidate`, `picture_missing`, `not_ticked`,
+  `changed:details`, `no_candidates`, `nothing_to_undo`.
+
+- [x] **Unit 5: `result`: the sheet of what happened**
 
 **Goal:** One page tells Joe, for every ticked book, what its cover was, what it is, where the new
 one came from, or why nothing changed, and which changed books can be mailed now.
@@ -1131,6 +1260,79 @@ beside a row).
 **Verification:**
 - Every ticked row of the sheet is on the page exactly once, and the counts in the line add up to the
   ticked rows.
+
+**As built (2026-12-24):**
+- The page is made by `tools/cover_result_page.py` from plain values, one entry a book. The words for
+  every code are in that file, and a test asks for words for every code the file module and the
+  command can give.
+- Whether a changed book can be mailed is read from the EPUB beside it, whoever made it: `mail_ready`,
+  `mail_copy_older`, `mail_copy_no_cover`, `mail_copy_other_cover`, `mail_copy_unread`,
+  `no_mail_copy`.
+- "Mailed before" compares the file's name without its ending, in small letters, with the files that
+  the mail lines of the daily logs name. The address in such a line is not kept.
+- The sheet's picture is shown as the cover before the change only when the sheet was built from the
+  first file (`Standing.original`).
+- The page holds no script, and every value on it is escaped.
+
+**The review of Units 2 to 5 (2026-12-24).** Three reviewers read the four units before the commit:
+one tried to break the file module, one looked for faults in the command, one for what a file from
+outside can do. They named 20 findings. Each was checked against the code and, where it held,
+shown by a failing test before it was mended: 17 mended, 2 kept as written below, 1 for Unit 10.
+No real book had been touched by then.
+- **One rule in place of six patches: a file that another program holds never closes a change.**
+  The serious findings were one fault. Windows refuses to rename or remove a file that a scanner,
+  an indexer or a reader has open, and the module had read that refusal as "the files are not what
+  the swap left". A scanner on the file just written left the book without its name; a held file at
+  the taking back closed a half-changed book as changed; one EPUB open in a reader made every
+  command fail. Now a held file gives `file_in_use`. A change that had begun stays open in the
+  journal, its book takes no other change, the other open changes are closed all the same, and the
+  next command goes on from the files as they lie. A file held for a moment is tried again for about
+  two seconds.
+- **Refused before anything is written:** a name that leaves no room for the names this tool needs
+  beside it (`name_too_long`, over 245 UTF-16 units; before, the journal held a change that no run
+  could close), and a file marked read-only (`read_only`). The second was found while the first was
+  checked, by none of the reviewers: Windows renames a read-only file and will not remove it, so the
+  change went in and stuck at the tidying.
+- **The EPUB at an undo.** One built again since the change is judged by the cover it holds, not by
+  the journal's row of the file it replaced. One that is replaced between the copy into `set_aside\`
+  and its removal stays. A read-only one stays.
+- **How a book stands.** `put_back` only while the first file lies under the name: a book put back
+  and converted again is `changed_since`, one that is gone is `missing`, also when no cover ever
+  went in. A sheet built from the file as it lies now shows the book as not changed, so a new offer
+  is not hidden by what was done to an earlier file under that name.
+- **The command.** `undo --all` with `--sheet` is `usage` (the sheet had been ignored). `undo
+  --not-a-cover` can be said again of a cover that was withdrawn and is in the file still. An `apply`
+  that cannot write its tries says `tries_noted: false` and exits 3, and its line names the changed
+  books.
+- **What comes from a file is checked before it makes a path or a label.** A sheet row's file name
+  and a candidate's are bare names; a journal's picture and digest are 64 hex digits; `tried` is a
+  code. An EPUB that names more than 50,000 files or 4 GB unpacked is not read, and no error of the
+  zip (a spoiled, encrypted or oddly packed member) reaches the command. A file name that holds half
+  a surrogate pair, which UTF-8 cannot encode, no longer stops `offer` or `result`.
+- **A second undo looks again.** An EPUB with the withdrawn cover that an undo had to leave (it was
+  read-only, or the run was killed after the Kindle file was back) is set aside when the book is
+  undone again: `already_back` with `epub_set_aside`. Before, it stayed for good, and a later send
+  would have mailed it. Found while the known limits were written down, by no reviewer.
+- **Kept as it is: `result` and `offer` can change files.** Every command first closes what a broken
+  run left, and that can finish a change or an undo. It is now said in the command's help and in
+  `CLAUDE.md`.
+- **Known limits.**
+  - A book that carries this tool's cover, whose EPUB was removed and built again since, takes no
+    second cover (`changed:file`). Undo it first; the undo judges that EPUB by its cover.
+  - A file that another program put under the book's name in the instant of a swap stays there. When
+    it was moved aside and its name was taken again meanwhile, it stays beside the book as
+    `<name>.cover-old`; this tool removes only bytes that it kept or made.
+  - `epub_left` does not say why an EPUB stayed: it carries another cover, or it could not be moved.
+    The result sheet does not look at the EPUB of a book that was put back. Undoing the row once
+    more is safe.
+- **For Unit 10:** a found cover is applied while its row is ticked on the sheet it was found for. An
+  untick on a newer sheet of the same book is not seen. `find` settles which sheet's answer counts.
+- **Counts.** 427 tests in the five new test files (the file module 162, the Calibre adapter 65 with
+  its 6 live ones, `offer` 50, `apply` and `undo` 105, `result` 45), on invented books. After the
+  review, each new guard was broken once, 97 single breaks: 89 were noticed at once, 6 needed five
+  more tests, and 2 showed guards that were redundant, which were removed. The earlier passes
+  on Units 2 to 5 are closed the same way. The six live tests pass on Calibre 9.9 with an invented
+  KFX.
 
 - [ ] **Unit 6: The first real pass: four books**
 
@@ -1231,6 +1433,10 @@ effect for his sends only once the tree he sends from has it, which waits for EB
     (1240 x 1752), with or without `--disallow-rendered-cover`. A KFX or an AZW3 without a cover
     writes no file. So `Send-ToKindle` asks only a Kindle file for its cover, the live tests use an
     AZW3 as the stand-in for one, and whether an EPUB holds a cover is read from its OPF.
+  - **Corrected in Unit 2:** `Export-EbookOpf` passed `--disallow-rendered-cover` with `--get-cover`.
+    With it `ebook-meta` writes the file it reads (see Unit 2), so the option is gone; the copy it
+    read was thrown away each time, and no book was changed. An AZW3 that declares no cover but
+    holds a picture gives that picture; only one without any picture writes no file.
 - A Kindle file with no cover of its own builds its EPUB as today, and the log says so.
 - Only a `.kfx` gets an EPUB built at send time, as today. An `.azw3` given to `Send-ToKindle -Email`
   is refused as before; its mail copy is the EPUB a conversion with `-EmailToKindle` leaves beside
@@ -1706,10 +1912,11 @@ sheet's answers.
 - **API surface parity:** the USB route of `Send-ToKindle` sends the Kindle file itself, which
   carries the new cover. `-CoverImage` there is unchanged.
 - **Integration coverage:** the real writers on real formats are covered by the probe (Unit 2), the
-  rehearsal on the real folder (Unit 6) and, for EPUB and AZW3, the live tests. KFX cannot be made in
-  a test without Kindle Previewer and is covered by the probe and the first pass only. No batch
-  runs before a round trip (apply, undo, compared byte for byte, apply) was shown on real files, a
-  KFX among them (Unit 6, or the first step of Unit 10).
+  rehearsal on the real folder (Unit 6) and the live tests (`EB496_LIVE=1`). As built, those build an
+  invented EPUB and an invented KFX: Calibre makes a KFX with Kindle Previewer in about 20 s, which
+  this plan had not counted on. An AZW3 has no writer. No batch runs before a round trip (apply,
+  undo, compared byte for byte, apply) was shown on real files, a KFX among them (Unit 6, or the
+  first step of Unit 10).
 - **Unchanged invariants:** no Kindle file's text, pictures but the cover, links, contents list,
   title, author or identifiers; the pattern database, which is read and never written; what
   `data/covers/` is (a conversion saves the cover it used there, and nothing reads it); the seven
@@ -1810,7 +2017,10 @@ first lookup (Unit 10).
 - Real runs go from a work tree with `--kindle-dir`, or from the main tree once it is pulled. The
   work folder is never inside either.
 - `ce:compound` after the last unit: `ebook-meta` as a writer, Calibre's lookup read from its source,
-  and the mail copy.
+  and the mail copy. From Unit 2: a read option that writes (check a read by the file's digest), a
+  probe whose baseline its own read had changed, a reader that normalises and so hides a stored
+  change, a splat of one string in PowerShell, and a comparison that passed on what an earlier one
+  left in its folder.
 
 ## Sources & References
 

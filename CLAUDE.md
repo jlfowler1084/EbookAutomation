@@ -1192,9 +1192,16 @@ recorded conversions it found the right file for 5, none for 77 and a QA report 
   start of the name, another book's EPUB was mailed (`<stem> - Part 2.epub`), or the `<stem>_compressed.epub` that an
   earlier send left there, with the cover the book had then. Known limit, as before: an EPUB that an earlier send built
   stays beside the KFX and is mailed again as it is, also after a new conversion that wrote no EPUB.
-- `ebook-meta --get-cover` on an EPUB that declares no cover writes a drawing of its first page (Calibre 9.9, with or
-  without `--disallow-rendered-cover`); a KFX or an AZW3 without a cover writes no file. So only a Kindle file is asked
+- `ebook-meta --get-cover` on an EPUB that declares no cover writes a drawing of its first page (Calibre 9.9). An AZW3
+  that declares none gives its first picture, and only a KFX without a cover writes no file. So only a KFX is asked
   for its cover, and whether an EPUB holds one is read from its OPF.
+- `ebook-meta` reads with `--to-opf` and `--get-cover` alone. Given `--disallow-rendered-cover` as well, it writes the
+  file's own details back into the file it was asked to read (EB-496: a date on the first of a month a day later, an
+  author in the form Calibre sorts by), and the option changes neither answer above. `Export-EbookOpf` and
+  `tools/book_own_cover.py` passed it until 2026-12-24, on copies only, so no book was changed. To know that a call
+  only reads, compare the file's digest before and after: its size stays the same.
+- `Export-EbookOpf` types its list of options as `[string[]]`: an `if` gives back one string as a string, and `@` on a
+  string hands the program its letters one by one.
 - `-WhatIf` reaches every cmdlet the function calls, `Copy-Item` in `Get-EbookOwnDetails` included, so under it no
   details and no cover are read. A temp file that must be gone under `-WhatIf` too is removed with
   `[System.IO.File]::Delete`, not with `Remove-Item`.
@@ -1276,10 +1283,12 @@ counts `take` prints. Joe's decisions for them
 
 ## Cover change (EB-496, stage 2)
 Stage 2 gives a converted book a better cover without an image model: Joe's own picture, the front cut out of a jacket,
-or the published cover. Built so far (2026-12-24): the picture rule, the lookup's core and its rehearsal, and the cover
-of a mail copy built at send time (in `Send-ToKindle`; see "Book Metadata System"). Not built: changing a Kindle file
-and putting it back, the result sheet, and `find`, the lookup with Joe's own titles. **Nothing here has sent a title
-of his or changed a book of his.** The mail copy's cover reaches Joe's own sends once the tree he sends from has it.
+or the published cover. Built so far (2026-12-24): the picture rule, the lookup's core and its rehearsal, the cover
+of a mail copy built at send time (in `Send-ToKindle`; see "Book Metadata System"), and the command that changes a
+book and puts it back (`tools/cover_change.py`: `offer`, `apply`, `undo`, `result`). Not built: `find`, the lookup with
+Joe's own titles, and keeping a chosen cover when its book is converted again. **Nothing here has sent a title of his
+or changed a book of his:** no command has run on the real Kindle folder. The mail copy's cover reaches Joe's own sends
+once the tree he sends from has it.
 - **Each real step needs Joe's go:** the first change to real Kindle files, and the lookup with his titles. A rehearsal
   run sends requests to the real book sites: his go of 2026-12-24 covers three runs, and two are used.
 - `tools/cover_picture.py` is the one rule for a file that may become a cover (`check`): a JPEG or a PNG of one frame,
@@ -1319,8 +1328,91 @@ of his or changed a book of his.** The mail copy's cover reaches Joe's own sends
   the marks do not count: 3 of the 12 pictures found are a title page or a bare binding (scans of old books), half of
   the recent covers are exactly 500 px, a title written without its colon found nothing, and the first edition that
   passes is taken, not the largest. The plan's Unit 10 mends the last two, measured by the third run.
-- The session may open `rehearsal\` in that work folder and, once built, `cut\`, and nothing else of it. Stdout is one
-  JSON line of counts, ids and fixed codes. No line and no log entry holds a title or an author.
+- `tools/cover_file.py` changes one book and puts it back: its Kindle file and the EPUB beside it (`<stem>.epub`), as
+  one change. `change` works on copies under names that say nothing. A copy takes the book's place only after four
+  checks: it opens; its details are as before, as Calibre reads them and as the file stores them; the cover read back
+  is the picture, byte for byte; and its unpacked form differs in the cover and the cover's page alone. `put_back`
+  brings the book's first bytes back from `kept\<sha256><ext>`, with the old time stamp. Every swap is in the journal
+  before it is made and never lands on an existing name; `settle` closes what a broken run left open.
+  - Codes: `changed`, `put_back`, `set_aside`, `already_back`, `not_changed`, `epub_left`. Refusals: `changed:file`,
+    `kept_changed`, `renamed`, `file_in_use`, `no_space`, `not_a_kfx`, `name_too_long`, `read_only`, `not_opened`,
+    `details_changed`, `no_cover_to_replace`, `cover_page_kept`, `cover_degraded`, `copy_changed`, `writer_failed`,
+    `text_changed`, `pictures_changed`, `contents_changed`, `timeout`; `busy` and `journal_unreadable` for the work
+    folder.
+  - A file that another program holds never closes a change (`file_in_use`). A change that had begun stays open in
+    the journal, its book takes no other until a later command has closed it, and nothing is guessed from files
+    that could not be read. Before, a scanner reading the file just written, or an EPUB open in a reader, closed a
+    half-changed book as `changed:file` or left it without its name (found in review, on invented books).
+  - Two books are refused before anything is written: one whose name leaves no room for the names this tool needs
+    beside it (`name_too_long`: over 245 UTF-16 units), and one marked read-only (`read_only`), which Windows
+    renames and will not remove.
+  - The writers (`tools/cover_calibre.py`): a KFX by `tools/kfx_cover_only.py`, which runs under Calibre's own Python
+    (`calibre-debug -e`) and calls the KFX Output plugin's library with the cover alone; an EPUB by `ebook-polish
+    --cover`; an AZW3 by nothing (`not_a_kfx`). Never `ebook-meta --cover`: on a KFX it stores every detail Calibre
+    read once more, and Calibre reads a date on the first of a month as the second (7 scratch copies of 7). Calibre's
+    reading shows no change afterwards, which is why the stored details are compared as well.
+  - Two files are compared in an unpacked form (`write_normal_form`), a KFX by the EPUB the KFX Input plugin makes of
+    it. The time of the unpacking is left out, the cover's sizes on its page are written as names, the rest is byte
+    for byte. To change what counts as the same, add an invented book to `tests/test_cover_calibre.py` first.
+  - An EPUB is read in Python (`read_epub`: the zip and its OPF). One that names more than 50,000 files or more
+    than 4 GB unpacked, or holds a member that cannot be unpacked, does not open; no error of the zip reaches
+    the command.
+  - `EB496_LIVE=1 python -m pytest tests/test_cover_calibre.py` builds an invented KFX (Kindle Previewer, about 20 s)
+    and runs the real writers on it. Run it after a change to these three files, and after an update of Calibre or of
+    its KFX plugins.
+  - To change a step of the journal, add the broken run to `tests/test_cover_file.py` first.
+    `tests/cover_file_fakes.py` holds the invented books and the stand-in for Calibre.
+- `tools/cover_change.py` is the command; run it from the main tree. A book is named by its row on a contact sheet
+  (`--row ID`, with `--sheet S` where one id names two books) or by its file name (`--file NAME`).
+  - `offer --row ID --picture FILE` makes a picture the book's candidate (`own_choice`). `offer --row ID --cut-proof`
+    writes the book's own cover under a grid into `cut\` and prints its size; `--cut L,T,R,B` (fractions of its width
+    and height) takes that part (`cut`) and writes the whole and the part side by side. Both are refused for Joe's own
+    books (`not_on_proofs`). No book is changed.
+  - `apply [--row ID ... | --file NAME ...] [--rehearse]` puts every candidate that was not withdrawn into its book and
+    into the EPUB beside it; with names, the candidates of those books, withdrawn or not. `--rehearse` makes and
+    checks the copies and swaps nothing: the same codes. A found cover (`published`) goes in only while its row is
+    ticked and its details are as they were (`not_ticked`, `changed:details`). Other codes: `already_applied`,
+    `withdrawn`, `no_candidate`, `picture_missing`, `mail_copy:<code>` (the EPUB stopped the book), and those of
+    `cover_file.py`.
+  - `undo (--row ID ... | --file NAME ... | --all) [--not-a-cover]` withdraws the cover and puts the first files back
+    byte for byte. An EPUB built since with that cover is moved to `set_aside\` (`epub_set_aside`); any other stays
+    (`epub_left`), and so does one that is open in a reader, until the next command. One that had to be left for
+    another reason (read-only, or the run was broken off first) goes when its row is undone again
+    (`already_back` with `epub_set_aside`). `epub_left` does not say why the EPUB stayed: undoing the row once
+    more is safe, and an EPUB with another cover stays again. A withdrawn candidate is passed by until its book
+    is named. `--all` is every sheet's books and takes no `--sheet`. `--not-a-cover` is said of a cover a book
+    site gave, and can be said again while the file carries it still.
+  - `result [--sheet S] [--log-dir DIR]` writes `result\<sheet>\result.html` for Joe: every ticked book, and every other
+    book of the sheet with a cover offered or put in. It shows the cover before and now, where the new one came from
+    or why nothing changed, whether the EPUB beside the book carries it (`mail_ready`, `mail_copy_older`,
+    `mail_copy_no_cover`, `mail_copy_other_cover`, `mail_copy_unread`, `no_mail_copy`), and whether the daily logs
+    name the book as mailed before. A book stands as the folder shows it now: `put_back` (only while the first file
+    lies under the name), `not_back` (withdrawn, and the undo did not finish), `changed_since` (converted again or
+    replaced, also after a put-back), `missing`, `renamed`. On a sheet built from the file as it lies now, what
+    was done to an earlier file under that name is not shown. The words for every code are in
+    `tools/cover_result_page.py`; the page holds no script, and every value on it is escaped.
+  - Exit codes: 0 done; 1 done, and some books were left with a code; 2 refused, nothing written (`no_sheet`,
+    `unknown_sheet`, `unknown_id`, `not_on_a_sheet`, `no_candidates`, `nothing_to_undo`, `no_answers`, `no_file`,
+    `picture:<code>`, `no_cover_to_cut`, `changed:file`, `busy`, `kept_changed`); 3 usage, config or infrastructure
+    (`usage`, `work_dir_refused`, `candidates_unreadable`, `no_calibre`, `no_kindle_folder`, `error`), and a run in
+    which a book ended with a fault of the tool's own (`error`, `journal_unreadable`, `no_kfx_output`): its line
+    still names every book that was changed before the fault. An `apply` that could not write its tries into
+    `candidates.json` exits 3 with `tries_noted: false`, and its line names the changed books all the same. Each
+    command first closes what a broken run left (`settled` in the line), `result` included: it can finish a
+    change. A change that meets a held file stays open (`file_in_use` among `settled`).
+  - The pattern database (`data\ebook_patterns.db` of the project that owns the Kindle folder, or `--pattern-db FILE`)
+    is only read: the change notes the source's SHA-256 when the database names exactly one for the file's path. An
+    ordinary read-only open of a WAL database leaves a `-shm` and a `-wal` file beside it, so a database at rest is
+    opened `immutable`; one whose log holds rows is opened as any reader opens it.
+  - `candidates.json` holds what is offered, and for the result page why a book was left (`tried`). Whether a cover
+    was withdrawn is in the journal alone. What these files and a sheet's rows give is checked before it makes a
+    path or a label: a file name is a bare name, `tried` a code, a picture a digest.
+  - To change a command, add a case to `tests/test_cover_change_offer.py`, `test_cover_change_apply.py` or
+    `test_cover_change_result.py` first; `tests/cover_change_fakes.py` holds the invented shelf.
+- The session may open `rehearsal\` and `cut\` in that work folder, and nothing else of it: not `candidates.json`,
+  `journal.jsonl`, `result\`, `kept\`, `set_aside\` or `pictures\`, which hold file names, titles and books. Stdout is
+  one JSON line of counts, row ids and fixed codes. No line and no log entry holds a title, an author, a file name or
+  a path.
 - Plan: `docs/plans/2026-12-24-001-feat-eb496-cover-change-stage-2-plan.md` (run 2's tables are under its Unit 9).
 
 ## Book intake decisions (EB-402)
