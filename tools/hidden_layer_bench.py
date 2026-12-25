@@ -47,6 +47,7 @@ TOOLS_DIR = Path(__file__).resolve().parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
+import batch_limits  # noqa: E402
 import hidden_layer_judge as hlj  # noqa: E402 - judging code, sealed by the freeze
 import text_layer_bench as tlb  # noqa: E402
 from text_layer_bench import BenchError, Deps  # noqa: E402
@@ -152,7 +153,7 @@ def pool_reason(row: dict, *, used: bool, seen: bool) -> str:
 
 def build_pool(paths: list[str], used_sha: set[str], deps: Deps, workers: int) -> list[dict]:
     if workers:
-        with ProcessPoolExecutor(workers) as pool:
+        with batch_limits.below_normal_priority(), ProcessPoolExecutor(workers) as pool:
             rows = list(pool.map(pool_facts, paths, chunksize=2))
     else:
         rows = [pool_facts(p) for p in paths]
@@ -380,7 +381,7 @@ def build_parser() -> argparse.ArgumentParser:
     po = sub.add_parser("pool", help="which PDFs of a library could be drawn, and why the others cannot (local)")
     po.add_argument("--library-root", required=True, action="append")
     po.add_argument("--used", required=True, help="a JSON list of the paths of books already used for tuning")
-    po.add_argument("--workers", type=int, default=24, help="processes (0: none)")
+    po.add_argument("--workers", type=int, default=None, help="processes (0: none; default 1 to 8, by free RAM)")
     b = sub.add_parser("books", help="the seeded order of the eligible books of each kind (local)")
     b.add_argument("--seed", type=int, default=ORDER_SEED)
     b.add_argument("--trial", action="append", default=[], metavar="ID=PATH", help="a book for the trial, never scored")
@@ -412,7 +413,8 @@ def _cmd_pool(args, deps: Deps, work_dir: Path) -> int:
     if lost:  # a used book that cannot be read could be drawn
         raise BenchError(f"used_missing:{lost}")
     paths = sorted({str(p) for r in roots for p in r.rglob("*.pdf")})
-    rows = build_pool(paths, {tlb.file_sha256(p) for p in used}, deps, args.workers)
+    workers = batch_limits.worker_limit() if args.workers is None else args.workers
+    rows = build_pool(paths, {tlb.file_sha256(p) for p in used}, deps, workers)
     tlb.write_json(work_dir / "pool.json", {"created": tlb._iso(deps.now()), "rows": rows})
     return tlb._finish("pool", tlb.EXIT_OK, files=len(rows),
                        reasons=dict(sorted(Counter(r["reason"] for r in rows).items())),
