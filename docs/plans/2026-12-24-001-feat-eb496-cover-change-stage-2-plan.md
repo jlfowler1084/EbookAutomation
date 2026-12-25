@@ -1861,7 +1861,7 @@ of 135 questions for a picture failed and decided nothing.
 
 Joe's go for the rehearsal is used up.
 
-- [ ] **Unit 10: `find`, and the first lookup on the real sheet**
+- [x] **Unit 10: `find`, and the first lookup on the real sheet**
 
 **Goal:** Every ticked book that can be looked up is looked up once; the covers found are applied;
 the counts say how many books are left for stage 3.
@@ -1960,7 +1960,7 @@ sheet's answers.
   and the result page names its source as published, by title, author and year.
 - Edge case: no line holds a title, an author or an ISBN.
 
-**As built (2026-12-24; the real lookup has not run and waits for Joe's go):**
+**As built (2026-12-24):**
 - **Whether a book is ticked** is what the newest sheet with answers that has it says, for `find` and
   for `apply`. A sheet without answers says nothing. The details that must not have changed
   (`changed:details`) are those of the sheet the cover was found on: a later sheet starts from the
@@ -2002,12 +2002,23 @@ sheet's answers.
   bank" are not taken for guides. Whether a book is ticked goes by its file name, so two Kindle folders
   with a file of one name would share a tick; there is one folder.
 
+**The real lookup (2026-12-25, on Joe's go):** 27 of the 43 ticked books were asked about, with 84
+requests, all to hosts on the list. 4 covers were found and put in, and **1 stands** (`c077`). The
+other three were no actual cover and were put back. 38 of the 43 have no new cover. The counts are in
+the requirements file, *The first lookup*.
+- **Changed from the plan:** no full sheet was built for the reading. A script outside the
+  repository read the covers of the four books as they lay in the folder and wrote them to one page in
+  `cut\`. A full build would have shown 82 books that had not changed, and needed Joe's word on which
+  files are his own.
+- **`offer --cut-proof` does not serve for that reading.** For a book that was changed before, it
+  shows the first cover, because a cut is made from that one.
+
 **Verification:**
 - Each ticked row has exactly one outcome, and the counts add up to the ticked rows.
 - On the real sheet: 43 rows accounted for, and the number left for stage 3 is written down, with
   and without `too_small`.
-- On the sheet built after the run, every book that carries a published cover was read by Joe's
-  rule, and none of them is ticked: those that were are put back.
+- After the run, every book that carries a published cover was read by Joe's rule, and those whose
+  new cover is no actual cover are put back.
 
 ## System-Wide Impact
 

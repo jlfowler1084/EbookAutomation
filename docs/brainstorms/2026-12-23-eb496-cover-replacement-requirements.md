@@ -446,6 +446,33 @@ be served, and all are KFX files. The changes stand.
   the new cover. By the logs none of the four was mailed before. **Joe's look at one on his Kindle is
   still to come**, and nothing is mailed for him.
 
+## The first lookup (2026-12-25)
+
+On Joe's go the published covers of the ticked books were looked up. **One book, `c077`, got its real
+cover.** With the four cut covers, 5 of the 43 ticked books are done and 38 are not.
+
+| Outcome | Books |
+|---|---|
+| Cut cover from the first pass, not asked about | 4 |
+| Found and kept | 1 |
+| Found, but no actual cover: put back | 3 |
+| No edition found | 14 |
+| Found only with another year | 7 |
+| Edition found, but no cover for it | 2 |
+| Not asked: the file gives no title or no author | 10 |
+| Not asked: the file gives no year | 2 |
+
+- 27 books were asked about, with 84 requests to Open Library, the Internet Archive and Google Books.
+  No answer failed.
+- The three put back: a title page (`c045`), a bare cloth binding (`c049`), and the same publisher's
+  stand-in that the book had before (`c072`).
+- All 4,564 files under the Kindle folder were compared before the lookup and after the undo, by a
+  script of its own: only `c077` differs.
+- None of the found covers was refused for its size, so the floor of 500 px cost nothing here.
+- **For generated covers: 38 books**, `c072` among them. 12 of these were never asked about, because a detail is missing.
+  With a title, an author or a year from Joe, `find` can ask about them; the 7 with another year
+  stay out by his rule of the same year.
+
 ## Outstanding Questions
 
 ### Resolve Before Planning
@@ -533,6 +560,5 @@ lives, and whether the job hands the node back.
 
 Stage 1 is done, questions 1 to 3 are answered, and stage 2 is planned
 (`docs/plans/2026-12-24-001-feat-eb496-cover-change-stage-2-plan.md`). -> `/ce:work` on that plan.
-The first real pass is done (above) and the rehearsals passed. The lookup with real titles waits for
-Joe's go. Generated covers are planned after the plan's Unit 10 has given its counts. A later sheet
-is recorded by the rule with `take --by-rule`.
+The first real pass and the first lookup are done (above), and with them stage 2. Generated covers, for
+up to 38 books, are planned on Joe's word. A later sheet is recorded by the rule with `take --by-rule`.
