@@ -24,7 +24,8 @@ from book_filer.local_model import (  # noqa: E402
 from book_filer.textprobe import STATUS_READABLE, STATUS_UNREADABLE, ProbeResult  # noqa: E402
 from pilot_fixtures import NOW, SENTINEL, FakeClient, identity, make_world, names, populate_review, put, snapshot  # noqa: E402
 from test_book_filer_pilot_key import (  # noqa: E402
-    _tax, blind_picks, fill_all_truth, key_ids, label_blind, manifest, prepare, report_dir, seal_it, sheet, write_sheet,
+    _tax, blind_picks, fill_all_truth, key_ids, label_blind, manifest, prepare, report_dir, seal_it, sheet, stage_to_packets,
+    write_sheet,
 )
 
 SHELVES = shelf_values(_tax())[:6]
@@ -280,6 +281,33 @@ def test_every_row_ends_in_exactly_one_state_and_the_counts_reconcile_to_the_man
     (folder,) = run_dirs(world)
     assert folder.name == f"{digest_of(world)[:12]}-{identity().fingerprint[:12]}"
     assert SENTINEL not in out
+
+
+class NamingProbe(TextProbe):
+    """A TextProbe that also remembers which files it was asked to read."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.names: list[str] = []
+
+    def __call__(self, path, limits=None, error_log=None):
+        self.names.append(Path(path).name)
+        return super().__call__(path, limits, error_log)
+
+
+def test_a_downloads_row_left_out_of_the_sample_is_never_read_or_asked_by_the_run(world, capsys):
+    stage_to_packets(world, draw_args=("--downloads-sample", "2"))
+    fill_all_truth(world)
+    label_blind(world)
+    assert go(world, "key", "seal", "--report-dir", str(report_dir(world))) == 0
+    m = manifest(world)
+    (left_out,) = [r for r in m["rows"] if r["source"] == pf.SRC_DOWNLOADS and r["role"] == pf.ROLE_RESERVE]
+    client, probe = ModelClient(), NamingProbe()
+    assert go(world, *run_args(world), client=client, probe=probe) == 0
+    asked = [r for r in m["rows"] if r["role"] in (pf.ROLE_PILOT, pf.ROLE_KEY, pf.ROLE_SHELVED)]
+    assert len(client.calls) == len(asked)
+    assert left_out["row_id"] not in states(world)
+    assert Path(left_out["path"]).name not in probe.names
 
 
 def test_stopping_partway_and_resuming_makes_no_second_call_for_finished_rows(world, capsys):
