@@ -111,9 +111,31 @@ _NOTE_NUMBER_RE = re.compile(r'\d{1,3}\.\s+\S')
 _KEPT_BLOCK_RE = re.compile(r'<(pre|script|style)\b.*?</\1>', re.DOTALL | re.IGNORECASE)
 
 
+# Words that a name like ".psd1" follows with a space, where a file's own name has a stray one ("manage .py") (EB-515)
+_BEFORE_A_NAME_RE = re.compile(
+    r'(?:[,;:)"\u201d\u2019]|(?<!\S)[-/]\w+|(?<![^\s>("\u201c\u2018])(?:an?|the|this|that|these|those|my|your|his|her|its|our|their|in|into'
+    r'|inside|of|to|for|from|with|within|without|on|by|as|at|and|or|any|each|every|no|not|all|some|most|is|are))$',
+    re.IGNORECASE)
+
+
 # ---------------------------------------------------------------------------
 # Fix passes -- each returns (modified_text, fix_count)
 # ---------------------------------------------------------------------------
+
+def _own_stop(before, after):
+    """Whether the mark that ``after`` begins with belongs to the word or figure behind it (EB-515): ".NET", "the .psd1 file",
+    "a .22", "!=". ``before`` ends where the space before the mark begins; tags in it do not count."""
+    if after.startswith('!'):
+        return after.startswith('!=')
+    before = re.sub(r'^[^<>]*>|<[^>]*>', '', before)
+    if re.search(r'(?:^|[\s.])\.$', before):      # a row of dots
+        return False
+    if re.match(r'\.\d', after):
+        return not before[-1:].isdigit()
+    if re.match(r'\.[A-Z]{3}', after):
+        return True
+    return bool(re.match(r'\.[a-z]', after) and _BEFORE_A_NAME_RE.search(before))
+
 
 def fix_whitespace(text, log):
     """Whitespace normalization."""
@@ -124,8 +146,16 @@ def fix_whitespace(text, log):
     fixes += n
 
     # Remove spaces immediately before punctuation: . , ; : ! ?
-    text, n = re.subn(r' +([.,;:!?])', r'\1', text)
-    fixes += n
+    stray = 0
+
+    def close_up(mark):
+        nonlocal stray
+        if mark[1] in '.!' and _own_stop(text[max(0, mark.start() - 60):mark.start()], text[mark.end() - 1:mark.end() + 3]):
+            return mark[0]
+        stray += 1
+        return mark[1]
+    text = re.sub(r' +([.,;:!?])', close_up, text)
+    fixes += stray
 
     # Collapse runs of 3+ blank lines to 2 blank lines
     text, n = re.subn(r'\n{4,}', '\n\n\n', text)
