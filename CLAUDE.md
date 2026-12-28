@@ -753,7 +753,11 @@ error on two books (a backslash in the text) and took the indentation out of cod
   compares note links, code and letters; `tests/validate_against_baseline.py` asks it for each of its ten books. The module warns when the
   pass fails (`the clean-up pass failed (exit N)`), and last of all `Get-EbookNoteLinkFault` looks at the HTML that Calibre is
   given: `note links in the HTML for Calibre: N lead nowhere (...), M ids stand twice`.
-- Left: the space before a full stop goes everywhere, which mends "hello_world .py" and breaks "Using .NET" (EB-515).
+- The space before a punctuation mark goes, but not where the full stop belongs to what stands behind it (EB-515, `_own_stop`):
+  before a figure with no figure before the space ("a .22"), three capitals or more ("Using .NET"), or small letters behind a
+  function word, a closing quote, a comma or a command's flag ("the .psd1 file"); and never before "!=". 50-book kit: 769 spaces
+  stay, each place outside the noisy scans read (r07 93, family 19); "hello_world .py" is still closed. Left: 5 of r07's names
+  behind another word ("an empty .psm1 file"). To change it, add a case to `tests/test_eb515_space_before_a_stop.py` first.
 - To change a rule, add a case to `tests/test_eb514_clean_up_pass.py` first, then run the pass on all 50 books and read the joins.
 
 ## Calibre time limit (EB-423)
