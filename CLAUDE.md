@@ -401,10 +401,10 @@ targets exist only for task types that passed measurement (later stages).
 `tools/llm_target_probe.py --target blackwell|r9700|spark` sends synthetic requests in each EA request
 shape and writes a pass/fail record to `data/batch_reports/eb403-spark/` (run the known-good machines first).
 
-## R9700 node: on demand (SB-301)
+## R9700 node: image by default, vision on demand (SB-301, SB-381)
 SecondBrain's R9700 holds one model at a time: `sb-vision` (8080), `sb-reason` (8081) or the image server
-`sb-image` (8082). It rests held, with whatever ran last still loaded or nothing at all, and nothing starts by
-itself after a reboot. **Claim vision before any local VQA run or `-OcrTarget r9700` job.** No EA code claims
+`sb-image` (8082). Image is the default: it loads by itself after a reboot, and comes back when vision has done no
+work for 30 minutes. **Claim vision before any local VQA run or `-OcrTarget r9700` job.** No EA code claims
 it. From this workstation (the key accepts the cable address):
 
 ```powershell
@@ -419,9 +419,10 @@ It prints one JSON line. `status` in place of `claim-vision` only reads the stat
 - **`held` (exit 10):** Joe has reserved the node, or a deploy is running. Stop and say so. Never work around it.
 - **`busy` (exit 10):** another switch is running. Try again later.
 - **`start-failed` (exit 12):** claim once more, then stop and report.
-- **A claim stops whatever is running, an image batch included.** Run `status` first, and ask before stopping a
-  resident `image`.
-- Nothing to do afterwards: vision stays loaded and held.
+- **A claim stops whatever is running, a picture being drawn included.** `status` cannot show whether one is: a
+  resident `image` is the normal state. Ask Joe before you claim, unless they started this vision job themselves.
+- Nothing to do afterwards. A pause of over 30 minutes between two pages gives the card back to image, so claim
+  vision again at the start of every run.
 
 **The image server, for the illustration pipeline (not built yet).** Ming-Image-0.2-Design (MIT licence) behind the OpenAI images API:
 - **Endpoint:** `http://10.10.50.3:8082/v1/images/generations`, by IP address only (a DNS name gets 403).
