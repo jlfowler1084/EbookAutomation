@@ -881,7 +881,7 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   Phoenix 1 to 8, now 5, Pegis 1 to 9, Wilson 1 to 3; EB-434). Where the headings stand no longer matters to the notes
   (EB-450; see "Note entries").
 
-## Note entries (EB-428, EB-440, EB-450, EB-497, EB-439, EB-501, EB-502, EB-503, EB-506, EB-507, EB-508, EB-511)
+## Note entries (EB-428, EB-440, EB-450, EB-497, EB-439, EB-501, EB-502, EB-503, EB-506, EB-507, EB-508, EB-511, EB-513)
 - One-line note entries in a row (EB-428): in note contexts only (the footnote zone, or type more than 0.75 pt smaller
   than the body, from `_book_text_metrics`), a line that starts with the next note number followed by a letter, quote
   or bracket, at the notes' left edge, after a line that ends short, starts a new paragraph
@@ -889,6 +889,25 @@ Fixes for books where the extractor found no chapters, each measured on the 10 b
   notes, r09 81 more (118 gained, 37 lost, all on the reference's own page), block1 one fewer; genesis6's numbered
   contents and endnotes stand one entry to a paragraph (2,563 more paragraphs). r09's title-case running
   headers, which this had put into sentences, go with EB-458.
+- Notes whose first line is set in (EB-513, `_notes_called_for`). EB-428 looks at the notes' left edge only, so in a book that
+  sets each note's first line in like a paragraph's it saw none. Such notes were told apart by luck: a short last line passed
+  for a centred one. After a full last line the next note ran into the one before it and had no link. Now the raised numbers
+  of a page and the numbers that its lines in small type begin with are matched all together, in order (`_sure_pairs`), and
+  each line found begins a paragraph, wherever it stands.
+  - Not such a line: one at the notes' left edge under a line that stops in mid-sentence ("1 Sam. 30:4"), and a piece of a
+    printed row a word space behind the piece before it.
+  - A note found this way is a footnote also above the bottom 15% of the page, and so is what stands under it in small type
+    (`_called_note`). Otherwise the page's footnotes come out in two blocks, and only one of them is linked.
+  - `rejoin_html_fragments` looks past a page number under short notes too; it had gone into the sentence ("Over the course
+    108 of the").
+  - 50-book kit: 10 books change, the other 40 are byte for byte the same. References linked: r09 1,522 of 1,523 (958 before),
+    astrobiology 814 of 820 (631), Dionysius 552 of 553 (532), monumental 90 (85), Schurer 328 (324), csapp 12 (11). The 777 new
+    links in the first five were compared with the PDF, by program or by eye: each mark and its note stand on one page. 22 page
+    numbers are out of the sentences, and no other word is lost.
+  - Known costs: one right link in monumental (page 298 has two notes 1, now in one block, and `_link_footnote_divs` takes a
+    number once), and three lines of Hebrew in block1 (page 566) stand after the next note. In Phoenix (page 243), a
+    poor scan, a paragraph breaks at a speck read as a raised 1.
+  - To change a rule, add an invented page to `tests/test_eb513_notes_set_in.py` first, then compare the links one by one.
 - Notes that begin with their number and a full stop, "12. text" (Strategy 5, `_link_inline_note_paragraphs`; EB-440, EB-450,
   EB-452). Each reference had got the next free note with its number, so one that could not be read shifted all that
   followed. Now the numbers are matched all together (`ocr_page_layout._sure_pairs`), in two ways: in order through the
