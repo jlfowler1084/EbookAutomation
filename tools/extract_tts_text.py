@@ -6209,6 +6209,7 @@ _NOTE_SAMPLE_PAGES = 30
 # A note's number is followed by its text, which begins with a letter, a quote or a bracket: table rows and the line
 # numbers of a listing ("3 1969 2606", "21 } ;") are not notes.
 _NOTE_START_RE = re.compile(r'^(\d{1,4})(?:\.\s*|\s+)(?=[^\W\d_]|["\u201c\u2018\'(\[\u00ab])')
+_NOTE_ENDED_RE = re.compile(r'[.!?][\W\d]*$')     # the end of a sentence, with what closes it and a raised number
 
 
 def _book_text_metrics(pdf_path, laparams, sample=_NOTE_SAMPLE_PAGES):
@@ -6289,6 +6290,44 @@ def _note_number_at_start(text):
     """The note number a line begins with ("12. Text", "12 Text", "<em>12.</em> Text"), or None."""
     m = _NOTE_START_RE.match(re.sub(r'<[^>]+>', '', text).lstrip())
     return int(m.group(1)) if m else None
+
+
+def _notes_called_for(page_lines, note_lines):
+    """EB-513: the lines (their places) that begin the footnotes the page's raised numbers call for.
+
+    Wherever the line stands and however the line before it ends: many books set the first line of a note in, and there
+    the notes' left edge (EB-428) tells nothing. ``note_lines``: the places of the lines in the type or the zone of notes.
+    Raised numbers outside ``note_lines``, or in larger type than the notes (a quotation may be set small too), and the
+    numbers that note lines begin with are matched all together, in order. So a line inside a note that happens to begin
+    with a figure ("3 Kings") is left out. So is a line at the notes' left edge under one that stops in the middle of a
+    sentence, and a piece of a printed row a word space behind the piece before it (notes set side by side in a row stand
+    further apart): these go on with what stands before them.
+    """
+    from ocr_page_layout import _sure_pairs
+    from printed_lines import ROW_GAP, SAME_ROW
+    left = min((page_lines[place]['x0'] for place in note_lines), default=0)
+    starts = []
+    for place in sorted(note_lines):
+        line, number = page_lines[place], _note_number_at_start(page_lines[place]['text'])
+        if not number:
+            continue
+        if place - 1 in note_lines:
+            above, size = page_lines[place - 1], line['size']
+            if abs(above['y0'] - line['y0']) < SAME_ROW * size and 0 <= line['x0'] - above['x1'] <= ROW_GAP * size:
+                continue
+            if (line['x0'] <= left + 0.6 * size
+                    and not _NOTE_ENDED_RE.search(re.sub(r'<[^>]+>', '', above['text']))):
+                continue
+        starts.append((place, number))
+    note_size = min((page_lines[place]['size'] for place, _ in starts), default=0)
+    marks = [(place, int(mark)) for place, line in enumerate(page_lines)
+             if place not in note_lines or line['size'] > note_size + 0.75
+             for mark in re.findall(r'<sup>(\d{1,4})\s*</sup>', line['text'])]
+    # A number that is raised twice leaves open which of the two is the mark, not which line is the note: so once with the
+    # last of each number only. And with all of them, since a page may have several notes 1.
+    last = sorted({number: place for place, number in marks}.items(), key=lambda mark: mark[1])
+    return {starts[k][0] for found in (marks, [(place, number) for number, place in last])
+            for k in _sure_pairs(found, starts).values()}
 
 
 def _drop_letter_spacing_spaces(char_data, body_size):
@@ -7088,10 +7127,11 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
         # Note contexts only: the footnote zone (bottom 15% of the page), or type smaller than the book's body.
         # A line breaks off when it begins with the next note number at the notes' left edge (the number after
         # the previous numbered line at that edge on the page) and the line before it ends short of the notes'
-        # width; numbered lines in body type are never split.
+        # width; numbered lines in body type are never split.  EB-513: and at every note that a raised number of the
+        # page calls for, wherever its line stands.
         _note_breaks = set()
         _starts = [_note_number_at_start(l['text']) for l in page_lines]
-        if sum(1 for n in _starts if n is not None) >= 2:
+        if any(n is not None for n in _starts):
             if not _book_metrics[0]:
                 _book_metrics[0] = True
                 _book_metrics[1], _book_metrics[2] = _book_text_metrics(pdf_path, laparams)
@@ -7112,6 +7152,9 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
                             and page_lines[li - 1]['x1'] < _note_right - 2 * ln['size']):
                         _note_breaks.add(li)
                     _prev_entry = (li, _starts[li])
+                for li in _notes_called_for(page_lines, {li for li, l in enumerate(page_lines) if id(l) in _note_ids}):
+                    _note_breaks.add(li)
+                    page_lines[li]['_called_note'] = True
 
         _note_edge_rows(page_lines, page_height)     # EB-458, EB-483
 
@@ -7253,6 +7296,7 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
     # - Soft threshold: y0 in bottom 40% AND font < 85% of body → likely footnote
     # pdfminer y-axis: y0=0 is page bottom, y0=page_height is page top.
     footnote_count = 0
+    note_page = None        # EB-513: the page on which what is read stands under a note that a raised number calls for
     for p in all_paras:
         if p.get('is_page_marker'):
             continue
@@ -7299,6 +7343,13 @@ def extract_with_pdfminer_html(pdf_path, log, force_columns=False, page_range=No
         # Soft threshold: bottom 40% of page AND font notably smaller (< 85% body)
         elif y_ratio <= 0.40 and size_ratio < 0.85:
             is_footnote = True
+
+        # EB-513: a raised number of the page calls for it, so it is one wherever it stands, and so is what follows it in
+        # small type: a paragraph between two notes that is none cuts the page's footnotes in two
+        elif size_ratio < 0.95 and (p.get('_called_note') or note_page == pg):
+            is_footnote = True
+        if p.get('_called_note') or size_ratio >= 0.95:
+            note_page = pg if is_footnote else None
 
         if is_footnote:
             p['is_footnote'] = True
@@ -7671,6 +7722,8 @@ def _flush_line_group(lines, all_paras):
         extra['_column_text'] = True
     if first.get('_starts_entry'):   # EB-463
         extra['_starts_entry'] = True
+    if first.get('_called_note'):    # EB-513
+        extra['_called_note'] = True
     if printed_lines.no_heading(printed):    # EB-482
         extra['_no_heading'] = True
     if ends != (first['size'], first['size']):     # EB-482: the sizes of its first and last line, for the line they meet
@@ -7843,6 +7896,7 @@ def rejoin_html_fragments(para_dicts, body_size, log):
         j = i + 1
         crossed = False
         notes = None        # EB-482: the first of the notes looked past, which are looked at in their turn
+        short_note = False  # EB-513: whether a short one that a raised number calls for was passed over
         while j < len(para_dicts):
             cand = para_dicts[j]
             if cand.get('is_page_marker') or not cand.get('text', '').strip():
@@ -7861,6 +7915,7 @@ def rejoin_html_fragments(para_dicts, body_size, log):
                     and abs(a.get('font_size', 0) - body_size) <= 1.0):
                 # Non-body-sized short text between body paragraphs — likely a
                 # footnote number or running header at a page boundary
+                short_note = short_note or bool(cand.get('_called_note'))
                 j += 1
                 continue
             # Skip A2-marked running headers regardless of font size (EB-212).
@@ -7868,7 +7923,8 @@ def rejoin_html_fragments(para_dicts, body_size, log):
             if cand.get('_is_a2_running_header'):
                 j += 1
                 continue
-            if (_is_note_below(a, cand, body_size) or notes and cand.get('page_number') == a.get('page_number')
+            if (_is_note_below(a, cand, body_size) or (notes or short_note)
+                    and cand.get('page_number') == a.get('page_number')
                     and _PAGE_NUMBER_ALONE.fullmatch(cand['text'])):         # or a page number below them
                 notes = notes or j
                 crossed = True
